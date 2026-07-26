@@ -1,0 +1,4 @@
+-- Intentionally empty.
+--
+-- `supabase db reset` runs this file after migrations. Do not add production
+-- data, real email addresses, passwords, tokens, or fixed Auth users here.
