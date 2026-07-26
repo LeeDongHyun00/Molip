@@ -40,6 +40,8 @@ next-env.d.ts
 *.tsbuildinfo
 /dist/
 /backend/target/
+/supabase/.branches/
+/supabase/.temp/
 /.wrangler/
 /outputs/
 /work/

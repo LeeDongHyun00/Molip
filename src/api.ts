@@ -1,3 +1,11 @@
+import type { Session } from "@supabase/supabase-js";
+
+import {
+  getSupabaseClient,
+  supabasePublishableKey,
+  supabaseUrl,
+} from "./supabase";
+
 export interface User {
   id: string;
   email: string;
@@ -80,7 +88,6 @@ interface ApiErrorBody {
     message?: string;
     details?: unknown;
   };
-  csrf_token?: string;
 }
 
 export class ApiError extends Error {
@@ -97,12 +104,7 @@ export class ApiError extends Error {
   }
 }
 
-const base = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
-let csrfToken = "";
-
-function isUnsafeMethod(method: string): boolean {
-  return !["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase());
-}
+const apiBase = `${supabaseUrl}/functions/v1/api/api/v1`;
 
 export function newIdempotencyKey(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -129,56 +131,113 @@ function taskQuery(filters: TaskFilters | string): string {
   return value ? `?${value}` : "";
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const method = (init.method ?? "GET").toUpperCase();
-  const headers = new Headers(init.headers);
-  headers.set("accept", "application/json");
-  if (init.body !== undefined && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
+async function currentSession(): Promise<Session> {
+  const { data, error } = await getSupabaseClient().auth.getSession();
+  if (error) {
+    throw new Error(`로그인 정보를 확인하지 못했습니다: ${error.message}`);
   }
-  if (csrfToken && isUnsafeMethod(method)) headers.set("x-csrf-token", csrfToken);
+  if (!data.session) {
+    throw new ApiError(401, {
+      error: { code: "unauthorized", message: "로그인이 필요합니다." },
+    });
+  }
+  return data.session;
+}
 
-  const response = await fetch(`${base}/api/v1${path}`, {
-    ...init,
-    method,
-    credentials: "include",
-    headers,
-  });
-
+async function parseResponse<T>(response: Response): Promise<T> {
   const text = await response.text();
   let body: ApiErrorBody & T;
   try {
     body = (text ? JSON.parse(text) : undefined) as ApiErrorBody & T;
   } catch {
-    body = { error: { message: "서버 응답을 읽을 수 없습니다." } } as ApiErrorBody & T;
+    body = {
+      error: { message: "서버 응답을 읽을 수 없습니다." },
+    } as ApiErrorBody & T;
   }
 
-  const nextCsrf = response.headers.get("x-csrf-token") ?? body?.csrf_token;
-  if (nextCsrf) csrfToken = nextCsrf;
   if (!response.ok) throw new ApiError(response.status, body ?? {});
   return body as T;
 }
 
+async function send(
+  path: string,
+  session: Session,
+  init: RequestInit,
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  headers.set("accept", "application/json");
+  headers.set("apikey", supabasePublishableKey);
+  headers.set("authorization", `Bearer ${session.access_token}`);
+  if (init.body !== undefined && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+
+  return fetch(`${apiBase}${path}`, {
+    ...init,
+    method,
+    headers,
+  });
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let session = await currentSession();
+  let response = await send(path, session, init);
+
+  if (response.status === 401) {
+    const refreshed = await getSupabaseClient().auth.refreshSession();
+    if (!refreshed.error && refreshed.data.session) {
+      session = refreshed.data.session;
+      response = await send(path, session, init);
+    }
+  }
+
+  return parseResponse<T>(response);
+}
+
+async function profile(): Promise<{ user: User }> {
+  return request<{ user: User }>("/auth/me");
+}
+
+function authError(prefix: string, message: string): Error {
+  return new Error(`${prefix}: ${message}`);
+}
+
 export const api = {
-  me: () => request<{ user: User; csrf_token?: string }>("/auth/me"),
-  login: (email: string, password: string) =>
-    request<{ user: User; csrf_token?: string }>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    }),
-  register: (email: string, password: string, timezone: string) =>
-    request<{ user: User; csrf_token?: string }>("/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ email, password, timezone }),
-    }),
+  me: profile,
+  async login(email: string, password: string) {
+    const { data, error } = await getSupabaseClient().auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) throw authError("로그인하지 못했습니다", error.message);
+    if (!data.session) {
+      throw new Error("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.");
+    }
+    return profile();
+  },
+  async register(email: string, password: string, timezone: string) {
+    const { data, error } = await getSupabaseClient().auth.signUp({
+      email,
+      password,
+      options: { data: { timezone } },
+    });
+    if (error) throw authError("계정을 만들지 못했습니다", error.message);
+    if (!data.session) {
+      throw new Error(
+        "계정이 생성되었습니다. 받은 편지함의 확인 링크를 누른 뒤 로그인해 주세요.",
+      );
+    }
+    return profile();
+  },
   updateMe: (timezone: string) =>
-    request<{ user: User; csrf_token?: string }>("/auth/me", {
+    request<{ user: User }>("/auth/me", {
       method: "PATCH",
       body: JSON.stringify({ timezone }),
     }),
   async logout() {
-    await request<void>("/auth/logout", { method: "POST", body: JSON.stringify({}) });
-    csrfToken = "";
+    const { error } = await getSupabaseClient().auth.signOut();
+    if (error) throw authError("로그아웃하지 못했습니다", error.message);
   },
 
   projects: () => request<{ projects: Project[] }>("/projects"),
