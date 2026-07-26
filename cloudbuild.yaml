@@ -1,0 +1,44 @@
+substitutions:
+  _REGION: asia-southeast1
+  _REPOSITORY: molip
+  _SERVICE: molip-api
+  _RUNTIME_SERVICE_ACCOUNT: molip-api-runtime
+  _DATABASE_SECRET: molip-database-url
+  _DATABASE_SECRET_VERSION: '1'
+  _FRONTEND_ORIGIN: https://molip-web.pages.dev
+
+steps:
+  - id: build-api
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=Dockerfile
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - .
+
+  - id: push-api
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+
+  - id: deploy-api
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --service-account=${_RUNTIME_SERVICE_ACCOUNT}@${PROJECT_ID}.iam.gserviceaccount.com
+      - --set-env-vars=APP_ENV=production,HOST=0.0.0.0,FRONTEND_ORIGIN=${_FRONTEND_ORIGIN},COOKIE_SECURE=true,COOKIE_SAME_SITE=none,AUTH_PROVIDER=local-password,SESSION_TTL_HOURS=168,ALLOW_MISSING_ORIGIN=false,RUN_MIGRATIONS_ON_START=false,DATABASE_MAX_CONNECTIONS=10,RUST_LOG=info
+      - --set-secrets=DATABASE_URL=${_DATABASE_SECRET}:${_DATABASE_SECRET_VERSION}
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_SERVICE}:${BUILD_ID}
+
+options:
+  logging: CLOUD_LOGGING_ONLY
