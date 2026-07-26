@@ -93,9 +93,12 @@ cp .env.example .env.local
 ```dotenv
 VITE_SUPABASE_URL=http://127.0.0.1:54321
 VITE_SUPABASE_PUBLISHABLE_KEY=<npx supabase status의 publishable key>
+VITE_GOOGLE_CLIENT_ID=<Google Auth Platform의 Web client ID>
 ```
 
 `npx supabase start`가 Auth, API와 Edge Function을 함께 띄웁니다. 로컬 함수 CORS 기본값은 `localhost:3000`과 `127.0.0.1:3000`을 허용합니다.
+Google Client ID가 있으면 공식 Google Identity Services 팝업과 ID 토큰
+검증을 사용하며, 없으면 Supabase redirect OAuth를 fallback으로 사용합니다.
 
 ### 2. 프런트엔드 시작
 
@@ -147,7 +150,8 @@ npx -y deno@2.5.6 test --allow-env \
 2. Working directory를 `.`으로, production branch를 `main`으로 설정합니다.
 3. **Deploy to production**을 활성화합니다.
 4. Vercel production 주소가 정해지면 hosted Auth URL, SMTP, 함수 secret `ALLOWED_ORIGINS`를 설정합니다.
-5. Vercel에 `VITE_SUPABASE_URL`과 `VITE_SUPABASE_PUBLISHABLE_KEY`를 설정합니다.
+5. Vercel에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`,
+   `VITE_GOOGLE_CLIENT_ID`를 설정합니다.
 
 GitHub Integration은 `supabase/`의 마이그레이션과 선언된 Edge Function을 배포하지만 hosted Auth 설정과 production seed는 자동 적용하지 않습니다.
 

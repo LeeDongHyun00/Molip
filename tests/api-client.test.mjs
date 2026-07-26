@@ -357,6 +357,53 @@ test("Google login starts Supabase OAuth with the current origin", async () => {
   }
 });
 
+test("Google ID token login keeps the nonce and loads the product profile", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const activeSession = session("google-login-token");
+  let idTokenInput;
+
+  try {
+    client.auth.signInWithIdToken = async (input) => {
+      idTokenInput = input;
+      return {
+        data: { user: { id: "user-id" }, session: activeSession },
+        error: null,
+      };
+    };
+    client.auth.getSession = async () => ({
+      data: { session: activeSession },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          user: {
+            id: "user-id",
+            email: "google@example.com",
+            timezone: "Asia/Seoul",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const response = await api.loginWithGoogleIdToken(
+      "google-id-token",
+      "raw-nonce",
+    );
+
+    assert.deepEqual(idTokenInput, {
+      provider: "google",
+      token: "google-id-token",
+      nonce: "raw-nonce",
+    });
+    assert.equal(response.user.email, "google@example.com");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("Google login surfaces the Supabase OAuth error", async () => {
   const { vite, client, api } = await apiHarness();
   const originalWindow = globalThis.window;

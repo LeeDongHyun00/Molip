@@ -377,6 +377,25 @@ textarea:focus {
     box-shadow 160ms ease;
 }
 
+.google-identity-button {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+  width: 100%;
+}
+
+.google-identity-button > div {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.google-identity-button > span {
+  color: var(--ink-muted);
+  font-size: 0.875rem;
+}
+
 .google-button span {
   display: grid;
   width: 23px;

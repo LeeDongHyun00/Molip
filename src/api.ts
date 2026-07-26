@@ -223,6 +223,19 @@ function authError(prefix: string, message: string): Error {
   return new Error(`${prefix}: ${message}`);
 }
 
+async function profileAfterLogin(): Promise<{ user: User }> {
+  try {
+    return await profile();
+  } catch (profileError) {
+    if (profileError instanceof ApiConnectionError) {
+      throw new Error(`로그인은 완료됐지만 ${profileError.message}`, {
+        cause: profileError,
+      });
+    }
+    throw profileError;
+  }
+}
+
 export const api = {
   me: profile,
   async login(email: string, password: string) {
@@ -234,16 +247,23 @@ export const api = {
     if (!data.session) {
       throw new Error("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.");
     }
-    try {
-      return await profile();
-    } catch (profileError) {
-      if (profileError instanceof ApiConnectionError) {
-        throw new Error(`로그인은 완료됐지만 ${profileError.message}`, {
-          cause: profileError,
-        });
-      }
-      throw profileError;
+    return profileAfterLogin();
+  },
+  async loginWithGoogleIdToken(token: string, nonce: string) {
+    const { data, error } = await getSupabaseClient().auth.signInWithIdToken({
+      provider: "google",
+      token,
+      nonce,
+    });
+    if (error) {
+      throw authError("Google로 로그인하지 못했습니다", error.message);
     }
+    if (!data.session) {
+      throw new Error(
+        "Google 로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.",
+      );
+    }
+    return profileAfterLogin();
   },
   async loginWithGoogle() {
     const { data, error } = await getSupabaseClient().auth.signInWithOAuth({

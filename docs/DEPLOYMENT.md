@@ -101,12 +101,15 @@ Production 환경 변수:
 ```text
 VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=<sb_publishable_...>
+VITE_GOOGLE_CLIENT_ID=<Google Auth Platform Web client ID>
 ```
 
 ## Auth와 CORS
 
 - Auth Site URL은 production 프런트 URL이어야 합니다.
 - redirect allowlist에는 실제 필요한 HTTPS URL만 넣습니다.
+- Google Identity Services를 사용할 production과 localhost origin은 Google
+  OAuth Web client의 Authorized JavaScript origins에도 등록합니다.
 - `ALLOWED_ORIGINS`는 `scheme://host[:port]` 형식의 정확한 origin 목록입니다.
 - Edge Function은 `OPTIONS` preflight를 처리하고 `Authorization`, `apikey`, `Content-Type`, `Idempotency-Key` 등 실제 요청 헤더를 허용해야 합니다.
 - allow-origin `*`와 인증 요청을 조합하지 않습니다.

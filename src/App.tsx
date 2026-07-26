@@ -35,6 +35,10 @@ import {
   supportsDocumentPip,
   type PetWindowController,
 } from "./pet";
+import {
+  hasGoogleIdentityClient,
+  renderGoogleIdentityButton,
+} from "./googleIdentity";
 
 type CompletionFilter = "all" | "open" | "done";
 type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
@@ -101,10 +105,16 @@ interface AuthScreenProps {
     password: string,
     timezone: string,
   ): Promise<void>;
+  onGoogleCredential(token: string, nonce: string): Promise<void>;
   onGoogle(): Promise<void>;
 }
 
-function AuthScreen({ initialError, onAuthenticate, onGoogle }: AuthScreenProps) {
+function AuthScreen({
+  initialError,
+  onAuthenticate,
+  onGoogleCredential,
+  onGoogle,
+}: AuthScreenProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -114,8 +124,41 @@ function AuthScreen({ initialError, onAuthenticate, onGoogle }: AuthScreenProps)
   const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleIdentityUnavailable, setGoogleIdentityUnavailable] =
+    useState(false);
+  const googleButton = useRef<HTMLDivElement | null>(null);
+  const useGoogleIdentity =
+    hasGoogleIdentityClient() && !googleIdentityUnavailable;
 
   useEffect(() => setError(initialError), [initialError]);
+  useEffect(() => {
+    const parent = googleButton.current;
+    if (!parent || !useGoogleIdentity) return;
+
+    let disposed = false;
+    let cleanup: () => void = () => undefined;
+    void renderGoogleIdentityButton(parent, (credential, nonce) => {
+      setGoogleBusy(true);
+      setError("");
+      void onGoogleCredential(credential, nonce)
+        .catch((nextError) => setError(errorMessage(nextError)))
+        .finally(() => setGoogleBusy(false));
+    })
+      .then((nextCleanup) => {
+        if (disposed) nextCleanup();
+        else cleanup = nextCleanup;
+      })
+      .catch((nextError) => {
+        if (disposed) return;
+        setError(errorMessage(nextError));
+        setGoogleIdentityUnavailable(true);
+      });
+
+    return () => {
+      disposed = true;
+      cleanup();
+    };
+  }, [onGoogleCredential, useGoogleIdentity]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -168,23 +211,34 @@ function AuthScreen({ initialError, onAuthenticate, onGoogle }: AuthScreenProps)
             ? "오늘의 흐름이 기다리고 있어요."
             : "일정과 집중 기록을 안전하게 동기화합니다."}
         </p>
-        <button
-          className="google-button"
-          type="button"
-          disabled={busy || googleBusy}
-          aria-busy={googleBusy}
-          onClick={() => {
-            setGoogleBusy(true);
-            setError("");
-            void onGoogle().catch((nextError) => {
-              setError(errorMessage(nextError));
-              setGoogleBusy(false);
-            });
-          }}
-        >
-          <span aria-hidden="true">G</span>
-          {googleBusy ? "Google로 이동 중…" : "Google로 계속하기"}
-        </button>
+        {useGoogleIdentity ? (
+          <div
+            className="google-identity-button"
+            ref={googleButton}
+            aria-label="Google로 계속하기"
+            aria-busy={googleBusy}
+          >
+            <span>Google 로그인 준비 중…</span>
+          </div>
+        ) : (
+          <button
+            className="google-button"
+            type="button"
+            disabled={busy || googleBusy}
+            aria-busy={googleBusy}
+            onClick={() => {
+              setGoogleBusy(true);
+              setError("");
+              void onGoogle().catch((nextError) => {
+                setError(errorMessage(nextError));
+                setGoogleBusy(false);
+              });
+            }}
+          >
+            <span aria-hidden="true">G</span>
+            {googleBusy ? "Google로 이동 중…" : "Google로 계속하기"}
+          </button>
+        )}
         <div className="auth-divider"><span>또는 이메일로</span></div>
         <div className="auth-tabs" role="group" aria-label="계정 동작 선택">
           <button
@@ -1690,11 +1744,20 @@ export default function App() {
     const response = mode === "login"
       ? await api.login(email, password)
       : await api.register(email, password, timezone);
-    setUser(response.user);
+    await finishAuthentication(response.user);
+  }
+
+  async function finishAuthentication(nextUser: User) {
+    setUser(nextUser);
     await loadDashboard(initialFilters);
     setFilters(initialFilters);
     setSessionError("");
     setSession("authenticated");
+  }
+
+  async function authenticateGoogle(token: string, nonce: string) {
+    const response = await api.loginWithGoogleIdToken(token, nonce);
+    await finishAuthentication(response.user);
   }
 
   async function logout() {
@@ -1807,6 +1870,7 @@ export default function App() {
       <AuthScreen
         initialError={sessionError}
         onAuthenticate={authenticate}
+        onGoogleCredential={authenticateGoogle}
         onGoogle={async () => {
           await api.loginWithGoogle();
         }}

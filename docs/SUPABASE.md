@@ -67,6 +67,11 @@ Google 로그인 화면의 `<project-ref>.supabase.co 서비스로 로그인` �
 `redirectTo`가 아니라 Google에서 Supabase Auth로 돌아오는 OAuth callback
 host를 표시한 것입니다. 프런트 코드만으로 이 도메인을 바꿀 수 없습니다.
 
+- 이 프런트는 `VITE_GOOGLE_CLIENT_ID`가 있으면 Google Identity Services의
+  공식 팝업 버튼과 `signInWithIdToken`을 사용합니다. 이 경로는 브라우저가
+  Supabase callback 화면으로 이동하지 않으므로 기본 로그인 흐름에서
+  프로젝트 ref를 노출하지 않습니다. Google OAuth Client의 Authorized
+  JavaScript origins에 production과 localhost를 모두 등록해야 합니다.
 - Google Auth Platform의 **브랜딩**에서 앱 이름, 로고, 홈페이지,
   개인정보처리방침을 등록하고 브랜드 검증을 받으면 `몰입` 이름과 로고를
   표시할 수 있습니다.
@@ -120,6 +125,7 @@ Dashboard의 Project **Connect** 또는 **Project Settings → API Keys**에서 
 
 - Project URL → `VITE_SUPABASE_URL`
 - `sb_publishable_...` publishable key → `VITE_SUPABASE_PUBLISHABLE_KEY`
+- Google Auth Platform의 Web client ID → `VITE_GOOGLE_CLIENT_ID`
 
 publishable key는 브라우저 번들에 포함 가능한 키입니다. secret key, legacy `service_role`, database password는 절대 Vite 변수로 만들지 않습니다. Vercel 연결은 현재 백엔드 구축 범위에 포함하지 않으며, 나중에 다음 값으로 구성합니다.
 
