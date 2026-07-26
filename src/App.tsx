@@ -37,6 +37,7 @@ import {
 } from "./pet";
 
 type CompletionFilter = "all" | "open" | "done";
+type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
 
 interface Filters {
   today: boolean;
@@ -80,6 +81,18 @@ function priorityName(priority: number): string {
   return ["없음", "낮음", "보통", "높음", "긴급"][priority] ?? String(priority);
 }
 
+function taskToInput(task: Task): TaskInput {
+  return {
+    project_id: task.project_id,
+    title: task.title,
+    notes: task.notes,
+    estimate_minutes: task.estimate_minutes,
+    priority: task.priority,
+    due_at: task.due_at,
+    scheduled_date: task.scheduled_date,
+  };
+}
+
 interface AuthScreenProps {
   initialError: string;
   onAuthenticate(
@@ -88,9 +101,10 @@ interface AuthScreenProps {
     password: string,
     timezone: string,
   ): Promise<void>;
+  onGoogle(): Promise<void>;
 }
 
-function AuthScreen({ initialError, onAuthenticate }: AuthScreenProps) {
+function AuthScreen({ initialError, onAuthenticate, onGoogle }: AuthScreenProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -99,6 +113,7 @@ function AuthScreen({ initialError, onAuthenticate }: AuthScreenProps) {
   );
   const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   useEffect(() => setError(initialError), [initialError]);
 
@@ -120,10 +135,58 @@ function AuthScreen({ initialError, onAuthenticate }: AuthScreenProps) {
 
   return (
     <main className="auth-shell">
-      <section className="panel auth-panel" aria-labelledby="auth-title">
-        <h1 id="auth-title">Molip</h1>
-        <p>오늘 할 일과 집중 시간을 한곳에서 기록합니다.</p>
-        <div className="button-row" role="group" aria-label="계정 동작 선택">
+      <section className="auth-story" aria-hidden="true">
+        <div className="auth-brand">
+          <span className="brand-mark">
+            <img src="/assets/figma/brand-mark.svg" alt="" />
+          </span>
+          <span>몰입</span>
+        </div>
+        <div className="auth-story-copy">
+          <p className="eyebrow">Quiet focus, every day</p>
+          <h1>해야 할 일은 선명하게.<br />집중은 조용하게.</h1>
+          <p>오늘 할 일과 집중 시간을 한곳에서 기록합니다.</p>
+        </div>
+        <div className="auth-focus-preview">
+          <span>오늘의 집중</span>
+          <strong>48:12</strong>
+          <div><i /></div>
+          <small>흐름을 잃지 않고, 서버 시간으로 정확하게</small>
+        </div>
+      </section>
+      <section className="auth-panel" aria-labelledby="auth-title">
+        <div className="auth-mobile-brand">
+          <span className="brand-mark">
+            <img src="/assets/figma/brand-mark.svg" alt="" />
+          </span>
+          <span>몰입</span>
+        </div>
+        <p className="eyebrow">Welcome to Molip</p>
+        <h1 id="auth-title">{mode === "login" ? "다시 몰입해 볼까요?" : "집중 공간을 만드세요"}</h1>
+        <p className="auth-description">
+          {mode === "login"
+            ? "오늘의 흐름이 기다리고 있어요."
+            : "일정과 집중 기록을 안전하게 동기화합니다."}
+        </p>
+        <button
+          className="google-button"
+          type="button"
+          disabled={busy || googleBusy}
+          aria-busy={googleBusy}
+          onClick={() => {
+            setGoogleBusy(true);
+            setError("");
+            void onGoogle().catch((nextError) => {
+              setError(errorMessage(nextError));
+              setGoogleBusy(false);
+            });
+          }}
+        >
+          <span aria-hidden="true">G</span>
+          {googleBusy ? "Google로 이동 중…" : "Google로 계속하기"}
+        </button>
+        <div className="auth-divider"><span>또는 이메일로</span></div>
+        <div className="auth-tabs" role="group" aria-label="계정 동작 선택">
           <button
             type="button"
             aria-pressed={mode === "login"}
@@ -174,10 +237,13 @@ function AuthScreen({ initialError, onAuthenticate }: AuthScreenProps) {
               <small id="timezone-help">예: Asia/Seoul. 오늘 및 주간 경계 계산에 사용됩니다.</small>
             </label>
           ) : null}
-          <button type="submit" disabled={busy}>
+          <button className="primary-button auth-submit" type="submit" disabled={busy || googleBusy}>
             {busy ? "처리 중…" : mode === "login" ? "로그인" : "계정 만들기"}
           </button>
         </form>
+        <p className="auth-footnote">
+          계속하면 서비스 운영에 필요한 계정 정보 처리에 동의하게 됩니다.
+        </p>
       </section>
     </main>
   );
@@ -466,12 +532,14 @@ function NewTaskForm({
   today,
   busy,
   onCreate,
+  onCreated,
 }: {
   projects: Project[];
   timezone: string;
   today: string;
   busy: boolean;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
+  onCreated?(): void;
 }) {
   const emptyTask = useCallback(
     (): TaskInput => ({
@@ -499,14 +567,16 @@ function NewTaskForm({
   }, [today]);
 
   return (
-    <section className="panel" aria-labelledby="new-task-title">
-      <h2 id="new-task-title">할 일 추가</h2>
+    <section className="task-composer" aria-labelledby="new-task-heading">
+      <h2 id="new-task-heading">새 할 일</h2>
+      <p>해야 할 일을 적고, 예상 시간을 정해 오늘의 범위를 선명하게 만드세요.</p>
       <form
         onSubmit={async (event) => {
           event.preventDefault();
           if (await onCreate({ ...values, title: values.title.trim() }, createKey)) {
             setValues(emptyTask());
             setCreateKey(newIdempotencyKey());
+            onCreated?.();
           }
         }}
       >
@@ -520,7 +590,9 @@ function NewTaskForm({
             setCreateKey(newIdempotencyKey());
           }}
         />
-        <button disabled={busy || !values.title.trim()}>할 일 추가</button>
+        <button className="primary-button" disabled={busy || !values.title.trim()}>
+          할 일 추가
+        </button>
       </form>
     </section>
   );
@@ -641,19 +713,33 @@ interface TaskListProps {
   projects: Project[];
   timezone: string;
   currentTimer: Timer | null;
+  selectedTaskId: string | null;
   busy: boolean;
+  onSelect(task: Task): void;
   onComplete(task: Task, completed: boolean): Promise<void>;
-  onUpdate(id: string, task: TaskInput): Promise<void>;
-  onDelete(task: Task): Promise<void>;
   onStart(task: Task): Promise<void>;
 }
 
 function TaskList(props: TaskListProps) {
+  const openCount = props.tasks.filter((task) => !task.completed_at).length;
+
   return (
-    <section className="panel" aria-labelledby="tasks-title">
-      <h2 id="tasks-title">할 일</h2>
-      {props.tasks.length === 0 ? <p>조건에 맞는 할 일이 없습니다.</p> : null}
-      <ul className="task-list">
+    <section className="today-list" aria-labelledby="tasks-title">
+      <div className="list-heading">
+        <div>
+          <h2 id="tasks-title">오늘의 할 일</h2>
+          <p>{openCount}개 남음 · 예상 {props.tasks.reduce((sum, task) => sum + (task.completed_at ? 0 : task.estimate_minutes), 0)}분</p>
+        </div>
+        <span>{props.tasks.length} tasks</span>
+      </div>
+      {props.tasks.length === 0 ? (
+        <div className="empty-state">
+          <span aria-hidden="true">✓</span>
+          <h3>지금은 조용하네요</h3>
+          <p>조건에 맞는 할 일이 없습니다. 새 할 일을 추가해 오늘의 범위를 정해 보세요.</p>
+        </div>
+      ) : null}
+      <ul className="quiet-task-list">
         {props.tasks.map((task) => <TaskRow key={task.id} task={task} {...props} />)}
       </ul>
     </section>
@@ -665,123 +751,250 @@ function TaskRow({
   projects,
   timezone,
   currentTimer,
+  selectedTaskId,
   busy,
+  onSelect,
   onComplete,
-  onUpdate,
-  onDelete,
   onStart,
 }: TaskListProps & { task: Task }) {
-  const [editing, setEditing] = useState<TaskInput>(() => ({ ...task }));
-  useEffect(() => setEditing({ ...task }), [task]);
   const project = projects.find((item) => item.id === task.project_id);
   const isTimed = currentTimer?.task_id === task.id;
+  const isSelected = selectedTaskId === task.id;
+  const due = task.due_at
+    ? formatDateTimeInTimeZone(task.due_at, timezone)
+    : task.scheduled_date;
 
   return (
-    <li className={task.completed_at ? "completed" : ""}>
-      <div className="task-heading">
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={Boolean(task.completed_at)}
-            disabled={busy}
-            onChange={(event) => void onComplete(task, event.target.checked)}
-          />
+    <li
+      className={[
+        "quiet-task-row",
+        task.completed_at ? "is-completed" : "",
+        isSelected ? "is-selected" : "",
+        isTimed ? "is-timed" : "",
+      ].filter(Boolean).join(" ")}
+      data-task-id={task.id}
+    >
+      <label className="task-check">
+        <span className="visually-hidden">
+          {task.title} {task.completed_at ? "완료 취소" : "완료"}
+        </span>
+        <input
+          type="checkbox"
+          checked={Boolean(task.completed_at)}
+          disabled={busy}
+          onChange={(event) => void onComplete(task, event.target.checked)}
+        />
+        <span aria-hidden="true" />
+      </label>
+      <button
+        type="button"
+        className="task-row-main"
+        aria-pressed={isSelected}
+        onClick={() => onSelect(task)}
+      >
+        <span className="task-copy">
           <strong>{task.title}</strong>
-        </label>
-        <button
-          type="button"
-          disabled={busy || Boolean(currentTimer) || Boolean(task.completed_at)}
-          onClick={() => void onStart(task)}
-        >
-          {isTimed ? "타이머 사용 중" : "타이머 시작"}
-        </button>
-      </div>
-      <dl className="task-meta">
-        <div><dt>프로젝트</dt><dd>{project?.name ?? "없음"}</dd></div>
-        <div><dt>예상</dt><dd>{task.estimate_minutes}분</dd></div>
-        <div><dt>우선순위</dt><dd>{priorityName(task.priority)}</dd></div>
-        <div><dt>기록</dt><dd>{formatDuration(task.tracked_seconds)}</dd></div>
-        {task.scheduled_date ? <div><dt>예정</dt><dd>{task.scheduled_date}</dd></div> : null}
-        {task.due_at ? (
-          <div>
-            <dt>마감</dt>
-            <dd>
-              <time dateTime={task.due_at}>
-                {formatDateTimeInTimeZone(task.due_at, timezone)} ({timezone})
-              </time>
-            </dd>
-          </div>
-        ) : null}
-      </dl>
-      {task.notes ? <p className="notes">{task.notes}</p> : null}
-      <details>
-        <summary>편집</summary>
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault();
-            await onUpdate(task.id, { ...editing, title: editing.title.trim() });
-          }}
-        >
-          <TaskFormFields
-            idPrefix={`edit-${task.id}`}
-            projects={projects}
-            timezone={timezone}
-            values={editing}
-            onChange={setEditing}
-          />
-          <div className="button-row">
-            <button disabled={busy || !editing.title.trim()}>변경 저장</button>
-            <button
-              className="danger"
-              type="button"
-              disabled={busy || isTimed}
-              onClick={() => void onDelete(task)}
-            >
-              삭제
-            </button>
-          </div>
-        </form>
-      </details>
+          <span className="task-subline">
+            <span>{project?.name ?? "개인"}</span>
+            {due ? <span>{due}</span> : null}
+            {task.priority > 0 ? <span>{priorityName(task.priority)}</span> : null}
+          </span>
+        </span>
+        <span className="task-duration">
+          <span>{task.estimate_minutes}분</span>
+          {task.tracked_seconds > 0 ? <small>{formatDuration(task.tracked_seconds)} 기록</small> : null}
+        </span>
+      </button>
+      <button
+        type="button"
+        className="task-focus-action"
+        aria-label={`${task.title} 집중 시작`}
+        disabled={busy || Boolean(currentTimer) || Boolean(task.completed_at)}
+        onClick={() => void onStart(task)}
+      >
+        <img src="/assets/figma/icon-focus-blue.svg" alt="" />
+      </button>
+      {isTimed ? <span className="active-task-indicator">집중 중</span> : null}
     </li>
   );
 }
 
-function TimerPanel({
+function QuickEditPanel({
+  task,
+  projects,
+  timezone,
+  currentTimer,
+  busy,
+  onClose,
+  onUpdate,
+  onDelete,
+  onStart,
+}: {
+  task: Task | null;
+  projects: Project[];
+  timezone: string;
+  currentTimer: Timer | null;
+  busy: boolean;
+  onClose(): void;
+  onUpdate(id: string, task: TaskInput): Promise<void>;
+  onDelete(task: Task): Promise<void>;
+  onStart(task: Task): Promise<void>;
+}) {
+  const [editing, setEditing] = useState<TaskInput | null>(
+    task ? taskToInput(task) : null,
+  );
+
+  useEffect(() => setEditing(task ? taskToInput(task) : null), [task]);
+  useEffect(() => {
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && task) onClose();
+    };
+    window.addEventListener("keydown", closeWithEscape);
+    return () => window.removeEventListener("keydown", closeWithEscape);
+  }, [onClose, task]);
+
+  if (!task || !editing) {
+    return (
+      <aside className="quick-panel quick-panel-empty" aria-label="선택한 할 일 상세">
+        <div className="panel-empty-orbit" aria-hidden="true"><span>●</span></div>
+        <p className="eyebrow">Quick edit</p>
+        <h2>할 일을 선택하세요</h2>
+        <p>목록에서 한 항목을 고르면 일정, 예상 시간, 우선순위를 이 자리에서 바로 다듬을 수 있어요.</p>
+      </aside>
+    );
+  }
+
+  const isTimed = currentTimer?.task_id === task.id;
+
+  return (
+    <aside className="quick-panel" aria-labelledby="quick-panel-title">
+      <div className="quick-panel-heading">
+        <div>
+          <p className="eyebrow">선택한 할 일</p>
+          <h2 id="quick-panel-title">빠른 편집</h2>
+        </div>
+        <button type="button" className="icon-button" onClick={onClose} aria-label="빠른 편집 닫기">
+          ×
+        </button>
+      </div>
+      <form
+        className="quick-edit-form"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          await onUpdate(task.id, { ...editing, title: editing.title.trim() });
+        }}
+      >
+        <TaskFormFields
+          idPrefix={`quick-${task.id}`}
+          projects={projects}
+          timezone={timezone}
+          values={editing}
+          onChange={setEditing}
+        />
+        <div className="quick-summary">
+          <span>예상 집중</span>
+          <strong>{editing.estimate_minutes ?? 0}분</strong>
+          <small>저장된 집중 시간 {formatDuration(task.tracked_seconds)}</small>
+        </div>
+        <button
+          type="button"
+          className="focus-start-button"
+          disabled={busy || Boolean(currentTimer) || Boolean(task.completed_at)}
+          onClick={() => void onStart(task)}
+        >
+          <img src="/assets/figma/icon-focus-blue.svg" alt="" />
+          {isTimed ? "이 할 일에 집중 중" : currentTimer ? "다른 집중이 진행 중" : "집중 시작"}
+        </button>
+        <button
+          className="save-button"
+          disabled={busy || !editing.title.trim()}
+        >
+          변경 저장
+        </button>
+        <button
+          className="danger text-button"
+          type="button"
+          disabled={busy || isTimed}
+          onClick={() => void onDelete(task)}
+        >
+          할 일 삭제
+        </button>
+      </form>
+    </aside>
+  );
+}
+
+function TimerDock({
   timer,
   task,
+  fallbackTask,
   elapsedSeconds,
   busy,
+  onStart,
   onAction,
+  onOpenFocus,
 }: {
   timer: Timer | null;
   task: Task | undefined;
+  fallbackTask: Task | null;
   elapsedSeconds: number;
   busy: boolean;
+  onStart(task: Task): Promise<void>;
   onAction(action: "pause" | "resume" | "stop"): Promise<void>;
+  onOpenFocus(): void;
 }) {
+  const dockTask = task ?? fallbackTask;
+
   return (
-    <section className="panel" aria-labelledby="timer-title">
-      <h2 id="timer-title">타이머</h2>
-      {timer ? (
-        <>
-          <p><strong>{task?.title ?? "현재 할 일"}</strong></p>
-          <p className="timer-display" role="timer" aria-live="off">
-            {formatDuration(elapsedSeconds)}
-          </p>
-          <p>상태: {timer.status === "running" ? "진행 중" : "일시정지"}</p>
-          <div className="button-row">
-            {timer.status === "running" ? (
-              <button disabled={busy} onClick={() => void onAction("pause")}>일시정지</button>
-            ) : (
-              <button disabled={busy} onClick={() => void onAction("resume")}>재개</button>
-            )}
-            <button disabled={busy} onClick={() => void onAction("stop")}>종료</button>
-          </div>
-          <small>표시 시간은 서버가 기록한 구간 시작 시각으로 매번 다시 계산됩니다.</small>
-        </>
-      ) : (
-        <p>활성 타이머가 없습니다. 할 일 목록에서 타이머를 시작하세요.</p>
-      )}
+    <section className={`timer-dock ${timer ? "has-timer" : ""}`} aria-label="집중 타이머">
+      <button
+        type="button"
+        className="timer-task-copy"
+        disabled={!timer}
+        onClick={onOpenFocus}
+      >
+        <span>{timer ? (timer.status === "running" ? "집중 중" : "일시정지") : "집중 준비"}</span>
+        <strong>{dockTask?.title ?? "할 일을 선택하세요"}</strong>
+      </button>
+      <p className="timer-display" role="timer" aria-live="off">
+        {timer ? formatDuration(elapsedSeconds) : "00:00"}
+      </p>
+      <div className="timer-actions">
+        {timer ? (
+          <>
+            <button
+              type="button"
+              className="timer-primary"
+              disabled={busy}
+              onClick={() => void onAction(timer.status === "running" ? "pause" : "resume")}
+              aria-label={timer.status === "running" ? "타이머 일시정지" : "타이머 재개"}
+            >
+              {timer.status === "running" ? "Ⅱ" : <img src="/assets/figma/icon-play-white.svg" alt="" />}
+            </button>
+            <button
+              type="button"
+              className="timer-stop"
+              disabled={busy}
+              onClick={() => void onAction("stop")}
+            >
+              종료
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="timer-primary"
+            disabled={busy || !fallbackTask || Boolean(fallbackTask.completed_at)}
+            onClick={() => fallbackTask && void onStart(fallbackTask)}
+            aria-label={fallbackTask ? `${fallbackTask.title} 집중 시작` : "집중할 할 일을 선택하세요"}
+          >
+            <img src="/assets/figma/icon-play-white.svg" alt="" />
+          </button>
+        )}
+      </div>
+      <span className="visually-hidden" aria-live="polite">
+        {timer ? `타이머 ${timer.status === "running" ? "진행 중" : "일시정지"}` : "활성 타이머 없음"}
+      </span>
     </section>
   );
 }
@@ -791,13 +1004,16 @@ function PetPanel({
   timer,
   elapsedSeconds,
   controllerRef,
+  open,
+  onOpenChange,
 }: {
   task: Task | undefined;
   timer: Timer | null;
   elapsedSeconds: number;
   controllerRef: React.MutableRefObject<PetWindowController | null>;
+  open: boolean;
+  onOpenChange(open: boolean): void;
 }) {
-  const [open, setOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [message, setMessage] = useState("");
   const mounted = useRef(true);
@@ -808,10 +1024,8 @@ function PetPanel({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      controllerRef.current?.close();
-      controllerRef.current = null;
     };
-  }, [controllerRef]);
+  }, []);
 
   async function launchPet() {
     if (opening) return;
@@ -819,21 +1033,20 @@ function PetPanel({
     setMessage("");
     try {
       controllerRef.current?.close();
+      onOpenChange(false);
       const controller = await openPet(task, timer, elapsedSeconds, () => {
         controllerRef.current = null;
-        if (mounted.current) setOpen(false);
+        onOpenChange(false);
       });
-      if (!mounted.current) {
-        controller.close();
-        return;
-      }
       controllerRef.current = controller;
-      setOpen(true);
+      onOpenChange(true);
     } catch (error) {
-      setOpen(false);
-      setMessage(`${errorMessage(error)} 페이지 안 펫은 계속 사용할 수 있습니다.`);
+      onOpenChange(false);
+      if (mounted.current) {
+        setMessage(`${errorMessage(error)} 페이지 안 펫은 계속 사용할 수 있습니다.`);
+      }
     } finally {
-      setOpening(false);
+      if (mounted.current) setOpening(false);
     }
   }
 
@@ -901,6 +1114,350 @@ function ReportPanel({ title, report }: { title: string; report: Report | null }
   );
 }
 
+function AppSidebar({
+  activeView,
+  tasks,
+  projects,
+  onNavigate,
+  onProject,
+}: {
+  activeView: AppView;
+  tasks: Task[];
+  projects: Project[];
+  onNavigate(view: AppView): void;
+  onProject(projectId: string): void;
+}) {
+  const openCount = tasks.filter((task) => !task.completed_at).length;
+  const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
+    { id: "today", label: "오늘", icon: "nav-today.svg", count: openCount },
+    { id: "inbox", label: "수신함", icon: "nav-inbox.svg" },
+    { id: "calendar", label: "기록", icon: "nav-calendar.svg" },
+    { id: "focus", label: "집중", icon: "nav-focus.svg" },
+  ];
+
+  return (
+    <aside className="app-sidebar">
+      <div className="sidebar-brand">
+        <span className="brand-mark">
+          <img src="/assets/figma/brand-mark.svg" alt="" />
+        </span>
+        <strong>몰입</strong>
+      </div>
+      <nav aria-label="주요 메뉴">
+        <ul className="sidebar-nav">
+          {items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                aria-current={activeView === item.id ? "page" : undefined}
+                onClick={() => onNavigate(item.id)}
+              >
+                <img src={`/assets/figma/${item.icon}`} alt="" />
+                <span>{item.label}</span>
+                {item.count !== undefined ? <small>{item.count}</small> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="sidebar-projects">
+        <div className="sidebar-section-title">
+          <span>프로젝트</span>
+          <small>{projects.length}</small>
+        </div>
+        {projects.length ? (
+          <ul>
+            {projects.slice(0, 5).map((project, index) => (
+              <li key={project.id}>
+                <button type="button" onClick={() => onProject(project.id)}>
+                  <span className={`project-dot project-dot-${index % 4}`} aria-hidden="true" />
+                  <span>{project.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p>프로젝트를 만들어 보세요.</p>}
+      </div>
+      <nav className="sidebar-footer" aria-label="설정 메뉴">
+        <button
+          type="button"
+          aria-current={activeView === "settings" ? "page" : undefined}
+          onClick={() => onNavigate("settings")}
+        >
+          <img src="/assets/figma/nav-settings.svg" alt="" />
+          <span>설정</span>
+        </button>
+      </nav>
+    </aside>
+  );
+}
+
+function PageHeader({
+  view,
+  date,
+  user,
+  onAdd,
+}: {
+  view: AppView;
+  date: string;
+  user: User;
+  onAdd(): void;
+}) {
+  const titles: Record<Exclude<AppView, "focus">, { eyebrow: string; title: string }> = {
+    today: { eyebrow: date, title: "오늘" },
+    inbox: { eyebrow: "모든 할 일", title: "수신함" },
+    calendar: { eyebrow: "일간 · 주간", title: "집중 기록" },
+    settings: { eyebrow: "계정 · 프로젝트", title: "설정" },
+  };
+  const copy = titles[view === "focus" ? "today" : view];
+
+  return (
+    <header className="page-header">
+      <div>
+        <p>{copy.eyebrow}</p>
+        <h1>{copy.title}</h1>
+      </div>
+      <div className="header-actions">
+        {view !== "settings" ? (
+          <button type="button" className="add-task-button" onClick={onAdd}>
+            <img src="/assets/figma/icon-add-white.svg" alt="" />
+            할 일 추가
+          </button>
+        ) : null}
+        <span className="avatar" aria-label={`${user.email} 계정`}>
+          {user.email.slice(0, 1).toUpperCase()}
+        </span>
+      </div>
+    </header>
+  );
+}
+
+function TaskComposerDialog({
+  open,
+  projects,
+  timezone,
+  today,
+  busy,
+  onClose,
+  onCreate,
+}: {
+  open: boolean;
+  projects: Project[];
+  timezone: string;
+  today: string;
+  busy: boolean;
+  onClose(): void;
+  onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="task-dialog"
+      aria-labelledby="new-task-heading"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <button type="button" className="dialog-close icon-button" onClick={onClose} aria-label="할 일 추가 창 닫기">
+        ×
+      </button>
+      <NewTaskForm
+        projects={projects}
+        timezone={timezone}
+        today={today}
+        busy={busy}
+        onCreate={onCreate}
+        onCreated={onClose}
+      />
+    </dialog>
+  );
+}
+
+function FocusView({
+  tasks,
+  projects,
+  timer,
+  activeTask,
+  selectedTask,
+  elapsedSeconds,
+  busy,
+  petController,
+  petOpen,
+  onPetOpenChange,
+  onSelect,
+  onStart,
+  onAction,
+  onExit,
+}: {
+  tasks: Task[];
+  projects: Project[];
+  timer: Timer | null;
+  activeTask: Task | undefined;
+  selectedTask: Task | null;
+  elapsedSeconds: number;
+  busy: boolean;
+  petController: React.MutableRefObject<PetWindowController | null>;
+  petOpen: boolean;
+  onPetOpenChange(open: boolean): void;
+  onSelect(task: Task): void;
+  onStart(task: Task): Promise<void>;
+  onAction(action: "pause" | "resume" | "stop"): Promise<void>;
+  onExit(): void;
+}) {
+  const displayTask = activeTask ?? selectedTask ?? tasks.find((task) => !task.completed_at);
+  const project = projects.find((item) => item.id === displayTask?.project_id);
+  const nextTask = tasks.find(
+    (task) => !task.completed_at && task.id !== displayTask?.id,
+  );
+  const targetSeconds = Math.max(0, (displayTask?.estimate_minutes ?? 0) * 60);
+  const remainingSeconds = Math.max(0, targetSeconds - elapsedSeconds);
+  const progress = targetSeconds > 0
+    ? Math.min(100, (elapsedSeconds / targetSeconds) * 100)
+    : 0;
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.matches("input, textarea, select, button")) return;
+      if (event.key === "Escape") onExit();
+      if (event.code === "Space" && timer) {
+        event.preventDefault();
+        void onAction(timer.status === "running" ? "pause" : "resume");
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [onAction, onExit, timer]);
+
+  return (
+    <main className="focus-screen" id="main-content" tabIndex={-1}>
+      <img className="focus-halo" src="/assets/figma/focus-halo.svg" alt="" />
+      <header className="focus-topbar">
+        <div className="focus-brand">
+          <span className="brand-mark">
+            <img src="/assets/figma/focus-brand-mark.svg" alt="" />
+          </span>
+          <strong>몰입</strong>
+        </div>
+        <button type="button" onClick={onExit}>
+          집중 화면 닫기 <kbd>Esc</kbd>
+        </button>
+      </header>
+      <section className="focus-content" aria-labelledby="focus-task-title">
+        <p className={`session-pill ${timer?.status === "paused" ? "is-paused" : ""}`}>
+          <span aria-hidden="true" />
+          {timer ? (timer.status === "running" ? "집중 중 · 서버 동기화" : "잠시 멈춤") : "집중 준비"}
+        </p>
+        <h1 id="focus-task-title">{displayTask?.title ?? "집중할 일을 선택하세요"}</h1>
+        <p>{project?.name ?? "개인"} · 목표 {displayTask?.estimate_minutes ?? 0}분</p>
+        <span>집중한 시간</span>
+        <strong className="focus-time" role="timer" aria-live="off">
+          {timer ? formatDuration(elapsedSeconds) : "00:00"}
+        </strong>
+        <div className="focus-progress" aria-label={`집중 목표 ${Math.round(progress)}% 완료`}>
+          <div><span style={{ width: `${progress}%` }} /></div>
+          <small>
+            {targetSeconds
+              ? `${formatDuration(remainingSeconds)} 남음 · ${displayTask?.estimate_minutes}분 세션`
+              : "예상 시간을 설정하면 진행률을 볼 수 있어요."}
+          </small>
+        </div>
+      </section>
+      <aside className="focus-controls" aria-labelledby="focus-controls-title">
+        <div className="focus-controls-heading">
+          <div>
+            <p>현재 집중</p>
+            <h2 id="focus-controls-title">집중 컨트롤</h2>
+          </div>
+          <button type="button" onClick={onExit}>접기</button>
+        </div>
+        <div className="focus-status-card">
+          <span>{timer?.status === "running" ? "● 진행 중" : timer ? "Ⅱ 일시정지" : "○ 준비됨"}</span>
+          <strong>{displayTask?.title ?? "할 일을 선택하세요"}</strong>
+          <div>
+            <b>{timer ? formatDuration(elapsedSeconds) : "00:00"}</b>
+            <small>{timer ? "서버와 동기화됨" : "아직 시작 전"}</small>
+          </div>
+        </div>
+        {timer ? (
+          <>
+            <button
+              className="focus-pause"
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction(timer.status === "running" ? "pause" : "resume")}
+            >
+              {timer.status === "running" ? "일시정지" : "집중 재개"}
+            </button>
+            <button
+              className="focus-end"
+              type="button"
+              disabled={busy}
+              onClick={() => void onAction("stop")}
+            >
+              집중 종료
+            </button>
+          </>
+        ) : (
+          <button
+            className="focus-pause"
+            type="button"
+            disabled={busy || !displayTask || Boolean(displayTask.completed_at)}
+            onClick={() => displayTask && void onStart(displayTask)}
+          >
+            집중 시작
+          </button>
+        )}
+        <div className="focus-task-picker">
+          <label htmlFor="focus-task-select">집중할 할 일</label>
+          <select
+            id="focus-task-select"
+            value={displayTask?.id ?? ""}
+            disabled={Boolean(timer)}
+            onChange={(event) => {
+              const task = tasks.find((item) => item.id === event.target.value);
+              if (task) onSelect(task);
+            }}
+          >
+            <option value="">할 일을 선택하세요</option>
+            {tasks.filter((task) => !task.completed_at).map((task) => (
+              <option key={task.id} value={task.id}>{task.title}</option>
+            ))}
+          </select>
+        </div>
+        <div className="focus-pet-wrap">
+          <PetPanel
+            task={activeTask ?? displayTask}
+            timer={timer}
+            elapsedSeconds={elapsedSeconds}
+            controllerRef={petController}
+            open={petOpen}
+            onOpenChange={onPetOpenChange}
+          />
+        </div>
+        <p className="focus-shortcuts">Space 일시정지 · Esc 화면 닫기</p>
+        <small>연결이 끊겨도 마지막 서버 시각을 기준으로 다시 맞춥니다.</small>
+      </aside>
+      {nextTask ? (
+        <button type="button" className="next-task-card" onClick={() => onSelect(nextTask)}>
+          <span><small>다음 작업</small><strong>{nextTask.title}</strong></span>
+          <span>{nextTask.estimate_minutes}분</span>
+        </button>
+      ) : null}
+    </main>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<"checking" | "anonymous" | "authenticated">(
     "checking",
@@ -914,6 +1471,10 @@ export default function App() {
   const [daily, setDaily] = useState<Report | null>(null);
   const [weekly, setWeekly] = useState<Report | null>(null);
   const [filters, setFilters] = useState<Filters>(initialFilters);
+  const [activeView, setActiveView] = useState<AppView>("today");
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [petOpen, setPetOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sessionError, setSessionError] = useState("");
@@ -922,6 +1483,7 @@ export default function App() {
   const petController = useRef<PetWindowController | null>(null);
   const taskRequest = useRef(0);
   const timerRequest = useRef(0);
+  const didAutoSelectTask = useRef(false);
 
   const applyTimerSnapshot = useCallback((snapshot: TimerSnapshot) => {
     const observedAt = performance.now();
@@ -1055,13 +1617,37 @@ export default function App() {
     return () => { active = false; };
   }, [knownTasks, rememberTasks, timer]);
 
+  useEffect(() => {
+    if (didAutoSelectTask.current || selectedTaskId || tasks.length === 0) return;
+    const firstOpenTask = tasks.find((task) => !task.completed_at) ?? tasks[0];
+    didAutoSelectTask.current = true;
+    setSelectedTaskId(firstOpenTask.id);
+  }, [selectedTaskId, tasks]);
+
   const activeTask = timer ? knownTasks[timer.task_id] : undefined;
+  const selectedTask = useMemo(
+    () => selectedTaskId
+      ? knownTasks[selectedTaskId] ?? tasks.find((task) => task.id === selectedTaskId) ?? null
+      : null,
+    [knownTasks, selectedTaskId, tasks],
+  );
   const displayedTimerSeconds = elapsedFromServerObservation(
     timer,
     timerObservation.seconds,
     timerObservation.at,
     nowMonotonicMs,
   );
+  const todayLabel = useMemo(() => {
+    const value = localToday || todayInTimeZone(user?.timezone ?? "UTC");
+    const [year, month, day] = value.split("-").map(Number);
+    if (!year || !month || !day) return value;
+    return new Intl.DateTimeFormat("ko-KR", {
+      month: "long",
+      day: "numeric",
+      weekday: "long",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(year, month - 1, day)));
+  }, [localToday, user?.timezone]);
 
   useEffect(() => {
     petController.current?.update(activeTask, timer, displayedTimerSeconds);
@@ -1123,165 +1709,335 @@ export default function App() {
       setTimerObservation({ seconds: 0, at: performance.now() });
       setDaily(null);
       setWeekly(null);
+      setPetOpen(false);
+      didAutoSelectTask.current = false;
+      setSelectedTaskId(null);
       setSession("anonymous");
     });
   }
 
-  const projectById = useMemo(
-    () => new Map(projects.map((project) => [project.id, project])),
-    [projects],
-  );
+  const createTask = (input: TaskInput, idempotencyKey: string) =>
+    performCreate(async () => {
+      const created = await api.createTask(input, idempotencyKey);
+      rememberTasks([created]);
+      setSelectedTaskId(created.id);
+      await loadTasks(filters);
+    });
+
+  const completeTask = (task: Task, completed: boolean) =>
+    perform(async () => {
+      const updated = await api.complete(task.id, completed);
+      rememberTasks([updated]);
+      if (completed && selectedTaskId === task.id) setSelectedTaskId(null);
+      await Promise.all([loadTasks(filters), loadReports()]);
+    });
+
+  const updateTask = (id: string, input: TaskInput) =>
+    perform(async () => {
+      const updated = await api.updateTask(id, input);
+      rememberTasks([updated]);
+      await loadTasks(filters);
+    });
+
+  const deleteTask = (task: Task) =>
+    perform(async () => {
+      if (!window.confirm(`“${task.title}” 할 일을 삭제할까요?`)) return;
+      await api.deleteTask(task.id);
+      setSelectedTaskId((current) => current === task.id ? null : current);
+      setKnownTasks((current) => {
+        const next = { ...current };
+        delete next[task.id];
+        return next;
+      });
+      await Promise.all([loadTasks(filters), loadReports()]);
+    });
+
+  const startTimer = (task: Task) =>
+    perform(async () => {
+      const response = await api.timerAction("start", task.id);
+      rememberTasks([task]);
+      timerRequest.current += 1;
+      applyTimerSnapshot(response);
+      setActiveView("focus");
+    });
+
+  const timerAction = (action: "pause" | "resume" | "stop") =>
+    perform(async () => {
+      const response = await api.timerAction(action);
+      timerRequest.current += 1;
+      applyTimerSnapshot(response);
+      if (action === "stop") {
+        await Promise.all([loadTasks(filters), loadReports()]);
+      }
+    });
+
+  function navigateTo(nextView: AppView) {
+    setComposerOpen(false);
+    setActiveView(nextView);
+    if (nextView === "today") {
+      setFilters(initialFilters);
+      void perform(() => loadTasks(initialFilters));
+    } else if (nextView === "inbox") {
+      const nextFilters = { ...initialFilters, today: false, completion: "all" as const };
+      setFilters(nextFilters);
+      void perform(() => loadTasks(nextFilters));
+    } else if (nextView === "calendar") {
+      void perform(loadReports);
+    }
+  }
+
+  function openProject(projectId: string) {
+    const nextFilters = {
+      ...initialFilters,
+      today: false,
+      completion: "all" as const,
+      projectId,
+    };
+    setActiveView("inbox");
+    setFilters(nextFilters);
+    void perform(() => loadTasks(nextFilters));
+  }
 
   if (session === "checking") {
     return <main className="loading" aria-busy="true"><p>계정을 확인하는 중입니다…</p></main>;
   }
 
   if (session === "anonymous") {
-    return <AuthScreen initialError={sessionError} onAuthenticate={authenticate} />;
+    return (
+      <AuthScreen
+        initialError={sessionError}
+        onAuthenticate={authenticate}
+        onGoogle={async () => {
+          await api.loginWithGoogle();
+        }}
+      />
+    );
+  }
+
+  if (!user) {
+    return <main className="loading" aria-busy="true"><p>계정을 불러오는 중입니다…</p></main>;
+  }
+
+  if (activeView === "focus") {
+    return (
+      <>
+        <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+        <FocusView
+          tasks={tasks}
+          projects={projects}
+          timer={timer}
+          activeTask={activeTask}
+          selectedTask={selectedTask}
+          elapsedSeconds={displayedTimerSeconds}
+          busy={busy}
+          petController={petController}
+          petOpen={petOpen}
+          onPetOpenChange={setPetOpen}
+          onSelect={(task) => setSelectedTaskId(task.id)}
+          onStart={startTimer}
+          onAction={timerAction}
+          onExit={() => setActiveView("today")}
+        />
+        {error ? <p className="error global-error" role="alert">{error}</p> : null}
+      </>
+    );
   }
 
   return (
-    <>
-      <header className="site-header">
-        <div>
-          <h1>Molip</h1>
-          <p>오늘 할 일과 집중 기록</p>
-        </div>
-        <div className="account">
-          {user ? (
-            <AccountSettings
-              user={user}
-              busy={busy}
-              onUpdate={(timezone) => perform(async () => {
-                const response = await api.updateMe(timezone);
-                setUser(response.user);
-                await Promise.all([loadTasks(filters), loadReports()]);
-              })}
-            />
+    <div className="molip-app">
+      <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+      <AppSidebar
+        activeView={activeView}
+        tasks={tasks}
+        projects={projects}
+        onNavigate={navigateTo}
+        onProject={openProject}
+      />
+      <div className="workspace">
+        <PageHeader
+          view={activeView}
+          date={todayLabel}
+          user={user}
+          onAdd={() => setComposerOpen(true)}
+        />
+        <main
+          className={`workspace-main view-${activeView}`}
+          id="main-content"
+          tabIndex={-1}
+          aria-busy={busy}
+        >
+          {error ? <p className="error global-error" role="alert">{error}</p> : null}
+          {activeView === "today" ? (
+            <div className="task-workspace">
+              <TaskList
+                tasks={tasks}
+                projects={projects}
+                timezone={user.timezone}
+                currentTimer={timer}
+                selectedTaskId={selectedTaskId}
+                busy={busy}
+                onSelect={(task) => setSelectedTaskId(task.id)}
+                onComplete={completeTask}
+                onStart={startTimer}
+              />
+              <QuickEditPanel
+                task={selectedTask}
+                projects={projects}
+                timezone={user.timezone}
+                currentTimer={timer}
+                busy={busy}
+                onClose={() => setSelectedTaskId(null)}
+                onUpdate={updateTask}
+                onDelete={deleteTask}
+                onStart={startTimer}
+              />
+            </div>
           ) : null}
-          <button disabled={busy} onClick={() => void logout()}>로그아웃</button>
-        </div>
-      </header>
-      <main className="app-shell" aria-busy={busy}>
-        {error ? <p className="error full-width" role="alert">{error}</p> : null}
-        <div className="primary-column">
-          <NewTaskForm
-            projects={projects}
-            timezone={user?.timezone ?? "UTC"}
-            today={localToday || todayInTimeZone(user?.timezone ?? "UTC")}
-            busy={busy}
-            onCreate={(input, idempotencyKey) => performCreate(async () => {
-              const created = await api.createTask(input, idempotencyKey);
-              rememberTasks([created]);
-              await loadTasks(filters);
-            })}
-          />
-          <section className="panel" aria-labelledby="task-view-title">
-            <h2 id="task-view-title">오늘 보기 · 검색 · 필터</h2>
-            <TaskFiltersForm
-              projects={projects}
-              filters={filters}
-              busy={busy}
-              onChange={setFilters}
-              onApply={(nextFilters) => perform(async () => {
-                setFilters(nextFilters);
-                await loadTasks(nextFilters);
-              })}
-            />
-          </section>
-          <TaskList
-            tasks={tasks}
-            projects={projects}
-            timezone={user?.timezone ?? "UTC"}
-            currentTimer={timer}
-            busy={busy}
-            onComplete={(task, completed) => perform(async () => {
-              const updated = await api.complete(task.id, completed);
-              rememberTasks([updated]);
-              await Promise.all([loadTasks(filters), loadReports()]);
-            })}
-            onUpdate={(id, input) => perform(async () => {
-              const updated = await api.updateTask(id, input);
-              rememberTasks([updated]);
-              await loadTasks(filters);
-            })}
-            onDelete={(task) => perform(async () => {
-              if (!window.confirm(`“${task.title}” 할 일을 삭제할까요?`)) return;
-              await api.deleteTask(task.id);
-              setKnownTasks((current) => {
-                const next = { ...current };
-                delete next[task.id];
-                return next;
-              });
-              await Promise.all([loadTasks(filters), loadReports()]);
-            })}
-            onStart={(task) => perform(async () => {
-              const response = await api.timerAction("start", task.id);
-              rememberTasks([task]);
-              timerRequest.current += 1;
-              applyTimerSnapshot(response);
-            })}
-          />
-        </div>
-        <aside className="side-column" aria-label="프로젝트, 타이머와 실험 기능">
-          <TimerPanel
-            timer={timer}
-            task={activeTask}
-            elapsedSeconds={displayedTimerSeconds}
-            busy={busy}
-            onAction={(action) => perform(async () => {
-              const response = await api.timerAction(action);
-              timerRequest.current += 1;
-              applyTimerSnapshot(response);
-              if (action === "stop") {
-                await Promise.all([loadTasks(filters), loadReports()]);
-              }
-            })}
-          />
-          <PetPanel
-            task={activeTask}
-            timer={timer}
-            elapsedSeconds={displayedTimerSeconds}
-            controllerRef={petController}
-          />
-          <ProjectSection
-            projects={projects}
-            busy={busy}
-            onCreate={(name, idempotencyKey) => performCreate(async () => {
-              const project = await api.createProject(name, null, idempotencyKey);
-              setProjects((current) => [...current, project]);
-            })}
-            onUpdate={(project, name) => perform(async () => {
-              const updated = await api.updateProject(project.id, {
-                name,
-                color: project.color,
-              });
-              setProjects((current) =>
-                current.map((item) => item.id === updated.id ? updated : item),
-              );
-            })}
-            onDelete={(project) => perform(async () => {
-              if (!window.confirm(`“${project.name}” 프로젝트를 삭제할까요?`)) return;
-              await api.deleteProject(project.id);
-              if (filters.projectId === project.id) {
-                const nextFilters = { ...filters, projectId: "" };
-                setFilters(nextFilters);
-                await loadTasks(nextFilters);
-              } else {
-                await loadTasks(filters);
-              }
-              setProjects((current) => current.filter((item) => item.id !== project.id));
-            })}
-          />
-          <p className="visually-hidden">
-            현재 프로젝트 수 {projectById.size}개
-          </p>
-        </aside>
-        <div className="reports full-width">
-          <ReportPanel title="일간 기록" report={daily} />
-          <ReportPanel title="주간 기록" report={weekly} />
-        </div>
-      </main>
-    </>
+
+          {activeView === "inbox" ? (
+            <div className="inbox-view">
+              <section className="panel filter-card" aria-labelledby="task-view-title">
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">Search & filter</p>
+                    <h2 id="task-view-title">할 일 찾기</h2>
+                  </div>
+                  <span>{tasks.length}개 결과</span>
+                </div>
+                <TaskFiltersForm
+                  projects={projects}
+                  filters={filters}
+                  busy={busy}
+                  onChange={setFilters}
+                  onApply={(nextFilters) => perform(async () => {
+                    setFilters(nextFilters);
+                    await loadTasks(nextFilters);
+                  })}
+                />
+              </section>
+              <div className="task-workspace">
+                <TaskList
+                  tasks={tasks}
+                  projects={projects}
+                  timezone={user.timezone}
+                  currentTimer={timer}
+                  selectedTaskId={selectedTaskId}
+                  busy={busy}
+                  onSelect={(task) => setSelectedTaskId(task.id)}
+                  onComplete={completeTask}
+                  onStart={startTimer}
+                />
+                <QuickEditPanel
+                  task={selectedTask}
+                  projects={projects}
+                  timezone={user.timezone}
+                  currentTimer={timer}
+                  busy={busy}
+                  onClose={() => setSelectedTaskId(null)}
+                  onUpdate={updateTask}
+                  onDelete={deleteTask}
+                  onStart={startTimer}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {activeView === "calendar" ? (
+            <div className="records-view">
+              <section className="records-intro">
+                <p className="eyebrow">Your quiet momentum</p>
+                <h2>집중의 양보다 흐름을 봅니다.</h2>
+                <p>서버에 기록된 실제 집중 구간을 기준으로 하루와 일주일의 리듬을 정리했어요.</p>
+              </section>
+              <div className="reports">
+                <ReportPanel title="일간 기록" report={daily} />
+                <ReportPanel title="주간 기록" report={weekly} />
+              </div>
+            </div>
+          ) : null}
+
+          {activeView === "settings" ? (
+            <div className="settings-view">
+              <section className="panel settings-card" aria-labelledby="account-title">
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">Account</p>
+                    <h2 id="account-title">내 계정</h2>
+                  </div>
+                </div>
+                <AccountSettings
+                  user={user}
+                  busy={busy}
+                  onUpdate={(timezone) => perform(async () => {
+                    const response = await api.updateMe(timezone);
+                    setUser(response.user);
+                    await Promise.all([loadTasks(filters), loadReports()]);
+                  })}
+                />
+                <button className="text-button danger" disabled={busy} onClick={() => void logout()}>
+                  로그아웃
+                </button>
+              </section>
+              <ProjectSection
+                projects={projects}
+                busy={busy}
+                onCreate={(name, idempotencyKey) => performCreate(async () => {
+                  const project = await api.createProject(name, null, idempotencyKey);
+                  setProjects((current) => [...current, project]);
+                })}
+                onUpdate={(project, name) => perform(async () => {
+                  const updated = await api.updateProject(project.id, {
+                    name,
+                    color: project.color,
+                  });
+                  setProjects((current) =>
+                    current.map((item) => item.id === updated.id ? updated : item),
+                  );
+                })}
+                onDelete={(project) => perform(async () => {
+                  if (!window.confirm(`“${project.name}” 프로젝트를 삭제할까요?`)) return;
+                  await api.deleteProject(project.id);
+                  if (filters.projectId === project.id) {
+                    const nextFilters = { ...filters, projectId: "" };
+                    setFilters(nextFilters);
+                    await loadTasks(nextFilters);
+                  } else {
+                    await loadTasks(filters);
+                  }
+                  setProjects((current) => current.filter((item) => item.id !== project.id));
+                })}
+              />
+              <PetPanel
+                task={activeTask ?? selectedTask ?? undefined}
+                timer={timer}
+                elapsedSeconds={displayedTimerSeconds}
+                controllerRef={petController}
+                open={petOpen}
+                onOpenChange={setPetOpen}
+              />
+            </div>
+          ) : null}
+        </main>
+        <TimerDock
+          timer={timer}
+          task={activeTask}
+          fallbackTask={selectedTask}
+          elapsedSeconds={displayedTimerSeconds}
+          busy={busy}
+          onStart={startTimer}
+          onAction={timerAction}
+          onOpenFocus={() => setActiveView("focus")}
+        />
+        <TaskComposerDialog
+          open={composerOpen}
+          projects={projects}
+          timezone={user.timezone}
+          today={localToday || todayInTimeZone(user.timezone)}
+          busy={busy}
+          onClose={() => setComposerOpen(false)}
+          onCreate={createTask}
+        />
+      </div>
+    </div>
   );
 }

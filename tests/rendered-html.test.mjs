@@ -11,7 +11,7 @@ test("Vite entry mounts the Korean Molip application", async () => {
   ]);
 
   assert.match(html, /<html lang="ko">/i);
-  assert.match(html, /<title>Molip<\/title>/i);
+  assert.match(html, /<title>몰입 · Quiet Focus<\/title>/i);
   assert.match(html, /id="root"/);
   assert.match(entry, /createRoot/);
   assert.match(app, /오늘 할 일과 집중 시간/);

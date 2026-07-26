@@ -258,3 +258,59 @@ test("login and logout use Supabase Auth before profile loading", async () => {
     await vite.close();
   }
 });
+
+test("Google login starts Supabase OAuth with the current origin", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalWindow = globalThis.window;
+  let oauthInput;
+
+  try {
+    globalThis.window = {
+      location: { origin: "https://molip.example" },
+    };
+    client.auth.signInWithOAuth = async (input) => {
+      oauthInput = input;
+      return {
+        data: {
+          provider: "google",
+          url: "https://accounts.google.com/o/oauth2/v2/auth",
+        },
+        error: null,
+      };
+    };
+
+    const result = await api.loginWithGoogle();
+
+    assert.deepEqual(oauthInput, {
+      provider: "google",
+      options: { redirectTo: "https://molip.example" },
+    });
+    assert.equal(result.provider, "google");
+  } finally {
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
+test("Google login surfaces the Supabase OAuth error", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalWindow = globalThis.window;
+
+  try {
+    globalThis.window = {
+      location: { origin: "https://molip.example" },
+    };
+    client.auth.signInWithOAuth = async () => ({
+      data: { provider: "google", url: null },
+      error: { message: "provider is not enabled" },
+    });
+
+    await assert.rejects(
+      api.loginWithGoogle(),
+      /Google로 로그인하지 못했습니다: provider is not enabled/,
+    );
+  } finally {
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});

@@ -216,6 +216,16 @@ export const api = {
     }
     return profile();
   },
+  async loginWithGoogle() {
+    const { data, error } = await getSupabaseClient().auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      throw authError("Google로 로그인하지 못했습니다", error.message);
+    }
+    return data;
+  },
   async register(email: string, password: string, timezone: string) {
     const { data, error } = await getSupabaseClient().auth.signUp({
       email,

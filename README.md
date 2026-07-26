@@ -5,7 +5,7 @@ Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머
 ## 현재 운영 구조
 
 ```text
-React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
+React + Vite (Vercel)
         │
         ├── Supabase Auth
         └── Supabase Edge Function: api
@@ -13,7 +13,7 @@ React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
 ```
 
 - 프런트엔드: React, TypeScript, Vite
-- 인증: Supabase Auth의 이메일·비밀번호 로그인
+- 인증: Supabase Auth의 Google OAuth 및 이메일·비밀번호 로그인
 - API: Supabase Edge Function `api`
 - 데이터베이스: Supabase Postgres, 사용자별 Row Level Security(RLS)
 - 운영 배포 소스: `supabase/migrations`, `supabase/functions`, `supabase/config.toml`
@@ -29,6 +29,19 @@ React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
 - 기록: 사용자 시간대를 적용한 일간·주간 요약
 - 공통 API: `/api/v1`, 입력 검증, 사용자 격리, 일관된 오류, 멱등성
 - 실험 기능: 코드 기반 웹 펫, Document PiP, 미지원 환경 fallback
+
+## Quiet Focus 프런트엔드
+
+웹 화면은 Figma의 `몰입 Web — Quiet Focus v1`을 기준으로 구현합니다.
+
+- 오늘 화면: 조용한 사이드바, 할 일 선택 상태, 빠른 편집 패널, 하단 타이머 dock
+- 집중 화면: 서버 동기화 상태, 실제 누적시간, 예상시간 대비 진행률, 일시정지·재개·종료
+- 수신함·기록·설정: 기존 검색·필터, 일·주간 보고, 프로젝트·계정·웹 펫 기능을 각 화면에 재배치
+- 반응형: 데스크톱 사이드바를 모바일 하단 내비게이션으로 전환
+- 접근성: semantic HTML, 키보드 포커스, skip link, 네이티브 dialog, 상태 텍스트
+- 모션: 선택·패널·타이머 상태를 설명하는 짧은 전환만 사용하고 `prefers-reduced-motion`에서 비활성화
+
+Figma export 자산은 만료되는 원격 URL을 사용하지 않고 `public/assets/figma`에 저장합니다. 디자인에 없는 알람·반복 필드는 현재 API가 지원하지 않으므로 저장 가능한 기능으로 표시하지 않습니다.
 
 방해 앱 차단, GPT 계획 생성, 결제·구독, ChatGPT Apps/MCP, 네이티브 래퍼는 포함하지 않습니다.
 
