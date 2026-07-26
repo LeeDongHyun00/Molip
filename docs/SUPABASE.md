@@ -9,7 +9,7 @@
 - DB migrations: `20260726082843`, `20260726084429`
 - Edge Function: `api` version 1, `ACTIVE`
 - API health: `/functions/v1/api/api/v1/health`
-- 프런트엔드: Vercel 연결 전이므로 production Auth URL과 CORS 설정은 보류
+- 프런트엔드: `https://molip-henna.vercel.app`
 
 ## 먼저 선택할 것
 
@@ -61,6 +61,19 @@ Dashboard의 **Authentication → URL Configuration**에서 다음을 설정합�
 
 Production Site URL은 정확한 주소를 사용하고 불필요하게 넓은 wildcard를 두지 않습니다. Vercel preview URL은 production과 분리된 Supabase branch를 사용하거나 신뢰하는 주소만 명시적으로 추가합니다.
 
+### Google 로그인에 표시되는 Supabase 주소
+
+Google 로그인 화면의 `<project-ref>.supabase.co 서비스로 로그인` 문구는
+`redirectTo`가 아니라 Google에서 Supabase Auth로 돌아오는 OAuth callback
+host를 표시한 것입니다. 프런트 코드만으로 이 도메인을 바꿀 수 없습니다.
+
+- Google Auth Platform의 **브랜딩**에서 앱 이름, 로고, 홈페이지,
+  개인정보처리방침을 등록하고 브랜드 검증을 받으면 `몰입` 이름과 로고를
+  표시할 수 있습니다.
+- 주소 자체를 없애려면 소유 도메인을 Supabase Custom Domain으로 연결하고
+  Google OAuth callback도 `https://auth.example.com/auth/v1/callback`처럼
+  변경해야 합니다.
+
 ### 이메일 로그인과 확인
 
 Dashboard의 **Authentication → Sign In / Providers → Email**에서 이메일 로그인을 활성화합니다.
@@ -86,13 +99,16 @@ Dashboard의 **Edge Functions → Secrets**에서 다음 값을 추가합니다.
 | --- | --- |
 | `ALLOWED_ORIGINS` | 최종 프런트 origin의 쉼표 구분 목록 |
 
-Vercel production 주소가 확정된 뒤 설정하는 예시:
+현재 production과 로컬 개발을 함께 허용하는 예시:
 
 ```text
-https://molip.vercel.app,https://app.example.com
+https://molip-henna.vercel.app,http://localhost:3000
 ```
 
-origin에는 path, query, wildcard, trailing slash를 넣지 않습니다. Preview URL은 정말 허용할 주소만 추가합니다. 값 변경은 함수 재배포 없이 적용됩니다.
+origin에는 path, query, wildcard, trailing slash를 넣지 않습니다. Vercel
+Preview에서 로그인할 경우 해당 Preview origin도 정확히 쉼표로 추가해야
+합니다. 허용되지 않은 origin은 브라우저에서 `Failed to fetch`처럼 보일 수
+있습니다. 값 변경은 함수 재배포 없이 적용됩니다.
 
 Hosted Edge Function에는 `SUPABASE_URL`과 Supabase 키 관련 기본 환경 변수가 자동 제공되므로 저장소에서 secret key나 `service_role` 값을 만들 필요가 없습니다. 현재 함수는 service role을 사용하지 않고 호출자의 JWT를 전달해 RLS를 적용합니다.
 

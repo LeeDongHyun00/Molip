@@ -178,7 +178,12 @@ Dashboard GitHub Integration 대신 `.github/workflows/supabase.yml`을 사용�
 - secret key, `service_role`, DB 비밀번호, access token은 소스·Vite 환경 변수·로그에 넣지 않습니다.
 - 모든 제품 테이블은 RLS가 켜져 있고 사용자 소유 행만 접근할 수 있어야 합니다.
 - `functions.api.verify_jwt=false`는 인증 생략이 아닙니다. 최신 키 형식과 오류 응답을 함수가 직접 처리하기 위한 설정이며, 함수 내부에서 보호 경로마다 `auth.getUser()`로 토큰을 검증합니다.
-- `ALLOWED_ORIGINS`에는 실제 HTTPS 프런트 origin만 쉼표로 구분해 넣습니다. 경로와 trailing slash는 넣지 않습니다.
+- `ALLOWED_ORIGINS`에는 실제 프런트 origin을 쉼표로 구분해 넣습니다. 운영은
+  HTTPS origin을 사용하고, 로컬 검증이 필요하면 `http://localhost:3000`을
+  명시적으로 추가합니다. 경로, wildcard, trailing slash는 넣지 않습니다.
+- 로그인 직후 서버 연결 오류가 나타나면 현재 브라우저의 정확한 origin이
+  `ALLOWED_ORIGINS`에 있는지 먼저 확인합니다. Vercel production alias와
+  Preview URL은 서로 다른 origin입니다.
 
 공식 참고:
 

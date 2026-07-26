@@ -104,6 +104,20 @@ export class ApiError extends Error {
   }
 }
 
+export class ApiConnectionError extends Error {
+  readonly origin: string | undefined;
+
+  constructor(origin: string | undefined, cause?: unknown) {
+    const originHint = origin ? ` 현재 접속 주소(${origin})` : " 현재 접속 주소";
+    super(
+      `앱 서버에 연결하지 못했습니다.${originHint}가 서버 허용 목록에 포함되어 있는지 확인하거나 잠시 후 다시 시도해 주세요.`,
+      { cause },
+    );
+    this.name = "ApiConnectionError";
+    this.origin = origin;
+  }
+}
+
 const apiBase = `${supabaseUrl}/functions/v1/api/api/v1`;
 
 export function newIdempotencyKey(): string {
@@ -173,11 +187,17 @@ async function send(
     headers.set("content-type", "application/json");
   }
 
-  return fetch(`${apiBase}${path}`, {
-    ...init,
-    method,
-    headers,
-  });
+  try {
+    return await fetch(`${apiBase}${path}`, {
+      ...init,
+      method,
+      headers,
+    });
+  } catch (error) {
+    const origin =
+      typeof window === "undefined" ? undefined : window.location.origin;
+    throw new ApiConnectionError(origin, error);
+  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -214,7 +234,16 @@ export const api = {
     if (!data.session) {
       throw new Error("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.");
     }
-    return profile();
+    try {
+      return await profile();
+    } catch (profileError) {
+      if (profileError instanceof ApiConnectionError) {
+        throw new Error(`로그인은 완료됐지만 ${profileError.message}`, {
+          cause: profileError,
+        });
+      }
+      throw profileError;
+    }
   },
   async loginWithGoogle() {
     const { data, error } = await getSupabaseClient().auth.signInWithOAuth({
