@@ -1,6 +1,6 @@
 # Molip 배포 체크리스트
 
-현재 production 백엔드는 Supabase Auth + Postgres + Edge Function입니다. 프런트는 Cloudflare Pages 또는 기존 OpenAI Sites 프로젝트 중 하나를 선택합니다. Cloud Run/Neon 구성은 레거시 Rust 구현 참고용이며 새 production 배포 절차가 아닙니다.
+현재 production 백엔드는 Supabase Auth + Postgres + Edge Function입니다. 프런트는 이후 Vercel에 연결하며 현재 배포 범위가 아닙니다. Cloud Run/Neon 구성은 레거시 Rust 구현 참고용이며 새 production 배포 절차가 아닙니다.
 
 ## 배포 흐름
 
@@ -8,7 +8,7 @@
 GitHub main
   ├─ supabase/migrations ──→ Supabase Postgres
   ├─ supabase/functions/api ──→ Supabase Edge Functions
-  └─ React/Vite ──→ Cloudflare Pages 또는 OpenAI Sites
+  └─ React/Vite ──→ Vercel (추후)
 
 Browser ──→ Supabase Auth
 Browser ──→ /functions/v1/api/api/v1/... ──→ Postgres (user JWT + RLS)
@@ -18,9 +18,10 @@ Supabase 배포는 Dashboard GitHub Integration을 권장합니다. CLI GitHub A
 
 ## 사용자 개입이 필요한 항목
 
-- [ ] Supabase에서 새 프로젝트 생성
-- [ ] Region을 Singapore로 선택하는 것이 적합한지 확인
-- [ ] DB password를 비밀번호 관리자에 보관
+- [x] Supabase project `ttxlbrejhfgiqqdgmfpp`에 DB migration 적용
+- [x] `api` Edge Function version 1 배포
+- [x] 운영 DB pgTAP 49/49와 API 200/401/403 smoke 검증
+- [ ] Dashboard에서 실제 Region이 Singapore인지 확인
 - [ ] GitHub App 승인 및 `LeeDongHyun00/Molip` 저장소 선택
 - [ ] GitHub Integration working directory `.` 설정
 - [ ] production branch `main`, Deploy to production 활성화
@@ -30,7 +31,7 @@ Supabase 배포는 Dashboard GitHub Integration을 권장합니다. CLI GitHub A
 - [ ] Edge Function secret `ALLOWED_ORIGINS` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_URL` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_PUBLISHABLE_KEY` 설정
-- [ ] Cloudflare Pages 또는 Sites 중 production 주소 하나 선택·배포
+- [ ] Vercel production 주소 연결·배포
 
 각 Dashboard 클릭 경로와 값 형식은 [SUPABASE.md](SUPABASE.md)를 따릅니다.
 
@@ -80,13 +81,11 @@ npx -y deno@2.5.6 test --allow-env \
 3. 함수 endpoint가 `https://<project-ref>.supabase.co/functions/v1/api`
 4. 함수 설정의 legacy JWT verification이 꺼져 있음
 5. 함수 내부 인증 실패가 제품 API 형식의 401을 반환함
-6. Function secrets에 `ALLOWED_ORIGINS`가 있음
+6. Vercel 연결 후 Function secrets에 exact `ALLOWED_ORIGINS`가 있음
 
 `verify_jwt=false`는 gateway의 legacy 검사를 끄는 설정일 뿐입니다. 함수는 보호 경로마다 Supabase Auth `getUser()`를 호출하고, 호출자 JWT로 RLS를 적용합니다.
 
-## 프런트 배포
-
-### Cloudflare Pages
+## 프런트 배포 — 추후 Vercel
 
 | 항목 | 값 |
 | --- | --- |
@@ -103,10 +102,6 @@ Production 환경 변수:
 VITE_SUPABASE_URL=https://<project-ref>.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=<sb_publishable_...>
 ```
-
-### OpenAI Sites
-
-`.openai/hosting.json`의 기존 project ID를 재사용합니다. 동일한 `VITE_*` 값을 호스팅 설정에 넣고 검증한 exact source state로 새 버전을 저장·배포합니다. Sites를 production으로 선택했으면 그 배포 origin을 Supabase Auth Site URL과 `ALLOWED_ORIGINS`에 사용합니다.
 
 ## Auth와 CORS
 

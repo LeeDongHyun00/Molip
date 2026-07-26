@@ -1,6 +1,15 @@
 # Supabase 프로젝트 연결
 
-이 문서는 GitHub의 `LeeDongHyun00/Molip` 저장소를 Supabase에 연결해 Auth, Postgres, Edge Function을 운영하는 데 필요한 사용자 작업을 설명합니다. 저장소에는 배포 가능한 코드와 설정만 포함하며 계정 비밀번호나 토큰은 포함하지 않습니다.
+이 문서는 GitHub의 `LeeDongHyun00/Molip` 저장소와 이미 구축된 Supabase Auth, Postgres, Edge Function을 운영하는 방법을 설명합니다. 저장소에는 배포 가능한 코드와 설정만 포함하며 계정 비밀번호나 토큰은 포함하지 않습니다.
+
+## 현재 배포 상태
+
+- Project ref: `ttxlbrejhfgiqqdgmfpp`
+- Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
+- DB migrations: `20260726082843`, `20260726084429`
+- Edge Function: `api` version 1, `ACTIVE`
+- API health: `/functions/v1/api/api/v1/health`
+- 프런트엔드: Vercel 연결 전이므로 production Auth URL과 CORS 설정은 보류
 
 ## 먼저 선택할 것
 
@@ -11,16 +20,13 @@
 
 두 방식을 함께 켜면 같은 migration/function 배포가 중복 실행될 수 있습니다. GitHub Integration을 쓸 때는 Actions용 Supabase secret 세 개를 등록하지 않는 것이 가장 단순합니다.
 
-## 1. Supabase 프로젝트 만들기
+## 1. Supabase 프로젝트 확인
 
 1. [Supabase Dashboard](https://supabase.com/dashboard)에 로그인합니다.
-2. 조직을 선택하고 **New project**를 누릅니다.
-3. 프로젝트 이름을 `Molip`으로 정합니다.
-4. Region은 사용자와 가까운 **Singapore**를 권장합니다. 프로젝트는 생성 후 같은 프로젝트 안에서 region을 바로 바꿀 수 없으므로 처음에 확인합니다.
-5. 강한 database password를 만들고 비밀번호 관리자에 보관합니다. 소스나 `.env.example`에 붙여 넣지 않습니다.
-6. 프로젝트 provisioning이 끝날 때까지 기다립니다.
-
-프로젝트 URL의 `https://supabase.com/dashboard/project/<project-ref>`에서 `<project-ref>`를 확인할 수 있습니다. 이는 Actions의 `SUPABASE_PROJECT_ID`에 들어가는 값이며 프로젝트 표시 이름이나 조직 ID가 아닙니다.
+2. 프로젝트 ref가 `ttxlbrejhfgiqqdgmfpp`인지 확인합니다.
+3. 프로젝트 상태가 healthy인지 확인합니다.
+4. Region은 MCP가 노출하지 않으므로 Dashboard에서 Singapore로 생성됐는지 확인합니다.
+5. database password는 비밀번호 관리자에만 보관하고 소스나 `.env.example`에 넣지 않습니다.
 
 ## 2. GitHub Integration 연결 — 권장 경로
 
@@ -53,7 +59,7 @@ Dashboard의 **Authentication → URL Configuration**에서 다음을 설정합�
 - **Redirect URLs:** 실제로 로그인·메일 링크가 돌아올 HTTPS 주소만 추가
 - 로컬 검증이 필요하면 `http://localhost:3000/**`를 별도로 추가
 
-Production Site URL은 정확한 주소를 사용하고 불필요하게 넓은 wildcard를 두지 않습니다. Cloudflare Pages preview를 허용해야 하면 production과 분리된 환경을 쓰거나 신뢰하는 pattern만 추가합니다.
+Production Site URL은 정확한 주소를 사용하고 불필요하게 넓은 wildcard를 두지 않습니다. Vercel preview URL은 production과 분리된 Supabase branch를 사용하거나 신뢰하는 주소만 명시적으로 추가합니다.
 
 ### 이메일 로그인과 확인
 
@@ -80,10 +86,10 @@ Dashboard의 **Edge Functions → Secrets**에서 다음 값을 추가합니다.
 | --- | --- |
 | `ALLOWED_ORIGINS` | 최종 프런트 origin의 쉼표 구분 목록 |
 
-예시 형식:
+Vercel production 주소가 확정된 뒤 설정하는 예시:
 
 ```text
-https://molip.pages.dev,https://app.example.com
+https://molip.vercel.app,https://app.example.com
 ```
 
 origin에는 path, query, wildcard, trailing slash를 넣지 않습니다. Preview URL은 정말 허용할 주소만 추가합니다. 값 변경은 함수 재배포 없이 적용됩니다.
@@ -92,18 +98,14 @@ Hosted Edge Function에는 `SUPABASE_URL`과 Supabase 키 관련 기본 환경 �
 
 `[functions.api] verify_jwt=false`는 의도된 설정입니다. Edge gateway의 legacy verifier 대신 함수가 `Authorization` 값을 받아 `auth.getUser()`로 검증하므로 새 publishable key·비대칭 signing key와 호환되고 API의 401 형식을 유지할 수 있습니다. 보호 경로를 익명으로 공개하는 설정이 아닙니다.
 
-## 5. 프런트엔드 값과 호스팅
+## 5. Vercel 연결 준비
 
 Dashboard의 Project **Connect** 또는 **Project Settings → API Keys**에서 다음을 확인합니다.
 
 - Project URL → `VITE_SUPABASE_URL`
 - `sb_publishable_...` publishable key → `VITE_SUPABASE_PUBLISHABLE_KEY`
 
-publishable key는 브라우저 번들에 포함 가능한 키입니다. secret key, legacy `service_role`, database password는 절대 Vite 변수로 만들지 않습니다.
-
-### Cloudflare Pages
-
-GitHub 저장소를 Pages에 연결하고 다음을 설정합니다.
+publishable key는 브라우저 번들에 포함 가능한 키입니다. secret key, legacy `service_role`, database password는 절대 Vite 변수로 만들지 않습니다. Vercel 연결은 현재 백엔드 구축 범위에 포함하지 않으며, 나중에 다음 값으로 구성합니다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -114,10 +116,6 @@ GitHub 저장소를 Pages에 연결하고 다음을 설정합니다.
 | Build output directory | `dist` |
 | Node | `22.13.0` 이상 |
 | Environment | 위의 `VITE_*` 두 값 |
-
-### OpenAI Sites
-
-저장소의 `.openai/hosting.json`은 기존 Sites 프로젝트 ID만 보존합니다. Sites를 선택하면 동일한 production `VITE_*` 두 값을 호스팅 runtime/build 설정에 넣고, 값이 반영된 새 프런트 버전을 게시합니다. Cloudflare Pages와 Sites 중 실제 production 주소 하나를 먼저 정한 뒤 그 origin을 Auth URL과 `ALLOWED_ORIGINS`에 사용합니다.
 
 운영 주소가 정해진 후 프런트엔드를 다시 배포합니다. Edge Function base URL은 다음 형식이며 프런트 코드가 project URL에서 계산합니다.
 

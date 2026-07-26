@@ -5,7 +5,7 @@ Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머
 ## 현재 운영 구조
 
 ```text
-React + Vite (Cloudflare Pages 또는 OpenAI Sites)
+React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
         │
         ├── Supabase Auth
         └── Supabase Edge Function: api
@@ -120,16 +120,23 @@ npx -y deno@2.5.6 test --allow-env \
 
 ## Supabase 운영 배포
 
-권장 방식은 Supabase Dashboard의 GitHub Integration입니다.
+현재 백엔드는 Supabase 프로젝트 `ttxlbrejhfgiqqdgmfpp`에 배포되어 있습니다.
 
-1. Singapore 리전을 권장값으로 Supabase 프로젝트를 만듭니다.
-2. GitHub 저장소 `LeeDongHyun00/Molip`을 연결합니다.
-3. Working directory를 `.`으로, production branch를 `main`으로 설정합니다.
-4. **Deploy to production**을 활성화합니다.
-5. hosted Auth, URL, SMTP, 함수 secret `ALLOWED_ORIGINS`를 Dashboard에서 설정합니다.
-6. 프런트엔드 호스트에 `VITE_SUPABASE_URL`과 `VITE_SUPABASE_PUBLISHABLE_KEY`를 설정하고 다시 배포합니다.
+- Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
+- Edge API: `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api`
+- 적용 migration: `20260726082843`, `20260726084429`
+- Edge Function: `api` version 1, `ACTIVE`
+- 프런트엔드와 Auth redirect/CORS production origin: Vercel 연결 때 설정
 
-GitHub Integration은 `supabase/`의 마이그레이션과 선언된 Edge Function을 배포하지만 hosted Auth 설정과 production seed는 자동 적용하지 않습니다. 따라서 5번은 반드시 직접 해야 합니다.
+현재 migration과 함수는 Supabase MCP로 직접 배포했습니다. 이후 `main` 변경을 자동 배포하려면 Supabase Dashboard의 GitHub Integration을 다음처럼 연결합니다.
+
+1. GitHub 저장소 `LeeDongHyun00/Molip`을 선택합니다.
+2. Working directory를 `.`으로, production branch를 `main`으로 설정합니다.
+3. **Deploy to production**을 활성화합니다.
+4. Vercel production 주소가 정해지면 hosted Auth URL, SMTP, 함수 secret `ALLOWED_ORIGINS`를 설정합니다.
+5. Vercel에 `VITE_SUPABASE_URL`과 `VITE_SUPABASE_PUBLISHABLE_KEY`를 설정합니다.
+
+GitHub Integration은 `supabase/`의 마이그레이션과 선언된 Edge Function을 배포하지만 hosted Auth 설정과 production seed는 자동 적용하지 않습니다.
 
 Dashboard GitHub Integration 대신 `.github/workflows/supabase.yml`을 사용할 수도 있습니다. 두 자동 배포 방식을 동시에 켜지 마세요. Actions 방식에는 production 환경 또는 저장소 secret으로 다음 세 값이 모두 필요합니다.
 
@@ -137,7 +144,7 @@ Dashboard GitHub Integration 대신 `.github/workflows/supabase.yml`을 사용�
 - `SUPABASE_PROJECT_ID` — 프로젝트 URL에 보이는 project ref
 - `SUPABASE_DB_PASSWORD`
 
-세 값이 없으면 workflow는 배포하지 않고 안전하게 종료됩니다. `ALLOWED_ORIGINS`는 GitHub에 넣지 않고 Supabase Edge Function secret으로 설정합니다.
+세 값이 없으면 workflow는 배포하지 않고 안전하게 종료됩니다. `ALLOWED_ORIGINS`는 GitHub에 넣지 않고, Vercel 주소가 확정된 뒤 Supabase Edge Function secret으로 설정합니다.
 
 전체 클릭 경로, 보안 이유, 배포 후 확인 절차는 [Supabase 설정 문서](docs/SUPABASE.md)와 [배포 문서](docs/DEPLOYMENT.md)에 있습니다.
 

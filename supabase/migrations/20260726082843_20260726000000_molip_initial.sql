@@ -1,3 +1,4 @@
+-- Supabase MCP recorded this migration as version 20260726082843.
 -- Molip's Supabase schema.
 --
 -- Authentication is owned by Supabase Auth (`auth.users`). Every application
