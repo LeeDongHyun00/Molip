@@ -21,11 +21,11 @@ import {
 import {
   ScheduleDateControl,
   ScheduleOptionsFields,
-  TimeRangeField,
   type ScheduleOptionsFieldErrors,
   type ScheduleOptionsValue,
 } from "../ScheduleFields";
 import {
+  addMinutesToClock,
   parseIsoDate,
   plannedMinutesBetween,
   plannedTaskMinutes,
@@ -54,6 +54,30 @@ export const initialFilters: Filters = {
   dueFrom: "",
   dueTo: "",
 };
+
+function scheduleOptionsPatchForModeTransition(
+  currentMode: TaskInput["schedule_input_mode"],
+  nextOptions: ScheduleOptionsValue,
+  startTime: string,
+  fallbackEstimateMinutes: number | undefined,
+): ScheduleOptionsValue & Partial<TaskInput> {
+  if (
+    currentMode !== "duration"
+    || nextOptions.schedule_input_mode !== "end_time"
+  ) {
+    return nextOptions;
+  }
+  const endTime = addMinutesToClock(
+    startTime,
+    nextOptions.duration_minutes ?? 30,
+  );
+  const estimateMinutes = plannedMinutesBetween(startTime, endTime);
+  return {
+    ...nextOptions,
+    end_time: endTime,
+    estimate_minutes: estimateMinutes ?? fallbackEstimateMinutes,
+  };
+}
 
 function priorityName(priority: number): string {
   return ["없음", "낮음", "보통", "높음", "긴급"][priority] ?? String(priority);
@@ -238,23 +262,6 @@ function TaskFormFields({
             </div>
           ) : null}
           <div className="form-time-range wide">
-            {scheduleOptions.schedule_input_mode === "duration" ? (
-              <label
-                className="schedule-options-field"
-                htmlFor={`${idPrefix}-duration-start`}
-              >
-                시작 시각
-                <input
-                  id={`${idPrefix}-duration-start`}
-                  type="time"
-                  value={startTime}
-                  onChange={(event) => onChange({
-                    ...values,
-                    start_time: event.currentTarget.value,
-                  })}
-                />
-              </label>
-            ) : null}
             <ScheduleOptionsFields
               idPrefix={`${idPrefix}-schedule-options`}
               value={scheduleOptions}
@@ -262,17 +269,56 @@ function TaskFormFields({
               startTime={startTime}
               endTime={endTime}
               errors={scheduleErrors}
+              startTimeControl={(
+                <label
+                  className="schedule-options-field"
+                  htmlFor={`${idPrefix}-schedule-start`}
+                >
+                  시작 시각
+                  <input
+                    id={`${idPrefix}-schedule-start`}
+                    className="schedule-options-input"
+                    type="time"
+                    value={startTime}
+                    onChange={(event) => {
+                      const nextStartTime = event.currentTarget.value;
+                      if (scheduleOptions.schedule_input_mode === "end_time") {
+                        updateTimes(nextStartTime, endTime);
+                        return;
+                      }
+                      onChange({
+                        ...values,
+                        start_time: nextStartTime,
+                      });
+                    }}
+                  />
+                </label>
+              )}
               endTimeControl={(
-                <TimeRangeField
-                  idPrefix={`${idPrefix}-time`}
-                  startTime={startTime}
-                  endTime={endTime}
-                  onChange={updateTimes}
-                />
+                <label
+                  className="schedule-options-field"
+                  htmlFor={`${idPrefix}-schedule-end`}
+                >
+                  종료 시각
+                  <input
+                    id={`${idPrefix}-schedule-end`}
+                    className="schedule-options-input"
+                    type="time"
+                    value={endTime}
+                    onChange={(event) =>
+                      updateTimes(startTime, event.currentTarget.value)
+                    }
+                  />
+                </label>
               )}
               onChange={(nextOptions) => onChange({
                 ...values,
-                ...nextOptions,
+                ...scheduleOptionsPatchForModeTransition(
+                  scheduleOptions.schedule_input_mode,
+                  nextOptions,
+                  startTime,
+                  values.estimate_minutes,
+                ),
               })}
             />
           </div>
@@ -444,7 +490,7 @@ export function TaskFiltersForm({
         <input
           id="find-query"
           type="search"
-          placeholder="제목이나 메모로 찾기"
+          placeholder="제목이나 메모로 검색"
           autoComplete="off"
           value={draft.q}
           onChange={(event) => setDraft({ ...draft, q: event.target.value })}
@@ -510,7 +556,7 @@ export function TaskFiltersForm({
         </label>
         <div className="button-row">
           <button className="find-submit" disabled={busy}>
-            {busy ? "찾는 중…" : "찾기"}
+            {busy ? "검색 중…" : "검색"}
           </button>
           <button
             type="button"
@@ -535,7 +581,7 @@ interface TaskListProps {
   projects: Project[];
   timezone: string;
   currentTimer: Timer | null;
-  selectedTaskId: string | null;
+  selectedTaskIds: ReadonlySet<string>;
   busy: boolean;
   pendingTaskIds: ReadonlySet<string>;
   onSelect(task: Task): void;
@@ -801,7 +847,7 @@ function TaskRow({
   projects,
   timezone,
   currentTimer,
-  selectedTaskId,
+  selectedTaskIds,
   busy,
   pendingTaskIds,
   onSelect,
@@ -810,7 +856,7 @@ function TaskRow({
 }: TaskListProps & { task: Task }) {
   const project = projects.find((item) => item.id === task.project_id);
   const isTimed = currentTimer?.task_id === task.id;
-  const isSelected = selectedTaskId === task.id;
+  const isSelected = selectedTaskIds.has(task.id);
   const taskBusy = busy || pendingTaskIds.has(task.id);
   const timeRange = task.start_time && task.end_time
     ? `${task.start_time.slice(0, 5)}–${task.end_time.slice(0, 5)}`
@@ -851,8 +897,12 @@ function TaskRow({
         type="button"
         className="task-row-main"
         aria-pressed={isSelected}
+        aria-label={`${task.title} ${isSelected ? "선택 해제" : "선택"}`}
         onClick={() => onSelect(task)}
       >
+        <span className="task-selection-indicator" aria-hidden="true">
+          {isSelected ? "✓" : ""}
+        </span>
         <span className="task-copy">
           <span className="task-title-line">
             <strong>{task.title}</strong>
@@ -893,24 +943,107 @@ function TaskRow({
   );
 }
 
+function TrashIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" />
+    </svg>
+  );
+}
+
+function QuickPropertyIcon({
+  kind,
+}: {
+  kind: "schedule" | "classification" | "reminder" | "repeat";
+}) {
+  if (kind === "schedule") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M7 3v3m10-3v3M4 9h16M5 5h14v15H5zM8 13h3m2 0h3" />
+      </svg>
+    );
+  }
+  if (kind === "classification") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M4 6h6l2 2h8v11H4z" />
+      </svg>
+    );
+  }
+  if (kind === "reminder") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M6 17h12l-2-3V9a4 4 0 0 0-8 0v5zm4 3h4" />
+      </svg>
+    );
+  }
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M17 7h3V4m0 3-3-3a7 7 0 0 0-11 2M7 17H4v3m0-3 3 3a7 7 0 0 0 11-2" />
+    </svg>
+  );
+}
+
+export function TaskSelectionBar({
+  count,
+  busy,
+  onClear,
+  onDelete,
+}: {
+  count: number;
+  busy: boolean;
+  onClear(): void;
+  onDelete(): Promise<void>;
+}) {
+  if (count === 0) return null;
+  return (
+    <div className="task-selection-bar" role="region" aria-label="선택한 할 일 작업">
+      <strong>{count}개 선택됨</strong>
+      <div>
+        <button type="button" className="text-button" onClick={onClear}>
+          선택 해제
+        </button>
+        <button
+          type="button"
+          className="selection-delete-button"
+          disabled={busy}
+          aria-label={`선택한 할 일 ${count}개 삭제`}
+          onClick={() => void onDelete()}
+        >
+          <TrashIcon />
+          삭제
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type QuickEditSection =
+  | "schedule"
+  | "classification"
+  | "reminder"
+  | "repeat";
+
 export function QuickEditPanel({
   task,
+  selectedCount,
   projects,
   currentTimer,
   busy,
   onClose,
-  onDelete,
+  onDeleteSelected,
   onStart,
   draftSync,
   defaultScheduleDate,
   compact,
 }: {
   task: Task | null;
+  selectedCount: number;
   projects: Project[];
   currentTimer: Timer | null;
   busy: boolean;
   onClose(): void;
-  onDelete(task: Task): Promise<boolean>;
+  onDeleteSelected(): Promise<void>;
   onStart(task: Task): Promise<void>;
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
@@ -918,22 +1051,41 @@ export function QuickEditPanel({
 }) {
   const onCloseRef = useRef(onClose);
   const panelRef = useRef<HTMLElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const [activeSection, setActiveSection] =
+    useState<QuickEditSection>("schedule");
+  const [mobileExpanded, setMobileExpanded] = useState(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
   useEffect(() => {
+    setActiveSection("schedule");
+    setMobileExpanded(false);
+  }, [task?.id]);
+  useEffect(() => {
+    if (selectedCount !== 1) setMobileExpanded(false);
+  }, [selectedCount]);
+  useEffect(() => {
     if (task) draftSync.registerTask(task);
   }, [draftSync.registerTask, task]);
   useEffect(() => {
-    if (!compact || !task) return;
-    restoreFocusRef.current = document.querySelector<HTMLElement>(
-      `.quiet-task-row[data-task-id="${task.id}"] .task-row-main`,
-    );
-    closeButtonRef.current?.focus();
-  }, [compact, task?.id]);
+    if (!compact || selectedCount === 0) return;
+    restoreFocusRef.current = task
+      ? document.querySelector<HTMLElement>(
+          `.quiet-task-row[data-task-id="${task.id}"] .task-row-main`,
+        )
+      : document.querySelector<HTMLElement>(
+          ".quiet-task-row.is-selected .task-row-main",
+        );
+  }, [compact, selectedCount, task?.id]);
+  useEffect(() => {
+    if (!compact || !mobileExpanded || !task) return;
+    const frame = window.requestAnimationFrame(() => {
+      panelRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [compact, mobileExpanded, task?.id]);
 
   const draft = task ? draftSync.draftsById[task.id] : undefined;
   const editing: TaskInput | null = draft?.values
@@ -942,53 +1094,130 @@ export function QuickEditPanel({
   const saving = draft?.status === "saving";
   const conflict = draft?.status === "conflict";
 
-  function finishClose() {
+  function restoreTaskFocus() {
     const restoreFocus = restoreFocusRef.current;
-    onCloseRef.current();
     if (compact && restoreFocus?.isConnected) {
       window.requestAnimationFrame(() => restoreFocus.focus());
     }
   }
 
-  async function requestClose() {
-    if (task && dirty) {
-      const valid = Boolean(draft?.values.title.trim())
-        && Boolean(
-          draft && validateTaskScheduleInput(draft.values).valid,
-        );
-      if (!valid) {
-        if (
-          !window.confirm(
-            "저장할 수 없는 입력이 있습니다. 변경을 버리고 닫을까요?",
-          )
-        ) {
-          return;
-        }
-        draftSync.discardDraft(task.id);
-        finishClose();
-        return;
-      }
-      if (!window.confirm("변경 사항을 모두 저장한 뒤 닫을까요?")) return;
-      const saved = await draftSync.flushTaskFully(task.id).catch(() => null);
-      if (!saved) {
-        if (
-          window.confirm(
-            "지금 저장하지 못했습니다. 로컬 복구본을 유지하고 닫을까요?",
-          )
-        ) {
-          finishClose();
-        }
-        return;
-      }
+  function clearSelectionAndRestore() {
+    onCloseRef.current();
+    restoreTaskFocus();
+  }
+
+  function finishClose() {
+    if (compact && mobileExpanded) {
+      setMobileExpanded(false);
+      restoreTaskFocus();
+      return;
     }
-    finishClose();
+    clearSelectionAndRestore();
+  }
+
+  if (compact && selectedCount > 0 && !mobileExpanded) {
+    return (
+      <aside
+        className="quick-panel quick-panel-mobile-selection"
+        aria-label="선택한 할 일 작업"
+      >
+        <div className="mobile-selection-summary">
+          <strong>
+            {selectedCount === 1 && task
+              ? task.title
+              : `${selectedCount}개 선택됨`}
+          </strong>
+          <small>목록에서 할 일을 더 선택할 수 있습니다.</small>
+        </div>
+        <div className="mobile-selection-actions">
+          <button
+            type="button"
+            className="mobile-quick-edit-open"
+            disabled={selectedCount !== 1 || !task || busy}
+            aria-label={
+              task
+                ? `${task.title} 빠른 편집 열기`
+                : "할 일 한 개를 선택하면 빠른 편집을 열 수 있습니다"
+            }
+            onClick={() => setMobileExpanded(true)}
+          >
+            <span aria-hidden="true">✎</span>
+            편집
+          </button>
+          <button
+            type="button"
+            className="icon-button quick-delete-button"
+            disabled={busy}
+            aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
+            title="선택한 할 일 삭제"
+            onClick={() => void onDeleteSelected()}
+          >
+            <TrashIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={clearSelectionAndRestore}
+            aria-label="할 일 선택 해제"
+          >
+            ×
+          </button>
+        </div>
+      </aside>
+    );
   }
 
   if (!task || !editing) {
     return (
-      <aside className="quick-panel quick-panel-empty" aria-label="선택한 할 일 상세">
-        <div className="panel-empty-orbit" aria-hidden="true"><span>●</span></div>
-        <h2>할 일을 선택하세요</h2>
+      <aside
+        className={[
+          "quick-panel",
+          selectedCount > 1 ? "quick-panel-multi" : "quick-panel-empty",
+          compact ? "is-mobile-sheet" : "",
+        ].filter(Boolean).join(" ")}
+        aria-labelledby="quick-panel-title"
+      >
+        <div className="quick-panel-heading">
+          <div>
+            <h2 id="quick-panel-title">빠른 편집</h2>
+            {selectedCount > 0 ? <p>{selectedCount}개 선택됨</p> : null}
+          </div>
+          <div className="quick-panel-heading-actions">
+            <button
+              type="button"
+              className="icon-button quick-delete-button"
+              disabled={busy || selectedCount === 0}
+              aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
+              title="선택한 할 일 삭제"
+              onClick={() => void onDeleteSelected()}
+            >
+              <TrashIcon />
+            </button>
+            {selectedCount > 0 ? (
+              <button
+                type="button"
+                className="icon-button"
+                onClick={finishClose}
+                aria-label="빠른 편집 닫기"
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <div className="quick-panel-placeholder">
+          {selectedCount > 1 ? (
+            <>
+              <strong>{selectedCount}개의 할 일을 선택했습니다</strong>
+              <p>한 개만 남기면 내용을 편집할 수 있습니다.</p>
+            </>
+          ) : (
+            <>
+              <div className="panel-empty-orbit" aria-hidden="true"><span>●</span></div>
+              <strong>할 일을 선택하세요</strong>
+            </>
+          )}
+        </div>
       </aside>
     );
   }
@@ -996,14 +1225,48 @@ export function QuickEditPanel({
   const currentTask = task;
   const currentEditing = editing;
   const isTimed = currentTimer?.task_id === currentTask.id;
-  const editingPlannedMinutes = currentEditing.schedule_input_mode === "duration"
-    ? currentEditing.duration_minutes ?? null
-    : plannedMinutesBetween(
-        currentEditing.start_time,
-        currentEditing.end_time,
-      );
   const scheduleValidation = validateTaskScheduleInput(currentEditing);
   const scheduleIsValid = scheduleValidation.valid;
+  const scheduleOptions: ScheduleOptionsValue = {
+    schedule_input_mode: currentEditing.schedule_input_mode ?? "end_time",
+    duration_minutes:
+      currentEditing.duration_minutes
+      ?? plannedMinutesBetween(
+        currentEditing.start_time,
+        currentEditing.end_time,
+      )
+      ?? 30,
+    reminder_enabled: currentEditing.reminder_enabled ?? false,
+    reminder_offset_minutes: currentEditing.reminder_offset_minutes ?? 10,
+    repeat_frequency: currentEditing.repeat_frequency ?? "none",
+    repeat_interval: currentEditing.repeat_interval ?? 1,
+    repeat_end_type: currentEditing.repeat_end_type ?? "never",
+    repeat_end_date: currentEditing.repeat_end_date ?? null,
+    repeat_end_count: currentEditing.repeat_end_count ?? null,
+  };
+  const project = projects.find(
+    (item) => item.id === currentEditing.project_id,
+  );
+  const scheduleSummary = currentEditing.scheduled_date
+    ? currentEditing.schedule_input_mode === "duration"
+      ? `${currentEditing.start_time?.slice(0, 5) ?? "시작"} · ${currentEditing.duration_minutes ?? 0}분`
+      : `${currentEditing.start_time?.slice(0, 5) ?? "시작"}–${currentEditing.end_time?.slice(0, 5) ?? "종료"}`
+    : "일정 없음";
+  const reminderSummary = currentEditing.reminder_enabled
+    ? `${currentEditing.reminder_offset_minutes ?? 0}분 전`
+    : "알람 없음";
+  const repeatSummary = {
+    none: "반복 안 함",
+    daily: "매일",
+    weekly: "매주",
+    monthly: "매월",
+    yearly: "매년",
+  }[currentEditing.repeat_frequency ?? "none"];
+
+  function updateEditing(changes: Partial<TaskInput>) {
+    draftSync.updateDraft(currentTask.id, changes);
+  }
+
   async function saveEditing(): Promise<Task | null> {
     if (!currentEditing.title.trim() || !scheduleIsValid) return null;
     if (currentEditing.title !== currentEditing.title.trim()) {
@@ -1011,7 +1274,7 @@ export function QuickEditPanel({
         title: currentEditing.title.trim(),
       });
     }
-    return draftSync.flushTask(currentTask.id).catch(() => null);
+    return draftSync.flushTaskFully(currentTask.id).catch(() => null);
   }
 
   return (
@@ -1019,27 +1282,40 @@ export function QuickEditPanel({
       ref={panelRef}
       className={`quick-panel${compact ? " is-mobile-sheet" : ""}`}
       aria-labelledby="quick-panel-title"
-      role={compact ? "dialog" : undefined}
       tabIndex={compact ? -1 : undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         if (!panelRef.current?.contains(event.target as Node)) return;
         event.preventDefault();
         event.stopPropagation();
-        void requestClose();
+        finishClose();
       }}
     >
       <div className="quick-panel-heading">
-        <h2 id="quick-panel-title">빠른 편집</h2>
-        <button
-          ref={closeButtonRef}
-          type="button"
-          className="icon-button"
-          onClick={() => void requestClose()}
-          aria-label="빠른 편집 닫기"
-        >
-          ×
-        </button>
+        <div>
+          <h2 id="quick-panel-title">빠른 편집</h2>
+          <p>저장 버튼을 눌러야 서버에 반영됩니다.</p>
+        </div>
+        <div className="quick-panel-heading-actions">
+          <button
+            type="button"
+            className="icon-button quick-delete-button"
+            disabled={busy || saving || isTimed || selectedCount === 0}
+            aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
+            title="선택한 할 일 삭제"
+            onClick={() => void onDeleteSelected()}
+          >
+            <TrashIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={finishClose}
+            aria-label="빠른 편집 닫기"
+          >
+            ×
+          </button>
+        </div>
       </div>
       <form
         className="quick-edit-form"
@@ -1054,8 +1330,8 @@ export function QuickEditPanel({
             : saving
               ? "변경 사항을 저장하는 중입니다."
               : dirty
-                ? "저장할 변경이 있습니다."
-                : "모든 변경이 저장되었습니다."}
+                ? "저장 버튼을 눌러야 반영되는 변경이 있습니다."
+                : "저장된 내용과 같습니다."}
         </span>
         {conflict ? (
           <div className="notice" role="alert">
@@ -1067,7 +1343,7 @@ export function QuickEditPanel({
                   draftSync.resolveConflict(task.id, "keep-local")
                 }
               >
-                내 변경 다시 저장
+                내 변경 유지
               </button>
               <button
                 type="button"
@@ -1080,7 +1356,7 @@ export function QuickEditPanel({
             </div>
           </div>
         ) : null}
-        {draft?.recoveredFromSafetyStore ? (
+        {draft?.recoveredFromSafetyStore && !conflict ? (
           <div className="notice recovery-notice" role="status">
             <p>이 브라우저에 남아 있던 저장 전 변경을 복구했습니다.</p>
             <button
@@ -1092,103 +1368,353 @@ export function QuickEditPanel({
             </button>
           </div>
         ) : null}
-        <div
-          className="quick-edit-scroll"
+        <fieldset
+          className="quick-edit-fieldset"
+          disabled={saving}
+          aria-busy={saving}
         >
-          <TaskFormFields
-            idPrefix={`quick-${task.id}`}
-            projects={projects}
-            values={editing}
-            defaultScheduleDate={defaultScheduleDate}
-            scheduleErrors={
-              scheduleValidation.valid ? undefined : scheduleValidation.errors
-            }
-            onChange={(next) => draftSync.updateDraft(task.id, next)}
-          />
+          <legend className="visually-hidden">빠른 편집 입력</legend>
+          <div className="quick-edit-content">
+          <label className="quick-title-field" htmlFor={`quick-${task.id}-title`}>
+            <span className="visually-hidden">제목</span>
+            <input
+              id={`quick-${task.id}-title`}
+              required
+              maxLength={300}
+              value={editing.title}
+              placeholder="할 일 제목"
+              onChange={(event) => updateEditing({ title: event.currentTarget.value })}
+            />
+          </label>
+          <div className="quick-property-tabs" role="group" aria-label="편집할 속성">
+            <button
+              type="button"
+              aria-pressed={activeSection === "schedule"}
+              title={`시간 · ${scheduleSummary}`}
+              onClick={() => setActiveSection("schedule")}
+            >
+              <QuickPropertyIcon kind="schedule" />
+              <span><strong>시간</strong><small>{scheduleSummary}</small></span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeSection === "classification"}
+              title={`분류 · ${project?.name ?? "개인"}`}
+              onClick={() => setActiveSection("classification")}
+            >
+              <QuickPropertyIcon kind="classification" />
+              <span><strong>분류</strong><small>{project?.name ?? "개인"}</small></span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeSection === "reminder"}
+              disabled={!editing.scheduled_date}
+              title={
+                !editing.scheduled_date
+                  ? "일정을 먼저 추가하세요"
+                  : `알람 · ${reminderSummary}`
+              }
+              onClick={() => setActiveSection("reminder")}
+            >
+              <QuickPropertyIcon kind="reminder" />
+              <span><strong>알람</strong><small>{reminderSummary}</small></span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeSection === "repeat"}
+              disabled={!editing.scheduled_date}
+              title={
+                !editing.scheduled_date
+                  ? "일정을 먼저 추가하세요"
+                  : `반복 · ${repeatSummary}`
+              }
+              onClick={() => setActiveSection("repeat")}
+            >
+              <QuickPropertyIcon kind="repeat" />
+              <span><strong>반복</strong><small>{repeatSummary}</small></span>
+            </button>
+          </div>
+          <div
+            className={`quick-property-panel quick-property-${activeSection}`}
+            key={activeSection}
+          >
+            {activeSection === "schedule" ? (
+              editing.scheduled_date ? (
+                <>
+                  <div className="quick-schedule-date-row">
+                    <label htmlFor={`quick-${task.id}-date`}>
+                      날짜
+                      <input
+                        id={`quick-${task.id}-date`}
+                        type="date"
+                        value={editing.scheduled_date}
+                        onChange={(event) =>
+                          updateEditing({ scheduled_date: event.currentTarget.value })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => updateEditing({
+                        scheduled_date: null,
+                        start_time: null,
+                        end_time: null,
+                        schedule_input_mode: "end_time",
+                        duration_minutes: null,
+                        reminder_enabled: false,
+                        reminder_offset_minutes: null,
+                        repeat_frequency: "none",
+                        repeat_interval: 1,
+                        repeat_end_type: "never",
+                        repeat_end_date: null,
+                        repeat_end_count: null,
+                      })}
+                    >
+                      일정 없음
+                    </button>
+                  </div>
+                  <ScheduleOptionsFields
+                    idPrefix={`quick-${task.id}-schedule`}
+                    className="schedule-options-compact"
+                    compactControls
+                    sections={["timing"]}
+                    value={scheduleOptions}
+                    scheduledDate={editing.scheduled_date}
+                    startTime={editing.start_time ?? "09:00"}
+                    endTime={editing.end_time ?? "09:30"}
+                    errors={
+                      scheduleValidation.valid
+                        ? undefined
+                        : scheduleValidation.errors
+                    }
+                    startTimeControl={(
+                      <label
+                        className="schedule-options-field"
+                        htmlFor={`quick-${task.id}-start-time`}
+                      >
+                        시작 시각
+                        <input
+                          id={`quick-${task.id}-start-time`}
+                          className="schedule-options-input"
+                          type="time"
+                          value={editing.start_time ?? "09:00"}
+                          onChange={(event) => {
+                            const startTime = event.currentTarget.value;
+                            const estimateMinutes =
+                              editing.schedule_input_mode === "end_time"
+                                ? plannedMinutesBetween(
+                                    startTime,
+                                    editing.end_time ?? "09:30",
+                                  )
+                                : null;
+                            updateEditing({
+                              start_time: startTime,
+                              ...(estimateMinutes === null
+                                ? {}
+                                : {
+                                    estimate_minutes: estimateMinutes,
+                                    duration_minutes: estimateMinutes,
+                                  }),
+                            });
+                          }}
+                        />
+                      </label>
+                    )}
+                    endTimeControl={(
+                      <label
+                        className="schedule-options-field"
+                        htmlFor={`quick-${task.id}-end-time`}
+                      >
+                        종료 시각
+                        <input
+                          id={`quick-${task.id}-end-time`}
+                          className="schedule-options-input"
+                          type="time"
+                          value={editing.end_time ?? "09:30"}
+                          onChange={(event) => {
+                            const endTime = event.currentTarget.value;
+                            const estimateMinutes = plannedMinutesBetween(
+                              editing.start_time ?? "09:00",
+                              endTime,
+                            );
+                            updateEditing({
+                              end_time: endTime,
+                              ...(estimateMinutes === null
+                                ? {}
+                                : {
+                                    estimate_minutes: estimateMinutes,
+                                    duration_minutes: estimateMinutes,
+                                  }),
+                            });
+                          }}
+                        />
+                      </label>
+                    )}
+                    onChange={(nextOptions) => updateEditing(
+                      scheduleOptionsPatchForModeTransition(
+                        scheduleOptions.schedule_input_mode,
+                        nextOptions,
+                        editing.start_time ?? "09:00",
+                        editing.estimate_minutes,
+                      ),
+                    )}
+                  />
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="quick-add-schedule"
+                  onClick={() => updateEditing({
+                    scheduled_date: defaultScheduleDate,
+                    start_time: editing.start_time ?? "09:00",
+                    end_time: editing.end_time ?? "09:30",
+                    schedule_input_mode: editing.schedule_input_mode ?? "end_time",
+                    duration_minutes: editing.duration_minutes ?? 30,
+                  })}
+                >
+                  <QuickPropertyIcon kind="schedule" />
+                  날짜와 시간을 추가
+                </button>
+              )
+            ) : null}
+            {activeSection === "classification" ? (
+              <div className="quick-classification-fields">
+                <label
+                  className="quick-classification-notes"
+                  htmlFor={`quick-${task.id}-notes`}
+                >
+                  메모
+                  <textarea
+                    id={`quick-${task.id}-notes`}
+                    rows={1}
+                    maxLength={5000}
+                    value={editing.notes ?? ""}
+                    placeholder="메모 추가"
+                    onChange={(event) =>
+                      updateEditing({ notes: event.currentTarget.value })
+                    }
+                  />
+                </label>
+                <label htmlFor={`quick-${task.id}-project`}>
+                  프로젝트
+                  <select
+                    id={`quick-${task.id}-project`}
+                    value={editing.project_id ?? ""}
+                    onChange={(event) =>
+                      updateEditing({ project_id: event.currentTarget.value || null })
+                    }
+                  >
+                    <option value="">개인</option>
+                    {projects.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label htmlFor={`quick-${task.id}-priority`}>
+                  우선순위
+                  <select
+                    id={`quick-${task.id}-priority`}
+                    value={editing.priority ?? 0}
+                    onChange={(event) =>
+                      updateEditing({ priority: Number(event.currentTarget.value) })
+                    }
+                  >
+                    <option value="0">없음</option>
+                    <option value="1">낮음</option>
+                    <option value="2">보통</option>
+                    <option value="3">높음</option>
+                    <option value="4">긴급</option>
+                  </select>
+                </label>
+              </div>
+            ) : null}
+            {activeSection === "reminder" ? (
+              <ScheduleOptionsFields
+                idPrefix={`quick-${task.id}-reminder`}
+                className="schedule-options-compact"
+                compactControls
+                sections={["reminder"]}
+                value={scheduleOptions}
+                scheduledDate={editing.scheduled_date}
+                startTime={editing.start_time}
+                endTime={editing.end_time}
+                defaultReminderExpanded
+                errors={
+                  scheduleValidation.valid
+                    ? undefined
+                    : scheduleValidation.errors
+                }
+                onChange={(nextOptions) => updateEditing(nextOptions)}
+              />
+            ) : null}
+            {activeSection === "repeat" ? (
+              <ScheduleOptionsFields
+                idPrefix={`quick-${task.id}-repeat`}
+                className="schedule-options-compact"
+                compactControls
+                sections={["recurrence"]}
+                value={scheduleOptions}
+                scheduledDate={editing.scheduled_date}
+                startTime={editing.start_time}
+                endTime={editing.end_time}
+                defaultRecurrenceExpanded
+                errors={
+                  scheduleValidation.valid
+                    ? undefined
+                    : scheduleValidation.errors
+                }
+                onChange={(nextOptions) => updateEditing(nextOptions)}
+              />
+            ) : null}
+          </div>
           {!scheduleValidation.valid ? (
             <p className="error" role="alert">
               {Object.values(scheduleValidation.errors)[0]}
             </p>
           ) : null}
-          <div className="quick-summary">
-            <span>예상 집중</span>
-            <strong>
-              {!editing.scheduled_date
-                ? `${editing.estimate_minutes ?? task.estimate_minutes}분`
-                : editingPlannedMinutes === null
-                  ? "확인 필요"
-                  : `${editingPlannedMinutes}분`}
-            </strong>
-            <small>저장된 집중 시간 {formatDuration(task.tracked_seconds)}</small>
           </div>
-        </div>
-        <div className="quick-edit-actions">
-          <button
-            type="submit"
-            className="save-button"
-            disabled={
-              busy
-              || saving
-              || conflict
-              || !editing.title.trim()
-              || !scheduleIsValid
-            }
-          >
-            {saving ? "저장 중…" : dirty ? "변경 저장" : "저장됨"}
-          </button>
-          <button
-            type="button"
-            className="focus-start-button"
-            disabled={
-              busy
-              || saving
-              || conflict
-              || Boolean(currentTimer)
-              || Boolean(task.completed_at)
-              || !editing.title.trim()
-              || !scheduleIsValid
-            }
-            onClick={() => {
-              void (async () => {
-                const updated = await saveEditing();
-                if (updated) await onStart(updated);
-              })();
-            }}
-          >
-            <img src="/assets/figma/icon-focus-blue.svg" alt="" />
-            {isTimed
-              ? "이 할 일에 집중 중"
-              : currentTimer
-                ? "다른 집중이 진행 중"
-                : "저장 후 집중 시작"}
-          </button>
-          <button
-            className="danger text-button"
-            type="button"
-            disabled={busy || saving || isTimed}
-            onClick={() => {
-              void (async () => {
-                if (!window.confirm(`“${task.title}” 할 일을 삭제할까요?`)) {
-                  return;
-                }
-
-                // Deletion supersedes a trailing draft save. Cancel it before
-                // the DELETE starts so a delayed PATCH cannot recreate stale
-                // recovery state or race the server mutation.
-                draftSync.removeDraft(task.id);
-                const deleted = await onDelete(task);
-                if (!deleted) {
-                  // The task still exists. Restore the user's unsaved intent
-                  // and resume the normal debounced save path.
-                  draftSync.registerTask(task);
-                  draftSync.updateDraft(task.id, editing);
-                }
-              })();
-            }}
-          >
-            할 일 삭제
-          </button>
-        </div>
+          <div className="quick-edit-actions">
+            <button
+              type="submit"
+              className="save-button"
+              disabled={
+                busy
+                || conflict
+                || !dirty
+                || !editing.title.trim()
+                || !scheduleIsValid
+              }
+            >
+              {saving ? "저장 중…" : dirty ? "변경 저장" : "저장됨"}
+            </button>
+            <button
+              type="button"
+              className="focus-start-button"
+              disabled={
+                busy
+                || conflict
+                || dirty
+                || Boolean(currentTimer)
+                || Boolean(task.completed_at)
+                || !editing.title.trim()
+                || !scheduleIsValid
+              }
+              onClick={() => {
+                void onStart(task);
+              }}
+            >
+              <img src="/assets/figma/icon-focus-blue.svg" alt="" />
+              {isTimed
+                ? "이 할 일에 집중 중"
+                  : currentTimer
+                    ? "다른 집중이 진행 중"
+                    : dirty
+                      ? "저장 후 시작 가능"
+                      : "집중 시작"}
+            </button>
+          </div>
+        </fieldset>
       </form>
     </aside>
   );

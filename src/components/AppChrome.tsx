@@ -1,6 +1,8 @@
 import {
   useEffect,
   useRef,
+  useState,
+  type FormEvent,
 } from "react";
 import type {
   Project,
@@ -8,6 +10,7 @@ import type {
   TaskInput,
   User,
 } from "../api";
+import { newIdempotencyKey } from "../api";
 import { NewTaskForm } from "./TaskSurfaces";
 
 export type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
@@ -47,6 +50,7 @@ export function AppSidebar({
   projects,
   onNavigate,
   onProject,
+  onAddProject,
 }: {
   activeView: AppView;
   dayName: string;
@@ -54,11 +58,12 @@ export function AppSidebar({
   projects: Project[];
   onNavigate(view: AppView): void;
   onProject(projectId: string): void;
+  onAddProject(): void;
 }) {
   const openCount = tasks.filter((task) => !task.completed_at).length;
   const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
     { id: "today", label: dayName, icon: "nav-today.svg", count: openCount },
-    { id: "inbox", label: "찾기", icon: "nav-search.svg" },
+    { id: "inbox", label: "검색", icon: "nav-search.svg" },
     { id: "calendar", label: "기록", icon: "nav-calendar.svg" },
     { id: "focus", label: "집중", icon: "nav-focus.svg" },
   ];
@@ -91,7 +96,18 @@ export function AppSidebar({
       <div className="sidebar-projects">
         <div className="sidebar-section-title">
           <span>프로젝트</span>
-          <small>{projects.length}</small>
+          <span className="sidebar-project-actions">
+            <small>{projects.length}</small>
+            <button
+              type="button"
+              className="sidebar-project-add"
+              aria-label="프로젝트 추가"
+              title="프로젝트 추가"
+              onClick={onAddProject}
+            >
+              +
+            </button>
+          </span>
         </div>
         {projects.length ? (
           <ul>
@@ -107,6 +123,16 @@ export function AppSidebar({
         ) : <p>프로젝트 없음</p>}
       </div>
       <nav className="sidebar-footer" aria-label="설정 메뉴">
+        <button
+          type="button"
+          className="mobile-project-add"
+          aria-label="프로젝트 추가"
+          title="프로젝트 추가"
+          onClick={onAddProject}
+        >
+          <span className="mobile-project-add-icon" aria-hidden="true">+</span>
+          <span>프로젝트</span>
+        </button>
         <button
           type="button"
           aria-current={activeView === "settings" ? "page" : undefined}
@@ -135,7 +161,7 @@ export function PageHeader({
 }) {
   const titles: Record<Exclude<AppView, "focus">, { eyebrow?: string; title: string }> = {
     today: { eyebrow: date, title: dayName },
-    inbox: { title: "찾기" },
+    inbox: { title: "검색" },
     calendar: { title: "기록" },
     settings: { title: "설정" },
   };
@@ -210,3 +236,88 @@ export function TaskComposerDialog({
   );
 }
 
+export function ProjectComposerDialog({
+  open,
+  busy,
+  onClose,
+  onCreate,
+}: {
+  open: boolean;
+  busy: boolean;
+  onClose(): void;
+  onCreate(name: string, idempotencyKey: string): Promise<boolean>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState("");
+  const [createKey, setCreateKey] = useState(newIdempotencyKey);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (await onCreate(trimmed, createKey)) {
+      setName("");
+      setCreateKey(newIdempotencyKey());
+      onClose();
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="project-dialog"
+      aria-labelledby="new-project-heading"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <button
+        type="button"
+        className="dialog-close icon-button"
+        onClick={onClose}
+        aria-label="프로젝트 추가 창 닫기"
+      >
+        ×
+      </button>
+      <form className="project-composer" onSubmit={create}>
+        <p className="eyebrow">새 분류</p>
+        <h2 id="new-project-heading">프로젝트 추가</h2>
+        <label htmlFor="new-project-name">
+          프로젝트 이름
+          <input
+            id="new-project-name"
+            autoFocus
+            required
+            maxLength={100}
+            value={name}
+            placeholder="예: 웹 출시"
+            onChange={(event) => {
+              setName(event.currentTarget.value);
+              setCreateKey(newIdempotencyKey());
+            }}
+          />
+        </label>
+        <div className="project-composer-actions">
+          <button type="button" className="text-button" onClick={onClose}>
+            취소
+          </button>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={busy || !name.trim()}
+          >
+            추가
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

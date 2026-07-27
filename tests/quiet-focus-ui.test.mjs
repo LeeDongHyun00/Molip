@@ -91,7 +91,7 @@ test("editorial layout declares alignment and overflow safeguards", async () => 
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\)/);
 });
 
-test("day navigation, fixed quick actions, priority badges, and activity calendar are wired", async () => {
+test("day navigation, compact quick actions, priority badges, and activity calendar are wired", async () => {
   const [app, reportSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -108,7 +108,8 @@ test("day navigation, fixed quick actions, priority badges, and activity calenda
   assert.match(app, /onPointerMove=/);
   assert.match(app, /relativeDayName\(dayOffset\)/);
   assert.doesNotMatch(app, /className=\{`day-peek/);
-  assert.match(app, /className="quick-edit-scroll"/);
+  assert.match(app, /className="quick-edit-content"/);
+  assert.match(app, /className=\{`quick-property-panel/);
   assert.match(app, /className="quick-edit-actions"/);
   assert.match(app, /task-priority priority-/);
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
@@ -164,7 +165,9 @@ test("day navigation, fixed quick actions, priority badges, and activity calenda
   assert.match(css, /@media \(max-width: 1320px\)/);
   assert.match(css, /@media \(max-width: 480px\)/);
   assert.match(css, /\.task-workspace\s*\{\s*row-gap:\s*24px/);
-  assert.match(css, /\.quick-edit-scroll\s*\{[\s\S]*?overflow:\s*auto/);
+  assert.doesNotMatch(css, /\.quick-edit-scroll/);
+  assert.match(css, /\.quick-edit-content\s*\{[\s\S]*?overflow:\s*visible/);
+  assert.match(css, /\.quick-property-tabs\s*\{/);
   assert.match(css, /\.quick-edit-actions\s*\{/);
   assert.match(css, /\.task-priority\.priority-4/);
   assert.match(css, /\.month-calendar\s*\{/);
@@ -174,9 +177,16 @@ test("day navigation, fixed quick actions, priority badges, and activity calenda
 });
 
 test("timer mutations update optimistically and reconcile unknown outcomes", async () => {
-  const app = await readApplicationUi();
+  const [app, timerSurfaces] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+  ]);
 
   assert.match(app, /from "\.\/timerState"/);
+  assert.match(app, /durationElapsedSeconds/);
   assert.match(app, /function isUnknownTimerMutationError/);
   assert.match(app, /setTimer\(optimisticSnapshot\)/);
   assert.match(app, /timerActionPending\.current = true/);
@@ -185,6 +195,23 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(app, /const response = await api\.timer\(\)/);
   assert.match(app, /setTimer\(previousTimer\)/);
   assert.match(app, /refreshTrackedTask\(previousTimer\.task_id\)/);
+  assert.match(
+    app,
+    /trackedSecondsAtIntent[\s\S]*?carryTrackedTaskSeconds\([\s\S]*?refreshTrackedTask/,
+  );
+  assert.match(timerSurfaces, /timerPending:\s*boolean/);
+  assert.match(
+    app,
+    /durationTimerBaseline[\s\S]*?priorTrackedSeconds[\s\S]*?durationSessionBaselineSeconds=\{durationSessionBaselineSeconds\}/,
+  );
+  assert.match(
+    timerSurfaces,
+    /sessionBaselineSeconds:\s*activeTimer[\s\S]*?durationSessionBaselineSeconds/,
+  );
+  assert.match(
+    timerSurfaces,
+    /const scheduleRetry[\s\S]*?elapsedTimerIdRef\.current = null[\s\S]*?setRetryRevision[\s\S]*?void onElapsed\(\)\.then\([\s\S]*?if \(!applied\) scheduleRetry\(\)/,
+  );
 });
 
 test("task conflicts and atomic completion reconcile targeted server state", async () => {
@@ -193,7 +220,12 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
     readFile(new URL("../src/useTaskDraftSync.ts", import.meta.url), "utf8"),
   ]);
 
-  assert.match(app, /loadLatestTaskOnConflict: refreshTrackedTask/);
+  assert.match(app, /loadLatestTaskOnConflict: loadLatestTaskForDraftConflict/);
+  assert.match(app, /onLatestTaskLoaded: replaceTaskEverywhere/);
+  assert.match(
+    app,
+    /const owner = user\?\.id \?\? null[\s\S]*?const latest = await api\.task\(taskId\)[\s\S]*?draftOwnerRef\.current !== owner/,
+  );
   const refreshLatest = draftSync.indexOf(
     "await loadLatestTaskOnConflictRef.current(taskId)",
   );
@@ -205,18 +237,36 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
     classifyRebasedConflict > refreshLatest,
     "latest server state must load before a field conflict is classified",
   );
+  assert.match(app, /autoSave:\s*false/);
   assert.match(
     app,
-    /startTaskAfterDraftSave[\s\S]*?flushTaskFully\(task\.id\)[\s\S]*?startTimer\(saved\)/,
+    /startTaskFromSavedState[\s\S]*?pendingTaskIdsRef\.current\.has\(task\.id\)[\s\S]*?taskDraftSync\.hasPendingSave\(task\.id\)[\s\S]*?draft\.dirtyFields\.size > 0[\s\S]*?startTimer\(draft\.persisted\)/,
   );
   assert.match(
     app,
-    /startBlocked=\{busy \|\| selectedDraftStartBlocked\}[\s\S]*?onStart=\{startTaskAfterDraftSave\}/,
+    /startBlocked=\{busy \|\| selectedDraftStartBlocked\}[\s\S]*?onStart=\{startTaskFromSavedState\}/,
+  );
+  assert.match(
+    draftSync,
+    /queueGenerationRef[\s\S]*?staleQueue\?\.dispose\(new Error\("Task draft owner changed"\)\)/,
   );
   assert.match(
     app,
-    /draftSync\.removeDraft\(task\.id\)[\s\S]*?const deleted = await onDelete\(task\)[\s\S]*?if \(!deleted\)[\s\S]*?draftSync\.updateDraft\(task\.id, editing\)/,
+    /await api\.logout\(\)[\s\S]*?draftOwnerRef\.current = null[\s\S]*?taskDraftSync\.detachAllDrafts\(\)/,
   );
+  assert.match(
+    app,
+    /const mutationOwner = user\?\.id \?\? null[\s\S]*?draftOwnerRef\.current !== mutationOwner\) return updated/,
+  );
+  assert.match(
+    app,
+    /deleteTaskOnServer\(task\)[\s\S]*?if \(deleted\) \{[\s\S]*?taskDraftSync\.removeDraft\(task\.id\)[\s\S]*?taskDraftSync\.mergeServerTask\(canonical \?\? task\)/,
+  );
+  assert.match(
+    app,
+    /mapWithConcurrency\([\s\S]*?BULK_TASK_MUTATION_CONCURRENCY[\s\S]*?const canonical = await api\.task\(task\.id\)/,
+  );
+  assert.doesNotMatch(app, /taskDraftPatch\(taskDraftSync\.draftsById/);
 
   assert.match(app, /const completesActiveTimer = completed && timer\?\.task_id === task\.id/);
   assert.match(app, /replaceTaskEverywhere\(optimisticTask\)/);
@@ -273,13 +323,14 @@ test("small muted metadata keeps AA text contrast on the warm background", async
   assert.ok(ratio >= 4.5, `contrast ratio ${ratio.toFixed(2)} is below 4.5`);
 });
 
-test("quick edit sends mutable task fields only across Today and Inbox", async () => {
-  const [app, timerSurfaces] = await Promise.all([
+test("quick edit is manual, compact, and absent from Search", async () => {
+  const [app, timerSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
       new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
       "utf8",
     ),
+    readStyles(),
   ]);
 
   assert.match(app, /function taskToInput\(task: Task\): TaskInput/);
@@ -312,16 +363,68 @@ test("quick edit sends mutable task fields only across Today and Inbox", async (
   assert.doesNotMatch(app, /start_time: task\.start_time \?\? ["']09:00["']/);
   assert.doesNotMatch(app, /task \? \{ \.\.\.task \} : null/);
   assert.doesNotMatch(timerSurfaces, /openPet|PetPanel|petOpen/);
-  assert.equal(app.match(/<QuickEditPanel/g)?.length, 2);
+  assert.equal(app.match(/<QuickEditPanel/g)?.length, 1);
   assert.match(app, /className="find-results"/);
-  assert.match(app, /className="task-workspace inbox-task-workspace"/);
-  assert.match(app, /저장 후 집중 시작/);
-  assert.match(app, /const updated = await saveEditing\(\)/);
+  assert.doesNotMatch(app, /className="task-workspace inbox-task-workspace"/);
+  assert.match(app, /저장 버튼을 눌러야 서버에 반영됩니다/);
+  assert.match(
+    app,
+    /className="quick-edit-fieldset"[\s\S]*?disabled=\{saving\}/,
+  );
+  assert.match(app, /\|\| !dirty/);
+  assert.match(app, /\|\| dirty[\s\S]*?Boolean\(currentTimer\)/);
+  assert.match(app, /TaskSelectionBar/);
+  assert.match(app, /selectedTaskIds\.has\(task\.id\)/);
+  assert.match(
+    app,
+    /selectableVisibleTasks[\s\S]*?visibleIds[\s\S]*?setTaskSelection/,
+  );
+  assert.match(app, /onDeleteSelected=\{deleteSelectedTasks\}/);
+  assert.match(app, /announceStatus\(`\$\{deletedIds\.size\}개 할 일을 삭제했습니다\.`\)/);
   assert.match(app, /is-mobile-sheet/);
-  assert.match(app, /role=\{compact \? "dialog" : undefined\}/);
-  assert.doesNotMatch(app, /aria-modal=/);
+  assert.match(app, /quick-panel-mobile-selection/);
+  assert.match(app, /목록에서 할 일을 더 선택할 수 있습니다/);
+  assert.match(
+    app,
+    /if \(!compact \|\| !mobileExpanded \|\| !task\) return;[\s\S]*?panelRef\.current\?\.focus\(\)/,
+  );
+  assert.doesNotMatch(app, /role=\{compact \? "dialog"/);
+  assert.match(app, /defaultScheduleDate=\{selectedDayDate\}/);
+  assert.match(
+    css,
+    /@media \(max-width: 960px\) and \(max-height: 640px\)[\s\S]*?top:\s*max\(6px, env\(safe-area-inset-top\)\)/,
+  );
   assert.match(app, /flushTaskFully/);
   assert.match(app, /restoreFocusRef/);
+  assert.doesNotMatch(app, /taskDraftSync\.flushAll\(\)/);
+});
+
+test("projects are created from the sidebar and only managed in Settings", async () => {
+  const [app, settings, timerSurfaces, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/SettingsSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readStyles(),
+  ]);
+
+  assert.match(app, /className="sidebar-project-add"/);
+  assert.match(app, /className="mobile-project-add"/);
+  assert.match(app, /aria-label="프로젝트 추가"/);
+  assert.match(app, /<ProjectComposerDialog/);
+  assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
+  assert.match(timerSurfaces, /onAddProject\(\)/);
+  assert.doesNotMatch(settings, /새 프로젝트 이름/);
+  assert.doesNotMatch(settings, /onCreate\(name:/);
+  assert.match(
+    css,
+    /\.sidebar-footer\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+  );
 });
 
 test("task planning, countdown ring, tab title, and important Top 4 are wired", async () => {
@@ -337,7 +440,13 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
 
   assert.doesNotMatch(app, /예상 시간 \(분\)|오늘\/예정 날짜|마감 시각/);
   assert.match(app, /<ScheduleDateControl/);
-  assert.match(app, /<TimeRangeField/);
+  assert.match(app, /startTimeControl=\{\(/);
+  assert.match(app, /endTimeControl=\{\(/);
+  assert.doesNotMatch(app, /<TimeRangeField/);
+  assert.match(
+    app,
+    /scheduleOptionsPatchForModeTransition[\s\S]*?addMinutesToClock/,
+  );
   assert.match(app, /plannedMinutesBetween/);
   assert.match(
     app,
@@ -352,7 +461,7 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.match(timerSurfaces, /timerDocumentTitle/);
   assert.match(app, /importantTasksTop4/);
   assert.match(app, /중요 업무 Top 4/);
-  assert.match(app, /label: "찾기", icon: "nav-search\.svg"/);
+  assert.match(app, /label: "검색", icon: "nav-search\.svg"/);
   assert.match(css, /\.focus-countdown-value/);
   assert.match(css, /\.workspace-progress/);
   assert.match(css, /\.app-loading/);

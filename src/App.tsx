@@ -32,6 +32,10 @@ import {
   todayInTimeZone,
 } from "./domain.js";
 import {
+  durationElapsedSeconds,
+  taskCountdownState,
+} from "./focus.js";
+import {
   affectedReportCacheKeys,
   canonicalReportAnchor,
   reportCacheKey,
@@ -62,6 +66,7 @@ import {
   AppSidebar,
   GlobalErrorNotice,
   PageHeader,
+  ProjectComposerDialog,
   TaskComposerDialog,
   type AppView,
 } from "./components/AppChrome";
@@ -82,6 +87,7 @@ import {
   QuickEditPanel,
   TaskFiltersForm,
   TaskList,
+  TaskSelectionBar,
   initialFilters,
   relativeDayName,
   type DayOffset,
@@ -90,6 +96,32 @@ import {
 
 const ACTIVE_TASK_QUERY = "active";
 const DAY_TASK_QUERY_PREFIX = "day:";
+const BULK_TASK_MUTATION_CONCURRENCY = 4;
+const EMPTY_TASKS: Task[] = [];
+
+async function mapWithConcurrency<Input, Output>(
+  items: readonly Input[],
+  concurrency: number,
+  worker: (item: Input, index: number) => Promise<Output>,
+): Promise<Output[]> {
+  const results = new Array<Output>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(
+    items.length,
+    Math.max(1, Math.floor(concurrency)),
+  );
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await worker(items[index], index);
+      }
+    }),
+  );
+  return results;
+}
 
 function dayPlansFromTaskState(
   state: TaskEntityState,
@@ -254,13 +286,23 @@ export default function App() {
   const [reportLoadingKey, setReportLoadingKey] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [activeView, setActiveView] = useState<AppView>("today");
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [taskSelection, setTaskSelection] = useState<{
+    ids: ReadonlySet<string>;
+    primaryId: string | null;
+  }>(() => ({ ids: new Set(), primaryId: null }));
+  const selectedTaskId = taskSelection.primaryId;
+  const selectedTaskIds = taskSelection.ids;
   const [composerOpen, setComposerOpen] = useState(false);
+  const [projectComposerOpen, setProjectComposerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [error, setError] = useState("");
+  const [statusAnnouncement, setStatusAnnouncement] = useState({
+    revision: 0,
+    message: "",
+  });
   const [retryAvailable, setRetryAvailable] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [sessionError, setSessionError] = useState("");
@@ -271,6 +313,11 @@ export default function App() {
   const timerRequest = useRef(0);
   const timerMutation = useRef(0);
   const timerActionPending = useRef(false);
+  const timerTaskBaselineRef = useRef<{
+    timerId: string;
+    taskId: string;
+    priorTrackedSeconds: number;
+  } | null>(null);
   const pendingTaskIdsRef = useRef(new Set<string>());
   const dayPlanRequest = useRef(0);
   const dayPlanAbortController = useRef<AbortController | null>(null);
@@ -289,9 +336,46 @@ export default function App() {
   const retryActionRef = useRef<(() => Promise<void>) | null>(null);
   const draftOwnerRef = useRef<string | null>(null);
 
+  const selectOnlyTask = useCallback((taskId: string | null) => {
+    setTaskSelection(
+      taskId
+        ? { ids: new Set([taskId]), primaryId: taskId }
+        : { ids: new Set(), primaryId: null },
+    );
+  }, []);
+
+  const clearTaskSelection = useCallback(() => {
+    setTaskSelection({ ids: new Set(), primaryId: null });
+  }, []);
+
+  const toggleTaskSelection = useCallback((task: Task) => {
+    setTaskSelection((current) => {
+      const nextIds = new Set(current.ids);
+      if (nextIds.has(task.id)) {
+        nextIds.delete(task.id);
+        const remaining = [...nextIds];
+        return {
+          ids: nextIds,
+          primaryId: current.primaryId === task.id
+            ? remaining[remaining.length - 1] ?? null
+            : current.primaryId,
+        };
+      }
+      nextIds.add(task.id);
+      return { ids: nextIds, primaryId: task.id };
+    });
+  }, []);
+
   const clearRetry = useCallback(() => {
     retryActionRef.current = null;
     setRetryAvailable(false);
+  }, []);
+
+  const announceStatus = useCallback((message: string) => {
+    setStatusAnnouncement((current) => ({
+      revision: current.revision + 1,
+      message,
+    }));
   }, []);
 
   const showRetryableError = useCallback((
@@ -320,9 +404,34 @@ export default function App() {
 
   const applyTimerSnapshot = useCallback((snapshot: TimerSnapshot) => {
     const observedAt = performance.now();
+    const elapsedSeconds = snapshotElapsedSeconds(snapshot);
+    const nextTimer = snapshot.timer;
+    if (!nextTimer) {
+      timerTaskBaselineRef.current = null;
+    } else {
+      const currentBaseline = timerTaskBaselineRef.current;
+      const preserveBaseline = (
+        currentBaseline?.taskId === nextTimer.task_id
+        && (
+          currentBaseline.timerId === nextTimer.id
+          || currentBaseline.timerId === "pending"
+        )
+      );
+      const trackedSeconds =
+        taskEntityStateRef.current.entitiesById[nextTimer.task_id]
+          ?.tracked_seconds
+        ?? 0;
+      timerTaskBaselineRef.current = {
+        timerId: nextTimer.id,
+        taskId: nextTimer.task_id,
+        priorTrackedSeconds: preserveBaseline
+          ? currentBaseline.priorTrackedSeconds
+          : Math.max(0, trackedSeconds - elapsedSeconds),
+      };
+    }
     setTimer(snapshot.timer);
     setTimerObservation({
-      seconds: snapshotElapsedSeconds(snapshot),
+      seconds: elapsedSeconds,
       at: observedAt,
     });
   }, []);
@@ -554,11 +663,27 @@ export default function App() {
       setDayPlans((current) => ({ ...current, ...nextPlans }));
       const activeTasks = nextPlans[dates[activeOffset]] ?? [];
       setTasks(activeTasks);
-      setSelectedTaskId((current) => {
-        if (current && activeTasks.some((task) => task.id === current)) return current;
-        return activeTasks.find((task) => !task.completed_at)?.id
-          ?? activeTasks[0]?.id
+      setTaskSelection((current) => {
+        const activeIds = new Set(activeTasks.map((task) => task.id));
+        const nextIds = new Set(
+          [...current.ids].filter((taskId) => activeIds.has(taskId)),
+        );
+        if (nextIds.size > 0) {
+          const remaining = [...nextIds];
+          return {
+            ids: nextIds,
+            primaryId: current.primaryId && nextIds.has(current.primaryId)
+              ? current.primaryId
+              : remaining[remaining.length - 1] ?? null,
+          };
+        }
+        if (compactLayout) return { ids: new Set(), primaryId: null };
+        const firstTask = activeTasks.find((task) => !task.completed_at)
+          ?? activeTasks[0]
           ?? null;
+        return firstTask
+          ? { ids: new Set([firstTask.id]), primaryId: firstTask.id }
+          : { ids: new Set(), primaryId: null };
       });
     } catch (nextError) {
       if (!controller.signal.aborted) throw nextError;
@@ -567,7 +692,7 @@ export default function App() {
         dayPlanAbortController.current = null;
       }
     }
-  }, [rememberTasks, setDayPlans, setTasks, user?.timezone]);
+  }, [compactLayout, rememberTasks, setDayPlans, setTasks, user?.timezone]);
 
   const scopedReportKey = useCallback((
     period: ReportPeriod,
@@ -914,22 +1039,35 @@ export default function App() {
     ) return;
     const firstOpenTask = tasks.find((task) => !task.completed_at) ?? tasks[0];
     didAutoSelectTask.current = true;
-    setSelectedTaskId(firstOpenTask.id);
-  }, [compactLayout, selectedTaskId, tasks]);
+    selectOnlyTask(firstOpenTask.id);
+  }, [compactLayout, selectOnlyTask, selectedTaskId, tasks]);
 
   useEffect(() => {
     if (!compactLayout || !didAutoSelectTask.current) return;
     didAutoSelectTask.current = false;
-    setSelectedTaskId(null);
-  }, [compactLayout]);
+    clearTaskSelection();
+  }, [clearTaskSelection, compactLayout]);
 
   const activeTask = timer ? knownTasks[timer.task_id] : undefined;
-  const selectedTask = useMemo(
-    () => selectedTaskId
-      ? knownTasks[selectedTaskId] ?? tasks.find((task) => task.id === selectedTaskId) ?? null
-      : null,
-    [knownTasks, selectedTaskId, tasks],
+  const durationTimerBaseline = timerTaskBaselineRef.current;
+  const durationSessionBaselineSeconds =
+    timer
+    && durationTimerBaseline?.taskId === timer.task_id
+    && (
+      durationTimerBaseline.timerId === timer.id
+      || durationTimerBaseline.timerId === "pending"
+    )
+      ? durationTimerBaseline.priorTrackedSeconds
+      : null;
+  const selectedTasks = useMemo(
+    () => [...selectedTaskIds]
+      .map((taskId) => knownTasks[taskId] ?? null)
+      .filter((task): task is Task => Boolean(task)),
+    [knownTasks, selectedTaskIds],
   );
+  const editableTask = selectedTasks.length === 1
+    ? selectedTasks[0]
+    : null;
   const hasActiveInboxSearch = Boolean(
     filters.q.trim()
     || filters.projectId
@@ -984,6 +1122,34 @@ export default function App() {
     if (dayOffset !== 0 || dayPlans[selectedDayDate]) return dayPlans;
     return { ...dayPlans, [selectedDayDate]: tasks };
   }, [dayOffset, dayPlans, selectedDayDate, tasks]);
+  const selectableVisibleTasks = activeView === "today"
+    ? plannerPlans[selectedDayDate] ?? EMPTY_TASKS
+    : activeView === "inbox"
+      ? inboxTasks
+      : null;
+  useEffect(() => {
+    if (!selectableVisibleTasks) return;
+    const visibleIds = new Set(selectableVisibleTasks.map((task) => task.id));
+    setTaskSelection((current) => {
+      const nextIds = new Set(
+        [...current.ids].filter((taskId) => visibleIds.has(taskId)),
+      );
+      if (
+        nextIds.size === current.ids.size
+        && [...nextIds].every((taskId) => current.ids.has(taskId))
+      ) {
+        return current;
+      }
+      const remaining = [...nextIds];
+      return {
+        ids: nextIds,
+        primaryId:
+          current.primaryId && nextIds.has(current.primaryId)
+            ? current.primaryId
+            : remaining[remaining.length - 1] ?? null,
+      };
+    });
+  }, [selectableVisibleTasks]);
   const expectedReportAnchor = canonicalReportAnchor(
     reportPeriod,
     reportAnchor || localToday || selectedDayDate,
@@ -1014,6 +1180,23 @@ export default function App() {
       replaceTaskEverywhere(updated);
     }
     return updated;
+  }, [replaceTaskEverywhere]);
+
+  const carryTrackedTaskSeconds = useCallback((
+    taskId: string,
+    trackedSeconds: number,
+  ) => {
+    const current = taskEntityStateRef.current.entitiesById[taskId];
+    if (!current) return;
+    const nextTrackedSeconds = Math.max(
+      current.tracked_seconds,
+      Math.max(0, Math.floor(trackedSeconds)),
+    );
+    if (nextTrackedSeconds === current.tracked_seconds) return;
+    replaceTaskEverywhere({
+      ...current,
+      tracked_seconds: nextTrackedSeconds,
+    });
   }, [replaceTaskEverywhere]);
 
   function revalidateVisibleReport(message: string) {
@@ -1153,11 +1336,9 @@ export default function App() {
 
   async function logout() {
     await perform(async () => {
-      // Finish any valid queued edits while the authenticated session still
-      // exists. Invalid/conflicting drafts remain in the user-scoped safety
-      // store and are detached from memory after the owner changes.
-      await taskDraftSync.flushAll().catch(() => undefined);
       await api.logout();
+      draftOwnerRef.current = null;
+      taskDraftSync.detachAllDrafts();
       taskRequest.current += 1;
       timerRequest.current += 1;
       timerMutation.current += 1;
@@ -1171,6 +1352,7 @@ export default function App() {
       taskEntityStateRef.current = emptyTaskState;
       setTaskEntityState(emptyTaskState);
       hadActiveTimer.current = false;
+      timerTaskBaselineRef.current = null;
       setTimer(null);
       setTimerEnded(false);
       setTimerObservation({ seconds: 0, at: performance.now() });
@@ -1182,7 +1364,7 @@ export default function App() {
       setReportPeriod("month");
       setReportAnchor("");
       didAutoSelectTask.current = false;
-      setSelectedTaskId(null);
+      clearTaskSelection();
       setSession("anonymous");
     });
   }
@@ -1195,7 +1377,7 @@ export default function App() {
       dayPlanAbortController.current?.abort();
       const created = await api.createTask(input, idempotencyKey);
       insertTaskEverywhere(created);
-      setSelectedTaskId(created.id);
+      selectOnlyTask(created.id);
       const affectedDate = created.scheduled_date
         ?? dateTimeDateInTimeZone(created.due_at, user?.timezone ?? "UTC");
       invalidateReports(affectedDate);
@@ -1260,6 +1442,7 @@ export default function App() {
       timerRequest.current += 1;
       timerMutation.current += 1;
       timerActionPending.current = false;
+      timerTaskBaselineRef.current = null;
       setTimerPending(false);
       setTimer(null);
       setTimerObservation({ seconds: 0, at: performance.now() });
@@ -1300,6 +1483,7 @@ export default function App() {
     changes: TaskPatch,
     context: TaskMutationContext,
   ): Promise<Task> => {
+    const mutationOwner = user?.id ?? null;
     const previous = knownTasks[id]
       ?? tasks.find((task) => task.id === id)
       ?? null;
@@ -1315,9 +1499,12 @@ export default function App() {
         }),
       );
     } catch (nextError) {
-      setError(errorMessage(nextError));
+      if (draftOwnerRef.current === mutationOwner) {
+        setError(errorMessage(nextError));
+      }
       throw nextError;
     }
+    if (draftOwnerRef.current !== mutationOwner) return updated;
     replaceTaskEverywhere(updated);
     const previousDate = previous?.scheduled_date
       ?? dateTimeDateInTimeZone(previous?.due_at ?? null, user?.timezone ?? "UTC");
@@ -1343,12 +1530,22 @@ export default function App() {
           },
     [user],
   );
+  const loadLatestTaskForDraftConflict = useCallback(async (taskId: string) => {
+    const owner = user?.id ?? null;
+    const latest = await api.task(taskId);
+    if (draftOwnerRef.current !== owner) {
+      throw new Error("Task draft owner changed");
+    }
+    return latest;
+  }, [user?.id]);
   const taskDraftSync = useTaskDraftSync({
     saveTask: saveTaskPatch,
+    autoSave: false,
     debounceMs: 900,
     maxWaitMs: 5_000,
     safetyStore: taskDraftSafetyStore,
-    loadLatestTaskOnConflict: refreshTrackedTask,
+    loadLatestTaskOnConflict: loadLatestTaskForDraftConflict,
+    onLatestTaskLoaded: replaceTaskEverywhere,
     canFlush: (candidate) =>
       Boolean(candidate.values.title.trim())
       && validateTaskScheduleInput(candidate.values).valid,
@@ -1361,7 +1558,7 @@ export default function App() {
     taskDraftSync.detachAllDrafts();
   }, [taskDraftSync.detachAllDrafts, user?.id]);
 
-  const deleteTask = async (task: Task): Promise<boolean> => {
+  const deleteTaskOnServer = async (task: Task): Promise<boolean> => {
     const idempotencyKey = newIdempotencyKey();
     const deleted = await runTaskMutation(task.id, async () => {
       const deleteOptions = {
@@ -1388,25 +1585,133 @@ export default function App() {
       }
       return true;
     });
-    if (!deleted) return false;
-    setSelectedTaskId((current) => current === task.id ? null : current);
-    removeTaskEverywhere(task.id);
-    const affectedDate = task.scheduled_date
-      ?? dateTimeDateInTimeZone(task.due_at, user?.timezone ?? "UTC");
-    invalidateReports(affectedDate);
-    if (affectedDate) {
+    return Boolean(deleted);
+  };
+
+  const deleteSelectedTasks = async (): Promise<void> => {
+    if (selectedTasks.length === 0) return;
+    if (
+      timer
+      && selectedTasks.some((task) => task.id === timer.task_id)
+    ) {
+      setError("집중 중인 할 일은 타이머를 종료한 뒤 삭제해 주세요.");
+      return;
+    }
+    const label = selectedTasks.length === 1
+      ? `“${selectedTasks[0].title}” 할 일을`
+      : `선택한 할 일 ${selectedTasks.length}개를`;
+    if (!window.confirm(`${label} 삭제할까요?`)) return;
+
+    const results = await mapWithConcurrency(
+      selectedTasks,
+      BULK_TASK_MUTATION_CONCURRENCY,
+      async (task) => {
+        const deleted = await deleteTaskOnServer(task);
+        if (deleted) {
+          return {
+            task,
+            canonical: null,
+            deleted: true,
+            recoveryFailed: false,
+          };
+        }
+        try {
+          const canonical = await api.task(task.id);
+          return {
+            task,
+            canonical,
+            deleted: false,
+            recoveryFailed: false,
+          };
+        } catch (nextError) {
+          if (nextError instanceof ApiError && nextError.status === 404) {
+            return {
+              task,
+              canonical: null,
+              deleted: true,
+              recoveryFailed: false,
+            };
+          }
+          return {
+            task,
+            canonical: task,
+            deleted: false,
+            recoveryFailed: true,
+          };
+        }
+      },
+    );
+    const deletedIds = new Set(
+      results.filter((result) => result.deleted).map((result) => result.task.id),
+    );
+    results.forEach(({ task, canonical, deleted }) => {
+      if (deleted) {
+        taskDraftSync.removeDraft(task.id);
+        removeTaskEverywhere(task.id);
+        return;
+      }
+      taskDraftSync.mergeServerTask(canonical ?? task);
+    });
+
+    if (deletedIds.size > 0) {
+      setTaskSelection((current) => {
+        const nextIds = new Set(
+          [...current.ids].filter((taskId) => !deletedIds.has(taskId)),
+        );
+        const remaining = [...nextIds];
+        return {
+          ids: nextIds,
+          primaryId:
+            current.primaryId && nextIds.has(current.primaryId)
+              ? current.primaryId
+              : remaining[remaining.length - 1] ?? null,
+        };
+      });
+    }
+    const affectedDates = results
+      .filter((result) => result.deleted)
+      .map(({ task }) =>
+        task.scheduled_date
+        ?? dateTimeDateInTimeZone(task.due_at, user?.timezone ?? "UTC")
+      )
+      .filter((date): date is string => Boolean(date));
+    if (affectedDates.length > 0) {
+      invalidateReports(...affectedDates);
       revalidateVisibleReport(
         "할 일은 삭제됐지만 기록을 새로 불러오지 못했습니다.",
       );
     }
-    return true;
+    const failedCount = results.length - deletedIds.size;
+    const recoveryFailedCount = results.filter(
+      (result) => result.recoveryFailed,
+    ).length;
+    if (failedCount > 0) {
+      const message = [
+        deletedIds.size > 0 ? `${deletedIds.size}개를 삭제했습니다.` : "",
+        `${failedCount}개는 삭제되지 않아 선택 상태로 남겼습니다.`,
+        recoveryFailedCount > 0
+          ? `${recoveryFailedCount}개의 최신 상태는 다시 불러오지 못했습니다.`
+          : "",
+      ].filter(Boolean).join(" ");
+      setError(message);
+      announceStatus(message);
+    } else {
+      setError("");
+      announceStatus(`${deletedIds.size}개 할 일을 삭제했습니다.`);
+      window.requestAnimationFrame(() => {
+        const nextTask = document.querySelector<HTMLElement>(
+          ".quiet-task-row .task-row-main",
+        );
+        (nextTask ?? document.getElementById("main-content"))?.focus();
+      });
+    }
   };
 
   async function runTimerMutation(
     action: "start" | "pause" | "resume" | "stop",
     task?: Task,
-  ) {
-    if (timerActionPending.current) return;
+  ): Promise<boolean> {
+    if (timerActionPending.current) return false;
     if (action === "pause" || action === "stop") {
       taskRequest.current += 1;
       dayPlanRequest.current += 1;
@@ -1418,7 +1723,8 @@ export default function App() {
     const previousTimer = timer;
     const previousObservation = timerObservation;
     const previousView = activeView;
-    const previousSelectedTaskId = selectedTaskId;
+    const previousTaskSelection = taskSelection;
+    const previousTimerBaseline = timerTaskBaselineRef.current;
     const observedAt = performance.now();
     const elapsedAtIntent = elapsedFromServerObservation(
       timer,
@@ -1426,6 +1732,30 @@ export default function App() {
       timerObservation.at,
       observedAt,
     );
+    const previousTask = previousTimer
+      ? taskEntityStateRef.current.entitiesById[previousTimer.task_id]
+      : null;
+    const previousTrackedSeconds = previousTask?.tracked_seconds ?? 0;
+    const matchingBaseline = (
+      previousTimer
+      && previousTimerBaseline?.taskId === previousTimer.task_id
+      && (
+        previousTimerBaseline.timerId === previousTimer.id
+        || previousTimerBaseline.timerId === "pending"
+      )
+    )
+      ? previousTimerBaseline.priorTrackedSeconds
+      : Math.max(
+          0,
+          previousTrackedSeconds - timerObservation.seconds,
+        );
+    const trackedSecondsAtIntent = previousTimer
+      ? durationElapsedSeconds(
+          previousTrackedSeconds,
+          matchingBaseline,
+          elapsedAtIntent,
+        )
+      : null;
     const idempotencyKey = newIdempotencyKey();
     let mutationApplied = false;
     let serverStateConfirmed = false;
@@ -1451,8 +1781,13 @@ export default function App() {
     });
 
     if (action === "start" && task) {
+      timerTaskBaselineRef.current = {
+        timerId: "pending",
+        taskId: task.id,
+        priorTrackedSeconds: task.tracked_seconds,
+      };
       rememberTasks([task]);
-      setSelectedTaskId(task.id);
+      selectOnlyTask(task.id);
       setActiveView("focus");
     }
 
@@ -1471,7 +1806,7 @@ export default function App() {
         // the displayed clock backwards.
         response = await api.timer();
       }
-      if (mutationNumber !== timerMutation.current) return;
+      if (mutationNumber !== timerMutation.current) return false;
       applyTimerSnapshot(response);
       serverStateConfirmed = true;
       mutationApplied = timerMutationApplied(
@@ -1483,11 +1818,11 @@ export default function App() {
         throw new Error("서버가 요청한 타이머 상태를 확인하지 못했습니다.");
       }
     } catch (nextError) {
-      if (mutationNumber !== timerMutation.current) return;
+      if (mutationNumber !== timerMutation.current) return false;
       if (unknownOutcome || isUnknownTimerMutationError(nextError)) {
         try {
           const response = await api.timer();
-          if (mutationNumber !== timerMutation.current) return;
+          if (mutationNumber !== timerMutation.current) return false;
           applyTimerSnapshot(response);
           serverStateConfirmed = true;
           mutationApplied = timerMutationApplied(
@@ -1515,6 +1850,12 @@ export default function App() {
                     previousTimer.task_id,
                   )
                 ) {
+                  if (trackedSecondsAtIntent !== null) {
+                    carryTrackedTaskSeconds(
+                      previousTimer.task_id,
+                      trackedSecondsAtIntent,
+                    );
+                  }
                   void refreshTrackedTask(previousTimer.task_id)
                     .catch(() => undefined);
                 }
@@ -1537,6 +1878,7 @@ export default function App() {
       }
 
       if (!serverStateConfirmed) {
+        timerTaskBaselineRef.current = previousTimerBaseline;
         setTimer(previousTimer);
         setTimerObservation(previousObservation);
       }
@@ -1544,8 +1886,8 @@ export default function App() {
         setActiveView((current) =>
           current === "focus" ? previousView : current
         );
-        setSelectedTaskId((current) =>
-          current === task?.id ? previousSelectedTaskId : current
+        setTaskSelection((current) =>
+          current.primaryId === task?.id ? previousTaskSelection : current
         );
       }
       if (!mutationApplied) setError(errorMessage(nextError));
@@ -1564,28 +1906,66 @@ export default function App() {
       && (action === "pause" || action === "stop")
       && previousTimer
     ) {
+      if (trackedSecondsAtIntent !== null) {
+        carryTrackedTaskSeconds(
+          previousTimer.task_id,
+          trackedSecondsAtIntent,
+        );
+      }
       void refreshTrackedTask(previousTimer.task_id).catch((nextError) => {
         setError(`타이머 상태는 변경됐지만 누적 시간을 새로 불러오지 못했습니다. ${errorMessage(nextError)}`);
       });
     }
     if (mutationApplied) refreshFocusReportAfterTimer(action);
+    return mutationApplied;
   }
 
-  const startTimer = (task: Task) => runTimerMutation("start", task);
-  const selectedDraft = selectedTask
-    ? taskDraftSync.draftsById[selectedTask.id]
+  const startTimer = async (task: Task) => {
+    const countdown = taskCountdownState(task, {
+      elapsedSeconds: task.tracked_seconds,
+      nowMs: Date.now(),
+      timeZone: user?.timezone ?? "UTC",
+    });
+    if (!countdown.available || countdown.remainingSeconds <= 0) {
+      setError(
+        countdown.mode === "end_time"
+          ? "종료 시각이 지났거나 시간 설정이 올바르지 않습니다."
+          : "설정한 소요 시간을 모두 사용했습니다.",
+      );
+      return;
+    }
+    await runTimerMutation("start", task);
+  };
+  const selectedDraft = editableTask
+    ? taskDraftSync.draftsById[editableTask.id]
     : undefined;
-  const selectedDraftStartBlocked = Boolean(
-    selectedDraft
+  const selectedTaskSavePending = Boolean(
+    editableTask
     && (
-      selectedDraft.status === "saving"
-      || selectedDraft.status === "conflict"
-      || !selectedDraft.values.title.trim()
-      || !validateTaskScheduleInput(selectedDraft.values).valid
+      pendingTaskIds.has(editableTask.id)
+      || taskDraftSync.hasPendingSave(editableTask.id)
     ),
   );
+  const selectedDraftStartBlocked = selectedTaskSavePending
+    || Boolean(
+      selectedDraft
+      && (
+        selectedDraft.status === "saving"
+        || selectedDraft.status === "conflict"
+        || selectedDraft.dirtyFields.size > 0
+        || !selectedDraft.values.title.trim()
+        || !validateTaskScheduleInput(selectedDraft.values).valid
+      ),
+    );
 
-  async function startTaskAfterDraftSave(task: Task) {
+  async function startTaskFromSavedState(task: Task) {
+    if (
+      pendingTaskIdsRef.current.has(task.id)
+      || taskDraftSync.hasPendingSave(task.id)
+    ) {
+      setError("변경 저장이 끝난 뒤 집중을 시작해 주세요.");
+      return;
+    }
     const draft = taskDraftSync.draftsById[task.id];
     if (!draft) {
       await startTimer(task);
@@ -1595,6 +1975,10 @@ export default function App() {
       setError("서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.");
       return;
     }
+    if (draft.dirtyFields.size > 0) {
+      setError("빠른 편집의 변경 저장 버튼을 누른 뒤 집중을 시작해 주세요.");
+      return;
+    }
     if (
       !draft.values.title.trim()
       || !validateTaskScheduleInput(draft.values).valid
@@ -1602,22 +1986,21 @@ export default function App() {
       setError("할 일의 제목과 일정 입력을 확인한 뒤 집중을 시작해 주세요.");
       return;
     }
-
-    const saved = await taskDraftSync.flushTaskFully(task.id).catch(
-      (nextError) => {
-        setError(errorMessage(nextError));
-        return null;
-      },
-    );
-    if (saved) await startTimer(saved);
+    await startTimer(draft.persisted);
   }
 
-  const timerAction = (action: "pause" | "resume" | "stop") =>
-    runTimerMutation(action);
+  const timerAction = async (action: "pause" | "resume" | "stop") => {
+    await runTimerMutation(action);
+  };
+  const autoStopTimer = () => runTimerMutation("stop");
 
   function navigateTo(nextView: AppView) {
     setComposerOpen(false);
+    setProjectComposerOpen(false);
     setTimerEnded(false);
+    if (nextView !== activeView && nextView !== "focus") {
+      clearTaskSelection();
+    }
     setActiveView(nextView);
     if (nextView === "today") {
       setFilters(initialFilters);
@@ -1635,6 +2018,7 @@ export default function App() {
       completion: "all" as const,
       projectId,
     };
+    clearTaskSelection();
     setActiveView("inbox");
     setFilters(nextFilters);
     void performRead(() => loadTasks(nextFilters));
@@ -1669,7 +2053,10 @@ export default function App() {
           task={activeTask}
           observation={timerObservation}
           timerEnded={timerEnded}
-          onElapsed={() => void timerAction("stop")}
+          timerPending={timerPending}
+          durationSessionBaselineSeconds={durationSessionBaselineSeconds}
+          timeZone={user.timezone}
+          onElapsed={autoStopTimer}
         />
         <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
         <FocusView
@@ -1677,16 +2064,18 @@ export default function App() {
           projects={projects}
           timer={timer}
           activeTask={activeTask}
-          selectedTask={selectedTask}
+          selectedTask={editableTask}
           observation={timerObservation}
           timerEnded={timerEnded}
           timerPending={timerPending}
-          startBlocked={busy}
+          durationSessionBaselineSeconds={durationSessionBaselineSeconds}
+          timeZone={user.timezone}
+          startBlocked={busy || selectedDraftStartBlocked}
           onSelect={(task) => {
             setTimerEnded(false);
-            setSelectedTaskId(task.id);
+            selectOnlyTask(task.id);
           }}
-          onStart={startTaskAfterDraftSave}
+          onStart={startTaskFromSavedState}
           onAction={timerAction}
           onExit={() => {
             setTimerEnded(false);
@@ -1703,7 +2092,8 @@ export default function App() {
     );
   }
 
-  const mobileControlsActive = compactLayout && Boolean(timer || selectedTask);
+  const mobileControlsActive =
+    compactLayout && Boolean(timer || selectedTaskIds.size > 0);
 
   return (
     <div
@@ -1714,9 +2104,17 @@ export default function App() {
         task={activeTask}
         observation={timerObservation}
         timerEnded={timerEnded}
-        onElapsed={() => void timerAction("stop")}
+        timerPending={timerPending}
+        durationSessionBaselineSeconds={durationSessionBaselineSeconds}
+        timeZone={user.timezone}
+        onElapsed={autoStopTimer}
       />
       <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+      <p className="visually-hidden" role="status" aria-live="polite">
+        <span key={statusAnnouncement.revision}>
+          {statusAnnouncement.message}
+        </span>
+      </p>
       <AppSidebar
         activeView={activeView}
         dayName={selectedDayName}
@@ -1724,6 +2122,7 @@ export default function App() {
         projects={projects}
         onNavigate={navigateTo}
         onProject={openProject}
+        onAddProject={() => setProjectComposerOpen(true)}
       />
       <div className="workspace">
         <PageHeader
@@ -1761,38 +2160,39 @@ export default function App() {
                   projects,
                   timezone: user.timezone,
                   currentTimer: timer,
-                  selectedTaskId,
+                  selectedTaskIds,
                   busy: busy || timerPending,
                   pendingTaskIds,
-                  onSelect: (task) => setSelectedTaskId(task.id),
+                  onSelect: toggleTaskSelection,
                   onComplete: completeTask,
-                  onStart: startTaskAfterDraftSave,
+                  onStart: startTaskFromSavedState,
                 }}
                 onDayChange={(offset) => {
                   setDayOffset(offset);
                   setTasks(plannerPlans[dayDates[offset]] ?? []);
-                  setSelectedTaskId(null);
+                  clearTaskSelection();
                 }}
               />
-              {!compactLayout || selectedTask ? (
+              {!compactLayout || selectedTaskIds.size > 0 ? (
                 <QuickEditPanel
-                  task={selectedTask}
+                  task={editableTask}
+                  selectedCount={selectedTaskIds.size}
                   projects={projects}
                   currentTimer={timer}
                   busy={
                     busy
                     || timerPending
+                    || selectedTasks.some((task) => pendingTaskIds.has(task.id))
                     || Boolean(
-                      selectedTaskId && pendingTaskIds.has(selectedTaskId),
+                      timer
+                      && selectedTasks.some((task) => task.id === timer.task_id)
                     )
                   }
-                  onClose={() => setSelectedTaskId(null)}
-                  onDelete={deleteTask}
-                  onStart={startTimer}
+                  onClose={clearTaskSelection}
+                  onDeleteSelected={deleteSelectedTasks}
+                  onStart={startTaskFromSavedState}
                   draftSync={taskDraftSync}
-                  defaultScheduleDate={
-                    localToday || todayInTimeZone(user.timezone)
-                  }
+                  defaultScheduleDate={selectedDayDate}
                   compact={compactLayout}
                 />
               ) : null}
@@ -1800,56 +2200,49 @@ export default function App() {
           ) : null}
 
           {activeView === "inbox" ? (
-            <div className="task-workspace inbox-task-workspace">
-              <div className="inbox-view">
-                <section className="panel filter-card" aria-labelledby="task-view-title">
-                  <h2 className="visually-hidden" id="task-view-title">할 일 찾기</h2>
-                  <TaskFiltersForm
-                    projects={projects}
-                    filters={filters}
-                    busy={busy}
-                    onApply={(nextFilters) => performRead(async () => {
-                      setFilters(nextFilters);
-                      await loadTasks(nextFilters);
-                    })}
-                  />
-                </section>
-                <div className="find-results">
-                  <TaskList
-                    title={hasActiveInboxSearch ? "검색 결과" : "중요 업무 Top 4"}
-                    tasks={inboxTasks}
-                    projects={projects}
-                    timezone={user.timezone}
-                    currentTimer={timer}
-                    selectedTaskId={selectedTaskId}
-                    busy={busy || timerPending}
-                    pendingTaskIds={pendingTaskIds}
-                    onSelect={(task) => setSelectedTaskId(task.id)}
-                    onComplete={completeTask}
-                    onStart={startTaskAfterDraftSave}
-                  />
-                </div>
-              </div>
-              {!compactLayout || selectedTask ? (
-                <QuickEditPanel
-                  task={selectedTask}
+            <div className="inbox-view">
+              <section className="panel filter-card" aria-labelledby="task-view-title">
+                <h2 className="visually-hidden" id="task-view-title">할 일 검색</h2>
+                <TaskFiltersForm
                   projects={projects}
-                  currentTimer={timer}
-                  busy={
-                    busy
-                    || timerPending
-                    || Boolean(
-                      selectedTaskId && pendingTaskIds.has(selectedTaskId),
-                    )
-                  }
-                  onClose={() => setSelectedTaskId(null)}
-                  onDelete={deleteTask}
-                  onStart={startTimer}
-                  draftSync={taskDraftSync}
-                  defaultScheduleDate={localToday || todayInTimeZone(user.timezone)}
-                  compact={compactLayout}
+                  filters={filters}
+                  busy={busy}
+                  onApply={(nextFilters) => performRead(async () => {
+                    clearTaskSelection();
+                    setFilters(nextFilters);
+                    await loadTasks(nextFilters);
+                  })}
                 />
-              ) : null}
+              </section>
+              <TaskSelectionBar
+                count={selectedTaskIds.size}
+                busy={
+                  busy
+                  || timerPending
+                  || selectedTasks.some((task) => pendingTaskIds.has(task.id))
+                  || Boolean(
+                    timer
+                    && selectedTasks.some((task) => task.id === timer.task_id)
+                  )
+                }
+                onClear={clearTaskSelection}
+                onDelete={deleteSelectedTasks}
+              />
+              <div className="find-results">
+                <TaskList
+                  title={hasActiveInboxSearch ? "검색 결과" : "중요 업무 Top 4"}
+                  tasks={inboxTasks}
+                  projects={projects}
+                  timezone={user.timezone}
+                  currentTimer={timer}
+                  selectedTaskIds={selectedTaskIds}
+                  busy={busy || timerPending}
+                  pendingTaskIds={pendingTaskIds}
+                  onSelect={toggleTaskSelection}
+                  onComplete={completeTask}
+                  onStart={startTaskFromSavedState}
+                />
+              </div>
             </div>
           ) : null}
 
@@ -1918,10 +2311,6 @@ export default function App() {
               <ProjectSection
                 projects={projects}
                 busy={busy}
-                onCreate={(name, idempotencyKey) => performCreate(async () => {
-                  const project = await api.createProject(name, null, idempotencyKey);
-                  setProjects((current) => [...current, project]);
-                })}
                 onUpdate={(project, name) => perform(async () => {
                   const updated = await api.updateProject(project.id, {
                     name,
@@ -1951,15 +2340,18 @@ export default function App() {
           view={activeView}
           timer={timer}
           task={activeTask}
-          fallbackTask={selectedTask}
+          fallbackTask={editableTask}
           observation={timerObservation}
           timerEnded={timerEnded}
           timerPending={timerPending}
+          durationSessionBaselineSeconds={durationSessionBaselineSeconds}
+          timeZone={user.timezone}
           startBlocked={busy || selectedDraftStartBlocked}
-          onStart={startTaskAfterDraftSave}
+          onStart={startTaskFromSavedState}
           onAction={timerAction}
           onOpenFocus={() => setActiveView("focus")}
           onNavigate={navigateTo}
+          onAddProject={() => setProjectComposerOpen(true)}
         />
         <TaskComposerDialog
           open={composerOpen}
@@ -1972,6 +2364,19 @@ export default function App() {
           busy={busy}
           onClose={() => setComposerOpen(false)}
           onCreate={createTask}
+        />
+        <ProjectComposerDialog
+          open={projectComposerOpen}
+          busy={busy}
+          onClose={() => setProjectComposerOpen(false)}
+          onCreate={(name, idempotencyKey) => performCreate(async () => {
+            const project = await api.createProject(
+              name,
+              null,
+              idempotencyKey,
+            );
+            setProjects((current) => [...current, project]);
+          })}
         />
       </div>
     </div>

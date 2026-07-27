@@ -548,6 +548,7 @@ export type ScheduleOptionsFieldName = keyof ScheduleOptionsValue;
 export type ScheduleOptionsFieldErrors = Partial<
   Record<ScheduleOptionsFieldName, string>
 >;
+export type ScheduleOptionsSection = "timing" | "reminder" | "recurrence";
 
 export interface ScheduleOptionsFieldsProps {
   value: Readonly<ScheduleOptionsValue>;
@@ -563,6 +564,18 @@ export interface ScheduleOptionsFieldsProps {
   scheduledDate?: string | null;
   startTime?: string | null;
   endTime?: string | null;
+  /**
+   * Limits the rendered property groups for compact inspector surfaces.
+   * The full create form keeps all groups by default.
+   */
+  sections?: readonly ScheduleOptionsSection[];
+  /** Uses denser select-based controls inside compact inspector panels. */
+  compactControls?: boolean;
+  /**
+   * Keeps the start input in the same visual position while the timing mode
+   * changes the field beside it.
+   */
+  startTimeControl?: ReactNode;
   /**
    * Existing end-time UI can be passed without coupling this reusable options
    * component to a particular clock control.
@@ -700,6 +713,9 @@ export function ScheduleOptionsFields({
   scheduledDate,
   startTime,
   endTime,
+  sections = ["timing", "reminder", "recurrence"],
+  compactControls = false,
+  startTimeControl,
   endTimeControl,
   defaultReminderExpanded = value.reminder_enabled,
   defaultRecurrenceExpanded = value.repeat_frequency !== "none",
@@ -712,6 +728,9 @@ export function ScheduleOptionsFields({
   const [recurrenceExpanded, setRecurrenceExpanded] = useState(
     defaultRecurrenceExpanded,
   );
+  const showTiming = sections.includes("timing");
+  const showReminder = sections.includes("reminder");
+  const showRecurrence = sections.includes("recurrence");
 
   const update = (patch: Partial<ScheduleOptionsValue>) => {
     onChange(mergeScheduleOptionsValue(value, patch));
@@ -770,97 +789,149 @@ export function ScheduleOptionsFields({
 
   return (
     <div className={rootClassName}>
-      <fieldset
-        className="schedule-options-section schedule-options-time-mode"
-        aria-describedby={describedBy(
-          "schedule_input_mode",
-          timeModeHelpId,
-          timingSummaryId,
-        )}
-      >
-        <legend>시간 입력 방식</legend>
-        <p id={timeModeHelpId} className="schedule-options-help">
-          선택에 따라 아래에서 종료 시각 또는 소요 시간을 입력합니다.
-        </p>
-        <div className="schedule-options-radio-group">
-          {([
-            ["end_time", "종료 시각"],
-            ["duration", "소요 시간"],
-          ] as const).map(([mode, label]) => (
-            <label
-              key={mode}
-              className="schedule-options-radio schedule-options-touch-target"
-            >
-              <input
-                type="radio"
-                name={`${baseId}-schedule-input-mode`}
-                value={mode}
-                checked={value.schedule_input_mode === mode}
-                disabled={disabled}
-                aria-controls={timingFieldsId}
-                aria-invalid={invalid("schedule_input_mode")}
-                onChange={() => update({ schedule_input_mode: mode })}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
-        </div>
-        <ErrorMessage
-          id={errorId("schedule_input_mode")}
-          children={errors.schedule_input_mode}
-        />
-      </fieldset>
-
-      <div id={timingFieldsId} className="schedule-options-timing-fields">
-        {value.schedule_input_mode === "end_time" ? (
-          endTimeControl ?? (
-            <p className="schedule-options-help">
-              종료 시각 입력 컨트롤을 이 위치에 연결해 주세요.
+      {showTiming ? (
+        <>
+          <fieldset
+            className="schedule-options-section schedule-options-time-mode"
+            aria-describedby={describedBy(
+              "schedule_input_mode",
+              timeModeHelpId,
+              timingSummaryId,
+            )}
+          >
+            <legend>시간 입력 방식</legend>
+            <p id={timeModeHelpId} className="schedule-options-help">
+              시작 시각은 유지하고, 끝을 정하는 방식만 바꿉니다.
             </p>
-          )
-        ) : (
-          <div className="schedule-options-field">
-            <label htmlFor={`${baseId}-duration-minutes`}>
-              소요 시간
-            </label>
-            <input
-              id={`${baseId}-duration-minutes`}
-              className="schedule-options-input schedule-options-touch-target"
-              type="number"
-              inputMode="numeric"
-              min={MIN_SCHEDULE_DURATION_MINUTES}
-              max={MAX_SCHEDULE_DURATION_MINUTES}
-              step={5}
-              value={value.duration_minutes ?? ""}
-              disabled={disabled}
-              aria-invalid={invalid("duration_minutes")}
-              aria-describedby={describedBy(
-                "duration_minutes",
-                durationHelpId,
-                timingSummaryId,
-              )}
-              onChange={(event) =>
-                update({
-                  duration_minutes: optionalNumber(event.currentTarget.value),
-                })
-              }
-            />
-            <span id={durationHelpId} className="schedule-options-help">
-              {MIN_SCHEDULE_DURATION_MINUTES}분 이상{" "}
-              {MAX_SCHEDULE_DURATION_MINUTES}분 이하
-            </span>
+            <div
+              className="schedule-options-radio-group schedule-mode-segmented"
+              data-mode={value.schedule_input_mode}
+            >
+              {([
+                ["end_time", "종료 시각"],
+                ["duration", "소요 시간"],
+              ] as const).map(([mode, label]) => (
+                <label
+                  key={mode}
+                  className="schedule-options-radio schedule-options-touch-target"
+                >
+                  <input
+                    type="radio"
+                    name={`${baseId}-schedule-input-mode`}
+                    value={mode}
+                    checked={value.schedule_input_mode === mode}
+                    disabled={disabled}
+                    aria-controls={timingFieldsId}
+                    aria-invalid={invalid("schedule_input_mode")}
+                    onChange={() => update({ schedule_input_mode: mode })}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
             <ErrorMessage
-              id={errorId("duration_minutes")}
-              children={errors.duration_minutes}
+              id={errorId("schedule_input_mode")}
+              children={errors.schedule_input_mode}
             />
-          </div>
-        )}
-      </div>
-      <output id={timingSummaryId} className="schedule-options-summary">
-        {timingSummary}
-      </output>
+          </fieldset>
 
-      <section
+          <div id={timingFieldsId} className="schedule-options-timing-fields">
+            <div
+              key={value.schedule_input_mode}
+              className={`schedule-options-timing-pane is-${value.schedule_input_mode}`}
+            >
+              {startTimeControl}
+              {value.schedule_input_mode === "end_time" ? (
+                endTimeControl ?? (
+                  <p className="schedule-options-help">
+                    종료 시각 입력 컨트롤을 이 위치에 연결해 주세요.
+                  </p>
+                )
+              ) : (
+                <fieldset
+                  className="schedule-duration-parts"
+                  aria-describedby={describedBy(
+                    "duration_minutes",
+                    durationHelpId,
+                    timingSummaryId,
+                  )}
+                >
+                  <legend>소요 시간</legend>
+                  <label htmlFor={`${baseId}-duration-hours`}>
+                    <input
+                      id={`${baseId}-duration-hours`}
+                      className="schedule-options-input schedule-options-touch-target"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={24}
+                      step={1}
+                      value={
+                        value.duration_minutes === null
+                          ? ""
+                          : Math.floor(value.duration_minutes / 60)
+                      }
+                      disabled={disabled}
+                      aria-invalid={invalid("duration_minutes")}
+                      onChange={(event) => {
+                        const hours = optionalNumber(event.currentTarget.value);
+                        update({
+                          duration_minutes: hours === null
+                            ? null
+                            : hours * 60 + (value.duration_minutes ?? 0) % 60,
+                        });
+                      }}
+                    />
+                    <span>시간</span>
+                  </label>
+                  <label htmlFor={`${baseId}-duration-minutes`}>
+                    <input
+                      id={`${baseId}-duration-minutes`}
+                      className="schedule-options-input schedule-options-touch-target"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={59}
+                      step={1}
+                      value={
+                        value.duration_minutes === null
+                          ? ""
+                          : value.duration_minutes % 60
+                      }
+                      disabled={disabled}
+                      aria-invalid={invalid("duration_minutes")}
+                      onChange={(event) => {
+                        const minutes = optionalNumber(event.currentTarget.value);
+                        update({
+                          duration_minutes: minutes === null
+                            ? null
+                            : Math.floor((value.duration_minutes ?? 0) / 60) * 60
+                              + minutes,
+                        });
+                      }}
+                    />
+                    <span>분</span>
+                  </label>
+                  <span id={durationHelpId} className="schedule-options-help">
+                    {MIN_SCHEDULE_DURATION_MINUTES}분 이상{" "}
+                    {MAX_SCHEDULE_DURATION_MINUTES / 60}시간 이하
+                  </span>
+                  <ErrorMessage
+                    id={errorId("duration_minutes")}
+                    children={errors.duration_minutes}
+                  />
+                </fieldset>
+              )}
+            </div>
+          </div>
+          <output id={timingSummaryId} className="schedule-options-summary">
+            {timingSummary}
+          </output>
+        </>
+      ) : null}
+
+      {showReminder ? (
+        <section
         className="schedule-options-section"
         aria-labelledby={`${baseId}-reminder-heading`}
       >
@@ -950,9 +1021,11 @@ export function ScheduleOptionsFields({
             </div>
           ) : null}
         </div>
-      </section>
+        </section>
+      ) : null}
 
-      <section
+      {showRecurrence ? (
+        <section
         className="schedule-options-section"
         aria-labelledby={`${baseId}-recurrence-heading`}
       >
@@ -1033,44 +1106,78 @@ export function ScheduleOptionsFields({
                 />
               </div>
 
-              <fieldset
-                className="schedule-options-fieldset"
-                aria-describedby={describedBy(
-                  "repeat_end_type",
-                  recurrenceSummaryId,
-                )}
-              >
-                <legend>반복 종료</legend>
-                <div className="schedule-options-radio-group">
-                  {([
-                    ["never", "종료 안 함"],
-                    ["date", "날짜까지"],
-                    ["count", "횟수"],
-                  ] as const).map(([endType, label]) => (
-                    <label
-                      key={endType}
-                      className="schedule-options-radio schedule-options-touch-target"
-                    >
-                      <input
-                        type="radio"
-                        name={`${baseId}-repeat-end-type`}
-                        value={endType}
-                        checked={value.repeat_end_type === endType}
-                        disabled={disabled}
-                        aria-invalid={invalid("repeat_end_type")}
-                        onChange={() =>
-                          update({ repeat_end_type: endType })
-                        }
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
+              {compactControls ? (
+                <div className="schedule-options-field">
+                  <label htmlFor={`${baseId}-repeat-end-type`}>
+                    반복 종료
+                  </label>
+                  <select
+                    id={`${baseId}-repeat-end-type`}
+                    className="schedule-options-select schedule-options-touch-target"
+                    value={value.repeat_end_type}
+                    disabled={disabled}
+                    aria-invalid={invalid("repeat_end_type")}
+                    aria-describedby={describedBy(
+                      "repeat_end_type",
+                      recurrenceSummaryId,
+                    )}
+                    onChange={(event) =>
+                      update({
+                        repeat_end_type:
+                          event.currentTarget
+                            .value as ScheduleOptionsRepeatEndType,
+                      })
+                    }
+                  >
+                    <option value="never">종료 안 함</option>
+                    <option value="date">날짜까지</option>
+                    <option value="count">횟수</option>
+                  </select>
+                  <ErrorMessage
+                    id={errorId("repeat_end_type")}
+                    children={errors.repeat_end_type}
+                  />
                 </div>
-                <ErrorMessage
-                  id={errorId("repeat_end_type")}
-                  children={errors.repeat_end_type}
-                />
-              </fieldset>
+              ) : (
+                <fieldset
+                  className="schedule-options-fieldset"
+                  aria-describedby={describedBy(
+                    "repeat_end_type",
+                    recurrenceSummaryId,
+                  )}
+                >
+                  <legend>반복 종료</legend>
+                  <div className="schedule-options-radio-group">
+                    {([
+                      ["never", "종료 안 함"],
+                      ["date", "날짜까지"],
+                      ["count", "횟수"],
+                    ] as const).map(([endType, label]) => (
+                      <label
+                        key={endType}
+                        className="schedule-options-radio schedule-options-touch-target"
+                      >
+                        <input
+                          type="radio"
+                          name={`${baseId}-repeat-end-type`}
+                          value={endType}
+                          checked={value.repeat_end_type === endType}
+                          disabled={disabled}
+                          aria-invalid={invalid("repeat_end_type")}
+                          onChange={() =>
+                            update({ repeat_end_type: endType })
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <ErrorMessage
+                    id={errorId("repeat_end_type")}
+                    children={errors.repeat_end_type}
+                  />
+                </fieldset>
+              )}
 
               {value.repeat_end_type === "date" ? (
                 <div className="schedule-options-field">
@@ -1139,7 +1246,8 @@ export function ScheduleOptionsFields({
             </>
           ) : null}
         </div>
-      </section>
+        </section>
+      ) : null}
     </div>
   );
 }
