@@ -67,6 +67,7 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
     );
 
     assert.match(markup, /<legend>시간 입력 방식<\/legend>/);
+    assert.match(markup, /schedule-mode-segmented" data-mode="end_time"/);
     assert.match(
       markup,
       /type="radio"[^>]*name="editor-schedule-schedule-input-mode"[^>]*checked=""[^>]*value="end_time"/,
@@ -114,7 +115,19 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
 
     assert.match(
       markup,
-      /id="focus-schedule-duration-minutes"[^>]*aria-invalid="true"[^>]*aria-describedby="focus-schedule-duration-help focus-schedule-timing-summary focus-schedule-duration_minutes-error"/,
+      /class="schedule-duration-parts" aria-describedby="focus-schedule-duration-help focus-schedule-timing-summary focus-schedule-duration_minutes-error"/,
+    );
+    assert.match(
+      markup,
+      /id="focus-schedule-duration-hours"[^>]*aria-invalid="true"/,
+    );
+    assert.match(
+      markup,
+      /id="focus-schedule-duration-minutes"[^>]*aria-invalid="true"/,
+    );
+    assert.match(
+      markup,
+      /id="focus-schedule-duration-minutes"[^>]*step="1"/,
     );
     assert.match(
       markup,

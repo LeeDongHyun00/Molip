@@ -484,6 +484,142 @@ test("flush event binding reacts only to useful lifecycle signals", async () => 
   assert.equal(flushes, 3);
 });
 
+test("manual draft sync lifecycle never flushes on visibility, pagehide, online, or dispose", async () => {
+  const windowTarget = new FakeEventTarget();
+  const documentTarget = new FakeEventTarget();
+  documentTarget.visibilityState = "hidden";
+  let flushes = 0;
+  let cancellations = 0;
+
+  const dispose = draftSync.bindTaskDraftSyncLifecycle(
+    {
+      isAutoSaveEnabled: () => false,
+      flushAll: async () => {
+        flushes += 1;
+      },
+      cancelScheduled: () => {
+        cancellations += 1;
+      },
+    },
+    { windowTarget, documentTarget },
+  );
+
+  documentTarget.dispatch("visibilitychange");
+  windowTarget.dispatch("pagehide");
+  windowTarget.dispatch("online");
+  await Promise.resolve();
+  assert.equal(flushes, 0);
+
+  dispose();
+  await Promise.resolve();
+  assert.equal(flushes, 0);
+  assert.equal(cancellations, 1);
+
+  windowTarget.dispatch("pagehide");
+  assert.equal(flushes, 0);
+});
+
+test("manual draft sync persists locally and saves only through an explicit flush", async () => {
+  const persisted = task();
+  const saves = [];
+  const safetyRecords = new Map();
+  let controls;
+
+  function Harness() {
+    controls = draftSync.useTaskDraftSync({
+      autoSave: false,
+      debounceMs: 0,
+      maxWaitMs: 0,
+      safetyStore: {
+        keyForTask: (taskId) => `draft:${taskId}`,
+        storage: {
+          getItem: (key) => safetyRecords.get(key) ?? null,
+          setItem: (key, value) => safetyRecords.set(key, value),
+          removeItem: (key) => safetyRecords.delete(key),
+        },
+      },
+      saveTask: async (taskId, changes) => {
+        saves.push({ taskId, changes });
+        return task({
+          ...changes,
+          version: 2,
+          updated_at: "2026-07-27T00:01:00.000Z",
+        });
+      },
+    });
+    return null;
+  }
+
+  renderToString(createElement(Harness));
+  controls.registerTask(persisted);
+  controls.updateDraft("task-1", { title: "Save with the button" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(controls.hasPendingSave("task-1"), false);
+  assert.deepEqual(saves, []);
+  assert.equal(
+    JSON.parse(safetyRecords.get("draft:task-1")).changes.title,
+    "Save with the button",
+  );
+
+  const saved = await controls.flushTaskFully("task-1");
+  assert.equal(saved.title, "Save with the button");
+  assert.deepEqual(saves, [
+    {
+      taskId: "task-1",
+      changes: { title: "Save with the button" },
+    },
+  ]);
+  assert.equal(safetyRecords.has("draft:task-1"), false);
+
+  safetyRecords.set("draft:orphan", "{\"changes\":{\"title\":\"old\"}}");
+  controls.removeDraft("orphan");
+  assert.equal(safetyRecords.has("draft:orphan"), false);
+});
+
+test("detaching a draft owner aborts and ignores an in-flight manual save", async () => {
+  const persisted = task();
+  let controls;
+  let resolveSave;
+  let started;
+  const saveStarted = new Promise((resolve) => {
+    started = resolve;
+  });
+
+  function Harness() {
+    controls = draftSync.useTaskDraftSync({
+      autoSave: false,
+      saveTask: async (_taskId, changes, context) => {
+        started(context.signal);
+        return new Promise((resolve) => {
+          resolveSave = () => resolve(task({
+            ...changes,
+            version: 2,
+            updated_at: "2026-07-27T00:01:00.000Z",
+          }));
+        });
+      },
+    });
+    return null;
+  }
+
+  renderToString(createElement(Harness));
+  controls.registerTask(persisted);
+  controls.updateDraft("task-1", { title: "Old owner edit" });
+  const pendingSave = controls.flushTaskFully("task-1");
+  const signal = await saveStarted;
+
+  controls.detachAllDrafts();
+  assert.equal(signal.aborted, true);
+  resolveSave();
+
+  assert.equal(await pendingSave, null);
+  assert.throws(
+    () => controls.updateDraft("task-1", { title: "Must be registered" }),
+    /must be registered/,
+  );
+});
+
 test("draft sync leaves invalid intermediate input dirty until canFlush allows it", async () => {
   const persisted = task();
   const saves = [];

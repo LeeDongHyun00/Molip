@@ -23,6 +23,7 @@ import {
   taskPatchIsEmpty,
   taskVersion,
   type DraftFlushScheduler,
+  type DraftFlushEventOptions,
   type TaskDraft,
   type TaskMutationContext,
   type TaskMutationQueue,
@@ -44,6 +45,12 @@ export interface UseTaskDraftSyncOptions {
     changes: TaskPatch,
     context: TaskMutationContext,
   ) => Promise<Task>;
+  /**
+   * Defaults to true. When false, edits remain local until an explicit
+   * `flushTask`, `flushTaskFully`, or `flushAll` call. Lifecycle events and
+   * unmount never submit a manual draft.
+   */
+  autoSave?: boolean;
   debounceMs?: number;
   maxWaitMs?: number;
   safetyStore?: TaskDraftSafetyStore;
@@ -57,6 +64,7 @@ export interface UseTaskDraftSyncOptions {
    * before the UI offers keep-local/accept-server choices.
    */
   loadLatestTaskOnConflict?: (taskId: string) => Promise<Task>;
+  onLatestTaskLoaded?: (task: Task) => void;
   isConflict?: (error: unknown) => boolean;
   onSaveError?: (error: unknown, taskId: string) => void;
 }
@@ -94,6 +102,43 @@ function defaultIsConflict(error: unknown): boolean {
   return status === 409 || code === "conflict" || code === "version_conflict";
 }
 
+interface TaskDraftSyncLifecycleOptions {
+  isAutoSaveEnabled: () => boolean;
+  flushAll: () => Promise<void>;
+  cancelScheduled: () => void;
+}
+
+/**
+ * Keeps lifecycle delivery policy in one testable place. The callback reads
+ * the current mode so switching to manual save also disables already-bound
+ * page lifecycle listeners.
+ */
+export function bindTaskDraftSyncLifecycle(
+  options: TaskDraftSyncLifecycleOptions,
+  eventOptions: DraftFlushEventOptions = {},
+): () => void {
+  const unbind = bindDraftFlushEvents(
+    {
+      flush: () =>
+        options.isAutoSaveEnabled()
+          ? options.flushAll()
+          : Promise.resolve(),
+    },
+    eventOptions,
+  );
+
+  return () => {
+    unbind();
+    const pendingFlush = options.isAutoSaveEnabled()
+      ? options.flushAll()
+      : null;
+    options.cancelScheduled();
+    void pendingFlush?.catch(() => {
+      // The safety record remains available on the next editor mount.
+    });
+  };
+}
+
 /**
  * Local editing state and server state intentionally live in separate layers:
  * server refreshes update `persisted`; dirty fields remain in `values` until the
@@ -102,18 +147,22 @@ function defaultIsConflict(error: unknown): boolean {
 export function useTaskDraftSync(
   options: UseTaskDraftSyncOptions,
 ): UseTaskDraftSyncResult {
+  const autoSaveEnabled = options.autoSave !== false;
   const [draftsById, setDraftsById] = useState<Record<string, TaskDraft>>({});
   const draftsRef = useRef(draftsById);
   const mountedRef = useRef(false);
   const saveTaskRef = useRef(options.saveTask);
   const canFlushRef = useRef(options.canFlush);
+  const autoSaveRef = useRef(autoSaveEnabled);
   const loadLatestTaskOnConflictRef = useRef(
     options.loadLatestTaskOnConflict,
   );
+  const onLatestTaskLoadedRef = useRef(options.onLatestTaskLoaded);
   const conflictRef = useRef(options.isConflict ?? defaultIsConflict);
   const onSaveErrorRef = useRef(options.onSaveError);
   const safetyStoreRef = useRef(options.safetyStore);
   const queueRef = useRef<TaskMutationQueue<Task> | null>(null);
+  const queueGenerationRef = useRef(0);
   const schedulerRef = useRef<DraftFlushScheduler | null>(null);
   const flushTaskRef = useRef<(taskId: string) => Promise<Task | null>>(
     async () => null,
@@ -121,7 +170,9 @@ export function useTaskDraftSync(
 
   saveTaskRef.current = options.saveTask;
   canFlushRef.current = options.canFlush;
+  autoSaveRef.current = autoSaveEnabled;
   loadLatestTaskOnConflictRef.current = options.loadLatestTaskOnConflict;
+  onLatestTaskLoadedRef.current = options.onLatestTaskLoaded;
   conflictRef.current = options.isConflict ?? defaultIsConflict;
   onSaveErrorRef.current = options.onSaveError;
   safetyStoreRef.current = options.safetyStore;
@@ -174,13 +225,19 @@ export function useTaskDraftSync(
     [persistSafetyDraft],
   );
 
-  if (!queueRef.current) {
-    queueRef.current = createTaskMutationQueue<Task>({
+  const createMutationQueue = useCallback(
+    () => createTaskMutationQueue<Task>({
       execute: (taskId, changes, context) =>
         saveTaskRef.current(taskId, changes, context),
       versionOf: taskVersion,
-    });
-  }
+    }),
+    [],
+  );
+  const ensureMutationQueue = useCallback(() => {
+    if (!queueRef.current) queueRef.current = createMutationQueue();
+    return queueRef.current;
+  }, [createMutationQueue]);
+  ensureMutationQueue();
 
   const flushTask = useCallback(
     async (taskId: string): Promise<Task | null> => {
@@ -199,33 +256,51 @@ export function useTaskDraftSync(
         current ? setTaskDraftStatus(current, "saving") : current,
       );
 
+      const queue = ensureMutationQueue();
+      const queueGeneration = queueGenerationRef.current;
+      const queueIsCurrent = () =>
+        queueGeneration === queueGenerationRef.current
+        && queue === queueRef.current;
+
       try {
-        const saved = await queueRef.current!.enqueue(
+        const saved = await queue.enqueue(
           taskId,
           changes,
           draft.baseVersion,
         );
+        if (!queueIsCurrent()) return null;
         const merged = commitDraft(taskId, (current) =>
           current
             ? acknowledgeTaskDraftSave(current, saved, changes)
             : createTaskDraft(saved),
         );
-        if (merged && merged.dirtyFields.size > 0) {
+        if (
+          autoSaveRef.current
+          && merged
+          && merged.dirtyFields.size > 0
+        ) {
           schedulerRef.current?.schedule(taskId);
         }
         return saved;
       } catch (error) {
+        if (!queueIsCurrent()) return null;
         const conflict = conflictRef.current(error);
         if (conflict && loadLatestTaskOnConflictRef.current) {
           try {
             const latest = await loadLatestTaskOnConflictRef.current(taskId);
+            if (!queueIsCurrent()) return null;
+            onLatestTaskLoadedRef.current?.(latest);
             const rebased = commitDraft(taskId, (current) =>
               current
                 ? mergeServerTaskIntoDraft(current, latest)
                 : createTaskDraft(latest),
             );
             if (rebased?.status !== "conflict") {
-              if (rebased && rebased.dirtyFields.size > 0) {
+              if (
+                autoSaveRef.current
+                && rebased
+                && rebased.dirtyFields.size > 0
+              ) {
                 schedulerRef.current?.schedule(taskId);
               }
               // A version conflict is only a user-visible field conflict when
@@ -236,6 +311,7 @@ export function useTaskDraftSync(
             onSaveErrorRef.current?.(error, taskId);
             throw error;
           } catch (refreshError) {
+            if (!queueIsCurrent()) return null;
             if (refreshError === error) throw error;
             commitDraft(taskId, (current) =>
               current
@@ -259,7 +335,7 @@ export function useTaskDraftSync(
         throw error;
       }
     },
-    [commitDraft],
+    [commitDraft, ensureMutationQueue],
   );
   flushTaskRef.current = flushTask;
 
@@ -296,7 +372,10 @@ export function useTaskDraftSync(
     schedulerRef.current = createDraftFlushScheduler({
       debounceMs: options.debounceMs,
       maxWaitMs: options.maxWaitMs,
-      flush: (taskId) => flushTaskRef.current(taskId).then(() => undefined),
+      flush: (taskId) =>
+        autoSaveRef.current
+          ? flushTaskRef.current(taskId).then(() => undefined)
+          : Promise.resolve(),
       onError: () => {
         // flushTask already records and reports the error.
       },
@@ -362,7 +441,11 @@ export function useTaskDraftSync(
         taskId,
         (draft) => draft && editTaskDraft(draft, changes),
       )!;
-      if (next.dirtyFields.size > 0 && next.status !== "conflict") {
+      if (
+        autoSaveRef.current
+        && next.dirtyFields.size > 0
+        && next.status !== "conflict"
+      ) {
         schedulerRef.current?.schedule(taskId);
       } else {
         schedulerRef.current?.cancel(taskId);
@@ -396,6 +479,17 @@ export function useTaskDraftSync(
   const removeDraft = useCallback(
     (taskId: string) => {
       schedulerRef.current?.cancel(taskId);
+      if (!draftsRef.current[taskId]) {
+        const safetyStore = safetyStoreRef.current;
+        if (safetyStore) {
+          try {
+            safetyStore.storage.removeItem(safetyStore.keyForTask(taskId));
+          } catch {
+            // Best effort only.
+          }
+        }
+        return;
+      }
       commitDraft(taskId, () => undefined);
     },
     [commitDraft],
@@ -403,9 +497,13 @@ export function useTaskDraftSync(
 
   const detachAllDrafts = useCallback(() => {
     schedulerRef.current?.cancel();
+    const staleQueue = queueRef.current;
+    queueGenerationRef.current += 1;
+    queueRef.current = createMutationQueue();
+    staleQueue?.dispose(new Error("Task draft owner changed"));
     draftsRef.current = {};
     if (mountedRef.current) setDraftsById({});
-  }, []);
+  }, [createMutationQueue]);
 
   const resolveConflict = useCallback(
     (
@@ -419,7 +517,9 @@ export function useTaskDraftSync(
       const next = commitDraft(taskId, (draft) =>
         draft ? setTaskDraftStatus(draft, "dirty") : draft,
       );
-      if (next?.dirtyFields.size) schedulerRef.current?.schedule(taskId);
+      if (autoSaveRef.current && next?.dirtyFields.size) {
+        schedulerRef.current?.schedule(taskId);
+      }
     },
     [commitDraft, discardDraft],
   );
@@ -434,22 +534,29 @@ export function useTaskDraftSync(
   );
 
   useEffect(() => {
+    if (!autoSaveEnabled) schedulerRef.current?.cancel();
+  }, [autoSaveEnabled]);
+
+  useEffect(() => {
     mountedRef.current = true;
+    ensureMutationQueue();
     setDraftsById(draftsRef.current);
-    const unbind = bindDraftFlushEvents({ flush: flushAll });
+    const disposeLifecycle = bindTaskDraftSyncLifecycle({
+      isAutoSaveEnabled: () => autoSaveRef.current,
+      flushAll,
+      cancelScheduled: () => schedulerRef.current?.cancel(),
+    });
     return () => {
       mountedRef.current = false;
-      unbind();
-      // Enter the save pipeline before cancelling trailing timers. This keeps
-      // a route change from silently demoting a valid 900 ms draft to
-      // localStorage-only recovery. Invalid/conflicting drafts remain in the
-      // scoped safety store and are never force-submitted.
-      void flushAll().catch(() => {
-        // The safety record remains available on the next editor mount.
-      });
-      schedulerRef.current?.cancel();
+      // Autosave enters the save pipeline before trailing timers are cancelled.
+      // Manual drafts remain only in their user-scoped safety store.
+      disposeLifecycle();
+      const staleQueue = queueRef.current;
+      queueGenerationRef.current += 1;
+      queueRef.current = null;
+      staleQueue?.dispose(new Error("Task draft sync unmounted"));
     };
-  }, [flushAll]);
+  }, [ensureMutationQueue, flushAll]);
 
   return {
     draftsById,

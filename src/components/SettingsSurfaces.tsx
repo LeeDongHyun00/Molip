@@ -1,11 +1,9 @@
 import {
   useEffect,
   useState,
-  type FormEvent,
 } from "react";
 
 import {
-  newIdempotencyKey,
   type Project,
   type User,
 } from "../api";
@@ -70,7 +68,6 @@ export function AccountSettings({
 interface ProjectSectionProps {
   projects: Project[];
   busy: boolean;
-  onCreate(name: string, idempotencyKey: string): Promise<boolean>;
   onUpdate(project: Project, name: string): Promise<void>;
   onDelete(project: Project): Promise<void>;
 }
@@ -78,42 +75,15 @@ interface ProjectSectionProps {
 export function ProjectSection({
   projects,
   busy,
-  onCreate,
   onUpdate,
   onDelete,
 }: ProjectSectionProps) {
-  const [name, setName] = useState("");
-  const [createKey, setCreateKey] = useState(newIdempotencyKey);
-
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    if (await onCreate(trimmed, createKey)) {
-      setName("");
-      setCreateKey(newIdempotencyKey());
-    }
-  }
-
   return (
     <section className="panel" aria-labelledby="projects-title">
       <h2 id="projects-title">프로젝트</h2>
-      <form className="inline-form" onSubmit={create}>
-        <label>
-          새 프로젝트 이름
-          <input
-            required
-            maxLength={100}
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              setCreateKey(newIdempotencyKey());
-            }}
-          />
-        </label>
-        <button disabled={busy}>추가</button>
-      </form>
-      {projects.length === 0 ? <p>아직 프로젝트가 없습니다.</p> : null}
+      {projects.length === 0 ? (
+        <p>사이드바의 프로젝트 + 버튼에서 첫 프로젝트를 추가할 수 있습니다.</p>
+      ) : null}
       <ul className="plain-list">
         {projects.map((project) => (
           <ProjectRow

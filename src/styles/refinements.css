@@ -15,6 +15,43 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.task-selection-bar {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 7px 10px 7px 16px;
+  border-radius: 14px;
+  color: var(--focus-deep);
+  background: var(--focus-soft);
+  box-shadow: 0 14px 34px -30px rgba(31, 79, 209, 0.58);
+}
+
+.task-selection-bar > strong {
+  font-size: 13px;
+}
+
+.task-selection-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selection-delete-button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--danger);
+  background: color-mix(in srgb, white 70%, var(--focus-soft));
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .filter-card {
   padding: 18px;
   border-radius: 20px;
@@ -121,8 +158,8 @@
     forced-color-adjust: none;
   }
 
-  .quick-edit-scroll,
   .task-dialog,
+  .project-dialog,
   .focus-controls {
     scrollbar-color: CanvasText Canvas;
     scrollbar-width: auto;

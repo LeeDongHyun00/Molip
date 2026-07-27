@@ -10,9 +10,14 @@ import {
   formatDuration,
 } from "../domain.js";
 import {
-  countdownProgress,
-  countdownSeconds,
+  advanceDurationTimerAccounting,
+  taskCountdownState,
+  taskEndDeadlineMs,
   timerDocumentTitle,
+} from "../focus.js";
+import type {
+  DurationTimerAccounting,
+  TaskCountdownState,
 } from "../focus.js";
 import { plannedTaskMinutes } from "../schedule.js";
 
@@ -55,26 +60,85 @@ function useDisplayedTimerSeconds(
   );
 }
 
+/**
+ * Keep duration accounting and wall-clock deadlines below App so the
+ * once-per-second display tick does not repaint the whole workspace.
+ */
+function useTaskCountdown(
+  task: Task | null | undefined,
+  timer: Timer | null,
+  observation: TimerObservation,
+  timeZone: string,
+  durationSessionBaselineSeconds: number | null,
+): TaskCountdownState {
+  const activeTimer = timer?.task_id === task?.id ? timer : null;
+  const activeTimerSeconds = useDisplayedTimerSeconds(activeTimer, observation);
+  const accountingRef = useRef<DurationTimerAccounting | null>(null);
+  const accounting = advanceDurationTimerAccounting(accountingRef.current, {
+    taskId: task?.id,
+    persistedSeconds: task?.tracked_seconds ?? 0,
+    timerId: activeTimer?.id,
+    observationSeconds: observation.seconds,
+    displayedActiveSeconds: activeTimerSeconds,
+    sessionBaselineSeconds: activeTimer
+      ? durationSessionBaselineSeconds
+      : null,
+  });
+  accountingRef.current = accounting;
+
+  const deadlineMs = taskEndDeadlineMs(task, timeZone);
+  const [wallClockNowMs, setWallClockNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const initialNowMs = Date.now();
+    setWallClockNowMs(initialNowMs);
+    if (deadlineMs === null || deadlineMs <= initialNowMs) return;
+
+    const interval = window.setInterval(() => {
+      const nextNowMs = Date.now();
+      setWallClockNowMs(nextNowMs);
+      if (nextNowMs >= deadlineMs) window.clearInterval(interval);
+    }, 1_000);
+    return () => window.clearInterval(interval);
+  }, [deadlineMs]);
+
+  return taskCountdownState(task, {
+    elapsedSeconds: accounting.elapsedSeconds,
+    nowMs: wallClockNowMs,
+    timeZone,
+  });
+}
+
 export function TimerRuntime({
   timer,
   task,
   observation,
+  timeZone,
   timerEnded,
+  timerPending,
+  durationSessionBaselineSeconds,
   onElapsed,
 }: {
   timer: Timer | null;
   task: Task | undefined;
   observation: TimerObservation;
+  timeZone: string;
   timerEnded: boolean;
-  onElapsed(): void;
+  timerPending: boolean;
+  durationSessionBaselineSeconds: number | null;
+  onElapsed(): Promise<boolean>;
 }) {
-  const elapsedSeconds = useDisplayedTimerSeconds(timer, observation);
-  const plannedMinutes = plannedTaskMinutes(task);
-  const remainingSeconds = countdownSeconds(
-    plannedMinutes,
-    elapsedSeconds,
+  const countdown = useTaskCountdown(
+    task,
+    timer,
+    observation,
+    timeZone,
+    durationSessionBaselineSeconds,
   );
+  const remainingSeconds = countdown.remainingSeconds;
   const elapsedTimerIdRef = useRef<string | null>(null);
+  const retryTimeoutRef = useRef<number | null>(null);
+  const autoStopGenerationRef = useRef(0);
+  const [retryRevision, setRetryRevision] = useState(0);
 
   useEffect(() => {
     document.title = timerDocumentTitle(
@@ -83,19 +147,71 @@ export function TimerRuntime({
       "몰입",
     );
   }, [remainingSeconds, timer?.status, timerEnded]);
+  useEffect(() => () => {
+    autoStopGenerationRef.current += 1;
+    elapsedTimerIdRef.current = null;
+    if (retryTimeoutRef.current !== null) {
+      window.clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = null;
+    }
+  }, []);
   useEffect(() => {
+    if (!timer || remainingSeconds > 0) {
+      elapsedTimerIdRef.current = null;
+      if (retryTimeoutRef.current !== null) {
+        window.clearTimeout(retryTimeoutRef.current);
+        retryTimeoutRef.current = null;
+      }
+      return;
+    }
     if (
-      !timer
-      || timer.status !== "running"
-      || plannedMinutes <= 0
-      || remainingSeconds > 0
+      timerPending
+      || (
+        countdown.mode === "duration"
+        && timer.status !== "running"
+      )
+      || !countdown.available
       || elapsedTimerIdRef.current === timer.id
     ) {
       return;
     }
-    elapsedTimerIdRef.current = timer.id;
-    onElapsed();
-  }, [onElapsed, plannedMinutes, remainingSeconds, timer]);
+    const timerId = timer.id;
+    const generation = autoStopGenerationRef.current;
+    const scheduleRetry = () => {
+      if (
+        generation !== autoStopGenerationRef.current
+        || elapsedTimerIdRef.current !== timerId
+      ) {
+        return;
+      }
+      retryTimeoutRef.current = window.setTimeout(() => {
+        retryTimeoutRef.current = null;
+        if (
+          generation !== autoStopGenerationRef.current
+          || elapsedTimerIdRef.current !== timerId
+        ) {
+          return;
+        }
+        elapsedTimerIdRef.current = null;
+        setRetryRevision((current) => current + 1);
+      }, 1_000);
+    };
+    elapsedTimerIdRef.current = timerId;
+    void onElapsed().then(
+      (applied) => {
+        if (!applied) scheduleRetry();
+      },
+      scheduleRetry,
+    );
+  }, [
+    countdown.available,
+    countdown.mode,
+    onElapsed,
+    remainingSeconds,
+    retryRevision,
+    timer,
+    timerPending,
+  ]);
   return null;
 }
 
@@ -105,38 +221,44 @@ export function TimerDock({
   task,
   fallbackTask,
   observation,
+  timeZone,
   timerEnded,
   timerPending,
+  durationSessionBaselineSeconds,
   startBlocked,
   onStart,
   onAction,
   onOpenFocus,
   onNavigate,
+  onAddProject,
 }: {
   view: TimerSurfaceView;
   timer: Timer | null;
   task: Task | undefined;
   fallbackTask: Task | null;
   observation: TimerObservation;
+  timeZone: string;
   timerEnded: boolean;
   timerPending: boolean;
+  durationSessionBaselineSeconds: number | null;
   startBlocked: boolean;
   onStart(task: Task): Promise<void>;
   onAction(action: TimerAction): Promise<void>;
   onOpenFocus(): void;
   onNavigate(view: TimerNavigationView): void;
+  onAddProject(): void;
 }) {
-  const elapsedSeconds = useDisplayedTimerSeconds(timer, observation);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationButtonRef = useRef<HTMLButtonElement>(null);
   const dockTask = task ?? fallbackTask;
-  const dockRemainingSeconds = countdownSeconds(
-    plannedTaskMinutes(dockTask),
-    timer ? elapsedSeconds : 0,
+  const countdown = useTaskCountdown(
+    dockTask,
+    timer,
+    observation,
+    timeZone,
+    durationSessionBaselineSeconds,
   );
-  const visibleRemainingSeconds = timerEnded && !timer
-    ? 0
-    : dockRemainingSeconds;
+  const visibleRemainingSeconds = countdown.remainingSeconds;
 
   return (
     <section
@@ -201,6 +323,8 @@ export function TimerDock({
               || startBlocked
               || !fallbackTask
               || Boolean(fallbackTask.completed_at)
+              || !countdown.available
+              || visibleRemainingSeconds <= 0
             }
             onClick={() => fallbackTask && void onStart(fallbackTask)}
             aria-label={
@@ -239,7 +363,7 @@ export function TimerDock({
             >
               {([
                 ["today", "오늘"],
-                ["inbox", "찾기"],
+                ["inbox", "검색"],
                 ["calendar", "기록"],
                 ["settings", "설정"],
               ] as const).map(([destination, label]) => (
@@ -255,6 +379,15 @@ export function TimerDock({
                   {label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setNavigationOpen(false);
+                  onAddProject();
+                }}
+              >
+                프로젝트 추가
+              </button>
             </div>
           ) : null}
         </div>
@@ -279,8 +412,10 @@ export function FocusView({
   activeTask,
   selectedTask,
   observation,
+  timeZone,
   timerEnded,
   timerPending,
+  durationSessionBaselineSeconds,
   startBlocked,
   onSelect,
   onStart,
@@ -293,15 +428,16 @@ export function FocusView({
   activeTask: Task | undefined;
   selectedTask: Task | null;
   observation: TimerObservation;
+  timeZone: string;
   timerEnded: boolean;
   timerPending: boolean;
+  durationSessionBaselineSeconds: number | null;
   startBlocked: boolean;
   onSelect(task: Task): void;
   onStart(task: Task): Promise<void>;
   onAction(action: TimerAction): Promise<void>;
   onExit(): void;
 }) {
-  const elapsedSeconds = useDisplayedTimerSeconds(timer, observation);
   const displayTask = activeTask
     ?? selectedTask
     ?? tasks.find((task) => !task.completed_at);
@@ -310,18 +446,15 @@ export function FocusView({
     (task) => !task.completed_at && task.id !== displayTask?.id,
   );
   const plannedMinutes = plannedTaskMinutes(displayTask);
-  const remainingSeconds = timerEnded && !timer
-    ? 0
-    : countdownSeconds(
-      plannedMinutes,
-      timer ? elapsedSeconds : 0,
-    );
-  const progress = timerEnded && !timer
-    ? { ratio: 0, percent: 0 }
-    : countdownProgress(
-      plannedMinutes,
-      timer ? elapsedSeconds : 0,
-    );
+  const countdown = useTaskCountdown(
+    displayTask,
+    timer,
+    observation,
+    timeZone,
+    durationSessionBaselineSeconds,
+  );
+  const remainingSeconds = countdown.remainingSeconds;
+  const progress = countdown.progress;
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -465,6 +598,8 @@ export function FocusView({
                 || startBlocked
                 || !displayTask
                 || Boolean(displayTask.completed_at)
+                || !countdown.available
+                || remainingSeconds <= 0
               }
               onClick={() => displayTask && void onStart(displayTask)}
             >

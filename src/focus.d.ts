@@ -3,6 +3,34 @@ export interface CountdownProgress {
   percent: number;
 }
 
+export interface DurationTimerAccounting {
+  taskId: string | null;
+  timerId: string | null;
+  sessionBaselineSeconds: number;
+  carriedElapsedSeconds: number;
+  elapsedSeconds: number;
+  hasObservedTimer: boolean;
+}
+
+export interface TimerCountdownTask {
+  schedule_input_mode?: string | null;
+  scheduled_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  duration_minutes?: number | null;
+  estimate_minutes?: number | null;
+}
+
+export interface TaskCountdownState {
+  mode: "duration" | "end_time";
+  available: boolean;
+  deadlineMs: number | null;
+  totalSeconds: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  progress: CountdownProgress;
+}
+
 export type TimerDocumentStatus =
   | "running"
   | "paused"
@@ -20,6 +48,39 @@ export function countdownProgress(
   estimateMinutes: number,
   elapsedSeconds: number,
 ): CountdownProgress;
+
+export function durationElapsedSeconds(
+  persistedSeconds: number,
+  sessionBaselineSeconds: number,
+  activeTimerSeconds: number,
+  carriedElapsedSeconds?: number,
+): number;
+
+export function advanceDurationTimerAccounting(
+  previous: DurationTimerAccounting | null | undefined,
+  input: {
+    taskId: string | null | undefined;
+    persistedSeconds: number;
+    timerId: string | null | undefined;
+    observationSeconds: number;
+    displayedActiveSeconds: number;
+    sessionBaselineSeconds?: number | null;
+  },
+): DurationTimerAccounting;
+
+export function taskEndDeadlineMs(
+  task: TimerCountdownTask | null | undefined,
+  timeZone: string,
+): number | null;
+
+export function taskCountdownState(
+  task: TimerCountdownTask | null | undefined,
+  options?: {
+    elapsedSeconds?: number;
+    nowMs?: number;
+    timeZone?: string;
+  },
+): TaskCountdownState;
 
 export function timerDocumentTitle(
   timerStatus: TimerDocumentStatus,

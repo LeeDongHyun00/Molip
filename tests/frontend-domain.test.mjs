@@ -65,7 +65,7 @@ test("prefers server elapsed_seconds and falls back to server_now without device
   );
   assert.equal(
     snapshotElapsedSeconds({ timer: null, server_now: "2026-07-21T00:01:45Z", elapsed_seconds: 999 }),
-    0,
+    999,
   );
 });
 

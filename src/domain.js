@@ -44,10 +44,10 @@ export function elapsedFromServerObservation(
  * @param {{timer:{status:string, accumulated_seconds:number, segment_started_at:string|null}|null, server_now?:string, elapsed_seconds?:number}} snapshot
  */
 export function snapshotElapsedSeconds(snapshot) {
-  if (!snapshot.timer) return 0;
   if (Number.isFinite(snapshot.elapsed_seconds)) {
     return Math.max(0, Math.floor(Number(snapshot.elapsed_seconds)));
   }
+  if (!snapshot.timer) return 0;
   if (snapshot.timer.status !== "running" || !snapshot.timer.segment_started_at) {
     return Math.max(0, Math.floor(Number(snapshot.timer.accumulated_seconds) || 0));
   }
