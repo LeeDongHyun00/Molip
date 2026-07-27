@@ -1,0 +1,79 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="surfaceShadow" x="-30%" y="-30%" width="160%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#161713" flood-opacity=".12"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#161713" flood-opacity=".06"/>
+    </filter>
+    <filter id="dockShadow" x="-30%" y="-60%" width="160%" height="220%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#161713" flood-opacity=".16"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="630" fill="#F3F2ED"/>
+  <circle cx="1060" cy="50" r="270" fill="#FEE500" fill-opacity=".13"/>
+  <circle cx="1140" cy="610" r="220" fill="#2F6BFF" fill-opacity=".06"/>
+
+  <g transform="translate(64 58)">
+    <rect width="62" height="62" rx="18" fill="#FEE500"/>
+    <g transform="translate(16 16) scale(1.5)">
+      <path d="M4.16667 2.5H7.08333C8.23333 2.5 9.16667 3.43333 9.16667 4.58333V6.83333C9.16667 8.05 9.725 9.2 10.6833 9.95L11 10.2L10.6833 10.45C9.725 11.2 9.16667 12.35 9.16667 13.5667V15.4167C9.16667 16.5667 8.23333 17.5 7.08333 17.5H4.16667C3.25 17.5 2.5 16.75 2.5 15.8333V4.16667C2.5 3.25 3.25 2.5 4.16667 2.5Z" fill="#18181A"/>
+      <path d="M16.25 2.5H13.9167C12.675 2.5 11.6667 3.50833 11.6667 4.75V6.75C11.6667 8.01667 11.0833 9.20833 10.0833 9.98333L9.8 10.2L10.0833 10.4167C11.0833 11.1917 11.6667 12.3833 11.6667 13.65V15.25C11.6667 16.4917 12.675 17.5 13.9167 17.5H16.25C16.9417 17.5 17.5 16.9417 17.5 16.25V3.75C17.5 3.05833 16.9417 2.5 16.25 2.5Z" fill="#18181A"/>
+    </g>
+    <text x="82" y="42" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="28" font-weight="700" letter-spacing="-.8">몰입</text>
+  </g>
+
+  <g transform="translate(64 205)">
+    <text fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="15" font-weight="700" letter-spacing="2.4">QUIET FOCUS</text>
+    <text y="73" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="54" font-weight="700" letter-spacing="-2.6">
+      <tspan x="0" dy="0">해야 할 일은 선명하게.</tspan>
+      <tspan x="0" dy="68">집중은 조용하게.</tspan>
+    </text>
+    <text y="242" fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="20" font-weight="500" letter-spacing="-.4">
+      <tspan x="0" dy="0">Todo · 일정 · 집중 타이머</tspan>
+      <tspan x="0" dy="34">결정하고 바로 실행하는 최소한의 흐름</tspan>
+    </text>
+  </g>
+
+  <g filter="url(#surfaceShadow)" transform="translate(704 72)">
+    <rect width="430" height="430" rx="28" fill="#FFFEFA"/>
+    <text x="30" y="50" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="22" font-weight="700">오늘</text>
+    <text x="400" y="49" text-anchor="end" fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="14" font-weight="600">7월 27일</text>
+
+    <g transform="translate(26 80)">
+      <rect width="378" height="82" rx="18" fill="#FFF8B7"/>
+      <circle cx="28" cy="41" r="11" fill="#FEE500"/>
+      <path d="M22 41.5 26.5 46 34.5 36.5" stroke="#161713" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="34" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="16" font-weight="700">출시 체크리스트 정리</text>
+      <text x="52" y="58" fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="13" font-weight="500">09:30–10:15 · 45분</text>
+      <rect x="304" y="24" width="54" height="34" rx="11" fill="#161713"/>
+      <path d="m326 34 10 7-10 7V34Z" fill="white"/>
+    </g>
+
+    <g transform="translate(26 176)">
+      <rect width="378" height="74" rx="18" fill="#F3F2ED"/>
+      <circle cx="28" cy="37" r="11" fill="#FFFEFA"/>
+      <circle cx="28" cy="37" r="5" fill="#F3F2ED"/>
+      <text x="52" y="32" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="16" font-weight="650">접근성 흐름 확인</text>
+      <text x="52" y="55" fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="13" font-weight="500">10:30–11:00 · 30분</text>
+    </g>
+
+    <g transform="translate(26 264)">
+      <rect width="378" height="74" rx="18" fill="#F3F2ED"/>
+      <circle cx="28" cy="37" r="11" fill="#FFFEFA"/>
+      <circle cx="28" cy="37" r="5" fill="#F3F2ED"/>
+      <text x="52" y="32" fill="#161713" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="16" font-weight="650">배포 전 테스트</text>
+      <text x="52" y="55" fill="#66675F" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="13" font-weight="500">11:10–11:35 · 25분</text>
+    </g>
+
+    <g filter="url(#dockShadow)" transform="translate(24 360)">
+      <rect width="382" height="92" rx="24" fill="#18181A"/>
+      <text x="22" y="30" fill="#AEB0A8" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="11" font-weight="700" letter-spacing="1.1">집중 중</text>
+      <text x="22" y="58" fill="#FFFFFF" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="15" font-weight="650">출시 체크리스트 정리</text>
+      <text x="274" y="55" text-anchor="end" fill="#FFFFFF" font-family="SF Mono, Menlo, monospace" font-size="25" font-weight="500">18:42</text>
+      <circle cx="340" cy="46" r="24" fill="#FEE500"/>
+      <path d="M333 36.5 347 46l-14 9.5v-19Z" fill="#18181A"/>
+    </g>
+  </g>
+
+  <text x="64" y="586" fill="#8A8B84" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="13" font-weight="600">molip · quiet focus</text>
+</svg>

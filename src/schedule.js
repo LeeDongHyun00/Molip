@@ -275,3 +275,379 @@ export function stepIsoDatePart(value, part, amount = 1) {
     day: date.getUTCDate(),
   });
 }
+
+export const MIN_SCHEDULE_DURATION_MINUTES = 5;
+export const MAX_SCHEDULE_DURATION_MINUTES = 24 * 60;
+
+/** @template T @param {T} value */
+function valid(value) {
+  return { valid: true, value };
+}
+
+/** @param {string} code @param {string} message */
+function invalid(code, message) {
+  return { valid: false, code, message };
+}
+
+/**
+ * Validate a user-entered duration independently from its start time.
+ *
+ * @param {unknown} value
+ * @returns {{valid:true,value:number}|{valid:false,code:string,message:string}}
+ */
+export function validateDurationMinutes(value) {
+  if (
+    !Number.isInteger(value)
+    || value < MIN_SCHEDULE_DURATION_MINUTES
+    || value > MAX_SCHEDULE_DURATION_MINUTES
+  ) {
+    return invalid(
+      "duration-out-of-range",
+      `소요 시간은 ${MIN_SCHEDULE_DURATION_MINUTES}분 이상 ${MAX_SCHEDULE_DURATION_MINUTES}분 이하여야 합니다.`,
+    );
+  }
+  return valid(value);
+}
+
+/** @param {string} value */
+function clockMinutes(value) {
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+}
+
+/** @param {number} value */
+function formatClockMinutes(value) {
+  return `${twoDigits(Math.floor(value / 60))}:${twoDigits(value % 60)}`;
+}
+
+/**
+ * Resolve either end-time or duration input into one canonical, same-day
+ * schedule. Both the derived end time and duration are returned so switching
+ * input modes never loses information.
+ *
+ * A duration may independently be valid at 1,440 minutes, but no 1,440-minute
+ * range fits inside a single civil date. The same-day check therefore remains
+ * a separate validation step.
+ *
+ * @param {{
+ *   mode:"end-time"|"duration",
+ *   startTime:string|null|undefined,
+ *   endTime?:string|null,
+ *   durationMinutes?:number|null
+ * }} input
+ * @returns {{
+ *   valid:true,
+ *   value:{
+ *     inputMode:"end-time"|"duration",
+ *     startTime:string,
+ *     endTime:string,
+ *     durationMinutes:number
+ *   }
+ * }|{valid:false,code:string,message:string}}
+ */
+export function resolveScheduleTiming(input) {
+  if (!input || !["end-time", "duration"].includes(input.mode)) {
+    return invalid("invalid-input-mode", "시간 입력 방식을 확인해 주세요.");
+  }
+
+  const startTime = normalizeClockTime(input.startTime);
+  if (!startTime) {
+    return invalid("invalid-start-time", "시작 시각을 확인해 주세요.");
+  }
+  const startMinutes = clockMinutes(startTime);
+
+  if (input.mode === "end-time") {
+    const endTime = normalizeClockTime(input.endTime);
+    if (!endTime) {
+      return invalid("invalid-end-time", "종료 시각을 확인해 주세요.");
+    }
+
+    const endMinutes = clockMinutes(endTime);
+    if (endMinutes <= startMinutes) {
+      return invalid(
+        "same-day-boundary",
+        "종료 시각은 같은 날짜의 시작 시각보다 늦어야 합니다.",
+      );
+    }
+
+    const duration = validateDurationMinutes(endMinutes - startMinutes);
+    if (!duration.valid) return duration;
+    return valid({
+      inputMode: "end-time",
+      startTime,
+      endTime,
+      durationMinutes: duration.value,
+    });
+  }
+
+  const duration = validateDurationMinutes(input.durationMinutes);
+  if (!duration.valid) return duration;
+  const endMinutes = startMinutes + duration.value;
+  if (endMinutes >= MINUTES_PER_DAY) {
+    return invalid(
+      "same-day-boundary",
+      "소요 시간이 같은 날짜의 자정을 넘을 수 없습니다.",
+    );
+  }
+
+  return valid({
+    inputMode: "duration",
+    startTime,
+    endTime: formatClockMinutes(endMinutes),
+    durationMinutes: duration.value,
+  });
+}
+
+/**
+ * Validate an absolute civil reminder without applying the device time zone.
+ * A reminder must be strictly earlier than the scheduled start; reminders on
+ * previous dates are valid.
+ *
+ * @param {{
+ *   scheduleDate:string|null|undefined,
+ *   startTime:string|null|undefined,
+ *   reminderDate:string|null|undefined,
+ *   reminderTime:string|null|undefined
+ * }} input
+ * @returns {{
+ *   valid:true,
+ *   value:{
+ *     scheduleDate:string,
+ *     startTime:string,
+ *     reminderDate:string,
+ *     reminderTime:string
+ *   }
+ * }|{valid:false,code:string,message:string}}
+ */
+export function validateReminderBeforeStart(input) {
+  if (!parseIsoDate(input?.scheduleDate)) {
+    return invalid("invalid-schedule-date", "일정 날짜를 확인해 주세요.");
+  }
+  const startTime = normalizeClockTime(input?.startTime);
+  if (!startTime) {
+    return invalid("invalid-start-time", "시작 시각을 확인해 주세요.");
+  }
+  if (!parseIsoDate(input?.reminderDate)) {
+    return invalid("invalid-reminder-date", "알람 날짜를 확인해 주세요.");
+  }
+  const reminderTime = normalizeClockTime(input?.reminderTime);
+  if (!reminderTime) {
+    return invalid("invalid-reminder-time", "알람 시각을 확인해 주세요.");
+  }
+
+  const scheduleDate = input.scheduleDate;
+  const reminderDate = input.reminderDate;
+  const scheduledStart = `${scheduleDate}T${startTime}`;
+  const reminderAt = `${reminderDate}T${reminderTime}`;
+  if (reminderAt >= scheduledStart) {
+    return invalid(
+      "reminder-not-before-start",
+      "알람은 일정 시작 전으로 설정해 주세요.",
+    );
+  }
+
+  return valid({
+    scheduleDate,
+    startTime,
+    reminderDate,
+    reminderTime,
+  });
+}
+
+const RECURRENCE_FREQUENCIES = ["daily", "weekly", "monthly", "yearly"];
+const RECURRENCE_PRESETS = ["none", ...RECURRENCE_FREQUENCIES, "custom"];
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const WEEKDAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
+
+/** @param {unknown} values */
+function normalizeWeekdays(values) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  if (
+    values.some(
+      (value) => !Number.isInteger(value) || value < 0 || value > 6,
+    )
+  ) return null;
+  const unique = new Set(values);
+  return WEEKDAY_ORDER.filter((weekday) => unique.has(weekday));
+}
+
+/**
+ * Normalize recurrence presets and validate custom weekly/end rules.
+ *
+ * @param {{
+ *   preset:"none"|"daily"|"weekly"|"monthly"|"yearly"|"custom",
+ *   frequency?:"daily"|"weekly"|"monthly"|"yearly",
+ *   interval?:number,
+ *   weekdays?:number[],
+ *   end?:
+ *     |{type:"never"}
+ *     |{type:"until",date:string}
+ *     |{type:"count",count:number}
+ * }} input
+ * @param {string} startDate
+ * @returns {{
+ *   valid:true,
+ *   value:null|{
+ *     frequency:"daily"|"weekly"|"monthly"|"yearly",
+ *     interval:number,
+ *     weekdays:number[],
+ *     end:
+ *       |{type:"never"}
+ *       |{type:"until",date:string}
+ *       |{type:"count",count:number}
+ *   }
+ * }|{valid:false,code:string,message:string}}
+ */
+export function validateRecurrence(input, startDate) {
+  if (!input || !RECURRENCE_PRESETS.includes(input.preset)) {
+    return invalid("invalid-recurrence-preset", "반복 방식을 확인해 주세요.");
+  }
+  if (input.preset === "none") return valid(null);
+  if (!parseIsoDate(startDate)) {
+    return invalid("invalid-recurrence-start", "반복 시작 날짜를 확인해 주세요.");
+  }
+
+  const frequency =
+    input.preset === "custom" ? input.frequency : input.preset;
+  if (!RECURRENCE_FREQUENCIES.includes(frequency)) {
+    return invalid("invalid-recurrence-frequency", "반복 주기를 확인해 주세요.");
+  }
+
+  const interval = input.preset === "custom" ? input.interval ?? 1 : 1;
+  if (!Number.isInteger(interval) || interval < 1 || interval > 99) {
+    return invalid(
+      "invalid-recurrence-interval",
+      "반복 간격은 1 이상 99 이하의 정수여야 합니다.",
+    );
+  }
+
+  let weekdays = [];
+  if (frequency === "weekly") {
+    const normalized = normalizeWeekdays(input.weekdays);
+    if (!normalized) {
+      return invalid(
+        "invalid-recurrence-weekdays",
+        "매주 반복할 요일을 하나 이상 선택해 주세요.",
+      );
+    }
+    weekdays = normalized;
+  }
+
+  const end = input.end ?? { type: "never" };
+  if (!end || !["never", "until", "count"].includes(end.type)) {
+    return invalid("invalid-recurrence-end", "반복 종료 조건을 확인해 주세요.");
+  }
+  if (end.type === "until") {
+    if (!parseIsoDate(end.date)) {
+      return invalid(
+        "invalid-recurrence-until",
+        "반복 종료 날짜를 확인해 주세요.",
+      );
+    }
+    if (end.date < startDate) {
+      return invalid(
+        "recurrence-until-before-start",
+        "반복 종료 날짜는 시작 날짜보다 빠를 수 없습니다.",
+      );
+    }
+  }
+  if (
+    end.type === "count"
+    && (
+      !Number.isInteger(end.count)
+      || end.count < 1
+      || end.count > 999
+    )
+  ) {
+    return invalid(
+      "invalid-recurrence-count",
+      "반복 횟수는 1 이상 999 이하의 정수여야 합니다.",
+    );
+  }
+
+  return valid({
+    frequency,
+    interval,
+    weekdays,
+    end:
+      end.type === "until"
+        ? { type: "until", date: end.date }
+        : end.type === "count"
+          ? { type: "count", count: end.count }
+          : { type: "never" },
+  });
+}
+
+/** @param {number} minutes */
+function formatMinuteDuration(minutes) {
+  const hours = Math.floor(minutes / 60);
+  const remaining = minutes % 60;
+  if (hours === 0) return `${remaining}분`;
+  if (remaining === 0) return `${hours}시간`;
+  return `${hours}시간 ${remaining}분`;
+}
+
+/**
+ * Format a canonical timing value without depending on the device locale.
+ *
+ * @param {{startTime:string,endTime:string,durationMinutes?:number}} timing
+ */
+export function formatScheduleTimingSummary(timing) {
+  const resolved = resolveScheduleTiming({
+    mode: "end-time",
+    startTime: timing?.startTime,
+    endTime: timing?.endTime,
+  });
+  if (!resolved.valid) return null;
+  return `${resolved.value.startTime}–${resolved.value.endTime} · ${formatMinuteDuration(resolved.value.durationMinutes)}`;
+}
+
+/**
+ * Format a normalized recurrence rule for compact task and editor surfaces.
+ *
+ * @param {{
+ *   frequency:"daily"|"weekly"|"monthly"|"yearly",
+ *   interval:number,
+ *   weekdays:number[],
+ *   end:
+ *     |{type:"never"}
+ *     |{type:"until",date:string}
+ *     |{type:"count",count:number}
+ * }|null} rule
+ */
+export function formatRecurrenceSummary(rule) {
+  if (rule === null) return "반복 안 함";
+  if (
+    !rule
+    || !RECURRENCE_FREQUENCIES.includes(rule.frequency)
+    || !Number.isInteger(rule.interval)
+    || rule.interval < 1
+  ) return null;
+
+  let summary;
+  if (rule.frequency === "daily") {
+    summary = rule.interval === 1 ? "매일" : `${rule.interval}일마다`;
+  } else if (rule.frequency === "weekly") {
+    const weekdays = normalizeWeekdays(rule.weekdays);
+    if (!weekdays) return null;
+    const prefix = rule.interval === 1 ? "매주" : `${rule.interval}주마다`;
+    summary = `${prefix} ${weekdays.map((day) => WEEKDAY_NAMES[day]).join("·")}`;
+  } else if (rule.frequency === "monthly") {
+    summary = rule.interval === 1 ? "매월" : `${rule.interval}개월마다`;
+  } else {
+    summary = rule.interval === 1 ? "매년" : `${rule.interval}년마다`;
+  }
+
+  if (rule.end?.type === "until" && parseIsoDate(rule.end.date)) {
+    const date = parseIsoDate(rule.end.date);
+    return `${summary} · ${date.year}. ${date.month}. ${date.day}.까지`;
+  }
+  if (
+    rule.end?.type === "count"
+    && Number.isInteger(rule.end.count)
+    && rule.end.count > 0
+  ) {
+    return `${summary} · ${rule.end.count}회`;
+  }
+  if (rule.end?.type !== "never") return null;
+  return summary;
+}

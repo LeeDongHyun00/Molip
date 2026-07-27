@@ -1,0 +1,13 @@
+{
+  "asset": "public/og.png",
+  "source": "creative/og/molip-og.svg",
+  "width": 1200,
+  "height": 630,
+  "format": "png",
+  "brandMark": "Molip Focus Gap",
+  "copy": [
+    "해야 할 일은 선명하게.",
+    "집중은 조용하게.",
+    "Todo · 일정 · 집중 타이머"
+  ]
+}

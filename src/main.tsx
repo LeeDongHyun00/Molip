@@ -2,7 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import App from "./App";
+import ErrorBoundary from "./ErrorBoundary";
 import LegalPage, { resolveLegalPage } from "./LegalPage";
+import { installGlobalErrorReporting } from "./observability";
 import "./styles.css";
 import "./legal.css";
 
@@ -13,9 +15,12 @@ if (!rootElement) {
 }
 
 const legalPage = resolveLegalPage(window.location.pathname);
+installGlobalErrorReporting();
 
 createRoot(rootElement).render(
   <StrictMode>
-    {legalPage ? <LegalPage kind={legalPage} /> : <App />}
+    <ErrorBoundary>
+      {legalPage ? <LegalPage kind={legalPage} /> : <App />}
+    </ErrorBoundary>
   </StrictMode>,
 );

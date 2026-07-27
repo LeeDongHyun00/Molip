@@ -151,7 +151,7 @@ final class AppModel {
         guard let parsed = TaskParser.parse(input) else { return }
         let task = FocusTask(
             title: parsed.title,
-            note: "AI가 예상 시간을 반영했어요",
+            note: "입력한 시간을 계획에 반영했어요",
             plannedMinutes: parsed.plannedMinutes
         )
         tasks.insert(task, at: 0)

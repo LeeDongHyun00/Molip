@@ -2,16 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  MAX_SCHEDULE_DURATION_MINUTES,
+  MIN_SCHEDULE_DURATION_MINUTES,
   addMinutesToClock,
   changeIsoDatePart,
   composeClockTime,
+  formatRecurrenceSummary,
+  formatScheduleTimingSummary,
   normalizeClockTime,
   parseClockTime,
   parseIsoDate,
   plannedMinutesBetween,
   plannedTaskMinutes,
+  resolveScheduleTiming,
   stepClockTime,
   stepIsoDatePart,
+  validateDurationMinutes,
+  validateRecurrence,
+  validateReminderBeforeStart,
 } from "../src/schedule.js";
 
 test("parses PostgreSQL clock values into 12-hour display parts", () => {
@@ -112,4 +120,234 @@ test("steps date segments across month and year boundaries in UTC", () => {
   assert.equal(stepIsoDatePart("2026-12-31", "day", 1), "2027-01-01");
   assert.equal(stepIsoDatePart("2026-01-01", "day", -1), "2025-12-31");
   assert.equal(stepIsoDatePart("2026-01-01", "week", 1), null);
+});
+
+test("validates the inclusive duration limits without coercion", () => {
+  assert.equal(MIN_SCHEDULE_DURATION_MINUTES, 5);
+  assert.equal(MAX_SCHEDULE_DURATION_MINUTES, 1_440);
+  assert.deepEqual(validateDurationMinutes(5), { valid: true, value: 5 });
+  assert.deepEqual(validateDurationMinutes(1_440), {
+    valid: true,
+    value: 1_440,
+  });
+  for (const value of [4, 1_441, 25.5, "25", null]) {
+    const result = validateDurationMinutes(value);
+    assert.equal(result.valid, false);
+    assert.equal(result.code, "duration-out-of-range");
+  }
+});
+
+test("converts end-time and duration modes into one canonical timing", () => {
+  assert.deepEqual(resolveScheduleTiming({
+    mode: "end-time",
+    startTime: "09:00:30",
+    endTime: "10:35:59",
+  }), {
+    valid: true,
+    value: {
+      inputMode: "end-time",
+      startTime: "09:00",
+      endTime: "10:35",
+      durationMinutes: 95,
+    },
+  });
+
+  assert.deepEqual(resolveScheduleTiming({
+    mode: "duration",
+    startTime: "09:00",
+    durationMinutes: 95,
+  }), {
+    valid: true,
+    value: {
+      inputMode: "duration",
+      startTime: "09:00",
+      endTime: "10:35",
+      durationMinutes: 95,
+    },
+  });
+});
+
+test("rejects short ranges and duration input that crosses the civil day", () => {
+  const short = resolveScheduleTiming({
+    mode: "end-time",
+    startTime: "09:00",
+    endTime: "09:04",
+  });
+  assert.equal(short.valid, false);
+  assert.equal(short.code, "duration-out-of-range");
+
+  for (const input of [
+    { mode: "end-time", startTime: "09:00", endTime: "09:00" },
+    { mode: "end-time", startTime: "23:30", endTime: "00:15" },
+    { mode: "duration", startTime: "23:30", durationMinutes: 30 },
+    { mode: "duration", startTime: "00:00", durationMinutes: 1_440 },
+  ]) {
+    const result = resolveScheduleTiming(input);
+    assert.equal(result.valid, false);
+    assert.equal(result.code, "same-day-boundary");
+  }
+
+  assert.equal(resolveScheduleTiming({
+    mode: "duration",
+    startTime: "00:00",
+    durationMinutes: 1_439,
+  }).valid, true);
+});
+
+test("validates reminders strictly before the scheduled civil start", () => {
+  assert.deepEqual(validateReminderBeforeStart({
+    scheduleDate: "2026-07-27",
+    startTime: "09:00:00",
+    reminderDate: "2026-07-27",
+    reminderTime: "08:50:00",
+  }), {
+    valid: true,
+    value: {
+      scheduleDate: "2026-07-27",
+      startTime: "09:00",
+      reminderDate: "2026-07-27",
+      reminderTime: "08:50",
+    },
+  });
+  assert.equal(validateReminderBeforeStart({
+    scheduleDate: "2026-07-27",
+    startTime: "00:05",
+    reminderDate: "2026-07-26",
+    reminderTime: "23:55",
+  }).valid, true);
+
+  for (const reminderTime of ["09:00", "09:01"]) {
+    const result = validateReminderBeforeStart({
+      scheduleDate: "2026-07-27",
+      startTime: "09:00",
+      reminderDate: "2026-07-27",
+      reminderTime,
+    });
+    assert.equal(result.valid, false);
+    assert.equal(result.code, "reminder-not-before-start");
+  }
+  assert.equal(validateReminderBeforeStart({
+    scheduleDate: "2026-02-29",
+    startTime: "09:00",
+    reminderDate: "2026-02-28",
+    reminderTime: "09:00",
+  }).code, "invalid-schedule-date");
+});
+
+test("normalizes recurrence presets and weekly weekdays", () => {
+  assert.deepEqual(validateRecurrence(
+    { preset: "none" },
+    "2026-07-27",
+  ), { valid: true, value: null });
+
+  assert.deepEqual(validateRecurrence({
+    preset: "daily",
+    interval: 20,
+  }, "2026-07-27"), {
+    valid: true,
+    value: {
+      frequency: "daily",
+      interval: 1,
+      weekdays: [],
+      end: { type: "never" },
+    },
+  });
+
+  assert.deepEqual(validateRecurrence({
+    preset: "weekly",
+    weekdays: [5, 1, 5, 0],
+    end: { type: "count", count: 8 },
+  }, "2026-07-27"), {
+    valid: true,
+    value: {
+      frequency: "weekly",
+      interval: 1,
+      weekdays: [1, 5, 0],
+      end: { type: "count", count: 8 },
+    },
+  });
+
+  const noWeekday = validateRecurrence(
+    { preset: "weekly", weekdays: [] },
+    "2026-07-27",
+  );
+  assert.equal(noWeekday.valid, false);
+  assert.equal(noWeekday.code, "invalid-recurrence-weekdays");
+
+  const invalidWeekday = validateRecurrence(
+    { preset: "weekly", weekdays: [1, 7] },
+    "2026-07-27",
+  );
+  assert.equal(invalidWeekday.valid, false);
+  assert.equal(invalidWeekday.code, "invalid-recurrence-weekdays");
+});
+
+test("validates custom recurrence intervals and end conditions", () => {
+  assert.deepEqual(validateRecurrence({
+    preset: "custom",
+    frequency: "weekly",
+    interval: 2,
+    weekdays: [2, 4],
+    end: { type: "until", date: "2026-12-31" },
+  }, "2026-07-27"), {
+    valid: true,
+    value: {
+      frequency: "weekly",
+      interval: 2,
+      weekdays: [2, 4],
+      end: { type: "until", date: "2026-12-31" },
+    },
+  });
+
+  const beforeStart = validateRecurrence({
+    preset: "monthly",
+    end: { type: "until", date: "2026-07-26" },
+  }, "2026-07-27");
+  assert.equal(beforeStart.valid, false);
+  assert.equal(beforeStart.code, "recurrence-until-before-start");
+
+  assert.equal(validateRecurrence({
+    preset: "custom",
+    frequency: "daily",
+    interval: 0,
+  }, "2026-07-27").code, "invalid-recurrence-interval");
+  assert.equal(validateRecurrence({
+    preset: "yearly",
+    end: { type: "count", count: 0 },
+  }, "2026-07-27").code, "invalid-recurrence-count");
+  assert.equal(validateRecurrence({
+    preset: "monthly",
+    end: { type: "until", date: "2026-02-29" },
+  }, "2026-01-01").code, "invalid-recurrence-until");
+});
+
+test("formats compact timing and recurrence summaries", () => {
+  assert.equal(formatScheduleTimingSummary({
+    startTime: "09:00",
+    endTime: "10:35",
+  }), "09:00–10:35 · 1시간 35분");
+  assert.equal(formatScheduleTimingSummary({
+    startTime: "23:30",
+    endTime: "00:30",
+  }), null);
+
+  assert.equal(formatRecurrenceSummary(null), "반복 안 함");
+  assert.equal(formatRecurrenceSummary({
+    frequency: "weekly",
+    interval: 1,
+    weekdays: [5, 1, 3],
+    end: { type: "never" },
+  }), "매주 월·수·금");
+  assert.equal(formatRecurrenceSummary({
+    frequency: "daily",
+    interval: 2,
+    weekdays: [],
+    end: { type: "count", count: 10 },
+  }), "2일마다 · 10회");
+  assert.equal(formatRecurrenceSummary({
+    frequency: "monthly",
+    interval: 1,
+    weekdays: [],
+    end: { type: "until", date: "2026-12-31" },
+  }), "매월 · 2026. 12. 31.까지");
 });

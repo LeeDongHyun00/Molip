@@ -1,29 +1,43 @@
-name: Deploy Supabase
+name: Release Backend and Prepare Sites
 
 on:
   push:
     branches:
       - main
     paths:
+      - ".github/workflows/quality-gates.yml"
       - "supabase/config.toml"
       - "supabase/migrations/**"
       - "supabase/functions/**"
       - ".github/workflows/supabase.yml"
-  workflow_dispatch:
+      - ".openai/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "public/**"
+      - "scripts/**"
+      - "src/**"
+      - "tsconfig.json"
+      - "vite.config.ts"
 
 permissions:
   contents: read
 
 concurrency:
-  group: supabase-production
+  group: production-release
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Migrations and Edge Functions
+  quality:
+    name: Quality Gates
+    uses: ./.github/workflows/quality-gates.yml
+
+  release:
+    name: DB then Edge Function
+    needs: quality
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
@@ -31,42 +45,75 @@ jobs:
 
     steps:
       - name: Check deployment credentials
-        id: credentials
         shell: bash
         run: |
-          if [[ -n "$SUPABASE_ACCESS_TOKEN" && -n "$SUPABASE_PROJECT_ID" && -n "$SUPABASE_DB_PASSWORD" ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Supabase CLI deployment is skipped. Use the Dashboard GitHub integration, or configure all three documented repository secrets."
+          missing=()
+          [[ -n "$SUPABASE_ACCESS_TOKEN" ]] || missing+=("SUPABASE_ACCESS_TOKEN")
+          [[ -n "$SUPABASE_PROJECT_ID" ]] || missing+=("SUPABASE_PROJECT_ID")
+          [[ -n "$SUPABASE_DB_PASSWORD" ]] || missing+=("SUPABASE_DB_PASSWORD")
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Production release is not configured. Missing secrets: ${missing[*]}"
+            exit 1
           fi
 
       - name: Check out repository
-        if: steps.credentials.outputs.ready == 'true'
         uses: actions/checkout@v4
 
       - name: Install Supabase CLI
-        if: steps.credentials.outputs.ready == 'true'
         uses: supabase/setup-cli@v1
         with:
           version: 2.109.1
 
       - name: Link production project
-        if: steps.credentials.outputs.ready == 'true'
         shell: bash
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Preview pending migrations
-        if: steps.credentials.outputs.ready == 'true'
         shell: bash
         run: supabase db push --linked --dry-run
 
       - name: Apply migrations
-        if: steps.credentials.outputs.ready == 'true'
         shell: bash
         run: supabase db push --linked
 
-      - name: Deploy Edge Functions
-        if: steps.credentials.outputs.ready == 'true'
+      - name: Deploy API Edge Function
         shell: bash
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_ID" --use-api
+        run: >-
+          supabase functions deploy api
+          --project-ref "$SUPABASE_PROJECT_ID"
+          --use-api
+
+  sites-handoff:
+    name: Open Sites deployment gate
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out released source
+        uses: actions/checkout@v4
+
+      - name: Verify Sites project metadata
+        shell: bash
+        run: |
+          project_id="$(node -p 'JSON.parse(require("fs").readFileSync(".openai/hosting.json", "utf8")).project_id || ""')"
+          if [[ -z "$project_id" ]]; then
+            echo "::error::.openai/hosting.json must contain the existing Sites project_id."
+            exit 1
+          fi
+
+      - name: Record releasable commit
+        shell: bash
+        run: printf '%s\n' "$GITHUB_SHA" > sites-release-commit.txt
+
+      - name: Upload Sites handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: sites-handoff-${{ github.sha }}
+          path: |
+            .openai/hosting.json
+            sites-release-commit.txt
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

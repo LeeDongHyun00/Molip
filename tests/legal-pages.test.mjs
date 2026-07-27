@@ -77,9 +77,12 @@ test("privacy and terms pages render as public Korean documents", async () => {
 });
 
 test("the application entry selects legal pages before mounting the app", async () => {
-  const [entry, app] = await Promise.all([
+  const [entry, authSurfaces] = await Promise.all([
     readFile(new URL("../src/main.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/components/AuthSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
   ]);
 
   assert.match(
@@ -90,20 +93,37 @@ test("the application entry selects legal pages before mounting the app", async 
     entry,
     /legalPage \? <LegalPage kind=\{legalPage\} \/> : <App \/>/,
   );
-  assert.match(app, /href="\/terms"/);
-  assert.match(app, /href="\/privacy"/);
+  assert.match(authSurfaces, /href="\/terms"/);
+  assert.match(authSurfaces, /href="\/privacy"/);
 });
 
-test("Vercel sends direct SPA routes to the Vite entry document", async () => {
-  const configuration = JSON.parse(
-    await readFile(new URL("../vercel.json", import.meta.url), "utf8"),
-  );
+test("OpenAI Sites metadata is preserved by the SPA build", async () => {
+  const [hostingSource, packageSource, copyScript, viteConfig] =
+    await Promise.all([
+      readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
+      readFile(new URL("../package.json", import.meta.url), "utf8"),
+      readFile(
+        new URL("../scripts/copy-hosting.mjs", import.meta.url),
+        "utf8",
+      ),
+      readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
+    ]);
+  const hosting = JSON.parse(hostingSource);
+  const packageJson = JSON.parse(packageSource);
 
-  assert.equal(
-    configuration.$schema,
-    "https://openapi.vercel.sh/vercel.json",
+  assert.match(hosting.project_id, /^appgprj_[a-f0-9]+$/);
+  assert.equal(hosting.d1, null);
+  assert.equal(hosting.r2, null);
+  assert.match(packageJson.scripts.build, /\bvite build\b/);
+  assert.match(
+    packageJson.scripts.build,
+    /\bnode scripts\/copy-hosting\.mjs\b/,
   );
-  assert.deepEqual(configuration.rewrites, [
-    { source: "/(.*)", destination: "/index.html" },
-  ]);
+  assert.match(copyScript, /mkdir\("dist\/\.openai"/);
+  assert.match(
+    copyScript,
+    /cp\("\.openai\/hosting\.json", "dist\/\.openai\/hosting\.json"\)/,
+  );
+  assert.match(viteConfig, /build: \{ outDir: "dist" \}/);
+  assert.doesNotMatch(viteConfig, /appType:\s*["']mpa["']/);
 });

@@ -42,8 +42,8 @@ select is(
            )
            and 'authenticated' = any(roles)
     ),
-    8,
-    'only the expected authenticated read and direct-update policies exist'
+    6,
+    'only the expected authenticated read policies and task compatibility policy exist'
 );
 
 select is(
@@ -140,6 +140,18 @@ select is(
 );
 
 select ok(
+    exists (
+        select 1
+          from pg_catalog.pg_constraint
+         where conrelid = 'public.tasks'::regclass
+           and conname = 'tasks_client_date_range_check'
+           and contype = 'c'
+           and convalidated
+    ),
+    'task dates are constrained to the client-supported year range'
+);
+
+select ok(
     not has_table_privilege('anon', 'public.projects', 'SELECT')
     and not has_table_privilege('anon', 'public.tasks', 'SELECT')
     and not has_table_privilege('anon', 'public.timers', 'SELECT'),
@@ -157,25 +169,33 @@ select ok(
     not has_table_privilege('authenticated', 'public.profiles', 'UPDATE')
     and
     not has_table_privilege('authenticated', 'public.projects', 'INSERT')
+    and not has_table_privilege('authenticated', 'public.projects', 'UPDATE')
+    and not has_table_privilege('authenticated', 'public.projects', 'DELETE')
     and not has_table_privilege('authenticated', 'public.tasks', 'INSERT')
     and not has_table_privilege('authenticated', 'public.timers', 'INSERT'),
-    'timezone changes and creation are RPC-only'
+    'timezone changes and project/task creation or mutation are RPC-only'
 );
 
 select ok(
-    has_column_privilege(
+    not has_column_privilege(
         'authenticated',
         'public.tasks',
         'planned_start_time',
         'UPDATE'
     )
-    and has_column_privilege(
+    and not has_column_privilege(
         'authenticated',
         'public.tasks',
         'planned_end_time',
         'UPDATE'
+    )
+    and not has_column_privilege(
+        'authenticated',
+        'public.tasks',
+        'completed_at',
+        'UPDATE'
     ),
-    'authenticated Edge requests can update planned-time columns under RLS'
+    'task mutations are RPC-only and cannot bypass version checks'
 );
 
 select ok(
@@ -190,6 +210,16 @@ select ok(
     has_function_privilege(
         'authenticated',
         'public.api_create_project(text,text,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_update_project(uuid,jsonb,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_delete_project(uuid,text)',
         'EXECUTE'
     )
     and has_function_privilege(
@@ -219,6 +249,16 @@ select ok(
     not has_function_privilege(
         'anon',
         'public.api_create_project(text,text,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_update_project(uuid,jsonb,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_delete_project(uuid,text)',
         'EXECUTE'
     )
     and not has_function_privilege(
@@ -259,6 +299,16 @@ select ok(
         'authenticated',
         'public._molip_derive_task_schedule()',
         'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_guard_client_date_range()',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_guard_completed_recurrence_change()',
+        'EXECUTE'
     ),
     'internal helpers are not directly executable'
 );
@@ -278,8 +328,68 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    11,
+    16,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
+);
+
+select ok(
+    (
+        strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+            ),
+            'from public.profiles'
+        )
+        < strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+            ),
+            'from public.idempotency_keys'
+        )
+    )
+    and (
+        strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+            ),
+            'from public.idempotency_keys'
+        )
+        < strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+            ),
+            'from public.projects as project'
+        )
+    )
+    and (
+        strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_delete_project(uuid,text)'::regprocedure
+            ),
+            'from public.profiles'
+        )
+        < strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_delete_project(uuid,text)'::regprocedure
+            ),
+            'from public.idempotency_keys'
+        )
+    )
+    and (
+        strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_delete_project(uuid,text)'::regprocedure
+            ),
+            'from public.idempotency_keys'
+        )
+        < strpos(
+            pg_catalog.pg_get_functiondef(
+                'public.api_delete_project(uuid,text)'::regprocedure
+            ),
+            'from public.projects as project'
+        )
+    ),
+    'project mutations lock profile, idempotency state, then project rows'
 );
 
 -- Fixed Auth users exercise the real signup profile trigger without carrying
@@ -418,13 +528,15 @@ select is(
     'Alice can read only her tasks through RLS'
 );
 
-select lives_ok(
+select throws_ok(
     $$
         update public.projects
            set name = 'Attempted cross-owner update'
          where id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
     $$,
-    'a cross-owner update is safely reduced to zero visible rows'
+    '42501',
+    'permission denied for table projects',
+    'authenticated callers cannot bypass idempotent project updates'
 );
 
 select throws_ok(
@@ -551,6 +663,106 @@ select throws_ok(
     'an idempotency key cannot be reused with a different payload'
 );
 
+select set_config(
+    'molip.test_project_id',
+    (
+        select id::text
+          from public.projects
+         where name = 'Created once'
+    ),
+    true
+);
+
+select is(
+    (
+        public.api_update_project(
+            current_setting('molip.test_project_id')::uuid,
+            '{"name":"Updated once","color":"#ABCDEF"}'::jsonb,
+            'project-update-idempotency-key'
+        ) ->> 'name'
+    ),
+    'Updated once',
+    'project updates run through the mutation RPC'
+);
+
+select is(
+    public.api_update_project(
+        current_setting('molip.test_project_id')::uuid,
+        '{"color":"#ABCDEF","name":"Updated once"}'::jsonb,
+        'project-update-idempotency-key'
+    ),
+    public.api_update_project(
+        current_setting('molip.test_project_id')::uuid,
+        '{"name":"Updated once","color":"#ABCDEF"}'::jsonb,
+        'project-update-idempotency-key'
+    ),
+    'an identical project update replays the stored response'
+);
+
+select throws_ok(
+    $$
+        select public.api_update_project(
+            current_setting('molip.test_project_id')::uuid,
+            '{"name":"Changed replay"}'::jsonb,
+            'project-update-idempotency-key'
+        )
+    $$,
+    '23505',
+    'MOLIP_CONFLICT: key was already used for a different request',
+    'a project update key cannot be reused for another payload'
+);
+
+select throws_ok(
+    $$
+        delete from public.projects
+         where id = current_setting('molip.test_project_id')::uuid
+    $$,
+    '42501',
+    'permission denied for table projects',
+    'authenticated callers cannot bypass idempotent project deletion'
+);
+
+select public.api_create_task(
+    jsonb_build_object(
+        'title', 'Project deletion detaches me',
+        'project_id', current_setting('molip.test_project_id')
+    ),
+    'project-detach-task-key'
+);
+
+select is(
+    (
+        public.api_delete_project(
+            current_setting('molip.test_project_id')::uuid,
+            'project-delete-idempotency-key'
+        ) ->> 'id'
+    ),
+    current_setting('molip.test_project_id'),
+    'project deletion runs through the mutation RPC'
+);
+
+select is(
+    public.api_delete_project(
+        current_setting('molip.test_project_id')::uuid,
+        'project-delete-idempotency-key'
+    ),
+    public.api_delete_project(
+        current_setting('molip.test_project_id')::uuid,
+        'project-delete-idempotency-key'
+    ),
+    'an identical project deletion replays after the row is gone'
+);
+
+select is(
+    (
+        select project_id
+          from public.tasks
+         where title = 'Project deletion detaches me'
+    ),
+    null::uuid,
+    'project deletion atomically detaches owned tasks'
+);
+
 select throws_ok(
     $$
         select public.api_create_task(
@@ -646,6 +858,8 @@ select throws_ok(
     'task creation rejects a same-day range that is not positive'
 );
 
+reset role;
+
 select lives_ok(
     $$
         update public.tasks
@@ -719,6 +933,596 @@ select is(
     ),
     25,
     'legacy unscheduled estimates are preserved'
+);
+
+set local role authenticated;
+
+select ok(
+    (public.api_get_task(
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+    ) ->> 'version')::bigint >= 1
+    and public.api_get_task(
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+    ) ? 'updated_at',
+    'task DTOs expose optimistic-concurrency metadata'
+);
+
+select is(
+    (
+        public.api_update_task(
+            'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',
+            '{"notes":"versioned update"}'::jsonb,
+            (
+                public.api_get_task(
+                    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+                ) ->> 'version'
+            )::bigint,
+            'versioned-update-key'
+        ) ->> 'notes'
+    ),
+    'versioned update',
+    'version-matched task patches return the canonical task'
+);
+
+select is(
+    (
+        public.api_update_task(
+            'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',
+            '{"notes":"versioned update"}'::jsonb,
+            (
+                public.api_get_task(
+                    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+                ) ->> 'version'
+            )::bigint - 1,
+            'versioned-update-key'
+        ) ->> 'notes'
+    ),
+    'versioned update',
+    'an identical PATCH retry replays before checking the stale base version'
+);
+
+select throws_ok(
+    $$
+        select public.api_update_task(
+            'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',
+            '{"notes":"stale overwrite"}'::jsonb,
+            (
+                public.api_get_task(
+                    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+                ) ->> 'version'
+            )::bigint - 1,
+            'stale-update-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: Task version is stale',
+    'a stale task patch is rejected instead of overwriting newer data'
+);
+
+select is(
+    public.api_list_tasks('{"limit":1}'::jsonb) ->> 'has_more',
+    'true',
+    'task pagination reports when another page exists'
+);
+
+select is(
+    (
+        public.api_list_tasks('{"limit":1}'::jsonb)
+            ->> 'next_offset'
+    )::integer,
+    1,
+    'task pagination returns the next compatible offset'
+);
+
+select ok(
+    (
+        public.api_list_tasks('{"limit":1}'::jsonb)
+            ->> 'next_cursor'
+    ) ~ '^[A-Za-z0-9_-]+$',
+    'task pagination returns an opaque base64url keyset cursor'
+);
+
+select isnt(
+    public.api_list_tasks('{"limit":1}'::jsonb)
+        -> 'tasks' -> 0 ->> 'id',
+    public.api_list_tasks(
+        jsonb_build_object(
+            'limit',
+            1,
+            'cursor',
+            public.api_list_tasks('{"limit":1}'::jsonb)
+                ->> 'next_cursor'
+        )
+    ) -> 'tasks' -> 0 ->> 'id',
+    'a keyset cursor advances without repeating the page boundary task'
+);
+
+select throws_ok(
+    $$
+        select public.api_list_tasks('{"cursor":"abcde"}'::jsonb)
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: cursor is invalid',
+    'malformed task cursors are rejected'
+);
+
+select throws_ok(
+    $$
+        select public.api_list_tasks(
+            jsonb_build_object(
+                'cursor',
+                public.api_list_tasks('{"limit":1}'::jsonb)
+                    ->> 'next_cursor',
+                'offset',
+                0
+            )
+        )
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: cursor and offset cannot be combined',
+    'cursor and offset pagination cannot be mixed'
+);
+
+select lives_ok(
+    $$
+        select public.api_create_task(
+            jsonb_build_object(
+                'title', 'Final supported recurrence date',
+                'scheduled_date', '9999-12-31',
+                'repeat_frequency', 'daily'
+            ),
+            'final-supported-date-key'
+        )
+    $$,
+    'the final four-digit-year recurrence date is accepted'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Final supported recurrence date'
+            ),
+            true,
+            (
+                public.api_get_task((
+                    select id
+                      from public.tasks
+                     where title = 'Final supported recurrence date'
+                )) ->> 'version'
+            )::bigint,
+            'final-date-completion-key'
+        )
+    $$,
+    'completion terminates recurrence before generating a five-digit year'
+);
+
+select is(
+    (
+        select count(*)
+          from public.tasks
+         where recurrence_series_id = (
+             select recurrence_series_id
+               from public.tasks
+              where title = 'Final supported recurrence date'
+         )
+    ),
+    1::bigint,
+    'no recurrence occurrence is generated outside years 0001 through 9999'
+);
+
+select throws_ok(
+    $$
+        select public.api_update_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Final supported recurrence date'
+            ),
+            '{"repeat_interval":2}'::jsonb,
+            (
+                public.api_get_task((
+                    select id
+                      from public.tasks
+                     where title = 'Final supported recurrence date'
+                )) ->> 'version'
+            )::bigint,
+            'completed-recurrence-change-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: Recurrence settings cannot change after completion',
+    'active recurrence settings are immutable after task completion'
+);
+
+select public.api_create_task(
+    jsonb_build_object(
+        'title', 'Completed non-repeating task',
+        'scheduled_date', '2032-06-01'
+    ),
+    'completed-non-repeat-key'
+);
+
+select public.api_set_task_completion(
+    (
+        select id
+          from public.tasks
+         where title = 'Completed non-repeating task'
+    ),
+    true,
+    (
+        public.api_get_task((
+            select id
+              from public.tasks
+             where title = 'Completed non-repeating task'
+        )) ->> 'version'
+    )::bigint,
+    'completed-non-repeat-done-key'
+);
+
+select throws_ok(
+    $$
+        select public.api_update_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Completed non-repeating task'
+            ),
+            '{"repeat_frequency":"daily"}'::jsonb,
+            (
+                public.api_get_task((
+                    select id
+                      from public.tasks
+                     where title = 'Completed non-repeating task'
+                )) ->> 'version'
+            )::bigint,
+            'completed-repeat-enable-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: Recurrence settings cannot change after completion',
+    'recurrence cannot be enabled after task completion'
+);
+
+select lives_ok(
+    $$
+        select public.api_create_task(
+            jsonb_build_object(
+                'title', 'Recurring duration task',
+                'scheduled_date', '2032-01-31',
+                'start_time', '09:00',
+                'schedule_input_mode', 'duration',
+                'duration_minutes', 90,
+                'reminder_enabled', true,
+                'reminder_offset_minutes', 10,
+                'repeat_frequency', 'monthly',
+                'repeat_interval', 1,
+                'repeat_end_type', 'count',
+                'repeat_end_count', 3
+            ),
+            'recurring-duration-key'
+        )
+    $$,
+    'duration, reminder, and recurrence metadata create atomically'
+);
+
+select is(
+    (
+        select duration_minutes
+          from public.tasks
+         where title = 'Recurring duration task'
+           and recurrence_sequence = 1
+    ),
+    90,
+    'duration_minutes is canonically derived from start and end'
+);
+
+select is(
+    (
+        public.api_get_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            )
+        ) ->> 'end_time'
+    ),
+    '10:30',
+    'duration input returns its calculated canonical end_time'
+);
+
+select lives_ok(
+    $$
+        select public.api_timer_action(
+            'start',
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'recurring-timer-start-key'
+        )
+    $$,
+    'a timer starts for the first recurring occurrence'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            true,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'recurring-complete-key'
+        )
+    $$,
+    'completing a recurring occurrence is atomic'
+);
+
+select is(
+    public.api_timer_current() -> 'timer',
+    'null'::jsonb,
+    'completion finalizes the task active timer in the same transaction'
+);
+
+select is(
+    (
+        select count(*)
+          from public.tasks
+         where recurrence_series_id = (
+             select id
+               from public.tasks
+              where title = 'Recurring duration task'
+                and recurrence_sequence = 1
+         )
+    ),
+    2::bigint,
+    'completion creates exactly one next occurrence'
+);
+
+select is(
+    (
+        select scheduled_date::text
+          from public.tasks
+         where title = 'Recurring duration task'
+           and recurrence_sequence = 2
+    ),
+    '2032-02-29',
+    'monthly recurrence uses the user civil calendar'
+);
+
+select is(
+    (
+        public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            true,
+            (
+                select version - 1
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'recurring-complete-key'
+        ) ->> 'completed_at'
+    )::timestamptz,
+    (
+        select completed_at
+          from public.tasks
+         where title = 'Recurring duration task'
+           and recurrence_sequence = 1
+    ),
+    'a completion retry preserves the original completion timestamp'
+);
+
+select throws_ok(
+    $$
+        select public.api_timer_action(
+            'start',
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'completed-timer-start-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: Completed or deleted tasks cannot run a timer',
+    'completed tasks cannot start a new timer'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            false,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'recurring-uncomplete-key'
+        )
+    $$,
+    'a completed occurrence can be reopened'
+);
+
+select is(
+    public.api_timer_current() -> 'timer',
+    'null'::jsonb,
+    'reopening an occurrence does not resume its stopped timer'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            true,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 1
+            ),
+            'recurring-recomplete-key'
+        )
+    $$,
+    'recompleting a reopened occurrence succeeds'
+);
+
+select is(
+    (
+        select count(*)
+          from public.tasks
+         where title = 'Recurring duration task'
+    ),
+    2::bigint,
+    'recompleting does not duplicate the already-created next occurrence'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 2
+            ),
+            true,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 2
+            ),
+            'recurring-second-complete-key'
+        )
+    $$,
+    'the second recurring occurrence completes'
+);
+
+select is(
+    (
+        select scheduled_date::text
+          from public.tasks
+         where title = 'Recurring duration task'
+           and recurrence_sequence = 3
+    ),
+    '2032-03-31',
+    'monthly recurrence retains the original month-day anchor'
+);
+
+select lives_ok(
+    $$
+        select public.api_set_task_completion(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 3
+            ),
+            true,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Recurring duration task'
+                   and recurrence_sequence = 3
+            ),
+            'recurring-third-complete-key'
+        )
+    $$,
+    'the final count-limited occurrence completes'
+);
+
+select is(
+    (
+        select count(*)
+          from public.tasks
+         where title = 'Recurring duration task'
+    ),
+    3::bigint,
+    'repeat_end_count prevents a fourth occurrence'
+);
+
+select lives_ok(
+    $$
+        select public.api_create_task(
+            '{"title":"Delete through RPC"}'::jsonb,
+            'delete-task-create-key'
+        )
+    $$,
+    'a disposable task is created'
+);
+
+select lives_ok(
+    $$
+        select public.api_delete_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Delete through RPC'
+                   and deleted_at is null
+            ),
+            (
+                select version
+                  from public.tasks
+                 where title = 'Delete through RPC'
+                   and deleted_at is null
+            ),
+            'delete-task-mutation-key'
+        )
+    $$,
+    'versioned task deletion succeeds through the RPC'
+);
+
+select lives_ok(
+    $$
+        select public.api_delete_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Delete through RPC'
+            ),
+            (
+                select version - 1
+                  from public.tasks
+                 where title = 'Delete through RPC'
+            ),
+            'delete-task-mutation-key'
+        )
+    $$,
+    'an identical DELETE retry replays after the row is soft-deleted'
 );
 
 select lives_ok(
@@ -953,11 +1757,11 @@ update public.tasks
    set scheduled_date = '2030-02-05'
  where id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
 
-set local role authenticated;
-
 update public.tasks
    set completed_at = '2026-07-20T16:00:00Z'
  where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1';
+
+set local role authenticated;
 
 select is(
     (

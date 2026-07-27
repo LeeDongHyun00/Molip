@@ -22,7 +22,7 @@ struct AddTaskView: View {
                 }
 
                 if let parsed {
-                    Section("AI 예상") {
+                    Section("입력 확인") {
                         LabeledContent("제목", value: parsed.title)
                         LabeledContent("예상 시간", value: AppModel.minutesLabel(parsed.plannedMinutes))
                     }

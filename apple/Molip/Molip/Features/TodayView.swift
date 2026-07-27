@@ -18,7 +18,7 @@ struct TodayView: View {
         return NavigationStack {
             List {
                 Section {
-                    AIPlannerCard()
+                    PlanSummaryCard()
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -86,7 +86,7 @@ struct TodayView: View {
                     }
 
                     Spacer()
-                    AIPlannerCard()
+                    PlanSummaryCard()
                         .frame(maxWidth: 360)
                 }
 
@@ -143,19 +143,19 @@ struct TodayView: View {
     #endif
 }
 
-private struct AIPlannerCard: View {
+private struct PlanSummaryCard: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "sparkles")
+            Image(systemName: "calendar.day.timeline.left")
                 .font(.headline)
                 .frame(width: 34, height: 34)
                 .background(Color.focusInk, in: .rect(cornerRadius: 10))
                 .foregroundStyle(Color.molipYellow)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("AI 플래너")
+                Text("오늘의 계획")
                     .font(.caption.weight(.semibold))
                 Text(model.planMessage)
                     .font(.headline)
@@ -204,7 +204,7 @@ private struct TaskPlanCard: View {
             .buttonStyle(.bordered)
 
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "sparkles")
+                Image(systemName: "arrow.right")
                 Text("프로젝트 작업 뒤 10분 쉬고 구인공고를 확인하면 집중 흐름을 유지하기 좋아요.")
             }
             .font(.caption)

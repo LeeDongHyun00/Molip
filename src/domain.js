@@ -67,25 +67,6 @@ export function formatDuration(seconds) {
     .join(":");
 }
 
-/**
- * @param {{isSecureContext?:boolean, documentPictureInPicture?:{requestWindow?:unknown}}|null|undefined} environment
- */
-export function documentPipAvailability(environment) {
-  if (!environment?.isSecureContext) {
-    return {
-      supported: false,
-      reason: "데스크톱 펫 창은 HTTPS 또는 localhost에서만 열 수 있습니다.",
-    };
-  }
-  if (typeof environment.documentPictureInPicture?.requestWindow !== "function") {
-    return {
-      supported: false,
-      reason: "이 브라우저는 Document Picture-in-Picture를 지원하지 않아 페이지 안 펫을 계속 표시합니다.",
-    };
-  }
-  return { supported: true, reason: "" };
-}
-
 /** @param {string} timeZone */
 export function isValidTimeZone(timeZone) {
   try {
