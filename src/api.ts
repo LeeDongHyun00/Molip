@@ -27,6 +27,8 @@ export interface Task {
   priority: number;
   due_at: string | null;
   scheduled_date: string | null;
+  start_time: string | null;
+  end_time: string | null;
   completed_at: string | null;
   tracked_seconds: number;
 }
@@ -35,10 +37,13 @@ export interface TaskInput {
   project_id?: string | null;
   title: string;
   notes?: string;
+  /** Legacy compatibility only; a complete time range overrides this value. */
   estimate_minutes?: number;
   priority?: number;
   due_at?: string | null;
   scheduled_date?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
 }
 
 export interface TaskFilters {
@@ -80,6 +85,29 @@ export interface Report {
   total_seconds: number;
   completed_tasks: number;
   tasks: ReportTask[];
+}
+
+export type ReportPeriod = "day" | "week" | "month";
+
+export interface TaskActivityDay {
+  date: string;
+  total_tasks: number;
+  completed_tasks: number;
+  incomplete_tasks: number;
+}
+
+export interface TaskActivityReport {
+  period: ReportPeriod;
+  anchor: string;
+  start_date: string;
+  end_date_exclusive: string;
+  timezone: string;
+  summary: {
+    total_tasks: number;
+    completed_tasks: number;
+    incomplete_tasks: number;
+  };
+  days: TaskActivityDay[];
 }
 
 interface ApiErrorBody {
@@ -143,6 +171,58 @@ function taskQuery(filters: TaskFilters | string): string {
   if (filters.due_before) query.set("due_before", filters.due_before);
   const value = query.toString();
   return value ? `?${value}` : "";
+}
+
+function isLegacyTasksForDateRoutingError(error: unknown): boolean {
+  return error instanceof ApiError
+    && error.status === 422
+    && error.code === "validation_error"
+    && /task id must be a valid uuid/i.test(error.message);
+}
+
+function isoDateInTimeZone(value: string, timezone: string): string | null {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value;
+  const year = part("year");
+  const month = part("month");
+  const day = part("day");
+  return year && month && day ? `${year}-${month}-${day}` : null;
+}
+
+async function legacyTasksForDate(
+  date: string,
+  timezone: string,
+): Promise<{ date: string; tasks: Task[] }> {
+  const tasks: Task[] = [];
+  const pageSize = 100;
+
+  for (let offset = 0; ; offset += pageSize) {
+    const response = await request<{ tasks: Task[] }>(
+      `/tasks?limit=${pageSize}&offset=${offset}`,
+    );
+    tasks.push(...response.tasks);
+    if (response.tasks.length < pageSize) break;
+  }
+
+  return {
+    date,
+    tasks: tasks.filter((task) =>
+      task.scheduled_date === date
+      || (
+        task.scheduled_date === null
+        && task.due_at !== null
+        && isoDateInTimeZone(task.due_at, timezone) === date
+      )
+    ),
+  };
 }
 
 async function currentSession(): Promise<Session> {
@@ -320,6 +400,16 @@ export const api = {
 
   tasks: (filters: TaskFilters | string = {}) =>
     request<{ tasks: Task[] }>(`/tasks${taskQuery(filters)}`),
+  async tasksForDate(date: string, timezone = "UTC") {
+    try {
+      return await request<{ date: string; tasks: Task[] }>(
+        `/tasks/day?date=${encodeURIComponent(date)}`,
+      );
+    } catch (error) {
+      if (!isLegacyTasksForDateRoutingError(error)) throw error;
+      return legacyTasksForDate(date, timezone);
+    }
+  },
   task: (id: string) => request<Task>(`/tasks/${encodeURIComponent(id)}`),
   createTask: (data: TaskInput, idempotencyKey: string = newIdempotencyKey()) =>
     request<Task>("/tasks", {
@@ -341,13 +431,28 @@ export const api = {
     }),
 
   timer: () => request<TimerSnapshot>("/timers/current"),
-  timerAction: (action: "start" | "pause" | "resume" | "stop", taskId?: string) =>
+  timerAction: (
+    action: "start" | "pause" | "resume" | "stop",
+    taskId?: string,
+    idempotencyKey: string = newIdempotencyKey(),
+  ) =>
     request<TimerSnapshot>(`/timers/${action}`, {
       method: "POST",
-      headers: { "idempotency-key": newIdempotencyKey() },
+      headers: { "idempotency-key": idempotencyKey },
       body: JSON.stringify(taskId ? { task_id: taskId } : {}),
     }),
 
-  daily: () => request<Report>("/reports/daily"),
-  weekly: () => request<Report>("/reports/weekly"),
+  daily: (date?: string) =>
+    request<Report>(
+      `/reports/daily${date ? `?date=${encodeURIComponent(date)}` : ""}`,
+    ),
+  weekly: (weekStart?: string) =>
+    request<Report>(
+      `/reports/weekly${weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : ""}`,
+    ),
+  taskActivity: (period: ReportPeriod, anchor?: string) => {
+    const query = new URLSearchParams({ period });
+    if (anchor) query.set("anchor", anchor);
+    return request<TaskActivityReport>(`/reports/tasks?${query.toString()}`);
+  },
 };

@@ -26,6 +26,7 @@ import {
   integerValue,
   isJsonObject,
   type JsonObject,
+  localTimeValue,
   queryBoolean,
   queryInteger,
   readJsonObject,
@@ -58,6 +59,8 @@ const TASK_MUTABLE_FIELDS = [
   "priority",
   "due_at",
   "scheduled_date",
+  "start_time",
+  "end_time",
 ] as const;
 const TASK_FILTER_FIELDS = [
   "today",
@@ -495,6 +498,29 @@ function parseTaskFields(
   } else if (create) {
     payload.scheduled_date = null;
   }
+  const hasStartTime = hasOwn(input, "start_time");
+  const hasEndTime = hasOwn(input, "end_time");
+  if (hasStartTime !== hasEndTime) {
+    throw validationError("start_time and end_time must be provided together");
+  }
+  if (hasStartTime) {
+    const startTime = localTimeValue(input.start_time, "start_time");
+    const endTime = localTimeValue(input.end_time, "end_time");
+    if ((startTime === null) !== (endTime === null)) {
+      throw validationError(
+        "start_time and end_time must both be set or both be null",
+      );
+    }
+    if (
+      startTime !== null &&
+      endTime !== null &&
+      endTime <= startTime
+    ) {
+      throw validationError("end_time must be later than start_time");
+    }
+    payload.start_time = startTime;
+    payload.end_time = endTime;
+  }
 
   if (!create && !Object.keys(payload).length) {
     throw validationError("At least one task field is required");
@@ -610,6 +636,31 @@ async function handleTasks(
   return jsonResponse(context, { tasks: taskList.tasks });
 }
 
+async function handleTasksForDate(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  url: URL,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const taskList = ensureObject(
+    await rpc(
+      auth.client,
+      "api_tasks_for_date",
+      { target_date: reportDate(url, "date") },
+      "Task",
+    ),
+  );
+  if (!Array.isArray(taskList.tasks)) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+    );
+  }
+  return jsonResponse(context, taskList);
+}
+
 async function handleTask(
   request: Request,
   context: RequestContext,
@@ -625,6 +676,12 @@ async function handleTask(
 
   if (request.method === "PATCH") {
     const patch = parseTaskFields(await readJsonObject(request), false);
+    if (hasOwn(patch, "start_time")) {
+      patch.planned_start_time = patch.start_time;
+      patch.planned_end_time = patch.end_time;
+      delete patch.start_time;
+      delete patch.end_time;
+    }
     const { data, error } = await auth.client
       .from("tasks")
       .update(patch)
@@ -736,6 +793,54 @@ function reportDate(url: URL, field: "date" | "week_start"): string | null {
   return parsed;
 }
 
+function taskActivityReportQuery(url: URL): {
+  period: "day" | "week" | "month";
+  anchor: string | null;
+} {
+  assertAllowedQueryKeys(url.searchParams, ["period", "anchor"]);
+  const period = singleQueryValue(url.searchParams, "period");
+  if (
+    period === undefined ||
+    !["day", "week", "month"].includes(period)
+  ) {
+    throw validationError("period must be day, week, or month");
+  }
+  const anchorValue = singleQueryValue(url.searchParams, "anchor");
+  return {
+    period: period as "day" | "week" | "month",
+    anchor: anchorValue === undefined ? null : dateValue(anchorValue, "anchor"),
+  };
+}
+
+async function handleTaskActivityReport(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  url: URL,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const query = taskActivityReportQuery(url);
+  const report = ensureObject(
+    await rpc(
+      auth.client,
+      "api_task_activity_report",
+      {
+        report_period: query.period,
+        anchor_date: query.anchor,
+      },
+      "Report",
+    ),
+  );
+  if (!Array.isArray(report.days) || !isJsonObject(report.summary)) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+    );
+  }
+  return jsonResponse(context, report);
+}
+
 async function handleReport(
   request: Request,
   context: RequestContext,
@@ -792,6 +897,9 @@ async function route(
   if (path === "/tasks") {
     return handleTasks(request, context, auth, url);
   }
+  if (path === "/tasks/day") {
+    return handleTasksForDate(request, context, auth, url);
+  }
   const completionMatch = /^\/tasks\/([^/]+)\/completion$/.exec(path);
   if (completionMatch) {
     return handleCompletion(request, context, auth, completionMatch[1]);
@@ -817,6 +925,9 @@ async function route(
   }
   if (path === "/reports/weekly") {
     return handleReport(request, context, auth, url, "weekly");
+  }
+  if (path === "/reports/tasks") {
+    return handleTaskActivityReport(request, context, auth, url);
   }
 
   throw new ApiError(404, "not_found", "Endpoint not found");

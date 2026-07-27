@@ -5,6 +5,7 @@ export type JsonObject = Record<string, unknown>;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const RFC3339_PATTERN =
   /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
@@ -180,6 +181,18 @@ export function timestampValue(
     dateValue(match[1], field);
   } catch {
     throw validationError(`${field} must be a valid RFC3339 timestamp`);
+  }
+  return value;
+}
+
+export function localTimeValue(
+  value: unknown,
+  field: string,
+  nullable = true,
+): string | null {
+  if (value === null && nullable) return null;
+  if (typeof value !== "string" || !LOCAL_TIME_PATTERN.test(value)) {
+    throw validationError(`${field} must use HH:MM`);
   }
   return value;
 }

@@ -158,8 +158,8 @@ async function rawRequest(
     body: body === undefined
       ? undefined
       : typeof body === "string"
-        ? body
-        : JSON.stringify(body),
+      ? body
+      : JSON.stringify(body),
   });
   const text = await response.text();
   let data = null;
@@ -415,6 +415,8 @@ async function main() {
     priority: 4,
     due_at: dayStart.toISOString(),
     scheduled_date: null,
+    start_time: "09:15",
+    end_time: "10:45",
   };
   const boundaryTask = (
     await request(alice, "/tasks", {
@@ -423,6 +425,15 @@ async function main() {
       idempotencyKey: createTaskKey,
     })
   ).data;
+  assert.equal(boundaryTask.start_time, "09:15");
+  assert.equal(boundaryTask.end_time, "10:45");
+  assert.equal(
+    boundaryTask.estimate_minutes,
+    90,
+    "the server must derive estimates from the planned time range",
+  );
+  assert.ok(!("planned_start_time" in boundaryTask));
+  assert.ok(!("planned_end_time" in boundaryTask));
   const boundaryReplay = await request(alice, "/tasks", {
     method: "POST",
     body: boundaryTaskBody,
@@ -454,6 +465,13 @@ async function main() {
       idempotencyKey: `scheduled-task-${crypto.randomUUID()}`,
     })
   ).data;
+  const bobCalendarTask = (
+    await request(bob, "/tasks", {
+      method: "POST",
+      body: { title: "Bob private calendar task", scheduled_date: today },
+      idempotencyKey: `bob-calendar-task-${crypto.randomUUID()}`,
+    })
+  ).data;
 
   const crossOwnerTask = await rawRequest(alice, "/tasks", {
     method: "POST",
@@ -479,18 +497,138 @@ async function main() {
   assert.ok(todayIds.includes(scheduledOnlyTask.id));
   assert.ok(!todayIds.includes(outsideTask.id));
 
+  const tasksForToday = await request(alice, `/tasks/day?date=${today}`);
+  assert.equal(tasksForToday.data.date, today);
+  assert.equal(tasksForToday.data.timezone, "Asia/Seoul");
+  assert.deepEqual(
+    tasksForToday.data.tasks.map(({ id }) => id).sort(),
+    [boundaryTask.id, scheduledOnlyTask.id].sort(),
+  );
+  assert.ok(
+    tasksForToday.data.tasks.every(({ id }) => id !== bobCalendarTask.id),
+  );
+
+  const bobTasksForToday = await request(bob, `/tasks/day?date=${today}`);
+  assert.deepEqual(
+    bobTasksForToday.data.tasks.map(({ id }) => id),
+    [bobCalendarTask.id],
+  );
+
+  for (const period of ["day", "week", "month"]) {
+    const activity = await request(
+      alice,
+      `/reports/tasks?period=${period}&anchor=${today}`,
+    );
+    assert.equal(activity.data.period, period);
+    assert.equal(activity.data.anchor, today);
+    assert.equal(activity.data.timezone, "Asia/Seoul");
+    assert.equal(
+      activity.data.summary.total_tasks,
+      activity.data.summary.completed_tasks +
+        activity.data.summary.incomplete_tasks,
+    );
+    assert.equal(
+      activity.data.summary.total_tasks,
+      activity.data.days.reduce(
+        (total, day) => total + day.total_tasks,
+        0,
+      ),
+    );
+    assert.ok(activity.data.days.some(({ date }) => date === today));
+  }
+
+  const dailyActivity = await request(
+    alice,
+    `/reports/tasks?period=day&anchor=${today}`,
+  );
+  assert.deepEqual(dailyActivity.data.summary, {
+    total_tasks: 2,
+    completed_tasks: 0,
+    incomplete_tasks: 2,
+  });
+  assert.equal(dailyActivity.data.days.length, 1);
+
+  const bobActivity = await request(
+    bob,
+    `/reports/tasks?period=day&anchor=${today}`,
+  );
+  assert.deepEqual(bobActivity.data.summary, {
+    total_tasks: 1,
+    completed_tasks: 0,
+    incomplete_tasks: 1,
+  });
+
+  for (
+    const path of [
+      "/reports/tasks",
+      `/reports/tasks?period=year&anchor=${today}`,
+      "/reports/tasks?period=month&anchor=2026-02-29",
+      `/reports/tasks?period=day&period=week&anchor=${today}`,
+      `/reports/tasks?period=day&anchor=${today}&extra=true`,
+      "/tasks/day?date=2026-02-29",
+      `/tasks/day?date=${today}&date=${today}`,
+      `/tasks/day?date=${today}&extra=true`,
+    ]
+  ) {
+    expectError(
+      await rawRequest(alice, path),
+      422,
+      "validation_error",
+    );
+  }
+
+  const rescheduledTask = await request(
+    alice,
+    `/tasks/${boundaryTask.id}`,
+    {
+      method: "PATCH",
+      body: {
+        start_time: "10:00",
+        end_time: "10:30",
+        estimate_minutes: 999,
+      },
+    },
+  );
+  assert.equal(rescheduledTask.data.start_time, "10:00");
+  assert.equal(rescheduledTask.data.end_time, "10:30");
+  assert.equal(
+    rescheduledTask.data.estimate_minutes,
+    30,
+    "task updates must derive estimates in the database",
+  );
+
+  for (const body of [
+    { start_time: "11:00" },
+    { start_time: "11:00", end_time: null },
+    { start_time: "11:00", end_time: "10:00" },
+    { start_time: "9:00", end_time: "10:00" },
+  ]) {
+    expectError(
+      await rawRequest(alice, `/tasks/${boundaryTask.id}`, {
+        method: "PATCH",
+        body,
+      }),
+      422,
+      "validation_error",
+    );
+  }
+
   const clearedTask = await request(alice, `/tasks/${boundaryTask.id}`, {
     method: "PATCH",
     body: {
       project_id: null,
       due_at: null,
       scheduled_date: null,
+      start_time: null,
+      end_time: null,
       title: "Boundary task updated",
     },
   });
   assert.equal(clearedTask.data.project_id, null);
   assert.equal(clearedTask.data.due_at, null);
   assert.equal(clearedTask.data.scheduled_date, null);
+  assert.equal(clearedTask.data.start_time, null);
+  assert.equal(clearedTask.data.end_time, null);
 
   for (const completed of [true, true, false, false, true]) {
     const completion = await request(
@@ -637,7 +775,9 @@ async function main() {
   );
   assert.equal(projectDelete.response.status, 204);
 
-  console.log("Edge E2E passed: auth, RLS, CRUD, timezone, timer, reports, CORS.");
+  console.log(
+    "Edge E2E passed: auth, RLS, CRUD, schedules, timezone, timer, reports, CORS.",
+  );
 }
 
 try {

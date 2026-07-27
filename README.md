@@ -1,6 +1,6 @@
 # Molip
 
-Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머와 일·주간 기록을 제공하는 웹 애플리케이션입니다. 페이지 안의 웹 펫과 지원 브라우저용 Document Picture-in-Picture 펫 창도 포함합니다.
+Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머와 일·주·월간 기록을 제공하는 웹 애플리케이션입니다. 페이지 안의 웹 펫과 지원 브라우저용 Document Picture-in-Picture 펫 창도 포함합니다.
 
 ## 현재 운영 구조
 
@@ -24,9 +24,11 @@ React + Vite (Vercel)
 
 - 계정: 회원가입, 로그인, 로그아웃, 현재 사용자와 시간대
 - 프로젝트: 생성, 조회, 수정, 삭제
-- 할 일: CRUD, 완료·완료 취소, 오늘 보기, 예상 시간, 우선순위, 마감일, 검색·필터
+- 할 일: CRUD, 완료·완료 취소, 오늘 보기, 계획 날짜, 시작·종료 시각,
+  자동 계산 예상 시간, 우선순위, 검색·필터
 - 타이머: 시작, 일시정지, 재개, 종료, 새로고침 복구, 할 일별 누적 시간
-- 기록: 사용자 시간대를 적용한 일간·주간 요약
+- 기록: 사용자 시간대를 적용한 일간·주간·월간 업무 요약과 앞뒤 5개 기간
+  메모리 프리패치
 - 공통 API: `/api/v1`, 입력 검증, 사용자 격리, 일관된 오류, 멱등성
 - 실험 기능: 코드 기반 웹 펫, Document PiP, 미지원 환경 fallback
 
@@ -34,9 +36,15 @@ React + Vite (Vercel)
 
 웹 화면은 Figma의 `몰입 Web — Quiet Focus v1`을 기준으로 구현합니다.
 
-- 오늘 화면: 조용한 사이드바, 할 일 선택 상태, 빠른 편집 패널, 하단 타이머 dock
-- 집중 화면: 서버 동기화 상태, 실제 누적시간, 예상시간 대비 진행률, 일시정지·재개·종료
-- 수신함·기록·설정: 기존 검색·필터, 일·주간 보고, 프로젝트·계정·웹 펫 기능을 각 화면에 재배치
+- 오늘 화면: 어제·오늘·내일 드래그 전환, 우선순위 표시, 빠른 편집 패널, 하단 타이머 dock
+- 할 일 추가: 월·일 캘린더 스핀 입력, 이전·다음 날짜 이동, 시·분·AM/PM
+  직접 입력과 방향키 조작
+- 집중 화면: 계획 시간부터 0까지 내려가는 원형 카운트다운,
+  일시정지·재개·종료, 실행 상태를 반영하는 브라우저 탭 제목
+- 찾기·기록·설정: 편집 패널 없는 단일 열 검색·필터, 중요도와 현재 시각
+  근접도로 고른 중요 업무 Top 4, 즉시 전환 가능한 일·주·월간 업무 캘린더,
+  프로젝트·계정·웹 펫 기능
+- 공개 문서: Vercel SPA rewrite가 적용된 `/privacy`, `/terms`
 - 반응형: 데스크톱 사이드바를 모바일 하단 내비게이션으로 전환
 - 접근성: semantic HTML, 키보드 포커스, skip link, 네이티브 dialog, 상태 텍스트
 - 모션: 선택·패널·타이머 상태를 설명하는 짧은 전환만 사용하고 `prefers-reduced-motion`에서 비활성화
@@ -141,10 +149,14 @@ npx -y deno@2.5.6 test --allow-env \
 - Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
 - Edge API: `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api`
 - 적용 migration: `20260726082843`, `20260726084429`
-- Edge Function: `api` version 1, `ACTIVE`
+- 추가 적용 migration: `20260727024417`(업무 기록),
+  `20260727034813`(할 일 시작·종료 시각)
+- Edge Function: `api` version 9, `ACTIVE`
 - 프런트엔드와 Auth redirect/CORS production origin: Vercel 연결 때 설정
 
-현재 migration과 함수는 Supabase MCP로 직접 배포했습니다. 이후 `main` 변경을 자동 배포하려면 Supabase Dashboard의 GitHub Integration을 다음처럼 연결합니다.
+업무 기록과 시간 범위 DB migration, 해당 API 라우트는 Supabase MCP로 운영에
+반영하고 제약 검증까지 완료했습니다. 이후 `main` 변경을 자동 배포하려면
+Supabase Dashboard의 GitHub Integration을 다음처럼 연결합니다.
 
 1. GitHub 저장소 `LeeDongHyun00/Molip`을 선택합니다.
 2. Working directory를 `.`으로, production branch를 `main`으로 설정합니다.
@@ -162,6 +174,10 @@ Dashboard GitHub Integration 대신 `.github/workflows/supabase.yml`을 사용�
 - `SUPABASE_DB_PASSWORD`
 
 세 값이 없으면 workflow는 배포하지 않고 안전하게 종료됩니다. `ALLOWED_ORIGINS`는 GitHub에 넣지 않고, Vercel 주소가 확정된 뒤 Supabase Edge Function secret으로 설정합니다.
+
+시간 범위 변경은 항상 **DB migration → `api` Edge Function → 프런트엔드**
+순서로 배포합니다. 순서가 바뀌면 배포 중간 상태에서 `start_time`과
+`end_time`이 거부될 수 있습니다.
 
 전체 클릭 경로, 보안 이유, 배포 후 확인 절차는 [Supabase 설정 문서](docs/SUPABASE.md)와 [배포 문서](docs/DEPLOYMENT.md)에 있습니다.
 

@@ -6,8 +6,9 @@
 
 - Project ref: `ttxlbrejhfgiqqdgmfpp`
 - Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
-- DB migrations: `20260726082843`, `20260726084429`
-- Edge Function: `api` version 1, `ACTIVE`
+- DB migrations: `20260726082843`, `20260726084429`,
+  `20260727024417`, `20260727034813`
+- Edge Function: `api` version 9, `ACTIVE`
 - API health: `/functions/v1/api/api/v1/health`
 - 프런트엔드: `https://molip-henna.vercel.app`
 

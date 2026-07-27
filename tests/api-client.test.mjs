@@ -129,6 +129,132 @@ test("create and timer writes keep stable or unique idempotency keys", async () 
   }
 });
 
+test("day plans and activity reports use explicit calendar query parameters", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ date: "2026-07-27", tasks: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await api.tasksForDate("2026-07-27");
+    await api.taskActivity("month", "2026-07-27");
+    await api.daily("2026-07-27");
+    await api.weekly("2026-07-27");
+
+    assert.match(calls[0], /\/tasks\/day\?date=2026-07-27$/);
+    assert.match(calls[1], /\/reports\/tasks\?period=month&anchor=2026-07-27$/);
+    assert.match(calls[2], /\/reports\/daily\?date=2026-07-27$/);
+    assert.match(calls[3], /\/reports\/weekly\?week_start=2026-07-27$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("day plans tolerate an older Edge Function that treats day as a task id", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const scheduledTask = {
+    id: "00000000-0000-4000-8000-000000000001",
+    scheduled_date: "2026-07-27",
+    due_at: null,
+  };
+  const dueOnlyTask = {
+    id: "00000000-0000-4000-8000-000000000002",
+    scheduled_date: null,
+    due_at: "2026-07-26T15:30:00Z",
+  };
+  const otherTask = {
+    id: "00000000-0000-4000-8000-000000000003",
+    scheduled_date: null,
+    due_at: "2026-07-27T15:30:00Z",
+  };
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      const requestUrl = String(url);
+      calls.push(requestUrl);
+      if (requestUrl.includes("/tasks/day?")) {
+        return new Response(JSON.stringify({
+          error: {
+            code: "validation_error",
+            message: "task id must be a valid UUID",
+          },
+        }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({
+        tasks: [scheduledTask, dueOnlyTask, otherTask],
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const response = await api.tasksForDate("2026-07-27", "Asia/Seoul");
+
+    assert.deepEqual(
+      response.tasks.map((task) => task.id),
+      [scheduledTask.id, dueOnlyTask.id],
+    );
+    assert.match(calls[0], /\/tasks\/day\?date=2026-07-27$/);
+    assert.match(calls[1], /\/tasks\?limit=100&offset=0$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("timer action accepts a caller-stable idempotency key", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const keys = [];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (_url, init) => {
+      keys.push(new Headers(init.headers).get("idempotency-key"));
+      return new Response(JSON.stringify({
+        timer: null,
+        server_now: "2026-07-27T00:00:00Z",
+        elapsed_seconds: 0,
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await api.timerAction("stop", undefined, "stable-timer-key");
+    await api.timerAction("stop", undefined, "stable-timer-key");
+
+    assert.deepEqual(keys, ["stable-timer-key", "stable-timer-key"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("a 401 refreshes once and retries with the replacement access token", async () => {
   const { vite, client, api } = await apiHarness();
   const originalFetch = globalThis.fetch;

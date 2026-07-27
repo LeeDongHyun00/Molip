@@ -16,8 +16,9 @@ test("the React application renders a visible initial screen", async () => {
     const { default: App } = await vite.ssrLoadModule("/src/App.tsx");
     const markup = renderToStaticMarkup(React.createElement(App));
 
-    assert.match(markup, /<main class="loading" aria-busy="true">/);
-    assert.match(markup, /계정을 확인하는 중입니다/);
+    assert.match(markup, /<main class="app-loading" aria-busy="true">/);
+    assert.match(markup, /class="loading-shell"/);
+    assert.match(markup, /role="status">앱 불러오는 중/);
     assert.doesNotMatch(markup, /style="[^"]*background:\s*(?:#000|black)/i);
   } finally {
     await vite.close();

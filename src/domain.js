@@ -139,6 +139,79 @@ export function todayInTimeZone(timeZone, nowMs = Date.now()) {
 }
 
 /**
+ * Shift an ISO civil date without involving the device time zone.
+ *
+ * @param {string} value
+ * @param {number} days
+ */
+export function addIsoDate(value, days) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match || !Number.isInteger(days)) return value;
+  const date = new Date(Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  ));
+  if (
+    date.getUTCFullYear() !== Number(match[1]) ||
+    date.getUTCMonth() + 1 !== Number(match[2]) ||
+    date.getUTCDate() !== Number(match[3])
+  ) return value;
+  date.setUTCDate(date.getUTCDate() + days);
+  return `${date.getUTCFullYear()}-${twoDigits(date.getUTCMonth() + 1)}-${twoDigits(date.getUTCDate())}`;
+}
+
+/**
+ * Move a report anchor by one or more civil periods.
+ *
+ * @param {string} value
+ * @param {"day"|"week"|"month"} period
+ * @param {number} amount
+ */
+export function shiftReportAnchor(value, period, amount) {
+  if (!Number.isInteger(amount)) return value;
+  if (period === "day") return addIsoDate(value, amount);
+  if (period === "week") return addIsoDate(value, amount * 7);
+  if (period !== "month") return value;
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  const originalDay = Number(match[3]);
+  const monthStart = new Date(Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1 + amount,
+    1,
+  ));
+  const lastDay = new Date(Date.UTC(
+    monthStart.getUTCFullYear(),
+    monthStart.getUTCMonth() + 1,
+    0,
+  )).getUTCDate();
+  monthStart.setUTCDate(Math.min(originalDay, lastDay));
+  return `${monthStart.getUTCFullYear()}-${twoDigits(monthStart.getUTCMonth() + 1)}-${twoDigits(monthStart.getUTCDate())}`;
+}
+
+/**
+ * Resolve the adjacent-day carousel target after a horizontal drag.
+ *
+ * @param {-1|0|1} currentOffset
+ * @param {number} distance
+ * @param {number} width
+ */
+export function dayOffsetAfterDrag(currentOffset, distance, width) {
+  if (
+    ![-1, 0, 1].includes(currentOffset) ||
+    !Number.isFinite(distance) ||
+    !Number.isFinite(width) ||
+    width <= 0
+  ) return currentOffset;
+  const threshold = Math.min(96, width * 0.16);
+  if (distance > threshold && currentOffset > -1) return currentOffset - 1;
+  if (distance < -threshold && currentOffset < 1) return currentOffset + 1;
+  return currentOffset;
+}
+
+/**
  * Convert an instant to the value expected by datetime-local in a specific IANA
  * zone. datetime-local deliberately has no offset, so the zone stays explicit
  * at this boundary.
@@ -213,6 +286,105 @@ export function localDateTimeToIso(value, timeZone) {
     })
     .sort((a, b) => a - b);
   return candidates.length ? new Date(candidates[0]).toISOString() : null;
+}
+
+/**
+ * Resolve the instant used to compare an important task with "now".
+ * An explicit deadline is authoritative. Otherwise, a civil scheduled date
+ * and optional database time are interpreted in the account's IANA zone.
+ *
+ * @param {{
+ *   due_at?: string|null,
+ *   scheduled_date?: string|null,
+ *   start_time?: string|null
+ * }} task
+ * @param {string} timeZone
+ */
+function importantTaskScheduleMs(task, timeZone) {
+  if (task.due_at !== null && task.due_at !== undefined && task.due_at !== "") {
+    const dueAt = Date.parse(task.due_at);
+    return Number.isFinite(dueAt) ? dueAt : null;
+  }
+  if (!task.scheduled_date) return null;
+
+  let localTime = "00:00:00";
+  if (task.start_time !== null && task.start_time !== undefined && task.start_time !== "") {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?$/.exec(
+      task.start_time,
+    );
+    if (!match) return null;
+    localTime = `${match[1]}:${match[2]}:${match[3] ?? "00"}`;
+  }
+
+  const instant = localDateTimeToIso(
+    `${task.scheduled_date}T${localTime}`,
+    timeZone,
+  );
+  return instant === null ? null : Date.parse(instant);
+}
+
+/**
+ * Select at most four incomplete, high-priority tasks for the important-work
+ * list. Priority is the primary signal; schedule proximity refines tasks at
+ * the same priority without allowing a priority-3 task to outrank priority 4.
+ *
+ * @template {{
+ *   id: string,
+ *   priority: number,
+ *   completed_at: string|null,
+ *   due_at?: string|null,
+ *   scheduled_date?: string|null,
+ *   start_time?: string|null
+ * }} T
+ * @param {readonly T[]} tasks
+ * @param {string} timeZone
+ * @param {number} [nowMs]
+ * @returns {T[]}
+ */
+export function importantTasksTop4(tasks, timeZone, nowMs = Date.now()) {
+  if (!Array.isArray(tasks)) return [];
+  const referenceMs = Number.isFinite(nowMs) ? nowMs : 0;
+
+  return tasks
+    .map((task, index) => ({
+      task,
+      index,
+      priority: Number(task.priority),
+      scheduleMs: importantTaskScheduleMs(task, timeZone),
+    }))
+    .filter(({ task, priority }) =>
+      task.completed_at === null
+      && Number.isFinite(priority)
+      && priority > 2
+    )
+    .sort((left, right) => {
+      if (left.priority !== right.priority) {
+        return right.priority - left.priority;
+      }
+
+      const leftIsScheduled = left.scheduleMs !== null;
+      const rightIsScheduled = right.scheduleMs !== null;
+      if (leftIsScheduled !== rightIsScheduled) {
+        return leftIsScheduled ? -1 : 1;
+      }
+      if (left.scheduleMs !== null && right.scheduleMs !== null) {
+        const distanceDifference =
+          Math.abs(left.scheduleMs - referenceMs)
+          - Math.abs(right.scheduleMs - referenceMs);
+        if (distanceDifference !== 0) return distanceDifference;
+        if (left.scheduleMs !== right.scheduleMs) {
+          return left.scheduleMs - right.scheduleMs;
+        }
+      }
+
+      const leftId = String(left.task.id);
+      const rightId = String(right.task.id);
+      if (leftId < rightId) return -1;
+      if (leftId > rightId) return 1;
+      return left.index - right.index;
+    })
+    .slice(0, 4)
+    .map(({ task }) => task);
 }
 
 /**

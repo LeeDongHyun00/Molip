@@ -21,7 +21,7 @@ test("Quiet Focus UI keeps the Figma shell, local assets, and product views", as
   for (const name of [
     "brand-mark.svg",
     "nav-today.svg",
-    "nav-inbox.svg",
+    "nav-search.svg",
     "nav-calendar.svg",
     "nav-focus.svg",
     "nav-settings.svg",
@@ -56,16 +56,105 @@ test("editorial layout declares alignment and overflow safeguards", async () => 
   );
 
   assert.match(css, /--sidebar-width:\s*248px/);
-  assert.match(css, /scrollbar-gutter:\s*stable/);
+  assert.match(css, /scrollbar-width:\s*none/);
+  assert.match(css, /\*::\-webkit-scrollbar\s*\{[\s\S]*?display:\s*none/);
   assert.match(css, /overflow-x:\s*clip/);
   assert.match(css, /\.page-header\s*\{[\s\S]*?margin-inline:\s*auto/);
   assert.match(css, /\.workspace-main\s*\{[\s\S]*?margin-inline:\s*auto/);
+  assert.match(css, /--detail-column-width:\s*388px/);
+  assert.match(css, /--task-workspace-gap:\s*clamp\(/);
   assert.match(
     css,
-    /left:\s*calc\(50%\s*\+\s*var\(--sidebar-width\)\s*\/\s*2\)/,
+    /left:\s*calc\([\s\S]*?50%\s*\+\s*var\(--sidebar-width\)\s*\/\s*2[\s\S]*?-\s*var\(--detail-column-width\)\s*\/\s*2[\s\S]*?-\s*var\(--task-workspace-gap\)\s*\/\s*2[\s\S]*?\)/,
   );
   assert.match(css, /@media \(max-width: 1080px\)/);
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\)/);
+});
+
+test("day navigation, fixed quick actions, priority badges, and activity calendar are wired", async () => {
+  const [app, css] = await Promise.all([
+    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/styles.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(app, /function DayPlanner/);
+  assert.match(app, /function DaySwitchButton/);
+  assert.match(app, /className="day-switcher"/);
+  assert.match(app, /aria-label="날짜 계획 이동"/);
+  assert.match(app, /onPointerMove=/);
+  assert.match(app, /relativeDayName\(dayOffset\)/);
+  assert.doesNotMatch(app, /className=\{`day-peek/);
+  assert.match(app, /className="quick-edit-scroll"/);
+  assert.match(app, /className="quick-edit-actions"/);
+  assert.match(app, /task-priority priority-/);
+  assert.match(app, /function TaskActivityCalendar/);
+  assert.match(app, /api\.taskActivity\(period, canonicalAnchor\)/);
+  assert.match(app, /reportPrefetchPlan\(period, anchor, 5\)/);
+  assert.match(app, /activityCache\.current\.get\(visibleReportKey\)/);
+  assert.match(app, /reportNavigationLabel\(period, anchor, today\)/);
+  assert.match(app, /<ActivitySkeleton period=\{period\}/);
+  assert.match(app, /calendar: \{ title: "기록" \}/);
+  assert.doesNotMatch(app, /calendar: \{ title: "업무 기록" \}/);
+  assert.match(app, /className="focus-report-summary"/);
+  assert.match(app, /할 일별 누적/);
+  assert.doesNotMatch(app, /집중의 양보다 흐름을 봅니다/);
+
+  assert.match(css, /\.day-planner\s*\{/);
+  assert.match(css, /\.day-switcher\s*\{/);
+  assert.match(css, /\.day-switch-button\s*\{/);
+  assert.match(css, /\.list-progress-track\s*\{/);
+  assert.match(css, /\.quiet-task-row \+ \.quiet-task-row\s*\{/);
+  assert.match(
+    css,
+    /\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*translateY\(-3px\)/,
+  );
+  assert.match(
+    css,
+    /\.quiet-task-row\s*\{[\s\S]*?transform 190ms var\(--ease-out\)/,
+  );
+  assert.match(
+    css,
+    /\.active-task-indicator\s*\{[\s\S]*?background:\s*var\(--accent\)/,
+  );
+  assert.match(
+    css,
+    /\.quiet-task-row\.is-timed::after\s*\{[\s\S]*?background:\s*#d4bf00/,
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*none/,
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.active-task-indicator i\s*\{[\s\S]*?animation:\s*none/,
+  );
+  assert.match(css, /\.task-focus-icon\s*\{/);
+  assert.doesNotMatch(css, /\.day-peek/);
+  assert.match(css, /touch-action:\s*pan-y/);
+  assert.match(css, /@media \(max-width: 1320px\)/);
+  assert.match(css, /@media \(max-width: 480px\)/);
+  assert.match(css, /\.task-workspace\s*\{\s*row-gap:\s*24px/);
+  assert.match(css, /\.quick-edit-scroll\s*\{[\s\S]*?overflow:\s*auto/);
+  assert.match(css, /\.quick-edit-actions\s*\{/);
+  assert.match(css, /\.task-priority\.priority-4/);
+  assert.match(css, /\.month-calendar\s*\{/);
+  assert.match(css, /\.activity-skeleton\s*\{[\s\S]*?position:\s*static/);
+  assert.match(css, /\.activity-summary-icon\s*\{/);
+  assert.match(css, /\.activity-summary > div::after\s*\{[\s\S]*?display:\s*none/);
+});
+
+test("timer mutations update optimistically and reconcile unknown outcomes", async () => {
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+
+  assert.match(app, /from "\.\/timerState"/);
+  assert.match(app, /function isUnknownTimerMutationError/);
+  assert.match(app, /setTimer\(optimisticSnapshot\)/);
+  assert.match(app, /timerActionPending\.current = true/);
+  assert.match(app, /const elapsedAtIntent = elapsedFromServerObservation/);
+  assert.match(app, /api\.timerAction\(action, task\?\.id, idempotencyKey\)/);
+  assert.match(app, /const response = await api\.timer\(\)/);
+  assert.match(app, /setTimer\(previousTimer\)/);
+  assert.match(app, /refreshTrackedTask\(previousTimer\.task_id\)/);
 });
 
 test("small muted metadata keeps AA text contrast on the warm background", async () => {
@@ -101,20 +190,52 @@ test("small muted metadata keeps AA text contrast on the warm background", async
 test("quick edit sends mutable task fields only and PiP survives view changes", async () => {
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 
-  assert.match(app, /function taskToInput\(task: Task\): TaskInput/);
+  assert.match(app, /function taskToInput\(task: Task, timezone: string\): TaskInput/);
   for (const field of [
     "project_id",
     "title",
     "notes",
-    "estimate_minutes",
     "priority",
     "due_at",
-    "scheduled_date",
   ]) {
     assert.match(app, new RegExp(`${field}: task\\.${field}`));
   }
+  assert.match(app, /estimate_minutes: plannedTaskMinutes\(task\)/);
+  assert.match(app, /scheduled_date: task\.scheduled_date \?\? todayInTimeZone\(timezone\)/);
+  assert.match(app, /start_time: startTime/);
+  assert.match(app, /end_time: endTime/);
   assert.doesNotMatch(app, /task \? \{ \.\.\.task \} : null/);
   assert.match(app, /return \(\) => \{\s*mounted\.current = false;\s*\};/);
   assert.match(app, /open=\{petOpen\}/);
   assert.match(app, /onOpenChange=\{setPetOpen\}/);
+  assert.equal(app.match(/<QuickEditPanel/g)?.length, 1);
+  assert.match(app, /className="find-results"/);
+  assert.match(app, /저장 후 집중 시작/);
+  assert.match(app, /const updated = await onUpdate\(task\.id, editedTaskInput\)/);
+});
+
+test("task planning, countdown ring, tab title, and important Top 4 are wired", async () => {
+  const [app, scheduleFields, css] = await Promise.all([
+    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/ScheduleFields.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/styles.css", import.meta.url), "utf8"),
+  ]);
+
+  assert.doesNotMatch(app, /예상 시간 \(분\)|오늘\/예정 날짜|마감 시각/);
+  assert.match(app, /<ScheduleDateControl/);
+  assert.match(app, /<TimeRangeField/);
+  assert.match(app, /plannedMinutesBetween/);
+  assert.match(scheduleFields, /role="spinbutton"/);
+  assert.match(scheduleFields, /event\.key === "ArrowUp"/);
+  assert.match(app, /className="focus-countdown"/);
+  assert.match(app, /role="progressbar"/);
+  assert.match(app, /className="focus-primary-actions"/);
+  assert.doesNotMatch(app, /className="focus-status-card"/);
+  assert.match(app, /timerDocumentTitle/);
+  assert.match(app, /importantTasksTop4/);
+  assert.match(app, /중요 업무 Top 4/);
+  assert.match(app, /label: "찾기", icon: "nav-search\.svg"/);
+  assert.match(css, /\.focus-countdown-value/);
+  assert.match(css, /\.workspace-progress/);
+  assert.match(css, /\.app-loading/);
 });
