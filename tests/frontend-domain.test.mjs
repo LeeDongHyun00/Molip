@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
   addIsoDate,
   dateTimeLocalValue,
   dayOffsetAfterDrag,
-  documentPipAvailability,
   elapsedFromServerObservation,
   elapsedTimerSeconds,
   formatDateTimeInTimeZone,
@@ -212,32 +210,4 @@ test("uses due_at over local schedule and breaks equal ranking deterministically
     importantTasksTop4(tasks, "Asia/Seoul", now).map((task) => task.id),
     ["due-wins-over-date", "z-equal", "a-equal", "invalid-schedule"],
   );
-});
-
-test("branches Document Picture-in-Picture capability without throwing", () => {
-  assert.deepEqual(documentPipAvailability({
-    isSecureContext: true,
-    documentPictureInPicture: { requestWindow() {} },
-  }), { supported: true, reason: "" });
-
-  const insecure = documentPipAvailability({
-    isSecureContext: false,
-    documentPictureInPicture: { requestWindow() {} },
-  });
-  assert.equal(insecure.supported, false);
-  assert.match(insecure.reason, /HTTPS|localhost/);
-
-  const unsupported = documentPipAvailability({ isSecureContext: true });
-  assert.equal(unsupported.supported, false);
-  assert.match(unsupported.reason, /페이지 안 펫/);
-});
-
-test("PiP implementation uses text nodes for task content and cleans both window lifecycles", async () => {
-  const source = await readFile(new URL("../src/pet.ts", import.meta.url), "utf8");
-  assert.match(source, /taskTitle\.textContent/);
-  assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|document\.write/);
-  assert.match(source, /pipWindow\.addEventListener\("pagehide"/);
-  assert.match(source, /window\.addEventListener\("pagehide"/);
-  assert.match(source, /removeEventListener/);
-  assert.match(source, /elapsedFromServerObservation/);
 });

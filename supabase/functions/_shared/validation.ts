@@ -34,9 +34,32 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
     }
   }
 
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
-    throw new ApiError(413, "payload_too_large", "Request body is too large");
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let byteLength = 0;
+  let text = "";
+
+  if (reader) {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        byteLength += value.byteLength;
+        if (byteLength > MAX_BODY_BYTES) {
+          await reader.cancel();
+          throw new ApiError(
+            413,
+            "payload_too_large",
+            "Request body is too large",
+          );
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   let value: unknown;

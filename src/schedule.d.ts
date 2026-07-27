@@ -50,3 +50,83 @@ export function stepIsoDatePart(
   part: IsoDatePart,
   amount?: number,
 ): string | null;
+
+export const MIN_SCHEDULE_DURATION_MINUTES: 5;
+export const MAX_SCHEDULE_DURATION_MINUTES: 1440;
+
+export type ValidationResult<T> =
+  | { valid: true; value: T }
+  | { valid: false; code: string; message: string };
+
+export type ScheduleInputMode = "end-time" | "duration";
+
+export interface ResolvedScheduleTiming {
+  inputMode: ScheduleInputMode;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+}
+
+export function validateDurationMinutes(
+  value: unknown,
+): ValidationResult<number>;
+
+export function resolveScheduleTiming(input: {
+  mode: ScheduleInputMode;
+  startTime: string | null | undefined;
+  endTime?: string | null;
+  durationMinutes?: number | null;
+}): ValidationResult<ResolvedScheduleTiming>;
+
+export interface ReminderTiming {
+  scheduleDate: string;
+  startTime: string;
+  reminderDate: string;
+  reminderTime: string;
+}
+
+export function validateReminderBeforeStart(input: {
+  scheduleDate: string | null | undefined;
+  startTime: string | null | undefined;
+  reminderDate: string | null | undefined;
+  reminderTime: string | null | undefined;
+}): ValidationResult<ReminderTiming>;
+
+export type RecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
+export type RecurrencePreset =
+  | "none"
+  | RecurrenceFrequency
+  | "custom";
+export type RecurrenceEnd =
+  | { type: "never" }
+  | { type: "until"; date: string }
+  | { type: "count"; count: number };
+
+export interface RecurrenceRule {
+  frequency: RecurrenceFrequency;
+  interval: number;
+  /** Sunday = 0 through Saturday = 6, normalized Monday-first. */
+  weekdays: number[];
+  end: RecurrenceEnd;
+}
+
+export function validateRecurrence(
+  input: {
+    preset: RecurrencePreset;
+    frequency?: RecurrenceFrequency;
+    interval?: number;
+    weekdays?: number[];
+    end?: RecurrenceEnd;
+  },
+  startDate: string,
+): ValidationResult<RecurrenceRule | null>;
+
+export function formatScheduleTimingSummary(timing: {
+  startTime: string;
+  endTime: string;
+  durationMinutes?: number;
+}): string | null;
+
+export function formatRecurrenceSummary(
+  rule: RecurrenceRule | null,
+): string | null;

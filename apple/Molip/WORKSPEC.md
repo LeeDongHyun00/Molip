@@ -8,7 +8,7 @@ Deliver a buildable SwiftUI application that preserves the current Molip focus-c
 
 - Replacing the existing web reference implementation.
 - Shipping or notarizing an App Store build in this change.
-- Connecting GPT, PostgreSQL, or a production sync backend.
+- Connecting PostgreSQL or a production sync backend.
 - Implementing a privileged macOS website content filter.
 
 ## Allowed scope

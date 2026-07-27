@@ -2,12 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  affectedReportCacheKeys,
   canonicalReportAnchor,
   reportCacheKey,
   reportNavigationLabel,
   reportPrefetchAnchors,
   reportPrefetchPlan,
 } from "../src/reportCache.js";
+
+test("invalidates only report periods touched by changed dates", () => {
+  assert.deepEqual(
+    new Set(affectedReportCacheKeys("2026-07-27", "2026-08-03", null)),
+    new Set([
+      "day:2026-07-27",
+      "week:2026-07-27",
+      "month:2026-07-01",
+      "day:2026-08-03",
+      "week:2026-08-03",
+      "month:2026-08-01",
+    ]),
+  );
+  assert.deepEqual(affectedReportCacheKeys("not-a-date"), []);
+});
 
 test("canonicalizes reports to one stable cache interval", () => {
   assert.equal(canonicalReportAnchor("day", "2026-07-29"), "2026-07-29");
@@ -22,25 +38,27 @@ test("canonicalizes reports to one stable cache interval", () => {
   assert.equal(reportCacheKey("month", "2026-07-29"), "month:2026-07-01");
 });
 
-test("plans the center and five adjacent intervals in interaction order", () => {
+test("defaults to the center and one adjacent interval in interaction order", () => {
   const plan = reportPrefetchPlan("week", "2026-07-30");
 
-  assert.equal(plan.length, 11);
+  assert.equal(plan.length, 3);
   assert.deepEqual(
     plan.map(({ offset }) => offset),
-    [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5],
+    [0, -1, 1],
   );
   assert.deepEqual(
-    plan.slice(0, 5).map(({ anchor }) => anchor),
+    plan.map(({ anchor }) => anchor),
     [
       "2026-07-27",
       "2026-07-20",
       "2026-08-03",
-      "2026-07-13",
-      "2026-08-10",
     ],
   );
   assert.ok(plan.every(({ anchor, key }) => key === `week:${anchor}`));
+});
+
+test("supports a larger plan only when the caller requests it", () => {
+  assert.equal(reportPrefetchPlan("day", "2026-07-27", 5).length, 11);
 });
 
 test("keeps monthly prefetch anchors stable across different month lengths", () => {

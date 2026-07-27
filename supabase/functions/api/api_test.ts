@@ -4,6 +4,7 @@ import {
   jsonResponse,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
+import { controlledDatabaseMessage } from "../_shared/database.ts";
 import {
   dateValue,
   idempotencyKey,
@@ -115,6 +116,65 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
+Deno.test("JSON reader stops a streaming body after MAX plus one byte", async () => {
+  let pullCount = 0;
+  let canceled = false;
+  const chunks = [
+    new Uint8Array(64 * 1024),
+    new Uint8Array([0]),
+    new Uint8Array([0]),
+  ];
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const chunk = chunks[pullCount];
+      pullCount += 1;
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const request = new Request("http://localhost", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  try {
+    await readJsonObject(request);
+  } catch (error) {
+    assert(error instanceof ApiError);
+    assert(error.status === 413);
+    assert(error.code === "payload_too_large");
+    assert(canceled, "oversized request stream must be canceled");
+    assert(pullCount < 3, "reader must stop before consuming the whole stream");
+    return;
+  }
+  throw new Error("expected streaming JSON reader to reject an oversized body");
+});
+
+Deno.test("database messages are public only with an explicit MOLIP prefix", () => {
+  assert(
+    controlledDatabaseMessage(
+      "MOLIP_CONFLICT: Task version is stale",
+      "fallback",
+    ) === "Task version is stale",
+  );
+  assert(
+    controlledDatabaseMessage(
+      'duplicate key value violates unique constraint "secret_internal_key"',
+      "Request conflicts with current state",
+    ) === "Request conflicts with current state",
+  );
+  assert(
+    controlledDatabaseMessage(
+      "MOLIP_VALIDATION: update public.tasks",
+      "Request data is invalid",
+    ) === "Request data is invalid",
+  );
+});
+
 Deno.test({
   name:
     "CORS uses an exact configured origin and rejects wildcard configuration",
@@ -142,6 +202,10 @@ Deno.test({
       );
       assert(response.headers.get("cache-control") === "no-store");
       assert(Boolean(response.headers.get("x-request-id")));
+      assert(
+        response.headers.get("access-control-expose-headers") ===
+          "x-request-id, retry-after",
+      );
 
       const disallowed = createRequestContext(
         new Request("https://edge.example.com", {

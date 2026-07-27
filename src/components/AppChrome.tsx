@@ -1,0 +1,212 @@
+import {
+  useEffect,
+  useRef,
+} from "react";
+import type {
+  Project,
+  Task,
+  TaskInput,
+  User,
+} from "../api";
+import { NewTaskForm } from "./TaskSurfaces";
+
+export type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
+
+export function GlobalErrorNotice({
+  message,
+  retryAvailable,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retryAvailable: boolean;
+  retrying: boolean;
+  onRetry(): void;
+}) {
+  if (!message) return null;
+  return (
+    <div className="error global-error" role="alert">
+      <span>{message}</span>
+      {retryAvailable ? (
+        <button
+          type="button"
+          disabled={retrying}
+          onClick={onRetry}
+        >
+          {retrying ? "다시 불러오는 중…" : "다시 시도"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function AppSidebar({
+  activeView,
+  dayName,
+  tasks,
+  projects,
+  onNavigate,
+  onProject,
+}: {
+  activeView: AppView;
+  dayName: string;
+  tasks: Task[];
+  projects: Project[];
+  onNavigate(view: AppView): void;
+  onProject(projectId: string): void;
+}) {
+  const openCount = tasks.filter((task) => !task.completed_at).length;
+  const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
+    { id: "today", label: dayName, icon: "nav-today.svg", count: openCount },
+    { id: "inbox", label: "찾기", icon: "nav-search.svg" },
+    { id: "calendar", label: "기록", icon: "nav-calendar.svg" },
+    { id: "focus", label: "집중", icon: "nav-focus.svg" },
+  ];
+
+  return (
+    <aside className="app-sidebar">
+      <div className="sidebar-brand">
+        <span className="brand-mark">
+          <img src="/assets/figma/brand-mark.svg" alt="" />
+        </span>
+        <strong>몰입</strong>
+      </div>
+      <nav aria-label="주요 메뉴">
+        <ul className="sidebar-nav">
+          {items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                aria-current={activeView === item.id ? "page" : undefined}
+                onClick={() => onNavigate(item.id)}
+              >
+                <img src={`/assets/figma/${item.icon}`} alt="" />
+                <span>{item.label}</span>
+                {item.count !== undefined ? <small>{item.count}</small> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="sidebar-projects">
+        <div className="sidebar-section-title">
+          <span>프로젝트</span>
+          <small>{projects.length}</small>
+        </div>
+        {projects.length ? (
+          <ul>
+            {projects.slice(0, 5).map((project, index) => (
+              <li key={project.id}>
+                <button type="button" onClick={() => onProject(project.id)}>
+                  <span className={`project-dot project-dot-${index % 4}`} aria-hidden="true" />
+                  <span>{project.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : <p>프로젝트 없음</p>}
+      </div>
+      <nav className="sidebar-footer" aria-label="설정 메뉴">
+        <button
+          type="button"
+          aria-current={activeView === "settings" ? "page" : undefined}
+          onClick={() => onNavigate("settings")}
+        >
+          <img src="/assets/figma/nav-settings.svg" alt="" />
+          <span>설정</span>
+        </button>
+      </nav>
+    </aside>
+  );
+}
+
+export function PageHeader({
+  view,
+  date,
+  dayName,
+  user,
+  onAdd,
+}: {
+  view: AppView;
+  date: string;
+  dayName: string;
+  user: User;
+  onAdd(): void;
+}) {
+  const titles: Record<Exclude<AppView, "focus">, { eyebrow?: string; title: string }> = {
+    today: { eyebrow: date, title: dayName },
+    inbox: { title: "찾기" },
+    calendar: { title: "기록" },
+    settings: { title: "설정" },
+  };
+  const copy = titles[view === "focus" ? "today" : view];
+
+  return (
+    <header className={`page-header ${copy.eyebrow ? "has-eyebrow" : ""}`}>
+      <div>
+        {copy.eyebrow ? <p>{copy.eyebrow}</p> : null}
+        <h1>{copy.title}</h1>
+      </div>
+      <div className="header-actions">
+        {view !== "settings" ? (
+          <button type="button" className="add-task-button" onClick={onAdd}>
+            <img src="/assets/figma/icon-add-white.svg" alt="" />
+            할 일 추가
+          </button>
+        ) : null}
+        <span className="avatar" aria-label={`${user.email} 계정`}>
+          {user.email.slice(0, 1).toUpperCase()}
+        </span>
+      </div>
+    </header>
+  );
+}
+
+export function TaskComposerDialog({
+  open,
+  projects,
+  today,
+  busy,
+  onClose,
+  onCreate,
+}: {
+  open: boolean;
+  projects: Project[];
+  today: string;
+  busy: boolean;
+  onClose(): void;
+  onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="task-dialog"
+      aria-labelledby="new-task-heading"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <button type="button" className="dialog-close icon-button" onClick={onClose} aria-label="할 일 추가 창 닫기">
+        ×
+      </button>
+      <NewTaskForm
+        projects={projects}
+        today={today}
+        busy={busy}
+        onCreate={onCreate}
+        onCreated={onClose}
+      />
+    </dialog>
+  );
+}
+

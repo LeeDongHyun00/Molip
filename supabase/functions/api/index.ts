@@ -1,9 +1,6 @@
-import {
-  createClient,
-  type SupabaseClient,
-  type User,
-} from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { controlledDatabaseMessage } from "../_shared/database.ts";
 import {
   ApiError,
   createRequestContext,
@@ -40,7 +37,10 @@ import {
 
 interface AuthContext {
   client: SupabaseClient;
-  user: User;
+  user: {
+    id: string;
+    email: string;
+  };
 }
 
 interface DatabaseError {
@@ -51,6 +51,9 @@ interface DatabaseError {
 }
 
 const PROJECT_FIELDS = "id,name,color";
+const AUTH_USER_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TASK_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 const TASK_MUTABLE_FIELDS = [
   "project_id",
   "title",
@@ -61,6 +64,15 @@ const TASK_MUTABLE_FIELDS = [
   "scheduled_date",
   "start_time",
   "end_time",
+  "schedule_input_mode",
+  "duration_minutes",
+  "reminder_enabled",
+  "reminder_offset_minutes",
+  "repeat_frequency",
+  "repeat_interval",
+  "repeat_end_type",
+  "repeat_end_date",
+  "repeat_end_count",
 ] as const;
 const TASK_FILTER_FIELDS = [
   "today",
@@ -71,6 +83,7 @@ const TASK_FILTER_FIELDS = [
   "due_after",
   "due_before",
   "limit",
+  "cursor",
   "offset",
 ] as const;
 
@@ -173,19 +186,39 @@ async function authenticate(request: Request): Promise<AuthContext> {
       },
     },
   );
-  const { data, error } = await client.auth.getUser(token);
-  if (error || !data.user) {
-    const status = (error as { status?: number } | null)?.status;
-    if (status && status >= 500) {
+  const { data, error } = await client.auth.getClaims(token);
+  if (error || !data?.claims) {
+    const authError = error as {
+      status?: number;
+      name?: string;
+    } | null;
+    const status = authError?.status;
+    if (
+      status === 0 ||
+      (status !== undefined && status >= 500) ||
+      authError?.name === "AuthRetryableFetchError"
+    ) {
       throw new ApiError(
         503,
         "authentication_unavailable",
         "Authentication service is temporarily unavailable",
+        undefined,
+        { "retry-after": "3" },
       );
     }
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
-  return { client, user: data.user };
+  const subject = data.claims.sub;
+  if (typeof subject !== "string" || !AUTH_USER_ID_PATTERN.test(subject)) {
+    throw new ApiError(401, "unauthorized", "Authentication required");
+  }
+  return {
+    client,
+    user: {
+      id: subject.toLowerCase(),
+      email: typeof data.claims.email === "string" ? data.claims.email : "",
+    },
+  };
 }
 
 function databaseError(error: DatabaseError, resource?: string): ApiError {
@@ -202,6 +235,8 @@ function databaseError(error: DatabaseError, resource?: string): ApiError {
   if (
     error.code === "23505" ||
     error.code === "23503" ||
+    error.code === "40001" ||
+    lowerMessage.includes("molip_conflict:") ||
     lowerMessage.includes("already has an active timer") ||
     lowerMessage.includes("already paused") ||
     lowerMessage.includes("already running") ||
@@ -256,17 +291,6 @@ function databaseError(error: DatabaseError, resource?: string): ApiError {
     "internal_error",
     "The request could not be completed",
   );
-}
-
-function controlledDatabaseMessage(message: string, fallback: string): string {
-  const normalized = message.replace(/^MOLIP_[A-Z_]+:\s*/, "");
-  if (
-    !normalized || normalized.length > 240 ||
-    /(?:select|insert|update|delete)\s/i.test(normalized)
-  ) {
-    return fallback;
-  }
-  return normalized;
 }
 
 async function rpc<T>(
@@ -421,26 +445,28 @@ async function handleProject(
   }
 
   if (request.method === "PATCH") {
+    const key = idempotencyKey(request);
     const patch = parseProjectUpdate(await readJsonObject(request));
-    const { data, error } = await auth.client
-      .from("projects")
-      .update(patch)
-      .eq("id", projectId)
-      .select(PROJECT_FIELDS)
-      .maybeSingle();
-    if (error) throw databaseError(error, "Project");
-    if (!data) throw new ApiError(404, "not_found", "Project not found");
-    return jsonResponse(context, data);
+    return jsonResponse(
+      context,
+      ensureObject(
+        await rpc(
+          auth.client,
+          "api_update_project",
+          { project_id: projectId, patch, key },
+          "Project",
+        ),
+      ),
+    );
   }
 
-  const { data, error } = await auth.client
-    .from("projects")
-    .delete()
-    .eq("id", projectId)
-    .select("id")
-    .maybeSingle();
-  if (error) throw databaseError(error, "Project");
-  if (!data) throw new ApiError(404, "not_found", "Project not found");
+  const key = idempotencyKey(request);
+  await rpc(
+    auth.client,
+    "api_delete_project",
+    { project_id: projectId, key },
+    "Project",
+  );
   return emptyResponse(context);
 }
 
@@ -500,26 +526,108 @@ function parseTaskFields(
   }
   const hasStartTime = hasOwn(input, "start_time");
   const hasEndTime = hasOwn(input, "end_time");
-  if (hasStartTime !== hasEndTime) {
-    throw validationError("start_time and end_time must be provided together");
-  }
   if (hasStartTime) {
-    const startTime = localTimeValue(input.start_time, "start_time");
-    const endTime = localTimeValue(input.end_time, "end_time");
-    if ((startTime === null) !== (endTime === null)) {
-      throw validationError(
-        "start_time and end_time must both be set or both be null",
-      );
-    }
+    payload.start_time = localTimeValue(input.start_time, "start_time");
+  }
+  if (hasEndTime) {
+    payload.end_time = localTimeValue(input.end_time, "end_time");
+  }
+  if (
+    hasStartTime &&
+    hasEndTime &&
+    payload.start_time !== null &&
+    payload.end_time !== null &&
+    (payload.end_time as string) <= (payload.start_time as string)
+  ) {
     if (
-      startTime !== null &&
-      endTime !== null &&
-      endTime <= startTime
+      input.schedule_input_mode !== "duration" &&
+      !hasOwn(input, "duration_minutes")
     ) {
       throw validationError("end_time must be later than start_time");
     }
-    payload.start_time = startTime;
-    payload.end_time = endTime;
+  }
+
+  if (hasOwn(input, "schedule_input_mode")) {
+    const mode = stringValue(
+      input.schedule_input_mode,
+      "schedule_input_mode",
+    );
+    if (!["end_time", "duration"].includes(mode as string)) {
+      throw validationError(
+        "schedule_input_mode must be end_time or duration",
+      );
+    }
+    payload.schedule_input_mode = mode;
+  }
+  if (hasOwn(input, "duration_minutes")) {
+    payload.duration_minutes = input.duration_minutes === null
+      ? null
+      : integerValue(
+        input.duration_minutes,
+        "duration_minutes",
+        1,
+        1439,
+      );
+  }
+  if (hasOwn(input, "reminder_enabled")) {
+    payload.reminder_enabled = booleanValue(
+      input.reminder_enabled,
+      "reminder_enabled",
+    );
+  }
+  if (hasOwn(input, "reminder_offset_minutes")) {
+    payload.reminder_offset_minutes = input.reminder_offset_minutes === null
+      ? null
+      : integerValue(
+        input.reminder_offset_minutes,
+        "reminder_offset_minutes",
+        0,
+        525_600,
+      );
+  }
+  if (hasOwn(input, "repeat_frequency")) {
+    const frequency = stringValue(
+      input.repeat_frequency,
+      "repeat_frequency",
+    );
+    if (
+      !["none", "daily", "weekly", "monthly", "yearly"].includes(
+        frequency as string,
+      )
+    ) {
+      throw validationError("repeat_frequency is invalid");
+    }
+    payload.repeat_frequency = frequency;
+  }
+  if (hasOwn(input, "repeat_interval")) {
+    payload.repeat_interval = integerValue(
+      input.repeat_interval,
+      "repeat_interval",
+      1,
+      365,
+    );
+  }
+  if (hasOwn(input, "repeat_end_type")) {
+    const endType = stringValue(input.repeat_end_type, "repeat_end_type");
+    if (!["never", "date", "count"].includes(endType as string)) {
+      throw validationError("repeat_end_type is invalid");
+    }
+    payload.repeat_end_type = endType;
+  }
+  if (hasOwn(input, "repeat_end_date")) {
+    payload.repeat_end_date = input.repeat_end_date === null
+      ? null
+      : dateValue(input.repeat_end_date, "repeat_end_date");
+  }
+  if (hasOwn(input, "repeat_end_count")) {
+    payload.repeat_end_count = input.repeat_end_count === null
+      ? null
+      : integerValue(
+        input.repeat_end_count,
+        "repeat_end_count",
+        1,
+        10_000,
+      );
   }
 
   if (!create && !Object.keys(payload).length) {
@@ -576,6 +684,14 @@ function parseTaskFilters(url: URL): Record<string, unknown> {
     100,
   );
   if (limit !== undefined) filters.limit = limit;
+  const cursor = singleQueryValue(url.searchParams, "cursor");
+  if (cursor !== undefined) {
+    const parsed = stringValue(cursor, "cursor", { min: 1, max: 512 });
+    if (parsed === null || !TASK_CURSOR_PATTERN.test(parsed)) {
+      throw validationError("cursor must be an opaque base64url cursor");
+    }
+    filters.cursor = parsed;
+  }
   const offset = queryInteger(
     singleQueryValue(url.searchParams, "offset"),
     "offset",
@@ -583,6 +699,9 @@ function parseTaskFilters(url: URL): Record<string, unknown> {
     1_000_000,
   );
   if (offset !== undefined) filters.offset = offset;
+  if (cursor !== undefined && offset !== undefined) {
+    throw validationError("cursor and offset cannot be combined");
+  }
 
   return filters;
 }
@@ -633,7 +752,31 @@ async function handleTasks(
       "The request could not be completed",
     );
   }
-  return jsonResponse(context, { tasks: taskList.tasks });
+  if (
+    typeof taskList.has_more !== "boolean" ||
+    (
+      taskList.next_offset !== null &&
+      (
+        !Number.isSafeInteger(taskList.next_offset) ||
+        Number(taskList.next_offset) < 0
+      )
+    ) ||
+    (
+      taskList.next_cursor !== undefined &&
+      taskList.next_cursor !== null &&
+      (
+        typeof taskList.next_cursor !== "string" ||
+        !TASK_CURSOR_PATTERN.test(taskList.next_cursor)
+      )
+    )
+  ) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+    );
+  }
+  return jsonResponse(context, taskList);
 }
 
 async function handleTasksForDate(
@@ -675,35 +818,57 @@ async function handleTask(
   }
 
   if (request.method === "PATCH") {
-    const patch = parseTaskFields(await readJsonObject(request), false);
-    if (hasOwn(patch, "start_time")) {
-      patch.planned_start_time = patch.start_time;
-      patch.planned_end_time = patch.end_time;
-      delete patch.start_time;
-      delete patch.end_time;
+    const input = await readJsonObject(request);
+    assertAllowedKeys(input, [...TASK_MUTABLE_FIELDS, "base_version"]);
+    if (!hasOwn(input, "base_version")) {
+      throw validationError("base_version is required");
     }
-    const { data, error } = await auth.client
-      .from("tasks")
-      .update(patch)
-      .eq("id", taskId)
-      .is("deleted_at", null)
-      .select("id")
-      .maybeSingle();
-    if (error) throw databaseError(error, "Task");
-    if (!data) throw new ApiError(404, "not_found", "Task not found");
-    return jsonResponse(context, await fetchTask(auth.client, taskId));
+    const baseVersion = integerValue(
+      input.base_version,
+      "base_version",
+      1,
+      Number.MAX_SAFE_INTEGER,
+    );
+    const patch = { ...input };
+    delete patch.base_version;
+    const parsedPatch = parseTaskFields(patch, false);
+    const key = idempotencyKey(request);
+    return jsonResponse(
+      context,
+      ensureObject(
+        await rpc(
+          auth.client,
+          "api_update_task",
+          {
+            task_id: taskId,
+            patch: parsedPatch,
+            base_version: baseVersion,
+            key,
+          },
+          "Task",
+        ),
+      ),
+    );
   }
 
-  const now = new Date().toISOString();
-  const { data, error } = await auth.client
-    .from("tasks")
-    .update({ deleted_at: now })
-    .eq("id", taskId)
-    .is("deleted_at", null)
-    .select("id")
-    .maybeSingle();
-  if (error) throw databaseError(error, "Task");
-  if (!data) throw new ApiError(404, "not_found", "Task not found");
+  const url = new URL(request.url);
+  assertAllowedQueryKeys(url.searchParams, ["base_version"]);
+  const baseVersion = queryInteger(
+    singleQueryValue(url.searchParams, "base_version"),
+    "base_version",
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (baseVersion === undefined) {
+    throw validationError("base_version is required");
+  }
+  const key = idempotencyKey(request);
+  await rpc(
+    auth.client,
+    "api_delete_task",
+    { task_id: taskId, base_version: baseVersion, key },
+    "Task",
+  );
   return emptyResponse(context);
 }
 
@@ -716,24 +881,37 @@ async function handleCompletion(
   requireMethod(request, ["POST"]);
   const taskId = uuidValue(id, "task id") as string;
   const input = await readJsonObject(request);
-  assertAllowedKeys(input, ["completed"]);
+  assertAllowedKeys(input, ["completed", "base_version"]);
   if (!hasOwn(input, "completed")) {
     throw validationError("completed is required");
   }
+  if (!hasOwn(input, "base_version")) {
+    throw validationError("base_version is required");
+  }
   const completed = booleanValue(input.completed, "completed");
-  const now = new Date().toISOString();
-  const { data, error } = await auth.client
-    .from("tasks")
-    .update({
-      completed_at: completed ? now : null,
-    })
-    .eq("id", taskId)
-    .is("deleted_at", null)
-    .select("id")
-    .maybeSingle();
-  if (error) throw databaseError(error, "Task");
-  if (!data) throw new ApiError(404, "not_found", "Task not found");
-  return jsonResponse(context, await fetchTask(auth.client, taskId));
+  const baseVersion = integerValue(
+    input.base_version,
+    "base_version",
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const key = idempotencyKey(request);
+  return jsonResponse(
+    context,
+    ensureObject(
+      await rpc(
+        auth.client,
+        "api_set_task_completion",
+        {
+          task_id: taskId,
+          completed,
+          base_version: baseVersion,
+          key,
+        },
+        "Task",
+      ),
+    ),
+  );
 }
 
 async function handleTimerCurrent(

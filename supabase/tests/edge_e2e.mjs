@@ -9,10 +9,14 @@ const PASSWORD = "correct horse battery staple";
 
 function localStatus() {
   try {
+    const configuredCli = process.env.SUPABASE_CLI_PATH;
     return JSON.parse(
       execFileSync(
-        process.platform === "win32" ? "npx.cmd" : "npx",
-        ["supabase", "status", "-o", "json"],
+        configuredCli ??
+          (process.platform === "win32" ? "npx.cmd" : "npx"),
+        configuredCli
+          ? ["status", "-o", "json"]
+          : ["supabase", "status", "-o", "json"],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       ),
     );
@@ -219,6 +223,46 @@ function mondayOf(date) {
   return instant.toISOString().slice(0, 10);
 }
 
+function shiftDate(date, days) {
+  const instant = new Date(`${date}T00:00:00.000Z`);
+  instant.setUTCDate(instant.getUTCDate() + days);
+  return instant.toISOString().slice(0, 10);
+}
+
+function assertTaskContract(task) {
+  assert.ok(task && typeof task === "object");
+  assert.ok(
+    Number.isSafeInteger(task.version) && task.version >= 1,
+    `task version must be a positive safe integer: ${JSON.stringify(task)}`,
+  );
+  assert.ok(
+    !Number.isNaN(Date.parse(task.updated_at)),
+    `task updated_at must be an RFC3339 timestamp: ${JSON.stringify(task)}`,
+  );
+  for (
+    const field of [
+      "schedule_input_mode",
+      "duration_minutes",
+      "reminder_enabled",
+      "reminder_offset_minutes",
+      "repeat_frequency",
+      "repeat_interval",
+      "repeat_end_type",
+      "repeat_end_date",
+      "repeat_end_count",
+      "recurrence_series_id",
+      "recurrence_sequence",
+      "recurrence_anchor_date",
+      "next_occurrence_id",
+    ]
+  ) {
+    assert.ok(
+      Object.hasOwn(task, field),
+      `task response is missing ${field}: ${JSON.stringify(task)}`,
+    );
+  }
+}
+
 async function cleanup() {
   if (!env.secretKey) {
     console.warn(
@@ -244,6 +288,15 @@ async function main() {
   });
   assert.equal(health.data.status, "ok");
   assert.ok(!Number.isNaN(Date.parse(health.data.server_now)));
+
+  const corsHealth = await request(null, "/health", {
+    authorization: null,
+  });
+  assert.match(
+    corsHealth.response.headers.get("access-control-expose-headers") ?? "",
+    /retry-after/i,
+    "browser clients must be able to read Retry-After",
+  );
 
   const preflight = await rawRequest(null, "/projects", {
     method: "OPTIONS",
@@ -332,6 +385,12 @@ async function main() {
     idempotencyKey: "malformed-json-key",
   });
   expectError(malformed, 400, "invalid_json");
+  const oversized = await rawRequest(alice, "/projects", {
+    method: "POST",
+    body: `"${"x".repeat(64 * 1024)}"`,
+    idempotencyKey: "oversized-json-key",
+  });
+  expectError(oversized, 413, "payload_too_large");
   const wrongMediaType = await rawRequest(alice, "/projects", {
     method: "POST",
     body: "{}",
@@ -425,8 +484,11 @@ async function main() {
       idempotencyKey: createTaskKey,
     })
   ).data;
+  assertTaskContract(boundaryTask);
   assert.equal(boundaryTask.start_time, "09:15");
   assert.equal(boundaryTask.end_time, "10:45");
+  assert.equal(boundaryTask.schedule_input_mode, "end_time");
+  assert.equal(boundaryTask.duration_minutes, 90);
   assert.equal(
     boundaryTask.estimate_minutes,
     90,
@@ -465,6 +527,90 @@ async function main() {
       idempotencyKey: `scheduled-task-${crypto.randomUUID()}`,
     })
   ).data;
+  const futureDate = shiftDate(today, 7);
+  const scheduleContractTask = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Duration, reminder, and repeat contract",
+        scheduled_date: futureDate,
+        start_time: "09:15",
+        schedule_input_mode: "duration",
+        duration_minutes: 90,
+        reminder_enabled: true,
+        reminder_offset_minutes: 15,
+        repeat_frequency: "weekly",
+        repeat_interval: 2,
+        repeat_end_type: "count",
+        repeat_end_count: 3,
+      },
+      idempotencyKey: `schedule-contract-${crypto.randomUUID()}`,
+    })
+  ).data;
+  assertTaskContract(scheduleContractTask);
+  assert.equal(scheduleContractTask.scheduled_date, futureDate);
+  assert.equal(scheduleContractTask.start_time, "09:15");
+  assert.equal(scheduleContractTask.end_time, "10:45");
+  assert.equal(scheduleContractTask.schedule_input_mode, "duration");
+  assert.equal(scheduleContractTask.duration_minutes, 90);
+  assert.equal(scheduleContractTask.estimate_minutes, 90);
+  assert.equal(scheduleContractTask.reminder_enabled, true);
+  assert.equal(scheduleContractTask.reminder_offset_minutes, 15);
+  assert.equal(scheduleContractTask.repeat_frequency, "weekly");
+  assert.equal(scheduleContractTask.repeat_interval, 2);
+  assert.equal(scheduleContractTask.repeat_end_type, "count");
+  assert.equal(scheduleContractTask.repeat_end_count, 3);
+  assert.equal(scheduleContractTask.recurrence_series_id, scheduleContractTask.id);
+  assert.equal(scheduleContractTask.recurrence_sequence, 1);
+  assert.equal(scheduleContractTask.recurrence_anchor_date, futureDate);
+  assert.equal(scheduleContractTask.next_occurrence_id, null);
+
+  const finalSupportedDateTask = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Final supported recurrence date",
+        scheduled_date: "9999-12-31",
+        repeat_frequency: "daily",
+      },
+      idempotencyKey: `final-date-task-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const finalSupportedDateCompletion = await request(
+    alice,
+    `/tasks/${finalSupportedDateTask.id}/completion`,
+    {
+      method: "POST",
+      body: {
+        completed: true,
+        base_version: finalSupportedDateTask.version,
+      },
+      idempotencyKey: `final-date-complete-${crypto.randomUUID()}`,
+    },
+  );
+  assert.ok(finalSupportedDateCompletion.data.completed_at);
+  assert.equal(finalSupportedDateCompletion.data.next_occurrence_id, null);
+  const completedRecurrenceChange = await rawRequest(
+    alice,
+    `/tasks/${finalSupportedDateTask.id}`,
+    {
+      method: "PATCH",
+      body: {
+        repeat_interval: 2,
+        base_version: finalSupportedDateCompletion.data.version,
+      },
+      idempotencyKey: `completed-recurrence-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(completedRecurrenceChange, 409, "conflict");
+
+  const atomicTimerTask = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: { title: "Atomic completion timer" },
+      idempotencyKey: `atomic-timer-task-${crypto.randomUUID()}`,
+    })
+  ).data;
   const bobCalendarTask = (
     await request(bob, "/tasks", {
       method: "POST",
@@ -481,6 +627,58 @@ async function main() {
   assert.ok(
     [403, 404, 422].includes(crossOwnerTask.response.status),
     JSON.stringify(crossOwnerTask.data),
+  );
+
+  const firstPage = await request(alice, "/tasks?limit=2&offset=0");
+  assert.equal(firstPage.data.tasks.length, 2);
+  assert.equal(firstPage.data.has_more, true);
+  assert.equal(firstPage.data.next_offset, 2);
+  firstPage.data.tasks.forEach(assertTaskContract);
+  const secondPage = await request(
+    alice,
+    `/tasks?limit=2&offset=${firstPage.data.next_offset}`,
+  );
+  assert.equal(secondPage.data.tasks.length, 2);
+  assert.equal(secondPage.data.next_offset, 4);
+  assert.equal(
+    new Set([
+      ...firstPage.data.tasks.map(({ id }) => id),
+      ...secondPage.data.tasks.map(({ id }) => id),
+    ]).size,
+    4,
+    "offset pages must not repeat tasks",
+  );
+
+  const keysetFirstPage = await request(alice, "/tasks?limit=2");
+  assert.equal(keysetFirstPage.data.tasks.length, 2);
+  assert.equal(keysetFirstPage.data.has_more, true);
+  assert.match(keysetFirstPage.data.next_cursor, /^[A-Za-z0-9_-]+$/);
+  const insertedAfterFirstPage = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: { title: "Inserted during keyset traversal" },
+      idempotencyKey: `keyset-insert-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const keysetSecondPage = await request(
+    alice,
+    `/tasks?limit=2&cursor=${encodeURIComponent(keysetFirstPage.data.next_cursor)}`,
+  );
+  assert.equal(keysetSecondPage.data.tasks.length, 2);
+  assert.equal(keysetSecondPage.data.next_offset, null);
+  assert.equal(
+    new Set([
+      ...keysetFirstPage.data.tasks.map(({ id }) => id),
+      ...keysetSecondPage.data.tasks.map(({ id }) => id),
+    ]).size,
+    4,
+    "keyset pages must not repeat tasks after a concurrent insert",
+  );
+  assert.ok(
+    !keysetSecondPage.data.tasks.some(
+      ({ id }) => id === insertedAfterFirstPage.id,
+    ),
+    "a task inserted ahead of the cursor must not shift the remaining traversal",
   );
 
   const filteredToday = await request(
@@ -568,6 +766,13 @@ async function main() {
       "/tasks/day?date=2026-02-29",
       `/tasks/day?date=${today}&date=${today}`,
       `/tasks/day?date=${today}&extra=true`,
+      "/tasks?limit=0",
+      "/tasks?limit=101",
+      "/tasks?offset=-1",
+      "/tasks?cursor=not%2Fbase64",
+      "/tasks?cursor=abcde",
+      `/tasks?cursor=${encodeURIComponent(keysetFirstPage.data.next_cursor)}&offset=0`,
+      "/tasks?limit=2&limit=3",
     ]
   ) {
     expectError(
@@ -577,18 +782,20 @@ async function main() {
     );
   }
 
-  const rescheduledTask = await request(
-    alice,
-    `/tasks/${boundaryTask.id}`,
-    {
-      method: "PATCH",
-      body: {
-        start_time: "10:00",
-        end_time: "10:30",
-        estimate_minutes: 999,
-      },
-    },
-  );
+  const rescheduleKey = `reschedule-${crypto.randomUUID()}`;
+  const rescheduleBody = {
+    start_time: "10:00",
+    end_time: "10:30",
+    estimate_minutes: 999,
+    base_version: boundaryTask.version,
+  };
+  const rescheduledTask = await request(alice, `/tasks/${boundaryTask.id}`, {
+    method: "PATCH",
+    body: rescheduleBody,
+    idempotencyKey: rescheduleKey,
+  });
+  assertTaskContract(rescheduledTask.data);
+  assert.ok(rescheduledTask.data.version > boundaryTask.version);
   assert.equal(rescheduledTask.data.start_time, "10:00");
   assert.equal(rescheduledTask.data.end_time, "10:30");
   assert.equal(
@@ -596,17 +803,47 @@ async function main() {
     30,
     "task updates must derive estimates in the database",
   );
+  const rescheduleReplay = await request(
+    alice,
+    `/tasks/${boundaryTask.id}`,
+    {
+      method: "PATCH",
+      body: rescheduleBody,
+      idempotencyKey: rescheduleKey,
+    },
+  );
+  assert.deepEqual(
+    rescheduleReplay.data,
+    rescheduledTask.data,
+    "a retried task patch must replay the original response",
+  );
 
-  for (const body of [
-    { start_time: "11:00" },
-    { start_time: "11:00", end_time: null },
-    { start_time: "11:00", end_time: "10:00" },
-    { start_time: "9:00", end_time: "10:00" },
-  ]) {
+  const stalePatch = await rawRequest(alice, `/tasks/${boundaryTask.id}`, {
+    method: "PATCH",
+    body: {
+      title: "A stale client must not overwrite the current task",
+      base_version: boundaryTask.version,
+    },
+    idempotencyKey: `stale-patch-${crypto.randomUUID()}`,
+  });
+  expectError(stalePatch, 409, "conflict");
+
+  for (
+    const body of [
+      { start_time: "11:00" },
+      { start_time: "11:00", end_time: null },
+      { start_time: "11:00", end_time: "10:00" },
+      { start_time: "9:00", end_time: "10:00" },
+    ]
+  ) {
     expectError(
       await rawRequest(alice, `/tasks/${boundaryTask.id}`, {
         method: "PATCH",
-        body,
+        body: {
+          ...body,
+          base_version: rescheduledTask.data.version,
+        },
+        idempotencyKey: `invalid-patch-${crypto.randomUUID()}`,
       }),
       422,
       "validation_error",
@@ -622,22 +859,81 @@ async function main() {
       start_time: null,
       end_time: null,
       title: "Boundary task updated",
+      base_version: rescheduledTask.data.version,
     },
+    idempotencyKey: `clear-task-${crypto.randomUUID()}`,
   });
+  assertTaskContract(clearedTask.data);
+  assert.ok(clearedTask.data.version > rescheduledTask.data.version);
   assert.equal(clearedTask.data.project_id, null);
   assert.equal(clearedTask.data.due_at, null);
   assert.equal(clearedTask.data.scheduled_date, null);
   assert.equal(clearedTask.data.start_time, null);
   assert.equal(clearedTask.data.end_time, null);
 
-  for (const completed of [true, true, false, false, true]) {
-    const completion = await request(
-      alice,
-      `/tasks/${boundaryTask.id}/completion`,
-      { method: "POST", body: { completed } },
-    );
-    assert.equal(completion.data.completed_at === null, !completed);
-  }
+  const completionKey = `complete-task-${crypto.randomUUID()}`;
+  const completionBody = {
+    completed: true,
+    base_version: clearedTask.data.version,
+  };
+  const completion = await request(
+    alice,
+    `/tasks/${boundaryTask.id}/completion`,
+    {
+      method: "POST",
+      body: completionBody,
+      idempotencyKey: completionKey,
+    },
+  );
+  assertTaskContract(completion.data);
+  assert.ok(completion.data.completed_at);
+  assert.ok(completion.data.version > clearedTask.data.version);
+  const completionTimestamp = completion.data.completed_at;
+  const completionReplay = await request(
+    alice,
+    `/tasks/${boundaryTask.id}/completion`,
+    {
+      method: "POST",
+      body: completionBody,
+      idempotencyKey: completionKey,
+    },
+  );
+  assert.deepEqual(
+    completionReplay.data,
+    completion.data,
+    "an idempotency-key replay must preserve the completion timestamp",
+  );
+  const completionNoOp = await request(
+    alice,
+    `/tasks/${boundaryTask.id}/completion`,
+    {
+      method: "POST",
+      body: {
+        completed: true,
+        base_version: completion.data.version,
+      },
+      idempotencyKey: `complete-no-op-${crypto.randomUUID()}`,
+    },
+  );
+  assert.equal(completionNoOp.data.completed_at, completionTimestamp);
+  assert.equal(
+    completionNoOp.data.version,
+    completion.data.version,
+    "setting the same completion state must not increment task version",
+  );
+  const staleCompletion = await rawRequest(
+    alice,
+    `/tasks/${boundaryTask.id}/completion`,
+    {
+      method: "POST",
+      body: {
+        completed: false,
+        base_version: clearedTask.data.version,
+      },
+      idempotencyKey: `stale-completion-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(staleCompletion, 409, "conflict");
 
   const disposable = (
     await request(alice, "/tasks", {
@@ -646,16 +942,37 @@ async function main() {
       idempotencyKey: `disposable-${crypto.randomUUID()}`,
     })
   ).data;
-  const deleted = await request(alice, `/tasks/${disposable.id}`, {
+  const deleteKey = `delete-task-${crypto.randomUUID()}`;
+  const deletePath = `/tasks/${disposable.id}?base_version=${disposable.version}`;
+  const deleted = await request(alice, deletePath, {
     method: "DELETE",
+    idempotencyKey: deleteKey,
   });
   assert.equal(deleted.response.status, 204);
+  const deleteReplay = await request(alice, deletePath, {
+    method: "DELETE",
+    idempotencyKey: deleteKey,
+  });
+  assert.equal(deleteReplay.response.status, 204);
   const deletedRead = await rawRequest(alice, `/tasks/${disposable.id}`);
   expectError(deletedRead, 404, "not_found");
 
+  const completedTimerStart = await rawRequest(alice, "/timers/start", {
+    method: "POST",
+    body: { task_id: boundaryTask.id },
+    idempotencyKey: `completed-timer-start-${crypto.randomUUID()}`,
+  });
+  expectError(completedTimerStart, 409, "conflict");
+  const deletedTimerStart = await rawRequest(alice, "/timers/start", {
+    method: "POST",
+    body: { task_id: disposable.id },
+    idempotencyKey: `deleted-timer-start-${crypto.randomUUID()}`,
+  });
+  expectError(deletedTimerStart, 404, "not_found");
+
   const directTimerWrite = await alice.db.from("timers").insert({
     user_id: alice.id,
-    task_id: boundaryTask.id,
+    task_id: secondTimerTask.id,
     status: "running",
     started_at: new Date().toISOString(),
     segment_started_at: new Date().toISOString(),
@@ -668,7 +985,7 @@ async function main() {
   const timerStarts = await Promise.all([
     rawRequest(alice, "/timers/start", {
       method: "POST",
-      body: { task_id: boundaryTask.id },
+      body: { task_id: outsideTask.id },
       idempotencyKey: `timer-start-a-${crypto.randomUUID()}`,
     }),
     rawRequest(alice, "/timers/start", {
@@ -730,6 +1047,58 @@ async function main() {
   const trackedTask = await request(alice, `/tasks/${trackedTaskId}`);
   assert.ok(trackedTask.data.tracked_seconds >= pausedElapsed + 1);
 
+  const atomicStart = await request(alice, "/timers/start", {
+    method: "POST",
+    body: { task_id: atomicTimerTask.id },
+    idempotencyKey: `atomic-timer-start-${crypto.randomUUID()}`,
+  });
+  assert.equal(atomicStart.data.timer.task_id, atomicTimerTask.id);
+  await delay(1_150);
+  const atomicTimerCompletion = await request(
+    alice,
+    `/tasks/${atomicTimerTask.id}/completion`,
+    {
+      method: "POST",
+      body: {
+        completed: true,
+        base_version: atomicTimerTask.version,
+      },
+      idempotencyKey: `atomic-timer-completion-${crypto.randomUUID()}`,
+    },
+  );
+  assert.ok(atomicTimerCompletion.data.completed_at);
+  assert.ok(
+    atomicTimerCompletion.data.tracked_seconds >= 1,
+    "completing a running task must finalize its active timer segment",
+  );
+  const currentAfterCompletion = await request(alice, "/timers/current");
+  assert.equal(
+    currentAfterCompletion.data.timer,
+    null,
+    "task completion and active timer stop must commit atomically",
+  );
+  const { data: atomicTimerRows, error: atomicTimerRowsError } = await alice.db
+    .from("timers")
+    .select("status, stopped_at, segment_started_at")
+    .eq("task_id", atomicTimerTask.id);
+  assert.ifError(atomicTimerRowsError);
+  assert.equal(atomicTimerRows.length, 1);
+  assert.equal(atomicTimerRows[0].status, "stopped");
+  assert.ok(!Number.isNaN(Date.parse(atomicTimerRows[0].stopped_at)));
+  assert.equal(atomicTimerRows[0].segment_started_at, null);
+  const resumeAfterCompletion = await rawRequest(alice, "/timers/resume", {
+    method: "POST",
+    body: {},
+    idempotencyKey: `completed-timer-resume-${crypto.randomUUID()}`,
+  });
+  expectError(resumeAfterCompletion, 409, "conflict");
+  const restartAfterCompletion = await rawRequest(alice, "/timers/start", {
+    method: "POST",
+    body: { task_id: atomicTimerTask.id },
+    idempotencyKey: `completed-timer-restart-${crypto.randomUUID()}`,
+  });
+  expectError(restartAfterCompletion, 409, "conflict");
+
   const daily = await request(alice, `/reports/daily?date=${today}`);
   assert.ok(daily.data.total_seconds >= trackedTask.data.tracked_seconds);
   assert.ok(
@@ -738,7 +1107,12 @@ async function main() {
         task_id === trackedTaskId && seconds >= pausedElapsed + 1,
     ),
   );
-  assert.equal(daily.data.completed_tasks, 1);
+  assert.ok(
+    daily.data.tasks.some(
+      ({ task_id, seconds }) => task_id === atomicTimerTask.id && seconds >= 1,
+    ),
+  );
+  assert.equal(daily.data.completed_tasks, 3);
 
   const weekly = await request(
     alice,
@@ -758,25 +1132,89 @@ async function main() {
   assert.equal(bobDaily.data.completed_tasks, 0);
   assert.deepEqual(bobDaily.data.tasks, []);
 
+  const updateProjectKey = `project-update-${crypto.randomUUID()}`;
+  const updateProjectOptions = {
+    method: "PATCH",
+    body: { name: "Alice project updated", color: null },
+    idempotencyKey: updateProjectKey,
+  };
   const updatedProject = await request(
+    alice,
+    `/projects/${aliceProject.id}`,
+    updateProjectOptions,
+  );
+  assert.equal(updatedProject.data.name, "Alice project updated");
+  assert.equal(updatedProject.data.color, null);
+  const updatedProjectReplay = await request(
+    alice,
+    `/projects/${aliceProject.id}`,
+    updateProjectOptions,
+  );
+  assert.deepEqual(updatedProjectReplay.data, updatedProject.data);
+
+  const missingProjectUpdateKey = await rawRequest(
     alice,
     `/projects/${aliceProject.id}`,
     {
       method: "PATCH",
-      body: { name: "Alice project updated", color: null },
+      body: { name: "Must not update" },
     },
   );
-  assert.equal(updatedProject.data.name, "Alice project updated");
-  assert.equal(updatedProject.data.color, null);
-  const projectDelete = await request(
+  expectError(
+    missingProjectUpdateKey,
+    400,
+    "idempotency_key_required",
+  );
+
+  const directProjectUpdate = await alice.db
+    .from("projects")
+    .update({ name: "Direct update must fail" })
+    .eq("id", aliceProject.id);
+  assert.ok(
+    directProjectUpdate.error,
+    "authenticated callers must not update projects directly",
+  );
+  const directProjectDelete = await alice.db
+    .from("projects")
+    .delete()
+    .eq("id", aliceProject.id);
+  assert.ok(
+    directProjectDelete.error,
+    "authenticated callers must not delete projects directly",
+  );
+
+  const deleteProjectKey = `project-delete-${crypto.randomUUID()}`;
+  const missingProjectDeleteKey = await rawRequest(
     alice,
     `/projects/${aliceProject.id}`,
     { method: "DELETE" },
   );
+  expectError(
+    missingProjectDeleteKey,
+    400,
+    "idempotency_key_required",
+  );
+  const projectDelete = await request(
+    alice,
+    `/projects/${aliceProject.id}`,
+    {
+      method: "DELETE",
+      idempotencyKey: deleteProjectKey,
+    },
+  );
   assert.equal(projectDelete.response.status, 204);
+  const projectDeleteReplay = await request(
+    alice,
+    `/projects/${aliceProject.id}`,
+    {
+      method: "DELETE",
+      idempotencyKey: deleteProjectKey,
+    },
+  );
+  assert.equal(projectDeleteReplay.response.status, 204);
 
   console.log(
-    "Edge E2E passed: auth, RLS, CRUD, schedules, timezone, timer, reports, CORS.",
+    "Edge E2E passed: auth, RLS, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
   );
 }
 

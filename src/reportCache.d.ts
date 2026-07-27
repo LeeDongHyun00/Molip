@@ -16,6 +16,10 @@ export function reportCacheKey(
   anchor: string,
 ): string;
 
+export function affectedReportCacheKeys(
+  ...dates: Array<string | null | undefined>
+): string[];
+
 export function reportPrefetchPlan(
   period: ReportPeriod,
   centerAnchor: string,

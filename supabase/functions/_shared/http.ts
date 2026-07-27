@@ -106,7 +106,10 @@ function responseHeaders(
   if (context.allowedOrigin) {
     headers.set("access-control-allow-origin", context.allowedOrigin);
     headers.set("access-control-allow-credentials", "true");
-    headers.set("access-control-expose-headers", "x-request-id");
+    headers.set(
+      "access-control-expose-headers",
+      "x-request-id, retry-after",
+    );
   }
 
   return headers;

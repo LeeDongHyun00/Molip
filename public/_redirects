@@ -1,3 +1,0 @@
-# Cloudflare Pages automatically serves this project as an SPA when no top-level
-# 404.html exists. A catch-all rewrite is intentionally omitted so hashed Vite
-# assets keep their own paths and MIME types.

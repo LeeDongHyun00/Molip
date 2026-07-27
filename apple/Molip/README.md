@@ -27,4 +27,4 @@ The current macOS target is intended for signed direct distribution and keeps Ap
 
 ## Deferred integrations
 
-GPT planning, account sync, PostgreSQL, and a production backend remain behind the existing local service boundaries and are not required for the first native build.
+Account sync, PostgreSQL, and a production backend remain behind the existing local service boundaries and are not required for the first native build.

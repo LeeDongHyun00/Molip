@@ -1,0 +1,537 @@
+/* Date and time planning */
+
+.schedule-date {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 42px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 10px;
+}
+
+.schedule-date-nav {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    transform 120ms ease;
+}
+
+.schedule-date-nav:hover {
+  border-color: rgba(47, 107, 255, 0.24);
+  color: var(--focus-deep);
+  background: var(--focus-soft);
+}
+
+.schedule-date-nav:active {
+  transform: scale(0.96);
+}
+
+.schedule-date-nav svg,
+.schedule-date-icon svg,
+.schedule-time-arrow svg,
+.schedule-spin-controls svg {
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.schedule-date-card {
+  display: grid;
+  min-width: 0;
+  min-height: 72px;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 1px solid rgba(22, 23, 19, 0.13);
+  border-radius: 15px;
+  background:
+    linear-gradient(135deg, rgba(47, 107, 255, 0.055), transparent 48%),
+    var(--surface);
+  box-shadow: 0 12px 30px -28px rgba(22, 23, 19, 0.54);
+}
+
+.schedule-date-icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 11px;
+  color: var(--focus-deep);
+  background: var(--focus-soft);
+}
+
+.schedule-date-icon svg {
+  width: 20px;
+}
+
+.schedule-date-year {
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  writing-mode: vertical-rl;
+}
+
+.schedule-date-parts {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.schedule-spin {
+  position: relative;
+  display: inline-flex;
+  min-width: 76px;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 22px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+.schedule-spin:focus-within {
+  border-color: rgba(47, 107, 255, 0.48);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.1);
+}
+
+.schedule-spin-input,
+.schedule-spin-input:hover,
+.schedule-spin-input:focus {
+  width: 2.35ch;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-spin-unit {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.schedule-spin-controls {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  bottom: 4px;
+  display: grid;
+  width: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.schedule-spin:focus-within .schedule-spin-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.schedule-spin-controls button {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.schedule-spin-controls button:hover {
+  color: var(--focus-deep);
+  background: var(--focus-soft);
+}
+
+.schedule-spin-controls svg {
+  width: 10px;
+  height: 7px;
+  stroke-width: 1.6;
+}
+
+.schedule-date--compact {
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  gap: 7px;
+}
+
+.schedule-date--compact .schedule-date-nav {
+  width: 36px;
+  height: 36px;
+}
+
+.schedule-date--compact .schedule-date-card {
+  min-height: 58px;
+  gap: 7px;
+  padding: 7px 9px;
+}
+
+.schedule-date--compact .schedule-date-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.schedule-date--compact .schedule-date-year {
+  display: none;
+}
+
+.schedule-date--compact .schedule-spin {
+  min-width: 66px;
+  min-height: 38px;
+  padding-left: 5px;
+}
+
+.schedule-date--invalid {
+  padding: 14px;
+  border: 1px solid rgba(191, 48, 48, 0.18);
+  border-radius: 12px;
+  color: var(--danger);
+  background: #fff3f2;
+  font-size: 12px;
+}
+
+.form-schedule-date,
+.form-time-range {
+  min-width: 0;
+}
+
+.form-schedule-date > span {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.schedule-time-range {
+  min-width: 0;
+}
+
+.schedule-time-fields {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-clock {
+  min-width: 0;
+  padding: 11px 12px 13px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 82%, var(--surface-soft));
+}
+
+.schedule-clock legend {
+  padding: 0 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.schedule-clock-value {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.schedule-clock .schedule-spin {
+  min-width: 65px;
+  min-height: 40px;
+  padding-left: 5px;
+  background: var(--surface);
+}
+
+.schedule-clock-colon {
+  color: var(--muted-soft);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.schedule-period {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+}
+
+.schedule-period button {
+  min-width: 39px;
+  min-height: 24px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.schedule-period button.is-selected {
+  color: white;
+  background: var(--ink);
+  box-shadow: var(--shadow-subtle);
+}
+
+.schedule-time-arrow {
+  display: grid;
+  place-items: center;
+  color: var(--muted-soft);
+}
+
+.schedule-time-arrow svg {
+  width: 17px;
+}
+
+.schedule-duration {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  margin: 9px 0 0 auto;
+  border-radius: 999px;
+  color: var(--focus-deep);
+  background: var(--focus-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.schedule-time-range--invalid .schedule-clock {
+  border-color: rgba(191, 48, 48, 0.26);
+}
+
+.schedule-time-range--invalid .schedule-duration {
+  color: var(--danger);
+  background: #fff3f2;
+}
+
+.schedule-options-fields {
+  display: grid;
+  gap: 14px;
+}
+
+.schedule-options-section,
+.schedule-options-timing-fields {
+  min-width: 0;
+  padding: 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-subtle);
+}
+
+fieldset.schedule-options-section,
+.schedule-options-fieldset {
+  margin: 0;
+}
+
+.schedule-options-section > legend,
+.schedule-options-section > h3,
+.schedule-options-fieldset > legend {
+  padding: 0;
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 20px;
+}
+
+.schedule-options-section > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.schedule-options-help,
+.schedule-options-summary {
+  display: block;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.schedule-options-time-mode > .schedule-options-help {
+  margin-bottom: 10px;
+}
+
+.schedule-options-radio-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.schedule-options-radio,
+.schedule-options-check {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  cursor: pointer;
+}
+
+.schedule-options-radio:has(input:checked),
+.schedule-options-check:has(input:checked) {
+  color: var(--ink);
+  background: var(--accent-soft);
+  box-shadow: 0 5px 16px -12px rgba(22, 23, 19, 0.48);
+}
+
+.schedule-options-radio input,
+.schedule-options-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.schedule-options-touch-target {
+  min-height: 44px;
+}
+
+.schedule-options-field,
+.schedule-options-fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.schedule-options-field > label,
+.schedule-options-fieldset > legend {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.schedule-options-input,
+.schedule-options-select {
+  width: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--surface-soft);
+  box-shadow: inset 0 0 0 1px transparent;
+}
+
+.schedule-options-input:focus-visible,
+.schedule-options-select:focus-visible,
+.schedule-options-radio:has(input:focus-visible),
+.schedule-options-check:has(input:focus-visible),
+.schedule-options-disclosure:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus) 34%, transparent);
+  outline-offset: 2px;
+}
+
+.schedule-options-inline-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-options-disclosure {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  text-align: left;
+}
+
+.schedule-options-disclosure > span:first-child {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.schedule-options-disclosure > span:last-child {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-options-error {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.schedule-options-input[aria-invalid="true"],
+.schedule-options-select[aria-invalid="true"] {
+  background: #fff3f2;
+  box-shadow: inset 0 0 0 2px rgba(191, 48, 48, 0.42);
+}
+
+.quick-edit-form .schedule-time-fields {
+  grid-template-columns: 1fr;
+}
+
+.quick-edit-form .schedule-time-arrow {
+  height: 18px;
+  transform: rotate(90deg);
+}
+
+.quick-edit-form .schedule-clock-value {
+  justify-content: flex-start;
+}
+

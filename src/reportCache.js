@@ -62,15 +62,34 @@ export function reportCacheKey(period, anchor) {
 }
 
 /**
+ * Return only the day/week/month cache entries touched by a mutation. Passing
+ * both the previous and next scheduled dates safely covers task moves without
+ * discarding unrelated report history.
+ *
+ * @param {...(string|null|undefined)} dates
+ */
+export function affectedReportCacheKeys(...dates) {
+  const keys = new Set();
+  for (const date of dates) {
+    if (typeof date !== "string" || !parseIsoDate(date)) continue;
+    for (const period of REPORT_PERIODS) {
+      keys.add(reportCacheKey(period, date));
+    }
+  }
+  return [...keys];
+}
+
+/**
  * Return the center period first, then alternately walk backward and forward.
- * A radius of five yields 11 intervals:
- * current, -1, +1, -2, +2, ... -5, +5.
+ * The default radius intentionally stays at one: current, previous, next.
+ * Larger plans remain available to explicit, user-driven pagination but should
+ * not be used for eager background fetching.
  *
  * @param {"day"|"week"|"month"} period
  * @param {string} centerAnchor
  * @param {number} [radius]
  */
-export function reportPrefetchPlan(period, centerAnchor, radius = 5) {
+export function reportPrefetchPlan(period, centerAnchor, radius = 1) {
   const center = canonicalReportAnchor(period, centerAnchor);
   if (
     !REPORT_PERIODS.has(period)
@@ -104,7 +123,7 @@ export function reportPrefetchPlan(period, centerAnchor, radius = 5) {
  * @param {string} centerAnchor
  * @param {number} [radius]
  */
-export function reportPrefetchAnchors(period, centerAnchor, radius = 5) {
+export function reportPrefetchAnchors(period, centerAnchor, radius = 1) {
   return reportPrefetchPlan(period, centerAnchor, radius)
     .map(({ anchor }) => anchor);
 }

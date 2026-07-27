@@ -1,0 +1,317 @@
+import type {
+  Report,
+  ReportPeriod,
+  TaskActivityReport,
+} from "../api";
+import {
+  addIsoDate,
+  formatDuration,
+} from "../domain.js";
+import {
+  canonicalReportAnchor,
+  reportNavigationLabel,
+} from "../reportCache.js";
+
+const reportPeriodNames: Record<ReportPeriod, string> = {
+  day: "일",
+  week: "주",
+  month: "월",
+};
+
+function formatCivilDate(
+  value: string,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return value;
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "UTC",
+    ...options,
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function reportRangeTitle(
+  report: TaskActivityReport | null,
+  period: ReportPeriod,
+  anchor: string,
+): string {
+  const startDate = report?.start_date ?? canonicalReportAnchor(period, anchor);
+  if (period === "month") {
+    return formatCivilDate(startDate, { year: "numeric", month: "long" });
+  }
+  if (period === "week") {
+    const lastDate = report
+      ? addIsoDate(report.end_date_exclusive, -1)
+      : addIsoDate(startDate, 6);
+    return `${
+      formatCivilDate(startDate, { month: "short", day: "numeric" })
+    } – ${
+      formatCivilDate(lastDate, { month: "short", day: "numeric" })
+    }`;
+  }
+  return formatCivilDate(startDate, {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+  });
+}
+
+function ActivitySkeleton({ period }: { period: ReportPeriod }) {
+  const cells = period === "month" ? 35 : period === "week" ? 7 : 1;
+  return (
+    <div className={`activity-skeleton is-${period}`} aria-hidden="true">
+      <div className="activity-skeleton-summary">
+        <span /><span /><span />
+      </div>
+      <div className="activity-skeleton-grid">
+        {Array.from({ length: cells }, (_, index) => <i key={index} />)}
+      </div>
+    </div>
+  );
+}
+
+export function TaskActivityCalendar({
+  report,
+  focusReport,
+  period,
+  anchor,
+  today,
+  loading,
+  onPeriodChange,
+  onMove,
+  onToday,
+  onSelectDay,
+}: {
+  report: TaskActivityReport | null;
+  focusReport: Report | null;
+  period: ReportPeriod;
+  anchor: string;
+  today: string;
+  loading: boolean;
+  onPeriodChange(period: ReportPeriod): void;
+  onMove(direction: -1 | 1): void;
+  onToday(): void;
+  onSelectDay(date: string): void;
+}) {
+  const summary = report?.summary ?? {
+    total_tasks: 0,
+    completed_tasks: 0,
+    incomplete_tasks: 0,
+  };
+  const firstWeekday = report?.period === "month"
+    ? (new Date(`${report.start_date}T00:00:00.000Z`).getUTCDay() + 6) % 7
+    : 0;
+  const initialLoading = loading && !report;
+  const navigationLabel = reportNavigationLabel(period, anchor, today);
+
+  return (
+    <section
+      className={`activity-board ${initialLoading ? "is-initial-loading" : ""}`}
+      aria-labelledby="activity-title"
+      aria-busy={loading}
+    >
+      <header className="activity-toolbar">
+        <div>
+          <h2 id="activity-title">{reportRangeTitle(report, period, anchor)}</h2>
+        </div>
+        <div className="activity-toolbar-actions">
+          <div className="period-switch" role="group" aria-label="기록 기간 선택">
+            {(["day", "week", "month"] as ReportPeriod[]).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={period === value}
+                onClick={() => onPeriodChange(value)}
+              >
+                {reportPeriodNames[value]}
+              </button>
+            ))}
+          </div>
+          <div className="calendar-navigation">
+            <button
+              type="button"
+              onClick={() => onMove(-1)}
+              aria-label={`이전 ${reportPeriodNames[period]}`}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              className="calendar-navigation-current"
+              onClick={onToday}
+              title="현재 기간으로 이동"
+            >
+              {navigationLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => onMove(1)}
+              aria-label={`다음 ${reportPeriodNames[period]}`}
+            >
+              →
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {initialLoading ? (
+        <ActivitySkeleton period={period} />
+      ) : (
+        <>
+          <dl className="activity-summary">
+            <div className="is-total">
+              <span className="activity-summary-icon" aria-hidden="true">◇</span>
+              <dt>전체 업무</dt>
+              <dd>{summary.total_tasks}</dd>
+            </div>
+            <div className="is-completed">
+              <span className="activity-summary-icon" aria-hidden="true">✓</span>
+              <dt>완료</dt>
+              <dd>{summary.completed_tasks}</dd>
+            </div>
+            <div className="is-incomplete">
+              <span className="activity-summary-icon" aria-hidden="true">○</span>
+              <dt>미완료</dt>
+              <dd>{summary.incomplete_tasks}</dd>
+            </div>
+          </dl>
+
+          {focusReport ? (
+            <section
+              className="focus-report-summary"
+              aria-labelledby="focus-report-title"
+            >
+              <div className="focus-report-total">
+                <small id="focus-report-title">
+                  {period === "day" ? "일간 집중 시간" : "주간 집중 시간"}
+                </small>
+                <strong>{formatDuration(focusReport.total_seconds)}</strong>
+                <span>완료한 업무 {focusReport.completed_tasks}개</span>
+              </div>
+              <div className="focus-report-tasks">
+                <span>할 일별 누적</span>
+                {focusReport.tasks.length ? (
+                  <ul>
+                    {focusReport.tasks.map((task) => (
+                      <li key={task.task_id}>
+                        <span>{task.title}</span>
+                        <strong>{formatDuration(task.seconds)}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>이 기간의 집중 기록이 없습니다.</p>
+                )}
+              </div>
+            </section>
+          ) : null}
+
+          {period === "month" ? (
+            <div
+              className="month-calendar"
+              role="group"
+              aria-label="월간 업무 달력"
+            >
+              <div className="calendar-weekdays" aria-hidden="true">
+                {["월", "화", "수", "목", "금", "토", "일"].map((day) => (
+                  <span key={day}>{day}</span>
+                ))}
+              </div>
+              <div className="calendar-days">
+                {Array.from({ length: firstWeekday }, (_, index) => (
+                  <span className="calendar-blank" key={`blank-${index}`} />
+                ))}
+                {(report?.days ?? []).map((day) => {
+                  const ratio = day.total_tasks > 0
+                    ? Math.round((day.completed_tasks / day.total_tasks) * 100)
+                    : 0;
+                  return (
+                    <button
+                      type="button"
+                      key={day.date}
+                      className={[
+                        "calendar-day",
+                        day.total_tasks ? "has-work" : "",
+                        day.total_tasks > 0 && day.incomplete_tasks === 0
+                          ? "is-complete"
+                          : "",
+                      ].filter(Boolean).join(" ")}
+                      onClick={() => onSelectDay(day.date)}
+                      aria-label={`${
+                        formatCivilDate(day.date, {
+                          month: "long",
+                          day: "numeric",
+                          weekday: "long",
+                        })
+                      }: 전체 ${day.total_tasks}개, 완료 ${
+                        day.completed_tasks
+                      }개, 미완료 ${day.incomplete_tasks}개`}
+                    >
+                      <time dateTime={day.date}>
+                        {Number(day.date.slice(-2))}
+                      </time>
+                      <strong>{day.total_tasks ? `${day.total_tasks}개` : "–"}</strong>
+                      <span><i style={{ width: `${ratio}%` }} /></span>
+                      <small>
+                        {day.total_tasks
+                          ? `${day.completed_tasks}/${day.total_tasks} 완료`
+                          : "계획 없음"}
+                      </small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className={`activity-day-list is-${period}`}>
+              {(report?.days ?? []).map((day) => {
+                const ratio = day.total_tasks > 0
+                  ? Math.round((day.completed_tasks / day.total_tasks) * 100)
+                  : 0;
+                return (
+                  <button
+                    type="button"
+                    className="activity-day-card"
+                    key={day.date}
+                    onClick={() => onSelectDay(day.date)}
+                  >
+                    <span>
+                      <small>
+                        {formatCivilDate(day.date, { weekday: "short" })}
+                      </small>
+                      <strong>
+                        {formatCivilDate(day.date, {
+                          month: "short",
+                          day: "numeric",
+                        })}
+                      </strong>
+                    </span>
+                    <span className="day-count">
+                      <b>{day.total_tasks}</b> 전체
+                    </span>
+                    <span className="day-count is-completed">
+                      <b>{day.completed_tasks}</b> 완료
+                    </span>
+                    <span className="day-count is-incomplete">
+                      <b>{day.incomplete_tasks}</b> 미완료
+                    </span>
+                    <span className="day-progress">
+                      <i style={{ width: `${ratio}%` }} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      {loading && !initialLoading ? (
+        <span className="activity-loading" role="status">
+          <i aria-hidden="true" />
+          <span className="visually-hidden">기록 갱신 중</span>
+        </span>
+      ) : null}
+    </section>
+  );
+}
