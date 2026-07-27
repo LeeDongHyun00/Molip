@@ -49,6 +49,55 @@ test("task composer heading and title field use distinct IDs", async () => {
   assert.match(app, /idPrefix="new-task"/);
 });
 
+test("editorial layout declares alignment and overflow safeguards", async () => {
+  const css = await readFile(
+    new URL("../src/styles.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(css, /--sidebar-width:\s*248px/);
+  assert.match(css, /scrollbar-gutter:\s*stable/);
+  assert.match(css, /overflow-x:\s*clip/);
+  assert.match(css, /\.page-header\s*\{[\s\S]*?margin-inline:\s*auto/);
+  assert.match(css, /\.workspace-main\s*\{[\s\S]*?margin-inline:\s*auto/);
+  assert.match(
+    css,
+    /left:\s*calc\(50%\s*\+\s*var\(--sidebar-width\)\s*\/\s*2\)/,
+  );
+  assert.match(css, /@media \(max-width: 1080px\)/);
+  assert.match(css, /@media \(hover: none\), \(pointer: coarse\)/);
+});
+
+test("small muted metadata keeps AA text contrast on the warm background", async () => {
+  const css = await readFile(
+    new URL("../src/styles.css", import.meta.url),
+    "utf8",
+  );
+  const muted = css.match(/--muted-soft:\s*(#[0-9a-f]{6})/i)?.[1];
+  const background = css.match(/--background:\s*(#[0-9a-f]{6})/i)?.[1];
+  assert.ok(muted && background);
+
+  const luminance = (hex) => {
+    const channels = hex
+      .slice(1)
+      .match(/../g)
+      .map((channel) => Number.parseInt(channel, 16) / 255)
+      .map((channel) =>
+        channel <= 0.04045
+          ? channel / 12.92
+          : ((channel + 0.055) / 1.055) ** 2.4
+      );
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const foregroundLuminance = luminance(muted);
+  const backgroundLuminance = luminance(background);
+  const ratio =
+    (Math.max(foregroundLuminance, backgroundLuminance) + 0.05) /
+    (Math.min(foregroundLuminance, backgroundLuminance) + 0.05);
+
+  assert.ok(ratio >= 4.5, `contrast ratio ${ratio.toFixed(2)} is below 4.5`);
+});
+
 test("quick edit sends mutable task fields only and PiP survives view changes", async () => {
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 
