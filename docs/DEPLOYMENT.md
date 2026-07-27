@@ -19,8 +19,10 @@ Supabase 배포는 Dashboard GitHub Integration을 권장합니다. CLI GitHub A
 ## 사용자 개입이 필요한 항목
 
 - [x] Supabase project `ttxlbrejhfgiqqdgmfpp`에 DB migration 적용
-- [x] `api` Edge Function version 1 배포
-- [x] 운영 DB pgTAP 49/49와 API 200/401/403 smoke 검증
+- [x] 업무 기록과 할 일 시작·종료 시각 migration 적용
+- [x] `api` Edge Function version 9 배포
+- [x] 운영 DB 시간 제약·트리거·자동 예상 시간 계산을 rollback transaction으로 검증
+- [ ] Docker와 E2E 계정이 있는 환경에서 확장된 pgTAP·인증 API E2E 재실행
 - [ ] Dashboard에서 실제 Region이 Singapore인지 확인
 - [ ] GitHub App 승인 및 `LeeDongHyun00/Molip` 저장소 선택
 - [ ] GitHub Integration working directory `.` 설정
@@ -120,13 +122,15 @@ VITE_GOOGLE_CLIENT_ID=<Google Auth Platform Web client ID>
 1. 회원가입·로그인·로그아웃
 2. 두 사용자 데이터 격리
 3. 프로젝트와 할 일 CRUD·완료 취소
-4. 오늘 보기와 IANA 시간대 날짜 경계
-5. 동시 타이머 시작 경쟁
-6. pause/resume/stop 누적 시간
-7. 새로고침·백그라운드 후 타이머 복구
-8. 일간·주간 집계
-9. HTTPS Chrome/Edge Document PiP
-10. Safari/Firefox 페이지 내 펫 fallback
+4. 계획 날짜와 시작·종료 시각 저장, 예상 시간 자동 계산
+5. 오늘 보기와 IANA 시간대 날짜 경계
+6. 중요 업무 Top 4 후보·정렬
+7. 동시 타이머 시작 경쟁
+8. countdown, pause/resume/stop 누적 시간과 탭 제목
+9. 새로고침·백그라운드 후 타이머 복구
+10. 일간·주간·월간 집계
+11. HTTPS Chrome/Edge Document PiP
+12. Safari/Firefox 페이지 내 펫 fallback
 
 ## 롤백과 운영
 

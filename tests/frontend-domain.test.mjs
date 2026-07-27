@@ -3,15 +3,19 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  addIsoDate,
   dateTimeLocalValue,
+  dayOffsetAfterDrag,
   documentPipAvailability,
   elapsedFromServerObservation,
   elapsedTimerSeconds,
   formatDateTimeInTimeZone,
   formatDuration,
+  importantTasksTop4,
   isValidTimeZone,
   localDateTimeToIso,
   snapshotElapsedSeconds,
+  shiftReportAnchor,
   todayInTimeZone,
 } from "../src/domain.js";
 
@@ -79,6 +83,23 @@ test("derives today from the account time zone rather than the device zone", () 
   assert.equal(todayInTimeZone("America/Los_Angeles", instant), "2026-07-21");
 });
 
+test("moves civil day and report anchors across calendar boundaries", () => {
+  assert.equal(addIsoDate("2026-03-01", -1), "2026-02-28");
+  assert.equal(addIsoDate("2028-02-28", 1), "2028-02-29");
+  assert.equal(addIsoDate("2026-12-31", 1), "2027-01-01");
+  assert.equal(shiftReportAnchor("2026-07-27", "week", -1), "2026-07-20");
+  assert.equal(shiftReportAnchor("2026-01-31", "month", 1), "2026-02-28");
+});
+
+test("adjacent-day drag respects threshold, direction, and boundaries", () => {
+  assert.equal(dayOffsetAfterDrag(0, 80, 320), -1);
+  assert.equal(dayOffsetAfterDrag(0, -80, 320), 1);
+  assert.equal(dayOffsetAfterDrag(0, 40, 320), 0);
+  assert.equal(dayOffsetAfterDrag(-1, 100, 320), -1);
+  assert.equal(dayOffsetAfterDrag(1, -100, 320), 1);
+  assert.equal(dayOffsetAfterDrag(0, 100, 0), 0);
+});
+
 test("round-trips datetime-local deadlines through an explicit IANA time zone", () => {
   const instant = "2026-07-21T15:30:00.000Z";
   assert.equal(dateTimeLocalValue(instant, "Asia/Seoul"), "2026-07-22T00:30");
@@ -92,6 +113,104 @@ test("rejects nonexistent DST wall times instead of silently moving the deadline
   assert.equal(
     localDateTimeToIso("2026-03-08T02:30", "America/New_York"),
     null,
+  );
+});
+
+test("selects only incomplete high-priority tasks and caps the important list at four", () => {
+  const now = Date.parse("2026-07-27T03:00:00.000Z");
+  const tasks = [
+    {
+      id: "priority-3-now",
+      priority: 3,
+      completed_at: null,
+      due_at: "2026-07-27T03:00:00.000Z",
+    },
+    {
+      id: "priority-4-near",
+      priority: 4,
+      completed_at: null,
+      due_at: "2026-07-27T03:05:00.000Z",
+    },
+    {
+      id: "priority-4-local-time",
+      priority: 4,
+      completed_at: null,
+      scheduled_date: "2026-07-27",
+      start_time: "12:10:00",
+    },
+    {
+      id: "priority-4-far",
+      priority: 4,
+      completed_at: null,
+      due_at: "2026-07-30T03:00:00.000Z",
+    },
+    {
+      id: "priority-4-unscheduled",
+      priority: 4,
+      completed_at: null,
+    },
+    {
+      id: "completed",
+      priority: 4,
+      completed_at: "2026-07-27T02:00:00.000Z",
+      due_at: "2026-07-27T03:00:00.000Z",
+    },
+    {
+      id: "normal-priority",
+      priority: 2,
+      completed_at: null,
+      due_at: "2026-07-27T03:00:00.000Z",
+    },
+  ];
+
+  assert.deepEqual(
+    importantTasksTop4(tasks, "Asia/Seoul", now).map((task) => task.id),
+    [
+      "priority-4-near",
+      "priority-4-local-time",
+      "priority-4-far",
+      "priority-4-unscheduled",
+    ],
+  );
+});
+
+test("uses due_at over local schedule and breaks equal ranking deterministically", () => {
+  const now = Date.parse("2026-07-27T03:00:00.000Z");
+  const tasks = [
+    {
+      id: "z-equal",
+      priority: 3,
+      completed_at: null,
+      scheduled_date: "2026-07-27",
+      start_time: "11:50",
+    },
+    {
+      id: "a-equal",
+      priority: 3,
+      completed_at: null,
+      scheduled_date: "2026-07-27",
+      start_time: "12:10",
+    },
+    {
+      id: "due-wins-over-date",
+      priority: 3,
+      completed_at: null,
+      due_at: "2026-07-27T03:05:00.000Z",
+      scheduled_date: "2026-12-31",
+      start_time: "23:59",
+    },
+    {
+      id: "invalid-schedule",
+      priority: 3,
+      completed_at: null,
+      scheduled_date: "2026-07-27",
+      start_time: "25:00",
+    },
+  ];
+
+  assert.deepEqual(
+    importantTasksTop4(tasks, "Asia/Seoul", now).map((task) => task.id),
+    ["due-wins-over-date", "z-equal", "a-equal", "invalid-schedule"],
   );
 });
 

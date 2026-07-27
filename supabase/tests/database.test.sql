@@ -106,6 +106,39 @@ select is(
     'cross-owner project, task, timer, and segment references are constrained'
 );
 
+select col_type_is(
+    'public',
+    'tasks',
+    'planned_start_time',
+    'time without time zone',
+    'task start times are stored as local wall-clock values'
+);
+
+select col_type_is(
+    'public',
+    'tasks',
+    'planned_end_time',
+    'time without time zone',
+    'task end times are stored as local wall-clock values'
+);
+
+select is(
+    (
+        select count(*)::integer
+          from pg_catalog.pg_constraint
+         where conrelid = 'public.tasks'::regclass
+           and conname in (
+               'tasks_planned_time_pair_check',
+               'tasks_planned_time_minute_precision_check',
+               'tasks_planned_time_order_check'
+           )
+           and contype = 'c'
+           and convalidated
+    ),
+    3,
+    'task schedule pair, minute precision, and ordering are DB constraints'
+);
+
 select ok(
     not has_table_privilege('anon', 'public.projects', 'SELECT')
     and not has_table_privilege('anon', 'public.tasks', 'SELECT')
@@ -127,6 +160,22 @@ select ok(
     and not has_table_privilege('authenticated', 'public.tasks', 'INSERT')
     and not has_table_privilege('authenticated', 'public.timers', 'INSERT'),
     'timezone changes and creation are RPC-only'
+);
+
+select ok(
+    has_column_privilege(
+        'authenticated',
+        'public.tasks',
+        'planned_start_time',
+        'UPDATE'
+    )
+    and has_column_privilege(
+        'authenticated',
+        'public.tasks',
+        'planned_end_time',
+        'UPDATE'
+    ),
+    'authenticated Edge requests can update planned-time columns under RLS'
 );
 
 select ok(
@@ -152,6 +201,16 @@ select ok(
         'authenticated',
         'public.api_daily_report(date)',
         'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_task_activity_report(text,date)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_tasks_for_date(date)',
+        'EXECUTE'
     ),
     'authenticated clients can execute the public API RPCs'
 );
@@ -171,6 +230,16 @@ select ok(
         'anon',
         'public.api_daily_report(date)',
         'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_task_activity_report(text,date)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_tasks_for_date(date)',
+        'EXECUTE'
     ),
     'anonymous clients cannot execute protected RPCs'
 );
@@ -185,8 +254,13 @@ select ok(
         'authenticated',
         'public._molip_timer_snapshot(uuid,timestamptz)',
         'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_derive_task_schedule()',
+        'EXECUTE'
     ),
-    'internal SECURITY DEFINER helpers are not directly executable'
+    'internal helpers are not directly executable'
 );
 
 select is(
@@ -204,7 +278,7 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    9,
+    11,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
 );
 
@@ -494,6 +568,159 @@ select throws_ok(
     'task creation cannot attach another user project'
 );
 
+select is(
+    (
+        public.api_create_task(
+            jsonb_build_object(
+                'title', 'Derived schedule task',
+                'scheduled_date', '2030-03-02',
+                'start_time', '09:15',
+                'end_time', '10:45',
+                'estimate_minutes', 999
+            ),
+            'derived-schedule-task-key'
+        ) ->> 'estimate_minutes'
+    )::integer,
+    90,
+    'task creation derives the estimate from the local time range'
+);
+
+select is(
+    public.api_create_task(
+        jsonb_build_object(
+            'title', 'Derived schedule task',
+            'scheduled_date', '2030-03-02',
+            'start_time', '09:15',
+            'end_time', '10:45',
+            'estimate_minutes', 999
+        ),
+        'derived-schedule-task-key'
+    ) ->> 'start_time',
+    '09:15',
+    'task JSON exposes the canonical start_time field'
+);
+
+select is(
+    public.api_create_task(
+        jsonb_build_object(
+            'title', 'Derived schedule task',
+            'scheduled_date', '2030-03-02',
+            'start_time', '09:15',
+            'end_time', '10:45',
+            'estimate_minutes', 999
+        ),
+        'derived-schedule-task-key'
+    ) ->> 'end_time',
+    '10:45',
+    'task JSON exposes the canonical end_time field'
+);
+
+select throws_ok(
+    $$
+        select public.api_create_task(
+            jsonb_build_object(
+                'title', 'Incomplete schedule',
+                'start_time', '09:00'
+            ),
+            'incomplete-schedule-key'
+        )
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: start_time and end_time must be provided together',
+    'task creation rejects a partial time pair'
+);
+
+select throws_ok(
+    $$
+        select public.api_create_task(
+            jsonb_build_object(
+                'title', 'Backwards schedule',
+                'start_time', '11:00',
+                'end_time', '10:00'
+            ),
+            'backwards-schedule-key'
+        )
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: end_time must be later than start_time',
+    'task creation rejects a same-day range that is not positive'
+);
+
+select lives_ok(
+    $$
+        update public.tasks
+           set planned_start_time = '10:00',
+               planned_end_time = '10:45',
+               estimate_minutes = 999
+         where title = 'Derived schedule task'
+    $$,
+    'direct task updates can replace a complete local time pair'
+);
+
+select is(
+    (
+        select estimate_minutes
+          from public.tasks
+         where title = 'Derived schedule task'
+    ),
+    45,
+    'the DB trigger overrides a caller-supplied estimate on update'
+);
+
+select throws_ok(
+    $$
+        update public.tasks
+           set planned_end_time = null
+         where title = 'Derived schedule task'
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: start_time and end_time must both be set or both be null',
+    'the DB trigger rejects a partial schedule update'
+);
+
+select throws_ok(
+    $$
+        update public.tasks
+           set planned_start_time = '12:00',
+               planned_end_time = '11:00'
+         where title = 'Derived schedule task'
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: end_time must be later than start_time',
+    'the DB trigger rejects a non-positive same-day range'
+);
+
+select throws_ok(
+    $$
+        update public.tasks
+           set planned_start_time = '10:00:01',
+               planned_end_time = '11:00'
+         where title = 'Derived schedule task'
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: start_time and end_time must use minute precision',
+    'the DB trigger rejects seconds outside the public minute contract'
+);
+
+select lives_ok(
+    $$
+        update public.tasks
+           set notes = 'legacy estimate preserved'
+         where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+    $$,
+    'legacy tasks without a planned time pair remain writable'
+);
+
+select is(
+    (
+        select estimate_minutes
+          from public.tasks
+         where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1'
+    ),
+    25,
+    'legacy unscheduled estimates are preserved'
+);
+
 select lives_ok(
     $$
         select public.api_timer_action(
@@ -635,6 +862,97 @@ values
         '2026-07-21T14:59:57Z',
         '2026-07-21T15:00:03Z'
     );
+
+insert into public.tasks(
+    id,
+    user_id,
+    title,
+    notes,
+    estimate_minutes,
+    priority,
+    due_at,
+    scheduled_date,
+    completed_at,
+    deleted_at
+)
+values
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab4',
+        '11111111-1111-4111-8111-111111111111',
+        'Scheduled completed report task',
+        '',
+        20,
+        4,
+        null,
+        '2030-02-05',
+        '2030-02-05T03:00:00Z',
+        null
+    ),
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab5',
+        '11111111-1111-4111-8111-111111111111',
+        'Scheduled date wins over due date',
+        '',
+        30,
+        3,
+        '2030-02-06T15:00:00Z',
+        '2030-02-06',
+        null,
+        null
+    ),
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab6',
+        '11111111-1111-4111-8111-111111111111',
+        'Due-only local-boundary task',
+        '',
+        10,
+        2,
+        '2030-02-04T15:00:00Z',
+        null,
+        null,
+        null
+    ),
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab7',
+        '11111111-1111-4111-8111-111111111111',
+        'Undated report task',
+        '',
+        5,
+        1,
+        null,
+        null,
+        null,
+        null
+    ),
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab8',
+        '11111111-1111-4111-8111-111111111111',
+        'Deleted report task',
+        '',
+        5,
+        1,
+        null,
+        '2030-02-05',
+        null,
+        '2030-02-01T00:00:00Z'
+    ),
+    (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab9',
+        '11111111-1111-4111-8111-111111111111',
+        'Repeated-midnight due-only task',
+        '',
+        5,
+        2,
+        '2026-11-01T04:30:00Z',
+        null,
+        null,
+        null
+    );
+
+update public.tasks
+   set scheduled_date = '2030-02-05'
+ where id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+
 set local role authenticated;
 
 update public.tasks
@@ -673,6 +991,98 @@ select cmp_ok(
 );
 
 select is(
+    jsonb_array_length(
+        public.api_task_activity_report('month', '2030-02-17') -> 'days'
+    ),
+    28,
+    'monthly task activity includes every calendar day, including empty days'
+);
+
+select is(
+    public.api_task_activity_report('month', '2030-02-17') -> 'summary',
+    '{"total_tasks":3,"completed_tasks":1,"incomplete_tasks":2}'::jsonb,
+    'monthly task activity partitions scheduled and due-only tasks by current status'
+);
+
+select is(
+    (
+        select day
+        from jsonb_array_elements(
+            public.api_task_activity_report('month', '2030-02-17') -> 'days'
+        ) as elements(day)
+        where day ->> 'date' = '2030-02-05'
+    ),
+    '{"date":"2030-02-05","total_tasks":2,"completed_tasks":1,"incomplete_tasks":1}'::jsonb,
+    'daily buckets use the account timezone for due-only tasks'
+);
+
+select is(
+    public.api_task_activity_report('week', '2030-02-06') ->> 'start_date',
+    '2030-02-04',
+    'weekly task activity normalizes an anchor to the ISO Monday'
+);
+
+select is(
+    jsonb_array_length(
+        public.api_tasks_for_date('2030-02-05') -> 'tasks'
+    ),
+    2,
+    'tasks-for-date returns scheduled and due-only tasks exactly once'
+);
+
+select ok(
+    not exists (
+        select 1
+        from jsonb_array_elements(
+            public.api_tasks_for_date('2030-02-05') -> 'tasks'
+        ) as elements(item)
+        where not (
+            item ?& array[
+                'id',
+                'project_id',
+                'title',
+                'notes',
+                'estimate_minutes',
+                'priority',
+                'due_at',
+                'scheduled_date',
+                'start_time',
+                'end_time',
+                'completed_at',
+                'tracked_seconds'
+            ]
+        )
+    ),
+    'tasks-for-date returns the full public task representation'
+);
+
+select is(
+    jsonb_array_length(
+        public.api_tasks_for_date('2030-02-07') -> 'tasks'
+    ),
+    0,
+    'an explicit scheduled date takes precedence over a different due date'
+);
+
+select throws_ok(
+    $$
+        select public.api_task_activity_report('year', '2030-02-17')
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: report_period must be day, week, or month',
+    'task activity rejects unsupported periods at the RPC boundary'
+);
+
+select throws_ok(
+    $$
+        select public.api_tasks_for_date('infinity')
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: target_date must be finite',
+    'tasks-for-date rejects non-finite PostgreSQL dates'
+);
+
+select is(
     (
         extract(
             epoch from (
@@ -696,6 +1106,33 @@ select is(
     )::integer,
     25,
     'fall DST local-day boundaries span 25 hours'
+);
+
+select is(
+    public.api_update_timezone('America/Havana') ->> 'timezone',
+    'America/Havana',
+    'the repeated-midnight regression uses a timezone that falls back at midnight'
+);
+
+select is(
+    jsonb_array_length(
+        public.api_tasks_for_date('2026-11-01') -> 'tasks'
+    ),
+    1,
+    'tasks-for-date includes the first occurrence of a repeated local midnight'
+);
+
+select is(
+    (public.api_task_activity_report('day', '2026-11-01')
+        -> 'summary' ->> 'total_tasks')::bigint,
+    1::bigint,
+    'task activity includes the first occurrence of a repeated local midnight'
+);
+
+select is(
+    public.api_update_timezone('Asia/Seoul') ->> 'timezone',
+    'Asia/Seoul',
+    'the report regression restores the seeded account timezone'
 );
 
 reset role;
@@ -747,6 +1184,21 @@ select is(
     (public.api_daily_report(null) ->> 'total_seconds')::bigint,
     0::bigint,
     'Bob daily report cannot include Alice timer segments'
+);
+
+select is(
+    (public.api_task_activity_report('month', '2030-02-17')
+        -> 'summary' ->> 'total_tasks')::bigint,
+    1::bigint,
+    'task activity reports cannot include another user tasks'
+);
+
+select is(
+    jsonb_array_length(
+        public.api_tasks_for_date('2030-02-05') -> 'tasks'
+    ),
+    1,
+    'tasks-for-date cannot include another user tasks'
 );
 
 reset role;

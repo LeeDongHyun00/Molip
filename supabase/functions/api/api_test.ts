@@ -7,6 +7,7 @@ import {
 import {
   dateValue,
   idempotencyKey,
+  localTimeValue,
   readJsonObject,
   timestampValue,
   timezoneValue,
@@ -47,6 +48,8 @@ Deno.test("UUID, date, timestamp, and timezone validation accepts contract value
       "00000000-0000-0000-0000-000000000000",
   );
   assert(dateValue("2028-02-29", "date") === "2028-02-29");
+  assert(localTimeValue("09:05", "start_time") === "09:05");
+  assert(localTimeValue(null, "start_time") === null);
   assert(
     timestampValue("2026-07-26T12:34:56.123Z", "due_at") ===
       "2026-07-26T12:34:56.123Z",
@@ -75,6 +78,13 @@ Deno.test("calendar and timestamp validation rejects invalid or timezone-less in
     422,
     "validation_error",
   );
+  for (const value of ["9:05", "24:00", "09:60", "09:05:00"]) {
+    assertApiError(
+      () => localTimeValue(value, "start_time"),
+      422,
+      "validation_error",
+    );
+  }
 });
 
 Deno.test("idempotency key is required and constrained", () => {

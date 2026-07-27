@@ -14,7 +14,7 @@ test("Vite entry mounts the Korean Molip application", async () => {
   assert.match(html, /<title>몰입 · Quiet Focus<\/title>/i);
   assert.match(html, /id="root"/);
   assert.match(entry, /createRoot/);
-  assert.match(app, /오늘 할 일과 집중 시간/);
+  assert.match(app, /해야 할 일은 선명하게/);
   assert.match(app, /웹 펫 \(실험\)/);
   assert.match(app, /Document Picture-in-Picture/);
   assert.match(css, /background:\s*#f7f7f7|--background/);
