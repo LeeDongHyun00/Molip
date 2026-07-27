@@ -43,6 +43,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+
+      - name: Install npm dependencies for Deno npm imports
+        run: npm ci --ignore-scripts
+
       - name: Set up Deno
         uses: denoland/setup-deno@v2
         with:
