@@ -57,6 +57,38 @@ test("product requests use the Edge Function URL and Supabase bearer headers", a
   }
 });
 
+test("network failures explain the current origin instead of exposing Failed to fetch", async () => {
+  const { vite, client, api, ApiConnectionError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+
+    await assert.rejects(
+      api.projects(),
+      (error) =>
+        error instanceof ApiConnectionError &&
+        error.origin === "http://localhost:3000" &&
+        error.message.includes("서버 허용 목록") &&
+        !error.message.includes("Failed to fetch"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
 test("create and timer writes keep stable or unique idempotency keys", async () => {
   const { vite, client, api } = await apiHarness();
   const originalFetch = globalThis.fetch;
@@ -255,6 +287,142 @@ test("login and logout use Supabase Auth before profile loading", async () => {
     ]);
   } finally {
     globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("login distinguishes a successful Auth session from an unreachable product API", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+
+  try {
+    globalThis.window = {
+      location: { origin: "https://preview.example" },
+    };
+    const activeSession = session("login-token");
+    client.auth.signInWithPassword = async () => ({
+      data: { user: { id: "user-id" }, session: activeSession },
+      error: null,
+    });
+    client.auth.getSession = async () => ({
+      data: { session: activeSession },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+
+    await assert.rejects(
+      api.login("me@example.com", "password"),
+      /로그인은 완료됐지만 앱 서버에 연결하지 못했습니다.*https:\/\/preview\.example.*서버 허용 목록/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
+test("Google login starts Supabase OAuth with the current origin", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalWindow = globalThis.window;
+  let oauthInput;
+
+  try {
+    globalThis.window = {
+      location: { origin: "https://molip.example" },
+    };
+    client.auth.signInWithOAuth = async (input) => {
+      oauthInput = input;
+      return {
+        data: {
+          provider: "google",
+          url: "https://accounts.google.com/o/oauth2/v2/auth",
+        },
+        error: null,
+      };
+    };
+
+    const result = await api.loginWithGoogle();
+
+    assert.deepEqual(oauthInput, {
+      provider: "google",
+      options: { redirectTo: "https://molip.example" },
+    });
+    assert.equal(result.provider, "google");
+  } finally {
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
+test("Google ID token login keeps the nonce and loads the product profile", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const activeSession = session("google-login-token");
+  let idTokenInput;
+
+  try {
+    client.auth.signInWithIdToken = async (input) => {
+      idTokenInput = input;
+      return {
+        data: { user: { id: "user-id" }, session: activeSession },
+        error: null,
+      };
+    };
+    client.auth.getSession = async () => ({
+      data: { session: activeSession },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          user: {
+            id: "user-id",
+            email: "google@example.com",
+            timezone: "Asia/Seoul",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const response = await api.loginWithGoogleIdToken(
+      "google-id-token",
+      "raw-nonce",
+    );
+
+    assert.deepEqual(idTokenInput, {
+      provider: "google",
+      token: "google-id-token",
+      nonce: "raw-nonce",
+    });
+    assert.equal(response.user.email, "google@example.com");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("Google login surfaces the Supabase OAuth error", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalWindow = globalThis.window;
+
+  try {
+    globalThis.window = {
+      location: { origin: "https://molip.example" },
+    };
+    client.auth.signInWithOAuth = async () => ({
+      data: { provider: "google", url: null },
+      error: { message: "provider is not enabled" },
+    });
+
+    await assert.rejects(
+      api.loginWithGoogle(),
+      /Google로 로그인하지 못했습니다: provider is not enabled/,
+    );
+  } finally {
+    globalThis.window = originalWindow;
     await vite.close();
   }
 });

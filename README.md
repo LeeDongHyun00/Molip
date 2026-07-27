@@ -5,7 +5,7 @@ Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머
 ## 현재 운영 구조
 
 ```text
-React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
+React + Vite (Vercel)
         │
         ├── Supabase Auth
         └── Supabase Edge Function: api
@@ -13,7 +13,7 @@ React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
 ```
 
 - 프런트엔드: React, TypeScript, Vite
-- 인증: Supabase Auth의 이메일·비밀번호 로그인
+- 인증: Supabase Auth의 Google OAuth 및 이메일·비밀번호 로그인
 - API: Supabase Edge Function `api`
 - 데이터베이스: Supabase Postgres, 사용자별 Row Level Security(RLS)
 - 운영 배포 소스: `supabase/migrations`, `supabase/functions`, `supabase/config.toml`
@@ -29,6 +29,19 @@ React + Vite (Vercel 연결 예정, 현재 배포 범위 아님)
 - 기록: 사용자 시간대를 적용한 일간·주간 요약
 - 공통 API: `/api/v1`, 입력 검증, 사용자 격리, 일관된 오류, 멱등성
 - 실험 기능: 코드 기반 웹 펫, Document PiP, 미지원 환경 fallback
+
+## Quiet Focus 프런트엔드
+
+웹 화면은 Figma의 `몰입 Web — Quiet Focus v1`을 기준으로 구현합니다.
+
+- 오늘 화면: 조용한 사이드바, 할 일 선택 상태, 빠른 편집 패널, 하단 타이머 dock
+- 집중 화면: 서버 동기화 상태, 실제 누적시간, 예상시간 대비 진행률, 일시정지·재개·종료
+- 수신함·기록·설정: 기존 검색·필터, 일·주간 보고, 프로젝트·계정·웹 펫 기능을 각 화면에 재배치
+- 반응형: 데스크톱 사이드바를 모바일 하단 내비게이션으로 전환
+- 접근성: semantic HTML, 키보드 포커스, skip link, 네이티브 dialog, 상태 텍스트
+- 모션: 선택·패널·타이머 상태를 설명하는 짧은 전환만 사용하고 `prefers-reduced-motion`에서 비활성화
+
+Figma export 자산은 만료되는 원격 URL을 사용하지 않고 `public/assets/figma`에 저장합니다. 디자인에 없는 알람·반복 필드는 현재 API가 지원하지 않으므로 저장 가능한 기능으로 표시하지 않습니다.
 
 방해 앱 차단, GPT 계획 생성, 결제·구독, ChatGPT Apps/MCP, 네이티브 래퍼는 포함하지 않습니다.
 
@@ -80,9 +93,12 @@ cp .env.example .env.local
 ```dotenv
 VITE_SUPABASE_URL=http://127.0.0.1:54321
 VITE_SUPABASE_PUBLISHABLE_KEY=<npx supabase status의 publishable key>
+VITE_GOOGLE_CLIENT_ID=<Google Auth Platform의 Web client ID>
 ```
 
 `npx supabase start`가 Auth, API와 Edge Function을 함께 띄웁니다. 로컬 함수 CORS 기본값은 `localhost:3000`과 `127.0.0.1:3000`을 허용합니다.
+Google Client ID가 있으면 공식 Google Identity Services 팝업과 ID 토큰
+검증을 사용하며, 없으면 Supabase redirect OAuth를 fallback으로 사용합니다.
 
 ### 2. 프런트엔드 시작
 
@@ -134,7 +150,8 @@ npx -y deno@2.5.6 test --allow-env \
 2. Working directory를 `.`으로, production branch를 `main`으로 설정합니다.
 3. **Deploy to production**을 활성화합니다.
 4. Vercel production 주소가 정해지면 hosted Auth URL, SMTP, 함수 secret `ALLOWED_ORIGINS`를 설정합니다.
-5. Vercel에 `VITE_SUPABASE_URL`과 `VITE_SUPABASE_PUBLISHABLE_KEY`를 설정합니다.
+5. Vercel에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`,
+   `VITE_GOOGLE_CLIENT_ID`를 설정합니다.
 
 GitHub Integration은 `supabase/`의 마이그레이션과 선언된 Edge Function을 배포하지만 hosted Auth 설정과 production seed는 자동 적용하지 않습니다.
 
@@ -165,7 +182,12 @@ Dashboard GitHub Integration 대신 `.github/workflows/supabase.yml`을 사용�
 - secret key, `service_role`, DB 비밀번호, access token은 소스·Vite 환경 변수·로그에 넣지 않습니다.
 - 모든 제품 테이블은 RLS가 켜져 있고 사용자 소유 행만 접근할 수 있어야 합니다.
 - `functions.api.verify_jwt=false`는 인증 생략이 아닙니다. 최신 키 형식과 오류 응답을 함수가 직접 처리하기 위한 설정이며, 함수 내부에서 보호 경로마다 `auth.getUser()`로 토큰을 검증합니다.
-- `ALLOWED_ORIGINS`에는 실제 HTTPS 프런트 origin만 쉼표로 구분해 넣습니다. 경로와 trailing slash는 넣지 않습니다.
+- `ALLOWED_ORIGINS`에는 실제 프런트 origin을 쉼표로 구분해 넣습니다. 운영은
+  HTTPS origin을 사용하고, 로컬 검증이 필요하면 `http://localhost:3000`을
+  명시적으로 추가합니다. 경로, wildcard, trailing slash는 넣지 않습니다.
+- 로그인 직후 서버 연결 오류가 나타나면 현재 브라우저의 정확한 origin이
+  `ALLOWED_ORIGINS`에 있는지 먼저 확인합니다. Vercel production alias와
+  Preview URL은 서로 다른 origin입니다.
 
 공식 참고:
 

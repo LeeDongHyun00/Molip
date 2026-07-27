@@ -104,6 +104,20 @@ export class ApiError extends Error {
   }
 }
 
+export class ApiConnectionError extends Error {
+  readonly origin: string | undefined;
+
+  constructor(origin: string | undefined, cause?: unknown) {
+    const originHint = origin ? ` 현재 접속 주소(${origin})` : " 현재 접속 주소";
+    super(
+      `앱 서버에 연결하지 못했습니다.${originHint}가 서버 허용 목록에 포함되어 있는지 확인하거나 잠시 후 다시 시도해 주세요.`,
+      { cause },
+    );
+    this.name = "ApiConnectionError";
+    this.origin = origin;
+  }
+}
+
 const apiBase = `${supabaseUrl}/functions/v1/api/api/v1`;
 
 export function newIdempotencyKey(): string {
@@ -173,11 +187,17 @@ async function send(
     headers.set("content-type", "application/json");
   }
 
-  return fetch(`${apiBase}${path}`, {
-    ...init,
-    method,
-    headers,
-  });
+  try {
+    return await fetch(`${apiBase}${path}`, {
+      ...init,
+      method,
+      headers,
+    });
+  } catch (error) {
+    const origin =
+      typeof window === "undefined" ? undefined : window.location.origin;
+    throw new ApiConnectionError(origin, error);
+  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -203,6 +223,19 @@ function authError(prefix: string, message: string): Error {
   return new Error(`${prefix}: ${message}`);
 }
 
+async function profileAfterLogin(): Promise<{ user: User }> {
+  try {
+    return await profile();
+  } catch (profileError) {
+    if (profileError instanceof ApiConnectionError) {
+      throw new Error(`로그인은 완료됐지만 ${profileError.message}`, {
+        cause: profileError,
+      });
+    }
+    throw profileError;
+  }
+}
+
 export const api = {
   me: profile,
   async login(email: string, password: string) {
@@ -214,7 +247,33 @@ export const api = {
     if (!data.session) {
       throw new Error("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.");
     }
-    return profile();
+    return profileAfterLogin();
+  },
+  async loginWithGoogleIdToken(token: string, nonce: string) {
+    const { data, error } = await getSupabaseClient().auth.signInWithIdToken({
+      provider: "google",
+      token,
+      nonce,
+    });
+    if (error) {
+      throw authError("Google로 로그인하지 못했습니다", error.message);
+    }
+    if (!data.session) {
+      throw new Error(
+        "Google 로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.",
+      );
+    }
+    return profileAfterLogin();
+  },
+  async loginWithGoogle() {
+    const { data, error } = await getSupabaseClient().auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      throw authError("Google로 로그인하지 못했습니다", error.message);
+    }
+    return data;
   },
   async register(email: string, password: string, timezone: string) {
     const { data, error } = await getSupabaseClient().auth.signUp({
