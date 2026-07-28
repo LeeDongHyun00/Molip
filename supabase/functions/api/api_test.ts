@@ -122,6 +122,10 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
 Deno.test("JSON reader stops a streaming body after MAX plus one byte", async () => {
   let pullCount = 0;
   let canceled = false;
+  let finishCancellation: (() => void) | undefined;
+  const cancellationFinished = new Promise<void>((resolve) => {
+    finishCancellation = resolve;
+  });
   const chunks = [
     new Uint8Array(64 * 1024),
     new Uint8Array([0]),
@@ -136,6 +140,7 @@ Deno.test("JSON reader stops a streaming body after MAX plus one byte", async ()
     },
     cancel() {
       canceled = true;
+      return cancellationFinished;
     },
   });
   const request = new Request("http://localhost", {
@@ -144,17 +149,31 @@ Deno.test("JSON reader stops a streaming body after MAX plus one byte", async ()
     body,
   });
 
+  let timeoutId: number | undefined;
   try {
-    await readJsonObject(request);
-  } catch (error) {
-    assert(error instanceof ApiError);
-    assert(error.status === 413);
-    assert(error.code === "payload_too_large");
+    const outcome = await Promise.race([
+      readJsonObject(request).then(
+        () => ({ type: "resolved" as const }),
+        (error: unknown) => ({ type: "rejected" as const, error }),
+      ),
+      new Promise<{ type: "timed_out" }>((resolve) => {
+        timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 100);
+      }),
+    ]);
+
+    assert(
+      outcome.type === "rejected",
+      "oversized request must reject without waiting for transport cancellation",
+    );
+    assert(outcome.error instanceof ApiError);
+    assert(outcome.error.status === 413);
+    assert(outcome.error.code === "payload_too_large");
     assert(canceled, "oversized request stream must be canceled");
     assert(pullCount < 3, "reader must stop before consuming the whole stream");
-    return;
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    finishCancellation?.();
   }
-  throw new Error("expected streaming JSON reader to reject an oversized body");
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {
