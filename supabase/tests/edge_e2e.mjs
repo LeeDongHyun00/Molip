@@ -549,7 +549,7 @@ async function main() {
   expectError(malformed, 400, "invalid_json");
   const oversized = await rawRequest(alice, "/projects", {
     method: "POST",
-    body: `"${"x".repeat(48 * 1024)}"`,
+    body: `"${"x".repeat(64 * 1024)}"`,
     idempotencyKey: "oversized-json-key",
   });
   expectError(oversized, 413, "payload_too_large");

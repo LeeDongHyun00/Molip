@@ -120,7 +120,9 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
-Deno.test("JSON reader drains an oversized body without waiting for transport cancellation", async () => {
+async function assertOversizedBodyIsDrained(
+  declareContentLength: boolean,
+): Promise<void> {
   let pullCount = 0;
   let canceled = false;
   let finishCancellation: (() => void) | undefined;
@@ -147,9 +149,13 @@ Deno.test("JSON reader drains an oversized body without waiting for transport ca
     },
     { highWaterMark: 0 },
   );
+  const headers = new Headers({ "content-type": "application/json" });
+  if (declareContentLength) {
+    headers.set("content-length", String(MAX_JSON_BODY_BYTES + 2));
+  }
   const request = new Request("http://localhost", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body,
   });
 
@@ -185,6 +191,14 @@ Deno.test("JSON reader drains an oversized body without waiting for transport ca
     finishCancellation?.();
     await body.cancel();
   }
+}
+
+Deno.test("JSON reader drains a streamed oversized body", async () => {
+  await assertOversizedBodyIsDrained(false);
+});
+
+Deno.test("JSON reader drains a declared oversized body", async () => {
+  await assertOversizedBodyIsDrained(true);
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {
