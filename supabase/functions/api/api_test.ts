@@ -119,7 +119,7 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
-Deno.test("JSON reader rejects an oversized body without waiting for transport cleanup", async () => {
+Deno.test("JSON reader drains an oversized body without waiting for transport cancellation", async () => {
   let pullCount = 0;
   let canceled = false;
   let finishCancellation: (() => void) | undefined;
@@ -173,9 +173,12 @@ Deno.test("JSON reader rejects an oversized body without waiting for transport c
     assert(outcome.error.code === "payload_too_large");
     assert(
       !canceled,
-      "the serving runtime, not application code, must own transport cleanup",
+      "oversized request handling must not cancel the upstream transport",
     );
-    assert(pullCount < 3, "reader must stop before consuming the whole stream");
+    assert(
+      pullCount === chunks.length + 1,
+      "the reader must drain the remaining chunks without retaining them",
+    );
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     finishCancellation?.();

@@ -38,6 +38,7 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
   const decoder = new TextDecoder();
   let byteLength = 0;
   let text = "";
+  let oversized = false;
 
   if (reader) {
     try {
@@ -45,23 +46,26 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
         const { done, value } = await reader.read();
         if (done) break;
 
+        if (oversized) continue;
         byteLength += value.byteLength;
         if (byteLength > MAX_BODY_BYTES) {
-          // Stop consuming immediately. The serving runtime owns inbound
-          // transport cleanup after the handler returns; explicitly canceling
-          // here can make the 413 wait on an upstream gateway indefinitely.
-          throw new ApiError(
-            413,
-            "payload_too_large",
-            "Request body is too large",
-          );
+          // Drain the gateway-buffered remainder without retaining it. Explicit
+          // stream cancellation and returning with an unread body can both keep
+          // the Supabase request open until its 150-second gateway timeout.
+          oversized = true;
+          text = "";
+          continue;
         }
         text += decoder.decode(value, { stream: true });
       }
-      text += decoder.decode();
+      if (!oversized) text += decoder.decode();
     } finally {
       reader.releaseLock();
     }
+  }
+
+  if (oversized) {
+    throw new ApiError(413, "payload_too_large", "Request body is too large");
   }
 
   let value: unknown;
