@@ -1,7 +1,9 @@
 import type { Session } from "@supabase/supabase-js";
 
 import {
+  clearStoredSupabaseSessionIf,
   getSupabaseClient,
+  readStoredSupabaseSession,
   supabasePublishableKey,
   supabaseUrl,
 } from "./supabase";
@@ -119,6 +121,8 @@ export interface ApiRequestOptions {
   timeoutMs?: number;
   /** Absolute deadline as epoch milliseconds or a Date. */
   deadline?: number | Date;
+  /** Account that must still own the auth session when this request is sent. */
+  expectedOwnerId?: string;
 }
 
 export interface IdempotentRequestOptions extends ApiRequestOptions {
@@ -148,10 +152,24 @@ export interface Timer {
 
 export interface TimerSnapshot {
   timer: Timer | null;
+  /** Monotonic per-user focus-state revision used for compare-and-set writes. */
+  revision: number;
+  /** Server-authored timestamp for the focus-state revision. */
+  updated_at: string;
   /** Server wall-clock at which elapsed_seconds was calculated. */
   server_now: string;
   /** Total elapsed task time for this timer at server_now. */
   elapsed_seconds: number;
+}
+
+export interface TimerActionOptions extends IdempotentRequestOptions {
+  /**
+   * Timer identity observed with `baseRevision`. Starting explicitly expects no
+   * timer, while every other action must name the timer it intends to mutate.
+   */
+  expectedTimerId: string | null;
+  /** Revision observed with `expectedTimerId`. */
+  baseRevision: number;
 }
 
 export interface ReportTask {
@@ -204,6 +222,7 @@ export type ApiFailureKind =
   | "rate_limit"
   | "server"
   | "connection"
+  | "account_changed"
   | "aborted"
   | "timeout"
   | "invalid_response";
@@ -259,6 +278,20 @@ export class ApiConnectionError extends Error {
     );
     this.name = "ApiConnectionError";
     this.origin = origin;
+  }
+}
+
+export class ApiAccountChangedError extends Error {
+  readonly kind = "account_changed" as const;
+  readonly retryable = false;
+  readonly expectedOwnerId: string;
+  readonly actualOwnerId: string | null;
+
+  constructor(expectedOwnerId: string, actualOwnerId: string | null) {
+    super("로그인 계정이 변경되어 이전 계정의 요청을 중단했습니다.");
+    this.name = "ApiAccountChangedError";
+    this.expectedOwnerId = expectedOwnerId;
+    this.actualOwnerId = actualOwnerId;
   }
 }
 
@@ -653,6 +686,106 @@ function decodeTask(value: unknown, status: number): Task {
   return value as unknown as Task;
 }
 
+function decodeTimer(value: unknown, status: number): Timer {
+  if (!isObject(value)) invalidTaskResponse(status, "timer must be an object");
+  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+    invalidTaskResponse(status, "timer.id must be a UUID");
+  }
+  if (typeof value.task_id !== "string" || !uuidPattern.test(value.task_id)) {
+    invalidTaskResponse(status, "timer.task_id must be a UUID");
+  }
+  if (value.status !== "running" && value.status !== "paused") {
+    invalidTaskResponse(status, "timer.status must be running or paused");
+  }
+  if (
+    typeof value.started_at !== "string"
+    || !Number.isFinite(Date.parse(value.started_at))
+  ) {
+    invalidTaskResponse(status, "timer.started_at must be an ISO timestamp");
+  }
+  if (
+    value.segment_started_at !== null
+    && (
+      typeof value.segment_started_at !== "string"
+      || !Number.isFinite(Date.parse(value.segment_started_at))
+    )
+  ) {
+    invalidTaskResponse(
+      status,
+      "timer.segment_started_at must be an ISO timestamp or null",
+    );
+  }
+  if (
+    value.status === "running" && value.segment_started_at === null
+    || value.status === "paused" && value.segment_started_at !== null
+  ) {
+    invalidTaskResponse(status, "timer segment state does not match its status");
+  }
+  if (!isIntegerAtLeast(value.accumulated_seconds, 0)) {
+    invalidTaskResponse(
+      status,
+      "timer.accumulated_seconds must be a non-negative integer",
+    );
+  }
+  return value as unknown as Timer;
+}
+
+function decodeTimerSnapshot(value: unknown, status: number): TimerSnapshot {
+  if (!isObject(value)) {
+    invalidTaskResponse(status, "timer snapshot must be an object");
+  }
+  if (!isIntegerAtLeast(value.revision, 0)) {
+    invalidTaskResponse(
+      status,
+      "timer snapshot revision must be a non-negative safe integer",
+    );
+  }
+  if (
+    typeof value.updated_at !== "string"
+    || !Number.isFinite(Date.parse(value.updated_at))
+  ) {
+    invalidTaskResponse(
+      status,
+      "timer snapshot updated_at must be an ISO timestamp",
+    );
+  }
+  if (
+    typeof value.server_now !== "string"
+    || !Number.isFinite(Date.parse(value.server_now))
+  ) {
+    invalidTaskResponse(
+      status,
+      "timer snapshot server_now must be an ISO timestamp",
+    );
+  }
+  if (!isIntegerAtLeast(value.elapsed_seconds, 0)) {
+    invalidTaskResponse(
+      status,
+      "timer snapshot elapsed_seconds must be non-negative",
+    );
+  }
+  if (value.timer !== null) decodeTimer(value.timer, status);
+  return value as unknown as TimerSnapshot;
+}
+
+export function timerSnapshotFromConflict(
+  error: unknown,
+): TimerSnapshot | null {
+  if (
+    !(error instanceof ApiError)
+    || error.status !== 409
+    || !isObject(error.details)
+    || !("current" in error.details)
+  ) {
+    return null;
+  }
+  try {
+    return decodeTimerSnapshot(error.details.current, error.status);
+  } catch {
+    return null;
+  }
+}
+
 function decodeTaskPage(value: unknown, status: number): TaskPage {
   if (!isObject(value)) invalidTaskResponse(status, "task page must be an object");
   if (!Array.isArray(value.tasks)) {
@@ -812,7 +945,11 @@ function createRequestScope(
 }
 
 function requestFailure(error: unknown, scope: RequestScope): Error {
-  if (error instanceof ApiError || error instanceof ApiInvalidResponseError) {
+  if (
+    error instanceof ApiError
+    || error instanceof ApiInvalidResponseError
+    || error instanceof ApiAccountChangedError
+  ) {
     return error;
   }
   if (scope.didTimeout()) return new ApiTimeoutError(scope.timeoutMs, error);
@@ -830,6 +967,33 @@ function requestFailure(error: unknown, scope: RequestScope): Error {
 function ensureRequestActive(scope: RequestScope): void {
   if (!scope.signal.aborted) return;
   throw requestFailure(scope.signal.reason, scope);
+}
+
+function awaitWithinRequestScope<T>(
+  operation: Promise<T>,
+  scope: RequestScope,
+): Promise<T> {
+  ensureRequestActive(scope);
+  return new Promise<T>((resolve, reject) => {
+    const stopWaiting = () => {
+      scope.signal.removeEventListener("abort", stopWaiting);
+      reject(scope.signal.reason);
+    };
+    scope.signal.addEventListener("abort", stopWaiting, { once: true });
+
+    operation.then(
+      (value) => {
+        scope.signal.removeEventListener("abort", stopWaiting);
+        resolve(value);
+      },
+      (error: unknown) => {
+        scope.signal.removeEventListener("abort", stopWaiting);
+        reject(error);
+      },
+    );
+
+    if (scope.signal.aborted) stopWaiting();
+  });
 }
 
 async function send(
@@ -856,32 +1020,214 @@ async function send(
   });
 }
 
-let refreshInFlight: Promise<Session | null> | null = null;
-let lastReplacement:
-  | { rejectedAccessToken: string; session: Session }
-  | null = null;
+interface SessionBoundary {
+  ownerId: string;
+  sessionId: string | null;
+  accessToken: string;
+}
 
-async function sessionAfterUnauthorized(rejected: Session): Promise<Session | null> {
-  if (lastReplacement?.rejectedAccessToken === rejected.access_token) {
-    return lastReplacement.session;
-  }
-  if (refreshInFlight) return refreshInFlight;
-
-  const rejectedAccessToken = rejected.access_token;
-  refreshInFlight = (async () => {
-    const refreshed = await getSupabaseClient().auth.refreshSession();
-    if (refreshed.error || !refreshed.data.session) return null;
-    lastReplacement = {
-      rejectedAccessToken,
-      session: refreshed.data.session,
-    };
-    return refreshed.data.session;
-  })();
-
+function accessTokenClaims(
+  accessToken: string,
+): Record<string, unknown> | null {
+  const payload = accessToken.split(".")[1];
+  if (!payload) return null;
   try {
-    return await refreshInFlight;
-  } finally {
-    refreshInFlight = null;
+    const normalized = payload.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = normalized.padEnd(
+      normalized.length + ((4 - normalized.length % 4) % 4),
+      "=",
+    );
+    const value: unknown = JSON.parse(atob(padded));
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function sessionBoundary(session: Session): SessionBoundary | null {
+  const ownerId = session.user?.id;
+  if (!ownerId) return null;
+
+  const claims = accessTokenClaims(session.access_token);
+  const subject = typeof claims?.sub === "string" ? claims.sub : null;
+  if (subject && subject !== ownerId) return null;
+
+  return {
+    ownerId,
+    sessionId:
+      typeof claims?.session_id === "string" ? claims.session_id : null,
+    accessToken: session.access_token,
+  };
+}
+
+function sameSessionLineage(
+  left: SessionBoundary,
+  right: SessionBoundary,
+): boolean {
+  if (left.ownerId !== right.ownerId) return false;
+  if (left.accessToken === right.accessToken) return true;
+  return (
+    left.sessionId !== null
+    && right.sessionId !== null
+    && left.sessionId === right.sessionId
+  );
+}
+
+async function storedSession(): Promise<Session | null> {
+  const { data, error } = await getSupabaseClient().auth.getSession();
+  return error ? null : data.session;
+}
+
+function ensureExpectedOwner(
+  session: Session | null,
+  expectedOwnerId: string | undefined,
+): void {
+  if (expectedOwnerId === undefined) return;
+  const actualOwnerId = session?.user?.id ?? null;
+  if (actualOwnerId !== expectedOwnerId) {
+    throw new ApiAccountChangedError(expectedOwnerId, actualOwnerId);
+  }
+}
+
+const refreshFlights = new Map<string, Promise<Session | null>>();
+
+function refreshFlightKey(boundary: SessionBoundary): string {
+  return JSON.stringify([
+    boundary.ownerId,
+    boundary.sessionId,
+    boundary.accessToken,
+  ]);
+}
+
+async function sessionAfterUnauthorized(
+  rejected: Session,
+  scope: RequestScope,
+): Promise<Session | null> {
+  const rejectedBoundary = sessionBoundary(rejected);
+  if (!rejectedBoundary) return null;
+
+  const current = await awaitWithinRequestScope(storedSession(), scope);
+  ensureRequestActive(scope);
+  if (!current) return null;
+  const currentBoundary = sessionBoundary(current);
+  if (
+    !currentBoundary
+    || !sameSessionLineage(rejectedBoundary, currentBoundary)
+  ) {
+    return null;
+  }
+
+  // Another tab may already have refreshed this exact login session.
+  if (currentBoundary.accessToken !== rejectedBoundary.accessToken) {
+    return current;
+  }
+
+  const key = refreshFlightKey(rejectedBoundary);
+  const existingFlight = refreshFlights.get(key);
+  if (existingFlight) {
+    return await awaitWithinRequestScope(existingFlight, scope);
+  }
+
+  const flight = (async () => {
+    const refreshed = await getSupabaseClient().auth.refreshSession();
+    const replacement = refreshed.error ? null : refreshed.data.session;
+    if (!replacement) return null;
+
+    const replacementBoundary = sessionBoundary(replacement);
+    if (
+      !replacementBoundary
+      || replacementBoundary.ownerId !== rejectedBoundary.ownerId
+      || (
+        rejectedBoundary.sessionId !== null
+        && replacementBoundary.sessionId !== rejectedBoundary.sessionId
+      )
+    ) {
+      return null;
+    }
+
+    // refreshSession updates auth storage. Re-read it because a cross-tab
+    // account switch may have won while the refresh request was in flight.
+    const latest = await storedSession();
+    if (!latest) return null;
+    const latestBoundary = sessionBoundary(latest);
+    if (!latestBoundary || latestBoundary.ownerId !== rejectedBoundary.ownerId) {
+      return null;
+    }
+    if (latestBoundary.accessToken === replacementBoundary.accessToken) {
+      return latest;
+    }
+    return sameSessionLineage(rejectedBoundary, latestBoundary) ? latest : null;
+  })();
+  refreshFlights.set(key, flight);
+
+  const clearFlight = () => {
+    if (refreshFlights.get(key) === flight) refreshFlights.delete(key);
+  };
+  void flight.then(clearFlight, clearFlight);
+
+  return await awaitWithinRequestScope(flight, scope);
+}
+
+async function isCurrentReplacement(
+  rejected: Session,
+  replacement: Session,
+  expectedOwnerId: string | undefined,
+  scope: RequestScope,
+): Promise<boolean> {
+  const rejectedBoundary = sessionBoundary(rejected);
+  const replacementBoundary = sessionBoundary(replacement);
+  if (
+    !rejectedBoundary
+    || !replacementBoundary
+    || replacementBoundary.ownerId !== rejectedBoundary.ownerId
+  ) {
+    return false;
+  }
+  if (
+    rejectedBoundary.sessionId !== null
+    && replacementBoundary.sessionId !== rejectedBoundary.sessionId
+  ) {
+    return false;
+  }
+
+  const current = await awaitWithinRequestScope(storedSession(), scope);
+  ensureExpectedOwner(current, expectedOwnerId);
+  const currentBoundary = current ? sessionBoundary(current) : null;
+  return (
+    currentBoundary !== null
+    && currentBoundary.ownerId === rejectedBoundary.ownerId
+    && currentBoundary.accessToken === replacementBoundary.accessToken
+  );
+}
+
+async function clearTerminalProfileSession(
+  rejected: Session,
+  scope: RequestScope,
+): Promise<void> {
+  const rejectedBoundary = sessionBoundary(rejected);
+  if (!rejectedBoundary) return;
+
+  const clearResult = await awaitWithinRequestScope(
+    clearStoredSupabaseSessionIf((stored) => {
+      const storedBoundary = sessionBoundary(stored);
+      return Boolean(
+        storedBoundary
+        && sameSessionLineage(rejectedBoundary, storedBoundary),
+      );
+    }, rejected),
+    scope,
+  );
+  refreshFlights.delete(refreshFlightKey(rejectedBoundary));
+
+  if (clearResult === "mismatch") {
+    const current = await awaitWithinRequestScope(
+      readStoredSupabaseSession(),
+      scope,
+    );
+    throw new ApiAccountChangedError(
+      rejectedBoundary.ownerId,
+      current?.user.id ?? null,
+    );
   }
 }
 
@@ -895,17 +1241,46 @@ async function request<T>(
   const requestInit = { ...init, signal: undefined };
   try {
     ensureRequestActive(scope);
-    let session = await currentSession();
+    let session = await awaitWithinRequestScope(currentSession(), scope);
     ensureRequestActive(scope);
+    ensureExpectedOwner(session, options.expectedOwnerId);
     let response = await send(path, session, requestInit, scope);
 
     if (response.status === 401) {
-      const replacement = await sessionAfterUnauthorized(session);
+      const replacement = await sessionAfterUnauthorized(session, scope);
       ensureRequestActive(scope);
+      const current = options.expectedOwnerId === undefined
+        ? null
+        : await awaitWithinRequestScope(storedSession(), scope);
+      ensureRequestActive(scope);
+      if (options.expectedOwnerId !== undefined) {
+        ensureExpectedOwner(current, options.expectedOwnerId);
+      }
       if (replacement) {
+        ensureExpectedOwner(replacement, options.expectedOwnerId);
+      }
+      if (
+        replacement
+        && await isCurrentReplacement(
+          session,
+          replacement,
+          options.expectedOwnerId,
+          scope,
+        )
+      ) {
+        ensureRequestActive(scope);
+        ensureExpectedOwner(replacement, options.expectedOwnerId);
         session = replacement;
         response = await send(path, session, requestInit, scope);
       }
+    }
+
+    if (path === "/auth/me" && response.status === 401) {
+      // /auth/me is the bootstrap authority. Once both the original request
+      // and its single refresh/retry are rejected, retire only the exact
+      // owner + stable session_id lineage that produced the response. A newer
+      // login (including a same-owner login) wins the storage CAS.
+      await clearTerminalProfileSession(session, scope);
     }
 
     return await parseResponse<T>(response, decoder);
@@ -982,7 +1357,8 @@ export const api = {
     password: string,
     options: ApiRequestOptions = {},
   ) {
-    const { data, error } = await getSupabaseClient().auth.signInWithPassword({
+    const client = getSupabaseClient();
+    const { data, error } = await client.auth.signInWithPassword({
       email,
       password,
     });
@@ -997,7 +1373,8 @@ export const api = {
     nonce: string,
     options: ApiRequestOptions = {},
   ) {
-    const { data, error } = await getSupabaseClient().auth.signInWithIdToken({
+    const client = getSupabaseClient();
+    const { data, error } = await client.auth.signInWithIdToken({
       provider: "google",
       token,
       nonce,
@@ -1013,7 +1390,8 @@ export const api = {
     return profileAfterLogin(options);
   },
   async loginWithGoogle() {
-    const { data, error } = await getSupabaseClient().auth.signInWithOAuth({
+    const client = getSupabaseClient();
+    const { data, error } = await client.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: window.location.origin },
     });
@@ -1028,7 +1406,8 @@ export const api = {
     timezone: string,
     options: ApiRequestOptions = {},
   ) {
-    const { data, error } = await getSupabaseClient().auth.signUp({
+    const client = getSupabaseClient();
+    const { data, error } = await client.auth.signUp({
       email,
       password,
       options: { data: { timezone } },
@@ -1046,10 +1425,83 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ timezone }),
     }, options),
-  async logout() {
-    const { error } = await getSupabaseClient().auth.signOut();
-    if (error) throw authError("로그아웃하지 못했습니다", error.message);
-    lastReplacement = null;
+  async logout(options: ApiRequestOptions = {}) {
+    const client = getSupabaseClient();
+    const scope = createRequestScope(options.signal, options);
+    let capturedSession = await readStoredSupabaseSession();
+    if (!capturedSession) {
+      try {
+        capturedSession = await awaitWithinRequestScope(storedSession(), scope);
+      } catch {
+        // Browser storage is already empty, so logout has succeeded locally
+        // even if the auth client is stuck initializing or refreshing.
+        refreshFlights.clear();
+        scope.dispose();
+        return { remoteRevocationFailed: true };
+      }
+    }
+    try {
+      ensureExpectedOwner(capturedSession, options.expectedOwnerId);
+    } catch (error) {
+      scope.dispose();
+      throw error;
+    }
+    if (!capturedSession) {
+      refreshFlights.clear();
+      scope.dispose();
+      return { remoteRevocationFailed: false };
+    }
+
+    const capturedBoundary = sessionBoundary(capturedSession);
+    let clearResult;
+    try {
+      clearResult = await clearStoredSupabaseSessionIf((current) => {
+        const currentBoundary = sessionBoundary(current);
+        return Boolean(
+          capturedBoundary
+          && currentBoundary
+          && sameSessionLineage(capturedBoundary, currentBoundary),
+        );
+      }, capturedSession);
+    } catch (error) {
+      scope.dispose();
+      throw error;
+    }
+
+    let revokeFailure: unknown = null;
+
+    try {
+      const { error } = await awaitWithinRequestScope(
+        client.auth.admin.signOut(
+          capturedSession.access_token,
+          "local",
+        ),
+        scope,
+      );
+      if (
+        error
+        && error.status !== 401
+        && error.status !== 403
+        && error.status !== 404
+      ) {
+        revokeFailure ??= error;
+      }
+    } catch (nextError) {
+      revokeFailure ??= nextError;
+    } finally {
+      scope.dispose();
+    }
+
+    if (clearResult === "mismatch") {
+      const currentSession = await readStoredSupabaseSession();
+      throw new ApiAccountChangedError(
+        options.expectedOwnerId ?? capturedSession.user.id,
+        currentSession?.user.id ?? null,
+      );
+    }
+
+    refreshFlights.clear();
+    return { remoteRevocationFailed: revokeFailure !== null };
   },
 
   projects: (options: ApiRequestOptions = {}) =>
@@ -1233,19 +1685,46 @@ export const api = {
     }, options, decodeTask),
 
   timer: (options: ApiRequestOptions = {}) =>
-    request<TimerSnapshot>("/timers/current", {}, options),
+    request<TimerSnapshot>(
+      "/timers/current",
+      {},
+      options,
+      decodeTimerSnapshot,
+    ),
   timerAction: (
     action: "start" | "pause" | "resume" | "stop",
     taskId?: string,
-    keyOrOptions: string | IdempotentRequestOptions = newIdempotencyKey(),
-    requestOptions: ApiRequestOptions = {},
+    options?: TimerActionOptions,
   ) => {
-    const write = idempotentRequest(keyOrOptions, requestOptions);
+    if (!options || !isIntegerAtLeast(options.baseRevision, 0)) {
+      throw new RangeError(
+        "A non-negative baseRevision is required for timer actions",
+      );
+    }
+    if (action === "start" && options.expectedTimerId !== null) {
+      throw new RangeError("Starting a timer must explicitly expect no timer");
+    }
+    if (
+      action !== "start"
+      && (
+        typeof options.expectedTimerId !== "string"
+        || !uuidPattern.test(options.expectedTimerId)
+      )
+    ) {
+      throw new RangeError(
+        "Pause, resume, and stop must name the expected timer",
+      );
+    }
+    const write = idempotentRequest(options);
     return request<TimerSnapshot>(`/timers/${action}`, {
       method: "POST",
       headers: { "idempotency-key": write.key },
-      body: JSON.stringify(taskId ? { task_id: taskId } : {}),
-    }, write.options);
+      body: JSON.stringify({
+        ...(action === "start" && taskId ? { task_id: taskId } : {}),
+        expected_timer_id: options.expectedTimerId,
+        base_revision: options.baseRevision,
+      }),
+    }, write.options, decodeTimerSnapshot);
   },
 
   daily: (date?: string, options: ApiRequestOptions = {}) =>

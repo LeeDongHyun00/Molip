@@ -18,6 +18,7 @@ function errorMessage(error: unknown): string {
 
 interface AuthScreenProps {
   initialError: string;
+  authStorageUpgradeNotice?: boolean;
   onAuthenticate(
     mode: "login" | "register",
     email: string,
@@ -30,6 +31,7 @@ interface AuthScreenProps {
 
 export function AuthScreen({
   initialError,
+  authStorageUpgradeNotice = false,
   onAuthenticate,
   onGoogleCredential,
   onGoogle,
@@ -46,8 +48,18 @@ export function AuthScreen({
   const [googleIdentityUnavailable, setGoogleIdentityUnavailable] =
     useState(false);
   const googleButton = useRef<HTMLDivElement | null>(null);
+  const authOperationInFlight = useRef(false);
   const useGoogleIdentity =
     hasGoogleIdentityClient() && !googleIdentityUnavailable;
+
+  const beginAuthOperation = () => {
+    if (authOperationInFlight.current) return false;
+    authOperationInFlight.current = true;
+    return true;
+  };
+  const finishAuthOperation = () => {
+    authOperationInFlight.current = false;
+  };
 
   useEffect(() => setError(initialError), [initialError]);
   useEffect(() => {
@@ -57,11 +69,15 @@ export function AuthScreen({
     let disposed = false;
     let cleanup: () => void = () => undefined;
     void renderGoogleIdentityButton(parent, (credential, nonce) => {
+      if (!beginAuthOperation()) return;
       setGoogleBusy(true);
       setError("");
       void onGoogleCredential(credential, nonce)
         .catch((nextError) => setError(errorMessage(nextError)))
-        .finally(() => setGoogleBusy(false));
+        .finally(() => {
+          finishAuthOperation();
+          setGoogleBusy(false);
+        });
     })
       .then((nextCleanup) => {
         if (disposed) nextCleanup();
@@ -81,6 +97,7 @@ export function AuthScreen({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!beginAuthOperation()) return;
     setBusy(true);
     setError("");
     try {
@@ -91,6 +108,7 @@ export function AuthScreen({
     } catch (nextError) {
       setError(errorMessage(nextError));
     } finally {
+      finishAuthOperation();
       setBusy(false);
     }
   }
@@ -121,12 +139,22 @@ export function AuthScreen({
           <span>몰입</span>
         </div>
         <h1 id="auth-title">{mode === "login" ? "로그인" : "계정 만들기"}</h1>
+        {authStorageUpgradeNotice ? (
+          <p className="auth-session-notice" role="status">
+            보안을 위해 이전 로그인 세션을 종료했습니다. 한 번만 다시 로그인해
+            주세요.
+          </p>
+        ) : null}
         {useGoogleIdentity ? (
           <div
             className="google-identity-button"
             ref={googleButton}
             aria-label="Google로 계속하기"
             aria-busy={googleBusy}
+            aria-disabled={busy || googleBusy}
+            style={{
+              pointerEvents: busy || googleBusy ? "none" : undefined,
+            }}
           >
             <span>Google 로그인 준비 중…</span>
           </div>
@@ -137,9 +165,11 @@ export function AuthScreen({
             disabled={busy || googleBusy}
             aria-busy={googleBusy}
             onClick={() => {
+              if (!beginAuthOperation()) return;
               setGoogleBusy(true);
               setError("");
               void onGoogle().catch((nextError) => {
+                finishAuthOperation();
                 setError(errorMessage(nextError));
                 setGoogleBusy(false);
               });
@@ -227,9 +257,31 @@ export function AuthScreen({
   );
 }
 
-export function AppLoading() {
+export function AppLoading({
+  error = "",
+  retrying = false,
+  onRetry,
+}: {
+  error?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}) {
   return (
     <main className="app-loading" aria-busy="true">
+      {error ? (
+        <div className="error global-error" role="alert">
+          <span>{error}</span>
+          {onRetry ? (
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={onRetry}
+            >
+              {retrying ? "다시 불러오는 중…" : "다시 시도"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="loading-brand" aria-hidden="true">
         <span className="brand-mark">
           <img src="/assets/figma/brand-mark.svg" alt="" />

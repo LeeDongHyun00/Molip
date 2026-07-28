@@ -32,7 +32,14 @@ export function timerMutationApplied(
   snapshot: TimerSnapshot,
   action: TimerMutationAction,
   taskId?: string,
+  baseRevision?: number,
 ): boolean {
+  if (
+    baseRevision !== undefined
+    && snapshot.revision <= baseRevision
+  ) {
+    return false;
+  }
   if (action === "stop") return snapshot.timer === null;
   if (!snapshot.timer) return false;
   if (taskId && snapshot.timer.task_id !== taskId) return false;

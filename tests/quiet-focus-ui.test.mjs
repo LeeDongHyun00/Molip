@@ -33,6 +33,10 @@ test("Quiet Focus UI keeps the Figma shell, local assets, and product views", as
   assert.match(timerSurfaces, /timer-dock/);
   assert.match(timerSurfaces, /className="focus-screen"/);
   assert.match(authSurfaces, /Google로 계속하기/);
+  assert.match(
+    authSurfaces,
+    /보안을 위해 이전 로그인 세션을 종료했습니다[\s\S]*한 번만 다시 로그인해/,
+  );
   assert.doesNotMatch(timerSurfaces, /웹 펫|Document Picture-in-Picture/);
   assert.match(app, /본문으로 건너뛰기/);
   assert.doesNotMatch(
@@ -62,6 +66,28 @@ test("Quiet Focus UI keeps the Figma shell, local assets, and product views", as
   assert.match(css, /@media \(max-width: 760px\)/);
   assert.doesNotMatch(css, /tailwind/i);
   assert.doesNotMatch(css, /fonts\.(?:googleapis|gstatic)\.com/i);
+});
+
+test("authentication surfaces serialize email and Google operations", async () => {
+  const source = await readFile(
+    new URL("../src/components/AuthSurfaces.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(source, /const authOperationInFlight = useRef\(false\)/);
+  assert.match(
+    source,
+    /const beginAuthOperation[\s\S]*?if \(authOperationInFlight\.current\) return false[\s\S]*?authOperationInFlight\.current = true/,
+  );
+  assert.match(
+    source,
+    /renderGoogleIdentityButton[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onGoogleCredential/,
+  );
+  assert.match(
+    source,
+    /async function submit[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onAuthenticate/,
+  );
+  assert.match(source, /aria-disabled=\{busy \|\| googleBusy\}/);
 });
 
 test("task composer heading and title field use distinct IDs", async () => {
@@ -191,10 +217,19 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(app, /setTimer\(optimisticSnapshot\)/);
   assert.match(app, /timerActionPending\.current = true/);
   assert.match(app, /const elapsedAtIntent = elapsedFromServerObservation/);
-  assert.match(app, /api\.timerAction\(action, task\?\.id, idempotencyKey\)/);
-  assert.match(app, /const response = await api\.timer\(\)/);
+  assert.match(
+    app,
+    /api\.timerAction\(action, task\?\.id, commandOptions\)/,
+  );
+  assert.match(
+    app,
+    /const response = await api\.timer\(\{[\s\S]*?expectedOwnerId: mutationOwner/,
+  );
   assert.match(app, /setTimer\(previousTimer\)/);
-  assert.match(app, /refreshTrackedTask\(previousTimer\.task_id\)/);
+  assert.match(
+    app,
+    /refreshTrackedTask\(previousTimer\.task_id, mutationOwner\)/,
+  );
   assert.match(
     app,
     /trackedSecondsAtIntent[\s\S]*?carryTrackedTaskSeconds\([\s\S]*?refreshTrackedTask/,
@@ -224,7 +259,7 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
   assert.match(app, /onLatestTaskLoaded: replaceTaskEverywhere/);
   assert.match(
     app,
-    /const owner = user\?\.id \?\? null[\s\S]*?const latest = await api\.task\(taskId\)[\s\S]*?draftOwnerRef\.current !== owner/,
+    /const owner = user\?\.id \?\? null[\s\S]*?const latest = await api\.task\(taskId, \{ expectedOwnerId: owner \}\)[\s\S]*?draftOwnerRef\.current !== owner/,
   );
   const refreshLatest = draftSync.indexOf(
     "await loadLatestTaskOnConflictRef.current(taskId)",
@@ -252,7 +287,7 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
   );
   assert.match(
     app,
-    /await api\.logout\(\)[\s\S]*?draftOwnerRef\.current = null[\s\S]*?taskDraftSync\.detachAllDrafts\(\)/,
+    /api\.logout\(\{ expectedOwnerId: ownerId \}\)[\s\S]*?resetAccountState\("anonymous"\)[\s\S]*?draftOwnerRef\.current = null[\s\S]*?detachAllDraftsRef\.current\(\)/,
   );
   assert.match(
     app,
@@ -264,7 +299,7 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
   );
   assert.match(
     app,
-    /mapWithConcurrency\([\s\S]*?BULK_TASK_MUTATION_CONCURRENCY[\s\S]*?const canonical = await api\.task\(task\.id\)/,
+    /mapWithConcurrency\([\s\S]*?BULK_TASK_MUTATION_CONCURRENCY[\s\S]*?const canonical = await runForCurrentAccount\([\s\S]*?api\.task\(task\.id,[\s\S]*?expectedOwnerId: ownerId/,
   );
   assert.doesNotMatch(app, /taskDraftPatch\(taskDraftSync\.draftsById/);
 
@@ -276,7 +311,7 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
   );
   assert.match(
     app,
-    /const canonical = await api\.task\(task\.id\)[\s\S]*?stateMatches/,
+    /const canonical = await api\.task\(task\.id, \{[\s\S]*?expectedOwnerId: ownerId[\s\S]*?stateMatches/,
   );
   assert.match(app, /if \(!updated\) \{[\s\S]*?replaceTaskEverywhere\(task\)/);
   assert.match(
@@ -288,11 +323,12 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
 
   assert.match(
     app,
-    /if \(updated\.next_occurrence_id\)[\s\S]*?api\.task\(updated\.next_occurrence_id\)[\s\S]*?insertTaskEverywhere\(nextOccurrence\)/,
+    /if \(updated\.next_occurrence_id\)[\s\S]*?runForCurrentAccount\([\s\S]*?api\.task\(updated\.next_occurrence_id as string,[\s\S]*?expectedOwnerId: ownerId[\s\S]*?insertTaskEverywhere\(nextOccurrence\)/,
   );
   assert.equal(
-    app.match(/api\.task\(updated\.next_occurrence_id\)/g)?.length,
-    1,
+    app.match(/api\.task\(updated\.next_occurrence_id/g)?.length,
+    2,
+    "local completion and remote focus reconciliation each load the generated occurrence once",
   );
 });
 

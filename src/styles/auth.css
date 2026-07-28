@@ -168,6 +168,16 @@
   letter-spacing: -0.045em;
 }
 
+.auth-session-notice {
+  margin: -12px 0 20px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--focus) 14%, var(--surface));
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 .google-button {
   display: flex;
   width: 100%;
@@ -318,4 +328,3 @@
   font-weight: 600;
   text-underline-offset: 3px;
 }
-
