@@ -18,13 +18,7 @@ export function validationError(message: string, details?: unknown): ApiError {
 export async function readJsonObject(request: Request): Promise<JsonObject> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0]
     .trim().toLowerCase();
-  if (contentType !== "application/json") {
-    throw new ApiError(
-      415,
-      "unsupported_media_type",
-      "Content-Type must be application/json",
-    );
-  }
+  const unsupportedMediaType = contentType !== "application/json";
 
   const contentLength = request.headers.get("content-length");
   const parsedContentLength = contentLength === null
@@ -48,7 +42,7 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
         const { done, value } = await reader.read();
         if (done) break;
 
-        if (oversized) continue;
+        if (unsupportedMediaType || oversized) continue;
         byteLength += value.byteLength;
         if (byteLength > MAX_JSON_BODY_BYTES) {
           oversized = true;
@@ -61,6 +55,14 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
     } finally {
       reader.releaseLock();
     }
+  }
+
+  if (unsupportedMediaType) {
+    throw new ApiError(
+      415,
+      "unsupported_media_type",
+      "Content-Type must be application/json",
+    );
   }
 
   if (oversized) {

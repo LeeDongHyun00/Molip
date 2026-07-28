@@ -120,8 +120,11 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
-async function assertOversizedBodyIsDrained(
-  declareContentLength: boolean,
+async function assertRejectedBodyIsDrained(
+  chunks: Uint8Array[],
+  headers: HeadersInit,
+  expectedStatus: number,
+  expectedCode: string,
 ): Promise<void> {
   let pullCount = 0;
   let canceled = false;
@@ -129,11 +132,6 @@ async function assertOversizedBodyIsDrained(
   const cancellationFinished = new Promise<void>((resolve) => {
     finishCancellation = resolve;
   });
-  const chunks = [
-    new Uint8Array(MAX_JSON_BODY_BYTES),
-    new Uint8Array([0]),
-    new Uint8Array([0]),
-  ];
   const body = new ReadableStream<Uint8Array>(
     {
       pull(controller) {
@@ -149,10 +147,6 @@ async function assertOversizedBodyIsDrained(
     },
     { highWaterMark: 0 },
   );
-  const headers = new Headers({ "content-type": "application/json" });
-  if (declareContentLength) {
-    headers.set("content-length", String(MAX_JSON_BODY_BYTES + 2));
-  }
   const request = new Request("http://localhost", {
     method: "POST",
     headers,
@@ -176,8 +170,8 @@ async function assertOversizedBodyIsDrained(
       "oversized request must reject without waiting for transport cancellation",
     );
     assert(outcome.error instanceof ApiError);
-    assert(outcome.error.status === 413);
-    assert(outcome.error.code === "payload_too_large");
+    assert(outcome.error.status === expectedStatus);
+    assert(outcome.error.code === expectedCode);
     assert(
       !canceled,
       "oversized request handling must not cancel the upstream transport",
@@ -194,11 +188,37 @@ async function assertOversizedBodyIsDrained(
 }
 
 Deno.test("JSON reader drains a streamed oversized body", async () => {
-  await assertOversizedBodyIsDrained(false);
+  await assertRejectedBodyIsDrained(
+    [
+      new Uint8Array(MAX_JSON_BODY_BYTES),
+      new Uint8Array([0]),
+      new Uint8Array([0]),
+    ],
+    { "content-type": "application/json" },
+    413,
+    "payload_too_large",
+  );
 });
 
 Deno.test("JSON reader drains a declared oversized body", async () => {
-  await assertOversizedBodyIsDrained(true);
+  await assertRejectedBodyIsDrained(
+    [new TextEncoder().encode("{}")],
+    {
+      "content-type": "application/json",
+      "content-length": String(MAX_JSON_BODY_BYTES + 1),
+    },
+    413,
+    "payload_too_large",
+  );
+});
+
+Deno.test("JSON reader drains an unsupported media type body", async () => {
+  await assertRejectedBodyIsDrained(
+    [new TextEncoder().encode("{}")],
+    { "content-type": "text/plain" },
+    415,
+    "unsupported_media_type",
+  );
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {
