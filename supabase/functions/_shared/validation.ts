@@ -11,14 +11,6 @@ const RFC3339_PATTERN =
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
-function cancelRequestBody(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-): void {
-  // Cancellation can wait on the upstream transport. Start cleanup, but do not
-  // let transport shutdown delay the application-level 413 response.
-  void reader.cancel("payload_too_large").catch(() => undefined);
-}
-
 export function validationError(message: string, details?: unknown): ApiError {
   return new ApiError(422, "validation_error", message, details);
 }
@@ -55,7 +47,9 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
 
         byteLength += value.byteLength;
         if (byteLength > MAX_BODY_BYTES) {
-          cancelRequestBody(reader);
+          // Stop consuming immediately. The serving runtime owns inbound
+          // transport cleanup after the handler returns; explicitly canceling
+          // here can make the 413 wait on an upstream gateway indefinitely.
           throw new ApiError(
             413,
             "payload_too_large",

@@ -119,7 +119,7 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
-Deno.test("JSON reader stops a streaming body after MAX plus one byte", async () => {
+Deno.test("JSON reader rejects an oversized body without waiting for transport cleanup", async () => {
   let pullCount = 0;
   let canceled = false;
   let finishCancellation: (() => void) | undefined;
@@ -131,18 +131,21 @@ Deno.test("JSON reader stops a streaming body after MAX plus one byte", async ()
     new Uint8Array([0]),
     new Uint8Array([0]),
   ];
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      const chunk = chunks[pullCount];
-      pullCount += 1;
-      if (chunk) controller.enqueue(chunk);
-      else controller.close();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        canceled = true;
+        return cancellationFinished;
+      },
     },
-    cancel() {
-      canceled = true;
-      return cancellationFinished;
-    },
-  });
+    { highWaterMark: 0 },
+  );
   const request = new Request("http://localhost", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -168,11 +171,15 @@ Deno.test("JSON reader stops a streaming body after MAX plus one byte", async ()
     assert(outcome.error instanceof ApiError);
     assert(outcome.error.status === 413);
     assert(outcome.error.code === "payload_too_large");
-    assert(canceled, "oversized request stream must be canceled");
+    assert(
+      !canceled,
+      "the serving runtime, not application code, must own transport cleanup",
+    );
     assert(pullCount < 3, "reader must stop before consuming the whole stream");
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     finishCancellation?.();
+    await body.cancel();
   }
 });
 
