@@ -93,6 +93,10 @@ Task mutation은 전체 어제·오늘·내일 목록을 다시 받지 않습니
 
 - API는 취소, timeout, offline, rate limit, 5xx, 잘못된 성공 응답을 구분합니다.
 - 401이 동시에 발생해도 세션 refresh는 한 번만 실행합니다.
+- `/auth/me`가 refresh와 1회 재시도 뒤에도 401이면 응답을 만든 사용자와
+  stable `session_id` lineage가 현재 v2 저장소와 일치할 때만 세션을 지웁니다.
+  같은 사용자의 더 새 로그인 lineage가 이미 저장됐다면 보존하고 그 세션으로
+  bootstrap을 다시 시작합니다.
 - 충돌은 사용자의 dirty 값을 보존한 채 최신 서버 Task를 기준으로 다시
   선택할 수 있게 합니다.
 - 앱 렌더 오류는 전역 error boundary에서 재시도·새로고침을 제공합니다.

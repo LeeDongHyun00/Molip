@@ -19,11 +19,12 @@ select is(
                'tasks',
                'timers',
                'timer_segments',
+               'focus_states',
                'idempotency_keys'
            )
            and relation.relrowsecurity
     ),
-    6,
+    7,
     'RLS is enabled on every user-data table'
 );
 
@@ -38,11 +39,12 @@ select is(
                'tasks',
                'timers',
                'timer_segments',
+               'focus_states',
                'idempotency_keys'
            )
            and 'authenticated' = any(roles)
     ),
-    6,
+    7,
     'only the expected authenticated read policies and task compatibility policy exist'
 );
 
@@ -57,6 +59,7 @@ select is(
                'tasks',
                'timers',
                'timer_segments',
+               'focus_states',
                'idempotency_keys'
            )
            and ('anon' = any(roles) or 'public' = any(roles))
@@ -87,6 +90,75 @@ select alike(
     ),
     '%running%paused%',
     'the active-timer predicate covers running and paused states'
+);
+
+select ok(
+    exists (
+        select 1
+          from pg_catalog.pg_trigger
+         where tgrelid = 'public.timers'::regclass
+           and tgname = 'molip_timers_require_revisioned_write'
+           and not tgisinternal
+           and tgenabled = 'O'
+    ),
+    'timer transitions require the revisioned transaction capability'
+);
+
+select ok(
+    exists (
+        select 1
+          from pg_catalog.pg_publication_tables
+         where pubname = 'supabase_realtime'
+           and schemaname = 'public'
+           and tablename = 'focus_states'
+    ),
+    'canonical focus state is published for authenticated Realtime invalidation'
+);
+
+select ok(
+    exists (
+        select 1
+          from pg_catalog.pg_constraint as constraint_row
+         where constraint_row.conrelid = 'public.focus_states'::regclass
+           and constraint_row.contype = 'p'
+           and constraint_row.conkey = array[
+               (
+                   select attribute.attnum
+                     from pg_catalog.pg_attribute as attribute
+                    where attribute.attrelid = 'public.focus_states'::regclass
+                      and attribute.attname = 'id'
+               )
+           ]::smallint[]
+    ),
+    'focus-state DELETE replication exposes only an opaque surrogate primary key'
+);
+
+select is(
+    (
+        select relation.relreplident::text
+          from pg_catalog.pg_class as relation
+         where relation.oid = 'public.focus_states'::regclass
+    ),
+    'd',
+    'focus-state DELETE replication keeps the default primary-key-only identity'
+);
+
+select ok(
+    exists (
+        select 1
+          from pg_catalog.pg_constraint as constraint_row
+         where constraint_row.conrelid = 'public.focus_states'::regclass
+           and constraint_row.contype = 'u'
+           and constraint_row.conkey = array[
+               (
+                   select attribute.attnum
+                     from pg_catalog.pg_attribute as attribute
+                    where attribute.attrelid = 'public.focus_states'::regclass
+                      and attribute.attname = 'user_id'
+               )
+           ]::smallint[]
+    ),
+    'each account still owns exactly one canonical focus state'
 );
 
 select is(
@@ -154,14 +226,20 @@ select ok(
 select ok(
     not has_table_privilege('anon', 'public.projects', 'SELECT')
     and not has_table_privilege('anon', 'public.tasks', 'SELECT')
-    and not has_table_privilege('anon', 'public.timers', 'SELECT'),
+    and not has_table_privilege('anon', 'public.timers', 'SELECT')
+    and not has_table_privilege('anon', 'public.focus_states', 'SELECT'),
     'anonymous clients have no direct data read privileges'
 );
 
 select ok(
     has_table_privilege('authenticated', 'public.projects', 'SELECT')
     and has_table_privilege('authenticated', 'public.tasks', 'SELECT')
-    and has_table_privilege('authenticated', 'public.timers', 'SELECT'),
+    and has_table_privilege('authenticated', 'public.timers', 'SELECT')
+    and has_table_privilege(
+        'authenticated',
+        'public.focus_states',
+        'SELECT'
+    ),
     'authenticated clients can read rows subject to RLS'
 );
 
@@ -172,7 +250,12 @@ select ok(
     and not has_table_privilege('authenticated', 'public.projects', 'UPDATE')
     and not has_table_privilege('authenticated', 'public.projects', 'DELETE')
     and not has_table_privilege('authenticated', 'public.tasks', 'INSERT')
-    and not has_table_privilege('authenticated', 'public.timers', 'INSERT'),
+    and not has_table_privilege('authenticated', 'public.timers', 'INSERT')
+    and not has_table_privilege(
+        'authenticated',
+        'public.focus_states',
+        'UPDATE'
+    ),
     'timezone changes and project/task creation or mutation are RPC-only'
 );
 
@@ -229,6 +312,16 @@ select ok(
     )
     and has_function_privilege(
         'authenticated',
+        'public.api_timer_action_legacy_replay(text,uuid,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_timer_action(text,uuid,uuid,bigint,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
         'public.api_daily_report(date)',
         'EXECUTE'
     )
@@ -264,6 +357,16 @@ select ok(
     and not has_function_privilege(
         'anon',
         'public.api_timer_action(text,uuid,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_timer_action_legacy_replay(text,uuid,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_timer_action(text,uuid,uuid,bigint,text)',
         'EXECUTE'
     )
     and not has_function_privilege(
@@ -309,6 +412,16 @@ select ok(
         'authenticated',
         'public._molip_guard_completed_recurrence_change()',
         'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_require_revisioned_timer_write()',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_api_set_task_completion(uuid,boolean,bigint,text)',
+        'EXECUTE'
     ),
     'internal helpers are not directly executable'
 );
@@ -328,8 +441,18 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    16,
+    18,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
+);
+
+select ok(
+    pg_catalog.pg_get_functiondef(
+        'public.api_timer_action(text,uuid,uuid,bigint,text)'::regprocedure
+    ) like '%set_config(%molip.timer_write_protocol%revisioned-v2%'
+    and pg_catalog.pg_get_functiondef(
+        'public.api_set_task_completion(uuid,boolean,bigint,text)'::regprocedure
+    ) like '%set_config(%molip.timer_write_protocol%revisioned-v2%',
+    'revisioned timer and completion RPCs set the transaction-local write capability'
 );
 
 select ok(
@@ -1244,6 +1367,8 @@ select lives_ok(
                  where title = 'Recurring duration task'
                    and recurrence_sequence = 1
             ),
+            null,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'recurring-timer-start-key'
         )
     $$,
@@ -1276,6 +1401,13 @@ select is(
     public.api_timer_current() -> 'timer',
     'null'::jsonb,
     'completion finalizes the task active timer in the same transaction'
+);
+
+select cmp_ok(
+    (public.api_timer_current() ->> 'revision')::bigint,
+    '>=',
+    2::bigint,
+    'task completion advances canonical focus revision when it stops a timer'
 );
 
 select is(
@@ -1342,6 +1474,8 @@ select throws_ok(
                  where title = 'Recurring duration task'
                    and recurrence_sequence = 1
             ),
+            null,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'completed-timer-start-key'
         )
     $$,
@@ -1530,6 +1664,8 @@ select lives_ok(
         select public.api_timer_action(
             'start',
             'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',
+            null,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'timer-start-key'
         )
     $$,
@@ -1540,6 +1676,31 @@ select is(
     public.api_timer_current() -> 'timer' ->> 'status',
     'running',
     'the current timer is recoverable as running'
+);
+
+select is(
+    (public.api_timer_current() ->> 'revision')::bigint,
+    (
+        select revision
+          from public.focus_states
+         where user_id = '11111111-1111-4111-8111-111111111111'
+    ),
+    'timer snapshots expose the canonical focus revision'
+);
+
+select throws_ok(
+    $$
+        select public.api_timer_action(
+            'pause',
+            null,
+            '33333333-3333-4333-8333-333333333333',
+            (public.api_timer_current() ->> 'revision')::bigint,
+            'stale-timer-pause-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: Focus state is stale',
+    'a stale device cannot pause a different active timer'
 );
 
 reset role;
@@ -1555,6 +1716,8 @@ select lives_ok(
         select public.api_timer_action(
             'pause',
             null,
+            (public.api_timer_current() -> 'timer' ->> 'id')::uuid,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'timer-pause-key'
         )
     $$,
@@ -1579,6 +1742,8 @@ select lives_ok(
         select public.api_timer_action(
             'resume',
             null,
+            (public.api_timer_current() -> 'timer' ->> 'id')::uuid,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'timer-resume-key'
         )
     $$,
@@ -1597,6 +1762,8 @@ select lives_ok(
         select public.api_timer_action(
             'stop',
             null,
+            (public.api_timer_current() -> 'timer' ->> 'id')::uuid,
+            (public.api_timer_current() ->> 'revision')::bigint,
             'timer-stop-key'
         )
     $$,

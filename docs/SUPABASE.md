@@ -10,13 +10,16 @@ database password, secret key는 저장소에 넣지 않습니다.
 ```text
 Sites (React + Vite)
   ├─ Supabase Auth
-  └─ Supabase Edge Function: api
-       └─ Postgres (호출자 JWT + RLS)
+  ├─ Supabase Edge Function: api
+  │    └─ Postgres (호출자 JWT + RLS)
+  └─ Supabase Realtime ← focus_states revision
 
-GitHub main
-  └─ Web·Edge·Database quality gates
-       └─ DB migration dry-run → DB push → Edge Function deploy
-            └─ exact-commit Sites handoff
+GitHub main HEAD
+  └─ exact-SHA undeployed Sites version 준비
+       └─ Controlled Backend Release 수동 실행
+            └─ quality gates → production 승인
+                 └─ DB push → Edge Function deploy
+                      └─ prepared Sites version handoff
 ```
 
 - Supabase project ref: `ttxlbrejhfgiqqdgmfpp`
@@ -45,20 +48,29 @@ required reviewer와 `main` branch 제한을 설정합니다. 다음 environment
 | `SUPABASE_PROJECT_ID` | Dashboard URL의 project ref |
 | `SUPABASE_DB_PASSWORD` | 프로젝트 생성 때 저장한 database password |
 
-`.github/workflows/supabase.yml`은 production 관련 경로가 바뀐 `main` 커밋에서
-다음 순서로 실행됩니다.
+`.github/workflows/supabase.yml`은 merge로 자동 실행되지 않습니다. main HEAD와
+동일한 source를 Sites에 push해 undeployed saved version을 먼저 만든 다음,
+Actions의 `Controlled Backend Release and Sites Handoff`를 수동 실행합니다.
+`release_commit`에는 current main full SHA, `sites_version_id`에는 준비한 opaque
+version ID를 그대로 입력합니다.
 
-1. Web·Edge Function·Database quality gate
-2. production project link
-3. pending migration dry-run
-4. migration 적용
-5. `api` Edge Function 배포
-6. 같은 commit SHA의 Sites handoff artifact 생성
+1. reviewer가 `.openai/hosting.json`의 project, saved version ID, exact SHA,
+   undeployed 상태를 Sites에서 직접 확인
+2. workflow가 입력 SHA와 current main HEAD 일치 검증
+3. exact SHA의 Web·Edge Function·Database·Cross-device Focus Integration
+   quality gate
+4. production environment 승인
+5. production project link와 pending migration dry-run
+6. migration 적용과 RPC·테이블 경계의 legacy timer command fail-closed
+7. `api` Edge Function 배포
+8. 같은 SHA와 Sites version ID의 handoff artifact 생성
+9. 준비한 saved version을 Sites로 즉시 production 배포하고 smoke test
 
 세 secret 중 하나라도 없으면 backend release는 성공으로 건너뛰지 않고 배포
-전에 실패합니다. Dashboard에서 migration이나 함수를 수동으로 변경하지 말고,
-수정 코드를 새 migration 또는 Edge Function 변경으로 커밋해 이 경로로
-배포합니다.
+전에 실패합니다. DB 적용부터 prepared Sites version 배포까지는 구버전 timer
+조작이 409로 실패하는 maintenance window입니다. Dashboard에서 migration이나
+함수를 수동 변경하거나 이전 Edge/web로 rollback하지 말고 current v2를 재배포하거나
+새 forward migration/코드로 복구합니다.
 
 ## 2. Sites 프런트엔드
 
@@ -85,11 +97,35 @@ VITE_GOOGLE_CLIENT_ID=<Google Auth Platform Web client ID>
 Google Web client ID만 넣습니다. `service_role`, secret key, database password,
 Supabase access token은 넣지 않습니다.
 
-Sites 배포는 backend workflow가 handoff한 정확한 commit의 source를 push하고,
-그 commit SHA로 version을 저장한 다음 그 saved version만 production에
-배포합니다. 상세 순서는 [배포 체크리스트](DEPLOYMENT.md)를 따릅니다.
+Sites 배포는 backend workflow 전에 exact main SHA의 source를 push해 undeployed
+version으로 저장합니다. workflow handoff가 같은 SHA와 version ID를 확인한 즉시
+그 준비된 version만 production에 배포합니다. 배포 실패 동안 maintenance가
+계속되므로 이전 version으로 되돌리지 말고 current version 재배포 또는
+forward-fix로 복구합니다. 상세 순서는 [배포 체크리스트](DEPLOYMENT.md)를 따릅니다.
 
 ## 3. hosted Auth 설정
+
+### 인증 저장소 전환
+
+포커스 세션 동기화 릴리스는 브라우저 Auth 저장소를 버전 분리합니다. 구형 앱과
+신형 앱이 같은 refresh token을 번갈아 갱신하거나 서로의 로그아웃을 되돌리는
+경합을 차단하기 위해 기존 main·`-code-verifier`·`-user` 값은 v2 저장소로
+복사하지 않습니다. v2가 처음 구형 세션을 발견하면 세 값을 먼저 제거하고 구형
+BroadcastChannel에 `SIGNED_OUT`을 전송합니다. 캡처한 access token의 local
+서버 폐기는 백그라운드 best-effort로 실행하므로 앱 시작이나 새 로그인을
+막지 않습니다.
+
+전환 표식은 `required`와 `completed` 두 상태입니다. 유효한 v2 세션이 저장되기
+전에는 로그인 화면에서 한 번의 재로그인을 안내하고, 첫 v2 세션 저장과 동시에
+`completed`를 남기고 `required`를 제거합니다. 이후 열려 있던 구형 탭이 값을
+다시 써도 즉시 폐기할 뿐 같은 안내를 반복하지 않습니다.
+
+지원 브라우저에서는 Web Locks로 v2의 짧은 저장 연산을 직렬화합니다. Web Locks가
+없는 서로 독립된 탭 사이에는 localStorage의 원자적 compare-and-set이 없으므로
+완전한 상호 배제를 약속하지 않습니다. 대신 공유 session-id tombstone을 쓰기
+전후로 확인하고, 저장 직후 자신의 정확한 값만 조건부 제거하며, 사용자·세션
+lineage 검사를 통과하지 못한 API 응답을 버립니다. 구형 저장소 폐기는 중복 실행해도
+같은 결과가 되는 방식이라 여러 탭이 동시에 시작해도 토큰이 v2로 복원되지 않습니다.
 
 ### URL
 
@@ -202,7 +238,8 @@ task mutation RPC는 `SECURITY DEFINER`이지만 직접 실행 권한을 공개 
 Docker를 실행한 뒤 저장소 루트에서 시작합니다.
 
 ```bash
-npx supabase start
+npx supabase start --exclude \
+  imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,supavisor,vector
 npx supabase db reset --local
 npx supabase status
 ```
@@ -212,9 +249,14 @@ Studio `54323`, SMTP inbox `54324`입니다. 실제 secret을 담은 `.env.local
 `supabase/functions/.env`는 커밋하지 않습니다.
 
 Database 검사는 제품 schema인 `public`만 lint하고 pgTAP으로 행위 계약을
-검사합니다.
+검사합니다. `focus_states` 변경은 빈 DB뿐 아니라 기존 활성 timer가 있는
+이전 schema 위에도 적용해 backfill과 trigger 설치를 확인합니다.
 
 ```bash
+npx supabase db reset --local --version 20260727120000 \
+  --sql-paths fixtures/focus_sync_upgrade.sql
+npx supabase migration up --local
+npx supabase test db supabase/upgrade-tests/focus_sync_upgrade.test.sql
 npx supabase db reset --local
 npx supabase db lint --local --schema public --level warning --fail-on warning
 npx supabase test db
@@ -245,9 +287,13 @@ npx -y deno@2.5.6 test --allow-env \
 8. 같은 `Idempotency-Key` 재시도의 동일 응답과 다른 payload 재사용 거부
 9. 실행 중 task 완료 시 timer의 원자적 종료와 누적 시간 반영
 10. 완료·삭제 task에 timer 시작·재개 거부
-11. 사용자 시간대의 일·주간 경계와 report 집계
-12. Function log에 secret, JWT, 개인정보가 기록되지 않는지
-13. Database Security Advisor의 RLS와 권한 관련 경고
+11. 같은 계정의 모바일·데스크톱에서 start/pause/resume/stop이 Realtime으로
+    반영되고, 재연결·화면 복귀 뒤 canonical revision으로 수렴하는지
+12. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
+    timer를 중단하지 못하는지
+13. 사용자 시간대의 일·주간 경계와 report 집계
+14. Function log에 secret, JWT, 개인정보가 기록되지 않는지
+15. Database Security Advisor의 RLS와 권한 관련 경고
 
 공식 참고:
 

@@ -4,7 +4,10 @@ import {
   jsonResponse,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
-import { controlledDatabaseMessage } from "../_shared/database.ts";
+import {
+  controlledDatabaseDetails,
+  controlledDatabaseMessage,
+} from "../_shared/database.ts";
 import {
   dateValue,
   idempotencyKey,
@@ -172,6 +175,63 @@ Deno.test("database messages are public only with an explicit MOLIP prefix", () 
       "MOLIP_VALIDATION: update public.tasks",
       "Request data is invalid",
     ) === "Request data is invalid",
+  );
+});
+
+Deno.test("only validated canonical focus conflict details are public", () => {
+  const current = {
+    timer: {
+      id: "11111111-1111-4111-8111-111111111111",
+      task_id: "22222222-2222-4222-8222-222222222222",
+      status: "paused",
+      started_at: "2026-07-28T00:00:00.000Z",
+      segment_started_at: null,
+      accumulated_seconds: 42,
+    },
+    server_now: "2026-07-28T00:01:00.000Z",
+    elapsed_seconds: 42,
+    revision: 3,
+    updated_at: "2026-07-28T00:00:42.000Z",
+  };
+  const details = controlledDatabaseDetails(
+    "MOLIP_CONFLICT: Focus state is stale",
+    JSON.stringify({ current }),
+  );
+  assert(details?.current.revision === 3);
+
+  assert(
+    controlledDatabaseDetails(
+      "duplicate key value violates secret_internal_key",
+      JSON.stringify({ current }),
+    ) === undefined,
+  );
+  assert(
+    controlledDatabaseDetails(
+      "MOLIP_CONFLICT: Focus state is stale",
+      JSON.stringify({ current, sql: "select * from secret" }),
+    ) === undefined,
+  );
+  assert(
+    controlledDatabaseDetails(
+      "MOLIP_CONFLICT: Focus state is stale",
+      JSON.stringify({
+        current: {
+          ...current,
+          revision: -1,
+        },
+      }),
+    ) === undefined,
+  );
+  assert(
+    controlledDatabaseDetails(
+      "MOLIP_CONFLICT: Focus state is stale",
+      JSON.stringify({
+        current: {
+          ...current,
+          internal_sql: "select * from secret",
+        },
+      }),
+    ) === undefined,
   );
 });
 

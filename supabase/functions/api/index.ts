@@ -1,6 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-import { controlledDatabaseMessage } from "../_shared/database.ts";
+import {
+  controlledDatabaseDetails,
+  controlledDatabaseMessage,
+} from "../_shared/database.ts";
 import {
   ApiError,
   createRequestContext,
@@ -251,6 +254,7 @@ function databaseError(error: DatabaseError, resource?: string): ApiError {
         message,
         "Request conflicts with current state",
       ),
+      controlledDatabaseDetails(message, error.details),
     );
   }
   if (
@@ -938,19 +942,87 @@ async function handleTimerAction(
   }
   const key = idempotencyKey(request);
   const input = await readJsonObject(request);
-  assertAllowedKeys(input, ["task_id"]);
-  let taskId: string | null = null;
-  if (hasOwn(input, "task_id")) {
-    taskId = uuidValue(input.task_id, "task_id", action !== "start");
+  const hasExpectedTimer = hasOwn(input, "expected_timer_id");
+  const hasBaseRevision = hasOwn(input, "base_revision");
+  const isLegacyRequest = !hasExpectedTimer && !hasBaseRevision;
+
+  if (isLegacyRequest) {
+    // The dedicated compatibility RPC is replay-only: a response-lost request
+    // with a retained idempotency key receives its original response, while
+    // every fresh revision-less command fails closed instead of mutating a
+    // newer timer selected by another device.
+    assertAllowedKeys(input, ["task_id"]);
+    const legacyTaskId = hasOwn(input, "task_id")
+      ? uuidValue(input.task_id, "task_id", action !== "start")
+      : null;
+    if (action === "start" && !legacyTaskId) {
+      throw validationError("task_id is required to start a timer");
+    }
+    const legacySnapshot = ensureObject(
+      await rpc(
+        auth.client,
+        "api_timer_action_legacy_replay",
+        {
+          action,
+          task_id: legacyTaskId,
+          key,
+        },
+        "Timer",
+      ),
+    );
+    return jsonResponse(context, legacySnapshot);
   }
+
+  assertAllowedKeys(
+    input,
+    action === "start"
+      ? ["task_id", "expected_timer_id", "base_revision"]
+      : ["expected_timer_id", "base_revision"],
+  );
+  if (!hasExpectedTimer || !hasBaseRevision) {
+    throw validationError(
+      "expected_timer_id and base_revision must be provided together",
+    );
+  }
+
+  const taskId = hasOwn(input, "task_id")
+    ? uuidValue(input.task_id, "task_id")
+    : null;
   if (action === "start" && !taskId) {
     throw validationError("task_id is required to start a timer");
   }
+  const expectedTimerId = uuidValue(
+    input.expected_timer_id,
+    "expected_timer_id",
+    true,
+  );
+  const baseRevision = integerValue(
+    input.base_revision,
+    "base_revision",
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
+
+  if (action === "start" && expectedTimerId !== null) {
+    throw validationError("expected_timer_id must be null to start a timer");
+  }
+  if (action !== "start" && expectedTimerId === null) {
+    throw validationError(
+      "expected_timer_id is required for this timer action",
+    );
+  }
+
   const snapshot = ensureObject(
     await rpc(
       auth.client,
       "api_timer_action",
-      { action, task_id: taskId, key },
+      {
+        action,
+        task_id: taskId,
+        expected_timer_id: expectedTimerId,
+        base_revision: baseRevision,
+        key,
+      },
       "Timer",
     ),
   );

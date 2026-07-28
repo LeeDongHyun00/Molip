@@ -1,24 +1,16 @@
-name: Release Backend and Prepare Sites
+name: Controlled Backend Release and Sites Handoff
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/quality-gates.yml"
-      - "supabase/config.toml"
-      - "supabase/migrations/**"
-      - "supabase/functions/**"
-      - ".github/workflows/supabase.yml"
-      - ".openai/**"
-      - "index.html"
-      - "package.json"
-      - "package-lock.json"
-      - "public/**"
-      - "scripts/**"
-      - "src/**"
-      - "tsconfig.json"
-      - "vite.config.ts"
+  workflow_dispatch:
+    inputs:
+      release_commit:
+        description: Exact full SHA currently at main and used by the prepared Sites version
+        required: true
+        type: string
+      sites_version_id:
+        description: Existing undeployed Sites saved-version ID built from release_commit
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -28,13 +20,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Verify controlled release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release_commit: ${{ steps.validate.outputs.release_commit }}
+
+    steps:
+      - name: Check out current main
+        uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+
+      - name: Verify exact main commit and prepared Sites version
+        id: validate
+        shell: bash
+        env:
+          REQUESTED_RELEASE_COMMIT: ${{ inputs.release_commit }}
+          PREPARED_SITES_VERSION_ID: ${{ inputs.sites_version_id }}
+        run: |
+          if [[ ! "$REQUESTED_RELEASE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::release_commit must be a full 40-character Git SHA."
+            exit 1
+          fi
+          main_commit="$(git rev-parse HEAD)"
+          requested_commit="$(git rev-parse "$REQUESTED_RELEASE_COMMIT^{commit}")"
+          if [[ "$requested_commit" != "$main_commit" ]]; then
+            echo "::error::release_commit must exactly match the current main HEAD."
+            exit 1
+          fi
+          if [[ -z "$PREPARED_SITES_VERSION_ID" ]]; then
+            echo "::error::sites_version_id must identify a saved, undeployed Sites version built from release_commit."
+            exit 1
+          fi
+          echo "release_commit=$requested_commit" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Quality Gates
+    needs: prepare
     uses: ./.github/workflows/quality-gates.yml
+    with:
+      release_commit: ${{ needs.prepare.outputs.release_commit }}
 
   release:
     name: DB then Edge Function
-    needs: quality
+    needs:
+      - prepare
+      - quality
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
@@ -59,6 +93,8 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_commit }}
 
       - name: Install Supabase CLI
         uses: supabase/setup-cli@v1
@@ -73,6 +109,9 @@ jobs:
         shell: bash
         run: supabase db push --linked --dry-run
 
+      # DB deploys before Edge in an approved maintenance window. Unsafe legacy
+      # timer writes fail closed until the prepared current Sites version goes
+      # live; old Edge/web releases are not valid rollback targets afterward.
       - name: Apply migrations
         shell: bash
         run: supabase db push --linked
@@ -86,13 +125,17 @@ jobs:
 
   sites-handoff:
     name: Open Sites deployment gate
-    needs: release
+    needs:
+      - prepare
+      - release
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
       - name: Check out released source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.release_commit }}
 
       - name: Verify Sites project metadata
         shell: bash
@@ -105,15 +148,21 @@ jobs:
 
       - name: Record releasable commit
         shell: bash
-        run: printf '%s\n' "$GITHUB_SHA" > sites-release-commit.txt
+        env:
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.release_commit }}
+          SITES_VERSION_ID: ${{ inputs.sites_version_id }}
+        run: |
+          printf '%s\n' "$RELEASE_COMMIT" > sites-release-commit.txt
+          printf '%s\n' "$SITES_VERSION_ID" > sites-release-version.txt
 
       - name: Upload Sites handoff
         uses: actions/upload-artifact@v4
         with:
-          name: sites-handoff-${{ github.sha }}
+          name: sites-handoff-${{ needs.prepare.outputs.release_commit }}
           path: |
             .openai/hosting.json
             sites-release-commit.txt
+            sites-release-version.txt
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

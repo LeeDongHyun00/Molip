@@ -7,26 +7,33 @@
 ## 배포 흐름
 
 ```text
-GitHub PR ──→ Web + Edge + Database quality gates
+GitHub PR ──→ Web + Edge + Database + cross-device integration quality gates
 
-GitHub main
-  └─ quality gates
-       └─ DB migration dry-run
-            └─ Supabase Postgres migration
-                 └─ Supabase api Edge Function
-                      └─ exact-commit Sites deployment gate
-                           └─ exact source push
-                                └─ Sites version save
-                                     └─ Sites production deploy
+GitHub main HEAD
+  └─ exact source를 Sites에 push
+       └─ undeployed saved version 생성
+            └─ Controlled Backend Release 수동 실행
+                 └─ exact-SHA quality gates
+                      └─ production reviewer 승인
+                           └─ Supabase Postgres migration
+                                └─ Supabase api Edge Function
+                                     └─ handoff 확인
+                                          └─ 준비한 Sites version production deploy
 
 Browser ──→ Supabase Auth
 Browser ──→ /functions/v1/api/api/v1/... ──→ Postgres (user JWT + RLS)
 ```
 
-`.github/workflows/supabase.yml`이 유일한 production backend 자동 배포
-경로입니다. Supabase Dashboard GitHub Integration은 끕니다. Sites는 이
-workflow가 exact-commit handoff를 만든 뒤 별도의 saved version으로 배포하므로
-DB → Function → frontend 순서를 유지합니다.
+`.github/workflows/supabase.yml`이 유일한 production backend 배포 경로이며
+`workflow_dispatch`로만 실행합니다. merge만으로 production을 바꾸지 않습니다.
+Supabase Dashboard GitHub Integration은 끕니다. 동일 main SHA의 Sites version을
+먼저 저장하되 배포하지 않고, 승인된 workflow의 DB → Function 단계가 성공한 직후
+그 준비된 version만 배포합니다.
+
+이번 포커스 동기화 릴리스는 인증 저장소 키도 버전 분리합니다. 구형 탭의
+토큰 갱신이나 로그아웃이 신형 탭의 세션을 덮어쓰지 못하게 하기 위한 조치이며,
+기존 사용자는 배포 후 한 번만 다시 로그인합니다. 구형 refresh token을 신형
+저장소로 복사하지 마세요.
 
 ## 사용자 개입이 필요한 항목
 
@@ -38,6 +45,8 @@ DB → Function → frontend 순서를 유지합니다.
       `SUPABASE_DB_PASSWORD` secret 설정
 - [ ] Branch protection에서 PR의 모든 CI check를 required로 설정
 - [ ] `.openai/hosting.json`의 기존 Sites `project_id`와 access policy 확인
+- [ ] main HEAD와 동일한 source로 undeployed Sites saved version 준비
+- [ ] saved version ID와 full main SHA를 release 입력값으로 대조
 - [ ] Sites에 production build 환경 변수 설정
 - [ ] hosted Auth Site URL과 정확한 Redirect URL 설정
 - [ ] production 이메일 확인 정책 결정
@@ -45,7 +54,7 @@ DB → Function → frontend 순서를 유지합니다.
 - [ ] Edge Function secret `ALLOWED_ORIGINS` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_URL` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_PUBLISHABLE_KEY` 설정
-- [ ] Docker 환경에서 public schema lint, pgTAP, 인증 API E2E 통과
+- [ ] Docker 환경에서 public schema lint, pgTAP, Auth·Edge·Realtime E2E 통과
 - [ ] workflow 배포 뒤 migration/Edge deployment history와 commit SHA 대조
 
 각 Dashboard 클릭 경로와 값 형식은 [SUPABASE.md](SUPABASE.md)를 따릅니다.
@@ -53,16 +62,24 @@ DB → Function → frontend 순서를 유지합니다.
 
 ## 배포 전 검사
 
-`.github/workflows/quality-gates.yml`은 다음 세 job을 항상 모두 성공시켜야 합니다.
+`.github/workflows/quality-gates.yml`은 다음 네 job을 항상 모두 성공시켜야 합니다.
 
 1. Web: Node 의존성 고정 설치, lint, test, build
 2. Edge Function: Deno format, lint, type-check, unit test
-3. Database: 빈 Postgres에 migration 적용, `public` schema lint, pgTAP
+3. Database: 기존 활성 timer fixture 위 upgrade/backfill 검증, 빈 Postgres
+   재적용, `public` schema lint, pgTAP
+4. Cross-device Focus Integration: Auth·Edge·Postgres·Realtime을 함께
+   실행해 revision CAS, 레거시 command fail-closed, 실제 `focus_states` 변경 전달 검증
 
 Docker가 있는 로컬 환경에서 같은 검사를 재현하려면:
 
 ```bash
-npx supabase start
+npx supabase start --exclude \
+  imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,supavisor,vector
+npx supabase db reset --local --version 20260727120000 \
+  --sql-paths fixtures/focus_sync_upgrade.sql
+npx supabase migration up --local
+npx supabase test db supabase/upgrade-tests/focus_sync_upgrade.test.sql
 npx supabase db reset --local
 npx supabase db lint --local --schema public --level warning --fail-on warning
 npx supabase test db
@@ -96,18 +113,39 @@ npx -y deno@2.5.6 test --allow-env \
 
 ## GitHub Actions backend release
 
-`main`의 production 관련 경로가 바뀌면 `Release Backend and Prepare Sites`
-workflow가 실행됩니다. release job은 quality gate가 모두 성공한 경우에만
-시작합니다. production environment의 세 secret 중 하나라도 없으면 migration 적용 전에
-오류로 종료합니다.
+main HEAD를 확정한 뒤 동일 SHA의 source를 Sites에 push하고 undeployed saved
+version을 먼저 만듭니다. 그 다음 Actions에서 `Controlled Backend Release and
+Sites Handoff`를 수동 실행하며 `release_commit`에는 현재 main의 full SHA,
+`sites_version_id`에는 준비한 saved version ID를 입력합니다. workflow는 SHA가
+현재 main HEAD와 정확히 일치하는지 확인하고 quality gate를 실행합니다.
+production environment reviewer가 project·version·SHA 매핑을 확인해 승인하기
+전에는 migration이 시작되지 않습니다. reviewer는 `.openai/hosting.json`의
+opaque project ID, saved version ID, exact SHA, 아직 undeployed인 상태를 Sites에서
+직접 확인해야 합니다. 세 secret 중 하나라도 없으면 적용 전에 실패합니다.
 
 workflow의 직렬 순서:
 
-1. production project link
-2. pending migration dry-run
-3. migration 적용
-4. `api` Edge Function 배포
-5. 같은 commit의 Sites deployment gate 생성
+1. exact main SHA와 준비된 Sites version ID 검증
+2. exact SHA의 quality gate
+3. production reviewer 승인
+4. production project link와 pending migration dry-run
+5. migration 적용 — 이 시점부터 maintenance window 시작
+6. `api` Edge Function 배포
+7. 같은 SHA와 Sites version ID의 handoff artifact 생성
+8. 준비한 saved version을 Sites 도구로 즉시 production 배포
+9. smoke test와 구버전 탭 새로고침 확인 — maintenance window 종료
+
+migration은 5-argument CAS RPC를 추가하는 동시에 기존
+`api_timer_action(text, uuid, text)`를 replay-only로 바꿉니다. 24시간 안의
+동일 idempotency key 재전송은 저장된 응답을 복구하지만, fresh legacy
+`start/pause/resume/stop`과 authenticated direct RPC 호출은 `409 conflict`로
+fail-closed 됩니다. 타이머 테이블의 전환 guard도 transaction-local v2
+capability를 요구하므로 migration 전에 구형 함수 본문에 진입해 잠금 대기하던
+요청까지 커밋 뒤 행 변경 시점에 롤백됩니다. DB 적용부터 새 Edge와 준비된 Sites
+version 배포 사이에는
+구버전 timer 조작이 의도적으로 실패하는 짧은 maintenance window가 생깁니다.
+이는 구버전의 늦은 `stop`이 다른 기기의 새 timer를 종료하는 데이터 오염보다
+안전합니다.
 
 배포 후 확인:
 
@@ -133,7 +171,7 @@ JWT로 query/RPC를 실행해 RLS를 적용합니다.
 | Output | `dist` |
 | Project | `.openai/hosting.json`의 기존 `project_id` |
 | Node | `22.13.0` 이상 |
-| Production trigger | backend release 이후 Sites saved version |
+| Production trigger | 승인된 backend release 직후 준비된 saved version |
 
 Production 환경 변수:
 
@@ -144,12 +182,11 @@ VITE_GOOGLE_CLIENT_ID=<Google Auth Platform Web client ID>
 ```
 
 Sites build 환경 변수는 저장소나 GitHub secret이 아니라 Sites 프로젝트 설정으로
-관리합니다. 배포할 때는 성공한 backend workflow의 commit SHA와 동일한 source를
-push하고, 그 SHA로 version을 저장한 뒤 그 saved version만 production에
-배포합니다. 다른 SHA를 대신 쓰거나 backend release 전에 frontend를 먼저
-배포하지 않습니다. handoff artifact는 배포 파일 자체가 아니라 backend release를
-통과한 commit을 표시하는 gate입니다. 실제 archive는 그 commit의 source를
-검증·빌드한 뒤 Sites packaging 절차로 만듭니다.
+관리합니다. main HEAD와 동일한 source를 먼저 push하고 그 SHA로 version을
+저장하되 production에는 아직 배포하지 않습니다. 수동 backend workflow에 그
+full SHA와 opaque saved version ID를 그대로 입력합니다. handoff artifact의 두
+값이 일치한 뒤 준비된 version을 즉시 production 배포합니다. 다른 SHA/version을
+대신 쓰거나 backend 승인 전에 frontend를 미리 production에 배포하지 않습니다.
 
 ## Auth와 CORS
 
@@ -186,12 +223,13 @@ push하고, 그 SHA로 version을 저장한 뒤 그 saved version만 production�
 
 ## 롤백과 운영
 
-- 프런트는 Sites의 이전 saved version으로 되돌립니다.
-- Edge Function은 Dashboard deployment history와 Git revert로 이전 코드를 복원합니다.
+- timer revision 전환 뒤에는 이전 Sites/Edge를 rollback 대상으로 사용하지
+  않습니다. 이전 코드는 fresh timer command를 보낼 수 없으므로 항상 current
+  v2 version을 재배포하거나 forward-fix합니다.
 - migration은 이미 적용된 파일을 수정하지 않고 새 forward migration으로 복구합니다.
 - release가 DB 또는 Edge 단계 이후 실패하면 원인 수정 후 같은 workflow를
-  재실행합니다. DB push는 이미 적용된 migration을 다시 만들지 않으며
-  Sites deployment gate는 backend 단계가 다시 성공한 뒤에만 열립니다.
+  재실행하거나 forward-fix합니다. DB push는 이미 적용된 migration을 다시 만들지
+  않으며, 준비한 current Sites version을 배포해 maintenance window를 닫습니다.
 - 파괴적 migration 전 백업과 복원 시험을 준비합니다.
 - Supabase Auth logs, Edge Function logs, Postgres logs, Security Advisor를 확인하되 JWT·키·개인정보를 로그에 남기지 않습니다.
 - 공개 운영 전 custom SMTP, Auth/Function rate limit, 예산 알림, 백업 보존 정책을 확인합니다.

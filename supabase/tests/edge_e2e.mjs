@@ -110,6 +110,112 @@ function client(key = env.publishableKey, authorization) {
   });
 }
 
+async function observeFocusUpdate(
+  actor,
+  action,
+  payloadMatches,
+  timeoutMs = 12_000,
+) {
+  await actor.db.realtime.setAuth(actor.accessToken);
+  const channel = actor.db.channel(
+    `focus-e2e:${actor.id}:${crypto.randomUUID()}`,
+  );
+  const updates = [];
+  let wakeUpdate = null;
+  const receiveUpdate = (payload) => {
+    updates.push(payload);
+    wakeUpdate?.();
+    wakeUpdate = null;
+  };
+  const subscribed = new Promise((resolve, reject) => {
+    channel
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "focus_states",
+          filter: `user_id=eq.${actor.id}`,
+        },
+        receiveUpdate,
+      )
+      .subscribe((status, error) => {
+        if (status === "SUBSCRIBED") resolve();
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          reject(error ?? new Error(`Realtime channel ${status}`));
+        }
+      });
+  });
+  const deadline = (label) =>
+    delay(timeoutMs).then(() => {
+      throw new Error(`Timed out waiting for Realtime ${label}`);
+    });
+  const waitForUpdate = async (predicate, label, waitMs = timeoutMs) => {
+    const expiresAt = Date.now() + waitMs;
+    while (true) {
+      const matchIndex = updates.findIndex(predicate);
+      if (matchIndex >= 0) {
+        return updates.splice(matchIndex, 1)[0];
+      }
+      const remainingMs = expiresAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new Error(`Timed out waiting for Realtime ${label}`);
+      }
+      const received = await Promise.race([
+        new Promise((resolve) => {
+          wakeUpdate = () => resolve(true);
+        }),
+        delay(remainingMs).then(() => false),
+      ]);
+      wakeUpdate = null;
+      if (!received) {
+        throw new Error(`Timed out waiting for Realtime ${label}`);
+      }
+    }
+  };
+
+  try {
+    await Promise.race([subscribed, deadline("subscription")]);
+    assert.ok(
+      env.secretKey,
+      "Realtime readiness probing requires the local secret/service-role key",
+    );
+    const admin = client(env.secretKey);
+    let ready = false;
+    let readinessError;
+    for (let attempt = 0; attempt < 5 && !ready; attempt += 1) {
+      const probeAt = new Date(Date.now() + attempt).toISOString();
+      const { error } = await admin
+        .from("focus_states")
+        .update({ updated_at: probeAt })
+        .eq("user_id", actor.id);
+      assert.ifError(error);
+      try {
+        await waitForUpdate(
+          (payload) =>
+            Date.parse(payload.new.updated_at) === Date.parse(probeAt),
+          "readiness probe",
+          4_000,
+        );
+        ready = true;
+      } catch (error) {
+        readinessError = error;
+      }
+    }
+    if (!ready) throw readinessError;
+
+    const result = await action();
+    const payload = await waitForUpdate(
+      (candidate) => payloadMatches(result, candidate),
+      "focus update",
+    );
+    return { result, payload };
+  } finally {
+    await actor.db.removeChannel(channel);
+    actor.db.realtime.disconnect();
+  }
+}
+
 async function signUp(label, timezone) {
   const suffix = `${Date.now()}-${crypto.randomUUID()}`;
   const email = `molip-e2e-${label}-${suffix}@example.com`;
@@ -957,15 +1063,24 @@ async function main() {
   const deletedRead = await rawRequest(alice, `/tasks/${disposable.id}`);
   expectError(deletedRead, 404, "not_found");
 
+  const focusBeforeInvalidStarts = await request(alice, "/timers/current");
   const completedTimerStart = await rawRequest(alice, "/timers/start", {
     method: "POST",
-    body: { task_id: boundaryTask.id },
+    body: {
+      task_id: boundaryTask.id,
+      expected_timer_id: null,
+      base_revision: focusBeforeInvalidStarts.data.revision,
+    },
     idempotencyKey: `completed-timer-start-${crypto.randomUUID()}`,
   });
   expectError(completedTimerStart, 409, "conflict");
   const deletedTimerStart = await rawRequest(alice, "/timers/start", {
     method: "POST",
-    body: { task_id: disposable.id },
+    body: {
+      task_id: disposable.id,
+      expected_timer_id: null,
+      base_revision: focusBeforeInvalidStarts.data.revision,
+    },
     idempotencyKey: `deleted-timer-start-${crypto.randomUUID()}`,
   });
   expectError(deletedTimerStart, 404, "not_found");
@@ -981,26 +1096,83 @@ async function main() {
     directTimerWrite.error,
     "authenticated clients must not directly forge timer rows",
   );
+  const ownFocusState = await alice.db
+    .from("focus_states")
+    .select("user_id, current_timer_id, revision");
+  assert.ifError(ownFocusState.error);
+  assert.equal(ownFocusState.data.length, 1);
+  assert.equal(ownFocusState.data[0].user_id, alice.id);
+  const directFocusWrite = await alice.db
+    .from("focus_states")
+    .update({ revision: ownFocusState.data[0].revision + 1 })
+    .eq("user_id", alice.id);
+  assert.ok(
+    directFocusWrite.error,
+    "authenticated clients must not forge canonical focus revisions",
+  );
+  const unversionedPause = await rawRequest(alice, "/timers/pause", {
+    method: "POST",
+    body: { task_id: null },
+    idempotencyKey: `unversioned-pause-${crypto.randomUUID()}`,
+  });
+  expectError(
+    unversionedPause,
+    409,
+    "conflict",
+  );
 
-  const timerStarts = await Promise.all([
-    rawRequest(alice, "/timers/start", {
-      method: "POST",
-      body: { task_id: outsideTask.id },
-      idempotencyKey: `timer-start-a-${crypto.randomUUID()}`,
-    }),
-    rawRequest(alice, "/timers/start", {
-      method: "POST",
-      body: { task_id: secondTimerTask.id },
-      idempotencyKey: `timer-start-b-${crypto.randomUUID()}`,
-    }),
-  ]);
+  const observedTimerStarts = await observeFocusUpdate(
+    alice,
+    () =>
+      Promise.all([
+        rawRequest(alice, "/timers/start", {
+          method: "POST",
+          body: {
+            task_id: outsideTask.id,
+            expected_timer_id: null,
+            base_revision: focusBeforeInvalidStarts.data.revision,
+          },
+          idempotencyKey: `timer-start-a-${crypto.randomUUID()}`,
+        }),
+        rawRequest(alice, "/timers/start", {
+          method: "POST",
+          body: {
+            task_id: secondTimerTask.id,
+            expected_timer_id: null,
+            base_revision: focusBeforeInvalidStarts.data.revision,
+          },
+          idempotencyKey: `timer-start-b-${crypto.randomUUID()}`,
+        }),
+      ]),
+    (results, payload) =>
+      results.some(
+        ({ response, data }) =>
+          response.status === 200
+          && data.revision === payload.new.revision,
+      ),
+  );
+  const timerStarts = observedTimerStarts.result;
   assert.deepEqual(
     timerStarts.map(({ response }) => response.status).sort(),
     [200, 409],
     timerStarts.map(({ data }) => JSON.stringify(data)).join("\n"),
   );
   const started = timerStarts.find(({ response }) => response.status === 200);
+  const rejectedStart = timerStarts.find(
+    ({ response }) => response.status === 409,
+  );
   assert.equal(started.data.timer.status, "running");
+  assert.equal(started.data.revision, focusBeforeInvalidStarts.data.revision + 1);
+  assert.equal(
+    observedTimerStarts.payload.new.revision,
+    started.data.revision,
+    "the other client receives the winning focus revision through Realtime",
+  );
+  assert.equal(
+    rejectedStart.data.error.details.current.timer.id,
+    started.data.timer.id,
+    "a stale client receives the canonical winning timer in conflict details",
+  );
   assert.ok(!Number.isNaN(Date.parse(started.data.server_now)));
 
   await delay(1_150);
@@ -1013,27 +1185,38 @@ async function main() {
 
   const paused = await request(alice, "/timers/pause", {
     method: "POST",
-    body: {},
+    body: {
+      expected_timer_id: recovered.data.timer.id,
+      base_revision: recovered.data.revision,
+    },
     idempotencyKey: `timer-pause-${crypto.randomUUID()}`,
   });
   assert.equal(paused.data.timer.status, "paused");
+  assert.equal(paused.data.revision, started.data.revision + 1);
   const pausedElapsed = paused.data.elapsed_seconds;
   await delay(1_150);
   const stillPaused = await request(alice, "/timers/current");
   assert.equal(stillPaused.data.elapsed_seconds, pausedElapsed);
 
-  await request(alice, "/timers/resume", {
+  const resumed = await request(alice, "/timers/resume", {
     method: "POST",
-    body: {},
+    body: {
+      expected_timer_id: paused.data.timer.id,
+      base_revision: paused.data.revision,
+    },
     idempotencyKey: `timer-resume-${crypto.randomUUID()}`,
   });
   await delay(1_150);
   const stopped = await request(alice, "/timers/stop", {
     method: "POST",
-    body: {},
+    body: {
+      expected_timer_id: resumed.data.timer.id,
+      base_revision: resumed.data.revision,
+    },
     idempotencyKey: `timer-stop-${crypto.randomUUID()}`,
   });
   assert.equal(stopped.data.timer, null);
+  assert.equal(stopped.data.revision, resumed.data.revision + 1);
   assert.ok(stopped.data.elapsed_seconds >= pausedElapsed + 1);
 
   const activeRows = await alice.db
@@ -1047,12 +1230,51 @@ async function main() {
   const trackedTask = await request(alice, `/tasks/${trackedTaskId}`);
   assert.ok(trackedTask.data.tracked_seconds >= pausedElapsed + 1);
 
+  const legacyStart = await rawRequest(alice, "/timers/start", {
+    method: "POST",
+    body: { task_id: secondTimerTask.id },
+    idempotencyKey: `legacy-timer-start-${crypto.randomUUID()}`,
+  });
+  expectError(legacyStart, 409, "conflict");
+  assert.match(legacyStart.data.error.message, /upgrade|required|reload/i);
+  const currentAfterLegacyReject = await request(alice, "/timers/current");
+  assert.equal(currentAfterLegacyReject.data.timer, null);
+  assert.equal(
+    currentAfterLegacyReject.data.revision,
+    stopped.data.revision,
+    "a fresh revision-less start must not advance focus state",
+  );
+
   const atomicStart = await request(alice, "/timers/start", {
     method: "POST",
-    body: { task_id: atomicTimerTask.id },
+    body: {
+      task_id: atomicTimerTask.id,
+      expected_timer_id: null,
+      base_revision: currentAfterLegacyReject.data.revision,
+    },
     idempotencyKey: `atomic-timer-start-${crypto.randomUUID()}`,
   });
   assert.equal(atomicStart.data.timer.task_id, atomicTimerTask.id);
+  assert.equal(
+    atomicStart.data.revision,
+    currentAfterLegacyReject.data.revision + 1,
+    "a revisioned start atomically advances the canonical revision",
+  );
+
+  const delayedLegacyStop = await rawRequest(alice, "/timers/stop", {
+    method: "POST",
+    body: {},
+    idempotencyKey: `legacy-timer-stop-${crypto.randomUUID()}`,
+  });
+  expectError(delayedLegacyStop, 409, "conflict");
+  const currentAfterLegacyStop = await request(alice, "/timers/current");
+  assert.equal(currentAfterLegacyStop.data.timer.id, atomicStart.data.timer.id);
+  assert.equal(
+    currentAfterLegacyStop.data.revision,
+    atomicStart.data.revision,
+    "a delayed revision-less stop cannot stop a newer device's timer",
+  );
+
   await delay(1_150);
   const atomicTimerCompletion = await request(
     alice,
@@ -1088,13 +1310,20 @@ async function main() {
   assert.equal(atomicTimerRows[0].segment_started_at, null);
   const resumeAfterCompletion = await rawRequest(alice, "/timers/resume", {
     method: "POST",
-    body: {},
+    body: {
+      expected_timer_id: atomicStart.data.timer.id,
+      base_revision: atomicStart.data.revision,
+    },
     idempotencyKey: `completed-timer-resume-${crypto.randomUUID()}`,
   });
   expectError(resumeAfterCompletion, 409, "conflict");
   const restartAfterCompletion = await rawRequest(alice, "/timers/start", {
     method: "POST",
-    body: { task_id: atomicTimerTask.id },
+    body: {
+      task_id: atomicTimerTask.id,
+      expected_timer_id: null,
+      base_revision: currentAfterCompletion.data.revision,
+    },
     idempotencyKey: `completed-timer-restart-${crypto.randomUUID()}`,
   });
   expectError(restartAfterCompletion, 409, "conflict");
@@ -1214,7 +1443,7 @@ async function main() {
   assert.equal(projectDeleteReplay.response.status, 204);
 
   console.log(
-    "Edge E2E passed: auth, RLS, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
+    "Edge E2E passed: auth, RLS, Realtime, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
   );
 }
 

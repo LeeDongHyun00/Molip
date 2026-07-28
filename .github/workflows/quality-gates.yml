@@ -2,6 +2,12 @@ name: Quality Gates
 
 on:
   workflow_call:
+    inputs:
+      release_commit:
+        description: Exact commit to test for a controlled production release
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -15,6 +21,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -42,6 +50,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -80,6 +90,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
 
       - name: Install Supabase CLI
         uses: supabase/setup-cli@v1
@@ -92,7 +104,22 @@ jobs:
           --exclude
           edge-runtime,gotrue,imgproxy,kong,logflare,mailpit,postgres-meta,postgrest,realtime,storage-api,studio,supavisor,vector
 
-      - name: Apply migrations to an empty database
+      - name: Restore a pre-focus production fixture
+        run: >-
+          supabase db reset
+          --local
+          --version 20260727120000
+          --sql-paths fixtures/focus_sync_upgrade.sql
+
+      - name: Apply the focus migration over existing active timers
+        run: supabase migration up --local
+
+      - name: Verify focus-state upgrade and backfill
+        run: >-
+          supabase test db
+          supabase/upgrade-tests/focus_sync_upgrade.test.sql
+
+      - name: Reapply migrations to an empty database
         run: supabase db reset --local
 
       - name: Lint database schema
@@ -105,6 +132,50 @@ jobs:
 
       - name: Run pgTAP tests
         run: supabase test db
+
+      - name: Stop local services
+        if: always()
+        run: supabase stop --no-backup
+
+  focus-integration:
+    name: Cross-device Focus Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DO_NOT_TRACK: "1"
+      SUPABASE_CLI_PATH: supabase
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.109.1
+
+      - name: Start Auth, API, Edge, and Realtime
+        run: >-
+          supabase start
+          --exclude
+          imgproxy,logflare,mailpit,postgres-meta,storage-api,studio,supavisor,vector
+
+      - name: Apply migrations to an empty database
+        run: supabase db reset --local
+
+      - name: Run authenticated Edge and Realtime E2E
+        run: node supabase/tests/edge_e2e.mjs
 
       - name: Stop local services
         if: always()

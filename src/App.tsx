@@ -6,11 +6,13 @@ import {
   useState,
 } from "react";
 import {
+  ApiAccountChangedError,
   ApiConnectionError,
   ApiError,
   ApiTimeoutError,
   api,
   newIdempotencyKey,
+  timerSnapshotFromConflict,
   type Project,
   type Report,
   type ReportPeriod,
@@ -23,6 +25,13 @@ import {
   type TimerSnapshot,
   type User,
 } from "./api";
+import {
+  accountAuthChangeAction,
+  authenticationAttemptIsCurrent,
+  readAuthSessionWithin,
+  type AuthenticationAttemptState,
+} from "./authSessionSync";
+import { createFocusTaskRefreshQueue } from "./focusTaskRefreshQueue";
 import {
   addIsoDate,
   elapsedFromServerObservation,
@@ -41,6 +50,11 @@ import {
   reportCacheKey,
   reportPrefetchPlan,
 } from "./reportCache.js";
+import { reportClientError } from "./observability";
+import {
+  getSupabaseClient,
+  hasLegacyAuthRetirementNotice,
+} from "./supabase";
 import {
   optimisticTimer,
   timerMutationApplied,
@@ -57,6 +71,12 @@ import {
   type TaskEntityState,
 } from "./taskState";
 import { validateTaskScheduleInput } from "./taskScheduleValidation";
+import {
+  focusTransitionAffectsReports,
+  useFocusSessionSync,
+  type FocusTimerTransition,
+  type UseFocusSessionSyncResult,
+} from "./useFocusSessionSync";
 import { useTaskDraftSync } from "./useTaskDraftSync";
 import {
   AppLoading,
@@ -98,6 +118,13 @@ const ACTIVE_TASK_QUERY = "active";
 const DAY_TASK_QUERY_PREFIX = "day:";
 const BULK_TASK_MUTATION_CONCURRENCY = 4;
 const EMPTY_TASKS: Task[] = [];
+
+class AccountStateChangedError extends Error {
+  constructor() {
+    super("Account changed while the request was in flight");
+    this.name = "AccountStateChangedError";
+  }
+}
 
 async function mapWithConcurrency<Input, Output>(
   items: readonly Input[],
@@ -248,6 +275,11 @@ function isUnknownTimerMutationError(error: unknown): boolean {
     || (error instanceof ApiError && (error.status === 408 || error.status >= 500));
 }
 
+function isTerminalAuthBootstrapError(error: unknown): boolean {
+  return error instanceof ApiAccountChangedError
+    || (error instanceof ApiError && error.status === 401);
+}
+
 interface CachedActivityBundle {
   activity: TaskActivityReport;
   focus: Report | null;
@@ -255,6 +287,7 @@ interface CachedActivityBundle {
 }
 
 const REPORT_CACHE_TTL_MS = 60_000;
+const ALL_FOCUS_TASKS_REFRESH_KEY = "__all_focus_tasks__";
 
 export default function App() {
   const compactLayout = useCompactLayout();
@@ -306,11 +339,13 @@ export default function App() {
   const [retryAvailable, setRetryAvailable] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [sessionError, setSessionError] = useState("");
+  const [sessionRetrying, setSessionRetrying] = useState(false);
   const [localToday, setLocalToday] = useState("");
   const taskEntityStateRef = useRef(taskEntityState);
+  const dashboardRequest = useRef(0);
   const taskRequest = useRef(0);
+  const taskDataGeneration = useRef(0);
   const taskLoadAbortController = useRef<AbortController | null>(null);
-  const timerRequest = useRef(0);
   const timerMutation = useRef(0);
   const timerActionPending = useRef(false);
   const timerTaskBaselineRef = useRef<{
@@ -334,7 +369,20 @@ export default function App() {
   const hadActiveTimer = useRef(false);
   const lastFocusedView = useRef<AppView>(activeView);
   const retryActionRef = useRef<(() => Promise<void>) | null>(null);
+  const sessionBootstrapRetryRef = useRef<(() => void) | null>(null);
   const draftOwnerRef = useRef<string | null>(null);
+  const focusSessionSyncRef = useRef<UseFocusSessionSyncResult | null>(null);
+  const authEventGeneration = useRef(0);
+  const accountStateGeneration = useRef(0);
+  const invalidateReportsRef = useRef<() => void>(() => {});
+  const detachAllDraftsRef = useRef<() => void>(() => {});
+  const insertTaskEverywhereRef = useRef<(task: Task) => void>(() => {});
+  const refreshFocusReportsRef = useRef<
+    (transition: FocusTimerTransition, ownerId: string) => void
+  >(
+    () => {},
+  );
+  const focusOwnerRef = useRef<string | null>(user?.id ?? null);
 
   const selectOnlyTask = useCallback((taskId: string | null) => {
     setTaskSelection(
@@ -401,6 +449,10 @@ export default function App() {
       setRetrying(false);
     }
   }, [clearRetry, retrying]);
+
+  const retrySessionBootstrap = useCallback(() => {
+    sessionBootstrapRetryRef.current?.();
+  }, []);
 
   const applyTimerSnapshot = useCallback((snapshot: TimerSnapshot) => {
     const observedAt = performance.now();
@@ -506,6 +558,9 @@ export default function App() {
   const replaceTaskEverywhere = useCallback((updated: Task) => {
     const currentKnown = taskEntityStateRef.current.entitiesById[updated.id];
     if (currentKnown && currentKnown.version > updated.version) return;
+    // Per-Task authoritative or optimistic writes must supersede collection
+    // reads that began before this state was applied.
+    taskDataGeneration.current += 1;
     rememberTasks([updated]);
     setTasks((current) => {
       if (activeViewRef.current === "inbox") {
@@ -562,7 +617,231 @@ export default function App() {
     });
   }, [filters, localToday, rememberTasks, user?.timezone]);
 
+  const refreshTrackedTask = useCallback(async (
+    taskId: string,
+    ownerId = focusOwnerRef.current,
+  ) => {
+    if (!ownerId) return null;
+    const accountGeneration = accountStateGeneration.current;
+    const observedTaskDataGeneration = taskDataGeneration.current;
+    const requestNumber = (trackedTaskRequest.current.get(taskId) ?? 0) + 1;
+    trackedTaskRequest.current.set(taskId, requestNumber);
+    const updated = await api.task(taskId, { expectedOwnerId: ownerId });
+    if (
+      trackedTaskRequest.current.get(taskId) !== requestNumber
+      || focusOwnerRef.current !== ownerId
+      || accountStateGeneration.current !== accountGeneration
+      || taskDataGeneration.current !== observedTaskDataGeneration
+    ) {
+      return null;
+    }
+    replaceTaskEverywhere(updated);
+    return updated;
+  }, [replaceTaskEverywhere]);
+
+  const refreshFocusTask = useCallback(async (
+    taskId: string,
+    observedSnapshot: TimerSnapshot,
+    ownerId: string,
+  ) => {
+    const accountGeneration = accountStateGeneration.current;
+    const refreshIsCurrent = () =>
+      focusOwnerRef.current === ownerId
+      && accountStateGeneration.current === accountGeneration;
+    if (taskId === ALL_FOCUS_TASKS_REFRESH_KEY) {
+      const observedTaskDataGeneration = taskDataGeneration.current;
+      const response = await api.allTasks(
+        {},
+        { expectedOwnerId: ownerId },
+      );
+      if (
+        !refreshIsCurrent()
+        || taskDataGeneration.current !== observedTaskDataGeneration
+      ) {
+        return false;
+      }
+      taskDataGeneration.current += 1;
+      const timezone = user?.timezone ?? "UTC";
+      const today = localToday || todayInTimeZone(timezone);
+      commitTaskEntityState((current) => {
+        let next = replaceTaskQuery(
+          current,
+          ACTIVE_TASK_QUERY,
+          response.tasks.filter((task) =>
+            taskMatchesFilters(task, filters, timezone, today)
+          ),
+        );
+        for (const queryKey of Object.keys(current.queryIdsByKey)) {
+          if (!queryKey.startsWith(DAY_TASK_QUERY_PREFIX)) continue;
+          const date = queryKey.slice(DAY_TASK_QUERY_PREFIX.length);
+          next = replaceTaskQuery(
+            next,
+            queryKey,
+            response.tasks.filter((task) =>
+              taskBelongsToDay(task, date, timezone)
+            ),
+          );
+        }
+        return next;
+      });
+      return true;
+    }
+    const updated = await refreshTrackedTask(taskId, ownerId);
+    if (
+      !updated
+      || !refreshIsCurrent()
+    ) {
+      return false;
+    }
+    if (updated.next_occurrence_id) {
+      const nextOccurrenceGeneration = taskDataGeneration.current;
+      const nextOccurrence = await api.task(updated.next_occurrence_id, {
+        expectedOwnerId: ownerId,
+      });
+      if (
+        !refreshIsCurrent()
+        || taskDataGeneration.current !== nextOccurrenceGeneration
+      ) {
+        return false;
+      }
+      insertTaskEverywhereRef.current(nextOccurrence);
+    }
+    if (observedSnapshot.timer?.task_id !== taskId) {
+      return true;
+    }
+
+    const sync = focusSessionSyncRef.current;
+    if (!sync) return false;
+    await sync.reconcile("task-refresh");
+    if (!refreshIsCurrent()) return false;
+    if (timerActionPending.current) return false;
+    const latestSnapshot = sync.getSnapshot();
+    if (!latestSnapshot) return false;
+    const latestTimer = latestSnapshot.timer;
+    const baseline = timerTaskBaselineRef.current;
+    if (
+      latestTimer?.id === observedSnapshot.timer.id
+      && baseline?.taskId === taskId
+      && (
+        baseline.timerId === latestTimer.id
+        || baseline.timerId === "pending"
+      )
+    ) {
+      timerTaskBaselineRef.current = {
+        timerId: latestTimer.id,
+        taskId,
+        priorTrackedSeconds: Math.max(
+          0,
+          updated.tracked_seconds - latestSnapshot.elapsed_seconds,
+        ),
+      };
+    }
+    return true;
+  }, [
+    commitTaskEntityState,
+    filters,
+    localToday,
+    refreshTrackedTask,
+    user?.timezone,
+  ]);
+
+  const refreshFocusTaskRef = useRef(refreshFocusTask);
+  refreshFocusTaskRef.current = refreshFocusTask;
+  const focusTaskRefreshQueue = useMemo(
+    () =>
+      createFocusTaskRefreshQueue({
+        currentOwnerId: () => focusOwnerRef.current,
+        refresh: ({ taskId, observedSnapshot, ownerId }) =>
+          refreshFocusTaskRef.current(taskId, observedSnapshot, ownerId),
+        schedule: (callback, delayMs) =>
+          window.setTimeout(callback, delayMs),
+        cancel: (handle) => window.clearTimeout(handle),
+        shouldRetry: (nextError) =>
+          isUnknownTimerMutationError(nextError)
+          || (nextError instanceof ApiError && nextError.status === 429),
+        onError: (nextError, request, attempt) => {
+          reportClientError(nextError, {
+            source: "focus-sync-task-refresh",
+            extra: { taskId: request.taskId, attempt },
+          });
+        },
+      }),
+    [],
+  );
+
+  const refreshFocusTransitionTasks = useCallback((
+    transition: FocusTimerTransition,
+  ) => {
+    const ownerId = user?.id ?? null;
+    if (!ownerId || focusOwnerRef.current !== ownerId) return;
+    refreshFocusReportsRef.current(transition, ownerId);
+    if (transition.requiresTaskRefresh) {
+      focusTaskRefreshQueue.enqueue({
+        taskId: ALL_FOCUS_TASKS_REFRESH_KEY,
+        ownerId,
+        observedSnapshot: transition.current,
+      });
+    }
+    for (const taskId of transition.taskIds) {
+      focusTaskRefreshQueue.enqueue({
+        taskId,
+        ownerId,
+        observedSnapshot: transition.current,
+      });
+    }
+  }, [focusTaskRefreshQueue, user?.id]);
+
+  const focusSessionSync = useFocusSessionSync({
+    userId: user?.id ?? null,
+    applySnapshot: applyTimerSnapshot,
+    onTransition: refreshFocusTransitionTasks,
+    onError: (nextError, reason) => {
+      reportClientError(nextError, {
+        source: "focus-session-sync",
+        extra: { reason },
+      });
+    },
+  });
+  focusSessionSyncRef.current = focusSessionSync;
+
+  const retryPendingFocusTaskRefreshes = useCallback(
+    () => focusTaskRefreshQueue.retryPending(),
+    [focusTaskRefreshQueue],
+  );
+
+  useEffect(() => {
+    focusTaskRefreshQueue.retainOwner(user?.id ?? null);
+  }, [focusTaskRefreshQueue, user?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    const retryWhenVisible = () => {
+      if (document.visibilityState === "visible") {
+        retryPendingFocusTaskRefreshes();
+      }
+    };
+    const interval = window.setInterval(
+      retryPendingFocusTaskRefreshes,
+      30_000,
+    );
+    window.addEventListener("focus", retryPendingFocusTaskRefreshes);
+    window.addEventListener("online", retryPendingFocusTaskRefreshes);
+    document.addEventListener("visibilitychange", retryWhenVisible);
+    return () => {
+      window.removeEventListener("focus", retryPendingFocusTaskRefreshes);
+      window.removeEventListener("online", retryPendingFocusTaskRefreshes);
+      document.removeEventListener("visibilitychange", retryWhenVisible);
+      window.clearInterval(interval);
+    };
+  }, [retryPendingFocusTaskRefreshes, user]);
+
+  useEffect(
+    () => () => focusTaskRefreshQueue.clear(),
+    [focusTaskRefreshQueue],
+  );
+
   const insertTaskEverywhere = useCallback((created: Task) => {
+    taskDataGeneration.current += 1;
     rememberTasks([created]);
     setTasks((current) => {
       const existing = current.some((task) => task.id === created.id);
@@ -600,12 +879,16 @@ export default function App() {
       return changed ? next : current;
     });
   }, [filters, localToday, rememberTasks, user?.timezone]);
+  insertTaskEverywhereRef.current = insertTaskEverywhere;
 
   const removeTaskEverywhere = useCallback((taskId: string) => {
+    taskDataGeneration.current += 1;
     commitTaskEntityState((current) => removeTaskEntity(current, taskId));
   }, [commitTaskEntityState]);
 
   const loadTasks = useCallback(async (nextFilters: Filters) => {
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) return;
     const requestNumber = ++taskRequest.current;
     dayPlanRequest.current += 1;
     taskLoadAbortController.current?.abort();
@@ -613,13 +896,26 @@ export default function App() {
     const controller = new AbortController();
     taskLoadAbortController.current = controller;
     try {
-      const response = await api.allTasks(
-        apiFilters(nextFilters),
-        { signal: controller.signal },
-      );
-      if (requestNumber !== taskRequest.current) return;
-      setTasks(response.tasks);
-      rememberTasks(response.tasks);
+      for (;;) {
+        const observedTaskDataGeneration = taskDataGeneration.current;
+        const response = await api.allTasks(
+          apiFilters(nextFilters),
+          {
+            signal: controller.signal,
+            expectedOwnerId: ownerId,
+          },
+        );
+        if (requestNumber !== taskRequest.current) return;
+        if (
+          observedTaskDataGeneration !== taskDataGeneration.current
+        ) {
+          continue;
+        }
+        taskDataGeneration.current += 1;
+        setTasks(response.tasks);
+        rememberTasks(response.tasks);
+        return;
+      }
     } catch (nextError) {
       if (!controller.signal.aborted) throw nextError;
     } finally {
@@ -633,6 +929,8 @@ export default function App() {
     baseDate: string,
     activeOffset: DayOffset,
   ) => {
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) return;
     const requestNumber = ++dayPlanRequest.current;
     taskRequest.current += 1;
     dayPlanAbortController.current?.abort();
@@ -645,46 +943,59 @@ export default function App() {
       1: addIsoDate(baseDate, 1),
     } as Record<DayOffset, string>;
     try {
-      const responses = await Promise.all(
-        ([-1, 0, 1] as DayOffset[]).map((offset) =>
-          api.tasksForDate(
-            dates[offset],
-            user?.timezone ?? "UTC",
-            { signal: controller.signal },
-          )
-        ),
-      );
-      if (requestNumber !== dayPlanRequest.current) return;
-      const nextPlans: Record<string, Task[]> = {};
-      responses.forEach((response) => {
-        nextPlans[response.date] = response.tasks;
-        rememberTasks(response.tasks);
-      });
-      setDayPlans((current) => ({ ...current, ...nextPlans }));
-      const activeTasks = nextPlans[dates[activeOffset]] ?? [];
-      setTasks(activeTasks);
-      setTaskSelection((current) => {
-        const activeIds = new Set(activeTasks.map((task) => task.id));
-        const nextIds = new Set(
-          [...current.ids].filter((taskId) => activeIds.has(taskId)),
+      for (;;) {
+        const observedTaskDataGeneration = taskDataGeneration.current;
+        const responses = await Promise.all(
+          ([-1, 0, 1] as DayOffset[]).map((offset) =>
+            api.tasksForDate(
+              dates[offset],
+              user?.timezone ?? "UTC",
+              {
+                signal: controller.signal,
+                expectedOwnerId: ownerId,
+              },
+            )
+          ),
         );
-        if (nextIds.size > 0) {
-          const remaining = [...nextIds];
-          return {
-            ids: nextIds,
-            primaryId: current.primaryId && nextIds.has(current.primaryId)
-              ? current.primaryId
-              : remaining[remaining.length - 1] ?? null,
-          };
+        if (requestNumber !== dayPlanRequest.current) return;
+        if (
+          observedTaskDataGeneration !== taskDataGeneration.current
+        ) {
+          continue;
         }
-        if (compactLayout) return { ids: new Set(), primaryId: null };
-        const firstTask = activeTasks.find((task) => !task.completed_at)
-          ?? activeTasks[0]
-          ?? null;
-        return firstTask
-          ? { ids: new Set([firstTask.id]), primaryId: firstTask.id }
-          : { ids: new Set(), primaryId: null };
-      });
+        taskDataGeneration.current += 1;
+        const nextPlans: Record<string, Task[]> = {};
+        responses.forEach((response) => {
+          nextPlans[response.date] = response.tasks;
+          rememberTasks(response.tasks);
+        });
+        setDayPlans((current) => ({ ...current, ...nextPlans }));
+        const activeTasks = nextPlans[dates[activeOffset]] ?? [];
+        setTasks(activeTasks);
+        setTaskSelection((current) => {
+          const activeIds = new Set(activeTasks.map((task) => task.id));
+          const nextIds = new Set(
+            [...current.ids].filter((taskId) => activeIds.has(taskId)),
+          );
+          if (nextIds.size > 0) {
+            const remaining = [...nextIds];
+            return {
+              ids: nextIds,
+              primaryId: current.primaryId && nextIds.has(current.primaryId)
+                ? current.primaryId
+                : remaining[remaining.length - 1] ?? null,
+            };
+          }
+          if (compactLayout) return { ids: new Set(), primaryId: null };
+          const firstTask = activeTasks.find((task) => !task.completed_at)
+            ?? activeTasks[0]
+            ?? null;
+          return firstTask
+            ? { ids: new Set([firstTask.id]), primaryId: firstTask.id }
+            : { ids: new Set(), primaryId: null };
+        });
+        return;
+      }
     } catch (nextError) {
       if (!controller.signal.aborted) throw nextError;
     } finally {
@@ -724,12 +1035,21 @@ export default function App() {
       api.taskActivity(
         period,
         canonicalAnchor,
-        { signal: controller.signal },
+        {
+          signal: controller.signal,
+          expectedOwnerId: user?.id,
+        },
       ),
       period === "day"
-        ? api.daily(canonicalAnchor, { signal: controller.signal })
+        ? api.daily(canonicalAnchor, {
+          signal: controller.signal,
+          expectedOwnerId: user?.id,
+        })
         : period === "week"
-          ? api.weekly(canonicalAnchor, { signal: controller.signal })
+          ? api.weekly(canonicalAnchor, {
+            signal: controller.signal,
+            expectedOwnerId: user?.id,
+          })
           : Promise.resolve(null),
     ]).then(([activity, focus]) => {
       const bundle = { activity, focus, fetchedAt: Date.now() };
@@ -757,7 +1077,7 @@ export default function App() {
     });
     activityInFlight.current.set(key, request);
     return request;
-  }, [scopedReportKey]);
+  }, [scopedReportKey, user?.id]);
 
   const prefetchReports = useCallback((
     period: ReportPeriod,
@@ -830,6 +1150,7 @@ export default function App() {
     setReportLoadingKey(null);
     setReportRevision((current) => current + 1);
   }, [user?.id, user?.timezone]);
+  invalidateReportsRef.current = () => invalidateReports();
 
   const loadReports = useCallback(async (force = false) => {
     const generation = activityRequest.current;
@@ -866,69 +1187,127 @@ export default function App() {
     user?.timezone,
   ]);
 
+  const refreshFocusReportsForTransition = useCallback((
+    transition: FocusTimerTransition,
+    ownerId: string,
+  ) => {
+    if (
+      focusOwnerRef.current !== ownerId
+      || !focusTransitionAffectsReports(transition)
+    ) {
+      return;
+    }
+
+    if (transition.requiresTaskRefresh) {
+      // A revision gap can contain multiple completed sessions whose dates are
+      // no longer present in the canonical timer snapshot.
+      invalidateReports();
+    } else {
+      const timezone = user?.timezone ?? "UTC";
+      invalidateReports(
+        dateTimeDateInTimeZone(
+          transition.previous?.timer?.started_at ?? null,
+          timezone,
+        ),
+        dateTimeDateInTimeZone(
+          transition.current.timer?.started_at ?? null,
+          timezone,
+        ),
+        localToday || todayInTimeZone(timezone),
+      );
+    }
+
+    if (activeViewRef.current !== "calendar") return;
+    const loader = loadReportsRef.current;
+    if (!loader) return;
+    void loader(true).catch((nextError) => {
+      if (focusOwnerRef.current !== ownerId) return;
+      showRetryableError(
+        `다른 기기의 타이머 기록을 새로 불러오지 못했습니다. ${errorMessage(nextError)}`,
+        () => loader(true),
+      );
+    });
+  }, [
+    invalidateReports,
+    localToday,
+    showRetryableError,
+    user?.timezone,
+  ]);
+  refreshFocusReportsRef.current = refreshFocusReportsForTransition;
+
   useEffect(() => {
     activeViewRef.current = activeView;
     loadReportsRef.current = loadReports;
   }, [activeView, loadReports]);
 
-  const loadDashboard = useCallback(async (nextFilters: Filters) => {
+  const loadDashboard = useCallback(async (
+    nextFilters: Filters,
+    ownerId: string,
+  ) => {
+    const requestNumber = ++dashboardRequest.current;
+    let observedTaskDataGeneration = taskDataGeneration.current;
     const [projectResult, taskResult, timerResult] =
       await Promise.allSettled([
-        api.projects(),
-        api.allTasks(apiFilters(nextFilters)),
-        api.timer(),
+        api.projects({ expectedOwnerId: ownerId }),
+        api.allTasks(
+          apiFilters(nextFilters),
+          { expectedOwnerId: ownerId },
+        ),
+        api.timer({ expectedOwnerId: ownerId }),
       ]);
 
+    if (
+      requestNumber !== dashboardRequest.current
+      || focusOwnerRef.current !== ownerId
+    ) {
+      return;
+    }
     if (projectResult.status === "fulfilled") {
       setProjects(projectResult.value.projects);
     }
-    if (taskResult.status === "fulfilled") {
-      setTasks(taskResult.value.tasks);
-      rememberTasks(taskResult.value.tasks);
-    }
-    if (timerResult.status === "fulfilled") {
-      applyTimerSnapshot(timerResult.value);
-    }
-
-    const failed = [projectResult, taskResult, timerResult].find(
-      (result) => result.status === "rejected",
-    );
-    if (failed?.status === "rejected") throw failed.reason;
-  }, [applyTimerSnapshot, rememberTasks]);
-
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      let authenticatedUser: User;
+    let taskPage = taskResult.status === "fulfilled"
+      ? taskResult.value
+      : null;
+    let taskFailure = taskResult.status === "rejected"
+      ? taskResult.reason
+      : null;
+    let taskFailed = taskResult.status === "rejected";
+    while (
+      observedTaskDataGeneration !== taskDataGeneration.current
+    ) {
+      observedTaskDataGeneration = taskDataGeneration.current;
       try {
-        const response = await api.me();
-        if (!active) return;
-        authenticatedUser = response.user;
+        taskPage = await api.allTasks(
+          apiFilters(nextFilters),
+          { expectedOwnerId: ownerId },
+        );
+        taskFailure = null;
+        taskFailed = false;
       } catch (nextError) {
-        if (!active) return;
-        if (!(nextError instanceof ApiError && nextError.status === 401)) {
-          setSessionError(errorMessage(nextError));
-        }
-        setSession("anonymous");
+        taskPage = null;
+        taskFailure = nextError;
+        taskFailed = true;
+      }
+      if (
+        requestNumber !== dashboardRequest.current
+        || focusOwnerRef.current !== ownerId
+      ) {
         return;
       }
+    }
+    if (taskPage) {
+      taskDataGeneration.current += 1;
+      setTasks(taskPage.tasks);
+      rememberTasks(taskPage.tasks);
+    }
+    if (timerResult.status === "fulfilled") {
+      focusSessionSync.applyCanonical(timerResult.value);
+    }
 
-      setUser(authenticatedUser);
-      setSessionError("");
-      try {
-        await loadDashboard(initialFilters);
-      } catch (nextError) {
-        if (!active) return;
-        showRetryableError(
-          `로그인했지만 일부 데이터를 불러오지 못했습니다. ${errorMessage(nextError)}`,
-          () => loadDashboard(initialFilters),
-        );
-      } finally {
-        if (active) setSession("authenticated");
-      }
-    })();
-    return () => { active = false; };
-  }, [loadDashboard, showRetryableError]);
+    if (projectResult.status === "rejected") throw projectResult.reason;
+    if (taskFailed) throw taskFailure;
+    if (timerResult.status === "rejected") throw timerResult.reason;
+  }, [focusSessionSync, rememberTasks, setTasks]);
 
   useEffect(() => {
     if (timer) {
@@ -946,25 +1325,6 @@ export default function App() {
     const timeout = window.setTimeout(() => setTimerEnded(false), 5_000);
     return () => window.clearTimeout(timeout);
   }, [activeView, timerEnded]);
-
-  useEffect(() => {
-    if (session !== "authenticated") return;
-    const restoreTimer = () => {
-      if (document.visibilityState === "hidden" || timerActionPending.current) return;
-      const requestNumber = ++timerRequest.current;
-      void api.timer().then((response) => {
-        if (requestNumber === timerRequest.current) applyTimerSnapshot(response);
-      }).catch(() => undefined);
-    };
-    window.addEventListener("focus", restoreTimer);
-    document.addEventListener("visibilitychange", restoreTimer);
-    const poll = window.setInterval(restoreTimer, 30_000);
-    return () => {
-      window.removeEventListener("focus", restoreTimer);
-      document.removeEventListener("visibilitychange", restoreTimer);
-      window.clearInterval(poll);
-    };
-  }, [applyTimerSnapshot, session]);
 
   useEffect(() => {
     if (session !== "authenticated" || !user) {
@@ -1023,12 +1383,16 @@ export default function App() {
 
   useEffect(() => {
     if (!timer || knownTasks[timer.task_id]) return;
+    const ownerId = user?.id ?? null;
+    if (!ownerId) return;
     let active = true;
-    void api.task(timer.task_id).then((task) => {
-      if (active) rememberTasks([task]);
+    const snapshot = focusSessionSync.getSnapshot();
+    if (!snapshot) return;
+    void refreshFocusTask(timer.task_id, snapshot, ownerId).then(() => {
+      if (!active) return;
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [knownTasks, rememberTasks, timer]);
+  }, [focusSessionSync, knownTasks, refreshFocusTask, timer, user?.id]);
 
   useEffect(() => {
     if (
@@ -1172,16 +1536,6 @@ export default function App() {
     activityAbortControllers.current.clear();
   }, []);
 
-  const refreshTrackedTask = useCallback(async (taskId: string) => {
-    const requestNumber = (trackedTaskRequest.current.get(taskId) ?? 0) + 1;
-    trackedTaskRequest.current.set(taskId, requestNumber);
-    const updated = await api.task(taskId);
-    if (trackedTaskRequest.current.get(taskId) === requestNumber) {
-      replaceTaskEverywhere(updated);
-    }
-    return updated;
-  }, [replaceTaskEverywhere]);
-
   const carryTrackedTaskSeconds = useCallback((
     taskId: string,
     trackedSeconds: number,
@@ -1211,45 +1565,38 @@ export default function App() {
     });
   }
 
-  function refreshFocusReportAfterTimer(
-    action: "start" | "pause" | "resume" | "stop",
-  ) {
-    if (action !== "pause" && action !== "stop") return;
-    invalidateReports(
-      localToday || todayInTimeZone(user?.timezone ?? "UTC"),
-    );
-    revalidateVisibleReport(
-      "타이머 상태는 변경됐지만 기록을 새로 불러오지 못했습니다.",
-    );
-  }
-
   const perform = useCallback(async (action: () => Promise<void>) => {
+    const generation = accountStateGeneration.current;
     setBusy(true);
     setError("");
     clearRetry();
     try {
       await action();
     } catch (nextError) {
+      if (nextError instanceof AccountStateChangedError) return;
       setError(errorMessage(nextError));
     } finally {
-      setBusy(false);
+      if (generation === accountStateGeneration.current) setBusy(false);
     }
   }, [clearRetry]);
 
   const performRead = useCallback(async (action: () => Promise<void>) => {
+    const generation = accountStateGeneration.current;
     setBusy(true);
     setError("");
     clearRetry();
     try {
       await action();
     } catch (nextError) {
+      if (nextError instanceof AccountStateChangedError) return;
       showRetryableError(errorMessage(nextError), action);
     } finally {
-      setBusy(false);
+      if (generation === accountStateGeneration.current) setBusy(false);
     }
   }, [clearRetry, showRetryableError]);
 
   const performCreate = useCallback(async (action: () => Promise<void>) => {
+    const generation = accountStateGeneration.current;
     setBusy(true);
     setError("");
     clearRetry();
@@ -1257,44 +1604,69 @@ export default function App() {
       await action();
       return true;
     } catch (nextError) {
+      if (nextError instanceof AccountStateChangedError) return false;
       setError(errorMessage(nextError));
       return false;
     } finally {
-      setBusy(false);
+      if (generation === accountStateGeneration.current) setBusy(false);
     }
   }, [clearRetry]);
 
+  const runForCurrentAccount = useCallback(async <Result,>(
+    action: (ownerId: string) => Promise<Result>,
+  ): Promise<Result> => {
+    const ownerId = focusOwnerRef.current;
+    const generation = accountStateGeneration.current;
+    if (!ownerId) throw new AccountStateChangedError();
+    let result: Result;
+    try {
+      result = await action(ownerId);
+    } catch (nextError) {
+      if (nextError instanceof ApiAccountChangedError) {
+        throw new AccountStateChangedError();
+      }
+      throw nextError;
+    }
+    if (
+      generation !== accountStateGeneration.current
+      || focusOwnerRef.current !== ownerId
+    ) {
+      throw new AccountStateChangedError();
+    }
+    return result;
+  }, []);
+
   const executeTaskMutation = useCallback(async <Result,>(
     taskId: string,
-    action: () => Promise<Result>,
+    action: (ownerId: string) => Promise<Result>,
   ): Promise<Result> => {
     if (pendingTaskIdsRef.current.has(taskId)) {
       throw new Error("이 할 일의 변경을 저장하는 중입니다.");
     }
 
-    taskRequest.current += 1;
-    dayPlanRequest.current += 1;
-    taskLoadAbortController.current?.abort();
-    dayPlanAbortController.current?.abort();
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+    const generation = accountStateGeneration.current;
     try {
-      return await action();
+      return await runForCurrentAccount(action);
     } finally {
-      pendingTaskIdsRef.current.delete(taskId);
-      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+      if (generation === accountStateGeneration.current) {
+        pendingTaskIdsRef.current.delete(taskId);
+        setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+      }
     }
-  }, []);
+  }, [runForCurrentAccount]);
 
   const runTaskMutation = useCallback(async <Result,>(
     taskId: string,
-    action: () => Promise<Result>,
+    action: (ownerId: string) => Promise<Result>,
   ): Promise<Result | null> => {
     setError("");
     clearRetry();
     try {
       return await executeTaskMutation(taskId, action);
     } catch (nextError) {
+      if (nextError instanceof AccountStateChangedError) return null;
       setError(errorMessage(nextError));
       return null;
     }
@@ -1306,76 +1678,125 @@ export default function App() {
     password: string,
     timezone: string,
   ) {
+    const attempt: AuthenticationAttemptState = {
+      authGeneration: authEventGeneration.current,
+      accountGeneration: accountStateGeneration.current,
+      ownerId: focusOwnerRef.current,
+    };
     const response = mode === "login"
       ? await api.login(email, password)
       : await api.register(email, password, timezone);
-    await finishAuthentication(response.user);
+    await finishAuthentication(response.user, attempt);
   }
 
-  async function finishAuthentication(nextUser: User) {
-    setUser(nextUser);
+  async function currentAuthenticatedUser(
+    expectedOwnerId: string,
+  ): Promise<User | null> {
+    for (let validationAttempt = 0; validationAttempt < 3; validationAttempt += 1) {
+      const client = getSupabaseClient();
+      const before = await client.auth.getSession();
+      if (
+        before.error
+        || !before.data.session
+        || before.data.session.user.id !== expectedOwnerId
+      ) {
+        return null;
+      }
+      const accessToken = before.data.session.access_token;
+      const response = await api.me({ expectedOwnerId });
+      const after = await client.auth.getSession();
+      if (
+        after.error
+        || !after.data.session
+        || after.data.session.user.id !== expectedOwnerId
+      ) {
+        return null;
+      }
+      if (after.data.session.access_token !== accessToken) continue;
+      return response.user.id === expectedOwnerId ? response.user : null;
+    }
+    return null;
+  }
+
+  async function finishAuthentication(
+    nextUser: User,
+    attempt: AuthenticationAttemptState,
+  ) {
+    let authenticatedUser = nextUser;
+    if (!authenticationAttemptIsCurrent(attempt, {
+      authGeneration: authEventGeneration.current,
+      accountGeneration: accountStateGeneration.current,
+      ownerId: focusOwnerRef.current,
+    })) {
+      const currentUser = await currentAuthenticatedUser(nextUser.id);
+      if (!currentUser) return;
+      authenticatedUser = currentUser;
+    }
+    authEventGeneration.current += 1;
+    accountStateGeneration.current += 1;
+    const authGeneration = authEventGeneration.current;
+    const accountGeneration = accountStateGeneration.current;
+    const authenticationIsCurrent = () =>
+      authEventGeneration.current === authGeneration
+      && accountStateGeneration.current === accountGeneration
+      && focusOwnerRef.current === authenticatedUser.id;
+    dashboardRequest.current += 1;
+    focusTaskRefreshQueue.clear();
+    focusOwnerRef.current = authenticatedUser.id;
+    setUser(authenticatedUser);
     setFilters(initialFilters);
     setSessionError("");
     setSession("checking");
     try {
-      await loadDashboard(initialFilters);
+      await loadDashboard(initialFilters, authenticatedUser.id);
     } catch (nextError) {
+      if (!authenticationIsCurrent()) return;
       showRetryableError(
         `로그인했지만 일부 데이터를 불러오지 못했습니다. ${errorMessage(nextError)}`,
-        () => loadDashboard(initialFilters),
+        () => loadDashboard(initialFilters, authenticatedUser.id),
       );
     } finally {
-      setSession("authenticated");
+      if (authenticationIsCurrent()) {
+        setSession("authenticated");
+      }
     }
   }
 
   async function authenticateGoogle(token: string, nonce: string) {
+    const attempt: AuthenticationAttemptState = {
+      authGeneration: authEventGeneration.current,
+      accountGeneration: accountStateGeneration.current,
+      ownerId: focusOwnerRef.current,
+    };
     const response = await api.loginWithGoogleIdToken(token, nonce);
-    await finishAuthentication(response.user);
+    await finishAuthentication(response.user, attempt);
   }
 
   async function logout() {
     await perform(async () => {
-      await api.logout();
-      draftOwnerRef.current = null;
-      taskDraftSync.detachAllDrafts();
-      taskRequest.current += 1;
-      timerRequest.current += 1;
-      timerMutation.current += 1;
-      dayPlanRequest.current += 1;
-      taskLoadAbortController.current?.abort();
-      dayPlanAbortController.current?.abort();
-      invalidateReports();
-      setUser(null);
-      setProjects([]);
-      const emptyTaskState = createTaskEntityState();
-      taskEntityStateRef.current = emptyTaskState;
-      setTaskEntityState(emptyTaskState);
-      hadActiveTimer.current = false;
-      timerTaskBaselineRef.current = null;
-      setTimer(null);
-      setTimerEnded(false);
-      setTimerObservation({ seconds: 0, at: performance.now() });
-      setTimerPending(false);
-      timerActionPending.current = false;
-      pendingTaskIdsRef.current.clear();
-      setPendingTaskIds(new Set());
-      setDayOffset(0);
-      setReportPeriod("month");
-      setReportAnchor("");
-      didAutoSelectTask.current = false;
-      clearTaskSelection();
-      setSession("anonymous");
+      const result = await runForCurrentAccount((ownerId) =>
+        api.logout({ expectedOwnerId: ownerId })
+      );
+      if (focusOwnerRef.current) resetAccountState("anonymous");
+      if (result.remoteRevocationFailed) {
+        reportClientError(
+          new Error("The local session was cleared but remote revocation failed"),
+          { source: "logout-remote-revocation" },
+        );
+      }
     });
   }
 
   const createTask = (input: TaskInput, idempotencyKey: string) =>
     performCreate(async () => {
-      taskRequest.current += 1;
-      dayPlanRequest.current += 1;
-      taskLoadAbortController.current?.abort();
-      dayPlanAbortController.current?.abort();
-      const created = await api.createTask(input, idempotencyKey);
+      const created = await runForCurrentAccount(
+        (ownerId) =>
+          api.createTask(
+            input,
+            idempotencyKey,
+            { expectedOwnerId: ownerId },
+          ),
+      );
       insertTaskEverywhere(created);
       selectOnlyTask(created.id);
       const affectedDate = created.scheduled_date
@@ -1389,6 +1810,7 @@ export default function App() {
     });
 
   const completeTask = async (task: Task, completed: boolean) => {
+    const operationGeneration = accountStateGeneration.current;
     const completesActiveTimer = completed && timer?.task_id === task.id;
     const idempotencyKey = newIdempotencyKey();
     const optimisticTask: Task = {
@@ -1402,10 +1824,11 @@ export default function App() {
     replaceTaskEverywhere(optimisticTask);
     const updated = await runTaskMutation(
       task.id,
-      async () => {
+      async (ownerId) => {
         const completionOptions = {
           baseVersion: task.version,
           idempotencyKey,
+          expectedOwnerId: ownerId,
         };
         try {
           return await api.complete(task.id, completed, completionOptions);
@@ -1415,7 +1838,9 @@ export default function App() {
             return await api.complete(task.id, completed, completionOptions);
           } catch (retryError) {
             try {
-              const canonical = await api.task(task.id);
+              const canonical = await api.task(task.id, {
+                expectedOwnerId: ownerId,
+              });
               const stateMatches = completed
                 ? Boolean(canonical.completed_at)
                 : canonical.completed_at === null;
@@ -1432,28 +1857,45 @@ export default function App() {
       },
     );
     if (!updated) {
-      replaceTaskEverywhere(task);
+      if (operationGeneration === accountStateGeneration.current) {
+        replaceTaskEverywhere(task);
+      }
       return;
     }
     replaceTaskEverywhere(updated);
     if (completesActiveTimer && updated.completed_at) {
       // Completion and timer stop are one server transaction. Invalidate any
       // older timer reads before reflecting that canonical outcome locally.
-      timerRequest.current += 1;
       timerMutation.current += 1;
       timerActionPending.current = false;
       timerTaskBaselineRef.current = null;
       setTimerPending(false);
       setTimer(null);
       setTimerObservation({ seconds: 0, at: performance.now() });
+      try {
+        await runForCurrentAccount(
+          () => focusSessionSync.reconcile("completion"),
+        );
+      } catch (nextError) {
+        if (nextError instanceof AccountStateChangedError) return;
+        setError(
+          `완료 상태는 저장됐지만 타이머 상태를 새로 불러오지 못했습니다. ${errorMessage(nextError)}`,
+        );
+      }
     }
 
     let nextOccurrence: Task | null = null;
     if (updated.next_occurrence_id) {
       try {
-        nextOccurrence = await api.task(updated.next_occurrence_id);
+        nextOccurrence = await runForCurrentAccount(
+          (ownerId) =>
+            api.task(updated.next_occurrence_id as string, {
+              expectedOwnerId: ownerId,
+            }),
+        );
         insertTaskEverywhere(nextOccurrence);
       } catch (nextError) {
+        if (nextError instanceof AccountStateChangedError) return;
         setError(
           `완료 상태는 저장됐지만 다음 반복 일정을 불러오지 못했습니다. ${errorMessage(nextError)}`,
         );
@@ -1493,9 +1935,10 @@ export default function App() {
     try {
       updated = await executeTaskMutation(
         id,
-        () => api.updateTask(id, changes, {
+        (ownerId) => api.updateTask(id, changes, {
           baseVersion: Number.isFinite(baseVersion) ? baseVersion : undefined,
           signal: context.signal,
+          expectedOwnerId: ownerId,
         }),
       );
     } catch (nextError) {
@@ -1532,7 +1975,8 @@ export default function App() {
   );
   const loadLatestTaskForDraftConflict = useCallback(async (taskId: string) => {
     const owner = user?.id ?? null;
-    const latest = await api.task(taskId);
+    if (!owner) throw new Error("Task draft owner changed");
+    const latest = await api.task(taskId, { expectedOwnerId: owner });
     if (draftOwnerRef.current !== owner) {
       throw new Error("Task draft owner changed");
     }
@@ -1551,6 +1995,345 @@ export default function App() {
       && validateTaskScheduleInput(candidate.values).valid,
     onSaveError: (nextError) => setError(errorMessage(nextError)),
   });
+  detachAllDraftsRef.current = taskDraftSync.detachAllDrafts;
+
+  const resetAccountState = useCallback((
+    nextSession: "anonymous" | "checking",
+  ) => {
+    authEventGeneration.current += 1;
+    accountStateGeneration.current += 1;
+    dashboardRequest.current += 1;
+    taskRequest.current += 1;
+    taskDataGeneration.current += 1;
+    timerMutation.current += 1;
+    dayPlanRequest.current += 1;
+    focusOwnerRef.current = null;
+    focusTaskRefreshQueue.clear();
+    draftOwnerRef.current = null;
+    detachAllDraftsRef.current();
+    trackedTaskRequest.current.clear();
+    taskLoadAbortController.current?.abort();
+    dayPlanAbortController.current?.abort();
+    invalidateReportsRef.current();
+
+    setUser(null);
+    setProjects([]);
+    const emptyTaskState = createTaskEntityState();
+    taskEntityStateRef.current = emptyTaskState;
+    setTaskEntityState(emptyTaskState);
+    hadActiveTimer.current = false;
+    timerTaskBaselineRef.current = null;
+    setTimer(null);
+    setTimerEnded(false);
+    setTimerObservation({ seconds: 0, at: performance.now() });
+    setTimerPending(false);
+    timerActionPending.current = false;
+    pendingTaskIdsRef.current.clear();
+    setPendingTaskIds(new Set());
+    setFilters(initialFilters);
+    setDayOffset(0);
+    setReportPeriod("month");
+    setReportAnchor("");
+    setLocalToday("");
+    didAutoSelectTask.current = false;
+    setComposerOpen(false);
+    setProjectComposerOpen(false);
+    setActiveView("today");
+    clearTaskSelection();
+    setSessionError("");
+    sessionBootstrapRetryRef.current = null;
+    setSessionRetrying(false);
+    setError("");
+    setBusy(false);
+    setRetrying(false);
+    clearRetry();
+    setSession(nextSession);
+  }, [
+    clearRetry,
+    clearTaskSelection,
+    focusTaskRefreshQueue,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    let automaticRetryTimer: number | null = null;
+    const client = getSupabaseClient();
+    const bootstrapIsCurrent = (ownerId: string, generation: number) =>
+      active
+      && generation === authEventGeneration.current
+      && focusOwnerRef.current === ownerId;
+
+    function clearAutomaticRetry() {
+      if (automaticRetryTimer === null) return;
+      window.clearTimeout(automaticRetryTimer);
+      automaticRetryTimer = null;
+    }
+
+    function clearBootstrapRetry() {
+      clearAutomaticRetry();
+      sessionBootstrapRetryRef.current = null;
+    }
+
+    const readCurrentAuthSession = () =>
+      readAuthSessionWithin(() => client.auth.getSession());
+
+    function startOwnerBootstrap(ownerId: string) {
+      clearBootstrapRetry();
+      focusOwnerRef.current = ownerId;
+      const generation = authEventGeneration.current;
+      window.setTimeout(() => {
+        void bootstrapOwner(ownerId, generation, 1);
+      }, 0);
+    }
+
+    function beginOwnerBootstrap(ownerId: string) {
+      resetAccountState("checking");
+      startOwnerBootstrap(ownerId);
+    }
+
+    async function reconcileBootstrapFailure(
+      nextError: unknown,
+      ownerId: string,
+      generation: number,
+    ): Promise<boolean> {
+      let storedOwnerId: string | null | undefined;
+      try {
+        const current = await readCurrentAuthSession();
+        if (!current.error) {
+          storedOwnerId = current.data.session?.user.id ?? null;
+        }
+      } catch {
+        storedOwnerId = undefined;
+      }
+      if (!bootstrapIsCurrent(ownerId, generation)) return true;
+
+      if (storedOwnerId !== undefined && storedOwnerId !== ownerId) {
+        clearBootstrapRetry();
+        if (storedOwnerId) beginOwnerBootstrap(storedOwnerId);
+        else resetAccountState("anonymous");
+        return true;
+      }
+      if (
+        nextError instanceof ApiAccountChangedError
+        && storedOwnerId === ownerId
+      ) {
+        // A different login session for the same account won the terminal
+        // /auth/me clear CAS. Bootstrap that stored lineage instead of
+        // incorrectly sending the user to the login screen.
+        clearBootstrapRetry();
+        beginOwnerBootstrap(ownerId);
+        return true;
+      }
+      if (!isTerminalAuthBootstrapError(nextError)) return false;
+
+      clearBootstrapRetry();
+      resetAccountState("anonymous");
+      setSessionError(
+        nextError instanceof ApiError && nextError.status === 401
+          ? "로그인 세션이 만료되었습니다. 다시 로그인해 주세요."
+          : errorMessage(nextError),
+      );
+      return true;
+    }
+
+    function registerBootstrapRetry(
+      nextError: unknown,
+      ownerId: string,
+      generation: number,
+      automaticRetriesRemaining: number,
+    ) {
+      if (!bootstrapIsCurrent(ownerId, generation)) return;
+      setSession("checking");
+      setSessionError(
+        `로그인 정보를 불러오지 못했습니다. ${errorMessage(nextError)}`,
+      );
+      const retry = () => {
+        if (!bootstrapIsCurrent(ownerId, generation)) return;
+        clearBootstrapRetry();
+        void bootstrapOwner(ownerId, generation, 0);
+      };
+      sessionBootstrapRetryRef.current = retry;
+      if (
+        automaticRetriesRemaining > 0
+        && navigator.onLine !== false
+      ) {
+        automaticRetryTimer = window.setTimeout(retry, 1_200);
+      }
+    }
+
+    async function bootstrapOwner(
+      ownerId: string,
+      generation: number,
+      automaticRetriesRemaining: number,
+    ) {
+      if (!bootstrapIsCurrent(ownerId, generation)) return;
+      clearBootstrapRetry();
+      setSessionRetrying(true);
+      setSessionError("");
+
+      try {
+        let response: { user: User };
+        try {
+          response = await api.me({ expectedOwnerId: ownerId });
+        } catch (nextError) {
+          if (
+            await reconcileBootstrapFailure(
+              nextError,
+              ownerId,
+              generation,
+            )
+          ) {
+            return;
+          }
+          registerBootstrapRetry(
+            nextError,
+            ownerId,
+            generation,
+            automaticRetriesRemaining,
+          );
+          return;
+        }
+        if (!bootstrapIsCurrent(ownerId, generation)) return;
+        if (response.user.id !== ownerId) {
+          const mismatchError = new Error(
+            "Authenticated profile does not match the active session",
+          );
+          reportClientError(mismatchError, {
+            source: "auth-bootstrap-owner-mismatch",
+            extra: {
+              expectedOwnerId: ownerId,
+              receivedOwnerId: response.user.id,
+            },
+          });
+          clearBootstrapRetry();
+          resetAccountState("anonymous");
+          setSessionError(
+            "로그인 세션과 사용자 정보가 일치하지 않습니다. 다시 로그인해 주세요.",
+          );
+          return;
+        }
+
+        setUser(response.user);
+        setFilters(initialFilters);
+        setSessionError("");
+        try {
+          await loadDashboard(initialFilters, ownerId);
+        } catch (nextError) {
+          if (
+            await reconcileBootstrapFailure(
+              nextError,
+              ownerId,
+              generation,
+            )
+          ) {
+            return;
+          }
+          if (!bootstrapIsCurrent(ownerId, generation)) return;
+          showRetryableError(
+            `로그인했지만 일부 데이터를 불러오지 못했습니다. ${
+              errorMessage(nextError)
+            }`,
+            () => loadDashboard(initialFilters, ownerId),
+          );
+        }
+        if (bootstrapIsCurrent(ownerId, generation)) {
+          setSession("authenticated");
+        }
+      } finally {
+        if (bootstrapIsCurrent(ownerId, generation)) {
+          setSessionRetrying(false);
+        }
+      }
+    }
+
+    function registerSessionReadRetry(
+      nextError: unknown,
+      generation: number,
+      automaticRetriesRemaining: number,
+    ) {
+      if (!active || generation !== authEventGeneration.current) return;
+      setSession("checking");
+      setSessionRetrying(false);
+      setSessionError(
+        `로그인 세션을 확인하지 못했습니다. ${errorMessage(nextError)}`,
+      );
+      const retry = () => {
+        if (!active || generation !== authEventGeneration.current) return;
+        clearBootstrapRetry();
+        void reconcileStoredSession(generation, 0);
+      };
+      sessionBootstrapRetryRef.current = retry;
+      if (
+        automaticRetriesRemaining > 0
+        && navigator.onLine !== false
+      ) {
+        automaticRetryTimer = window.setTimeout(retry, 1_200);
+      }
+    }
+
+    async function reconcileStoredSession(
+      generation: number,
+      automaticRetriesRemaining: number,
+    ) {
+      if (!active || generation !== authEventGeneration.current) return;
+      clearBootstrapRetry();
+      setSessionRetrying(true);
+      let current;
+      try {
+        current = await readCurrentAuthSession();
+        if (current.error) throw current.error;
+      } catch (nextError) {
+        registerSessionReadRetry(
+          nextError,
+          generation,
+          automaticRetriesRemaining,
+        );
+        return;
+      }
+      if (!active || generation !== authEventGeneration.current) return;
+      setSessionRetrying(false);
+      const storedOwnerId = current.data.session?.user.id ?? null;
+      if (storedOwnerId) startOwnerBootstrap(storedOwnerId);
+      else resetAccountState("anonymous");
+    }
+
+    const { data: { subscription } } = client.auth.onAuthStateChange(
+      (event, nextAuthSession) => {
+        if (!active) return;
+        const nextOwnerId = nextAuthSession?.user.id ?? null;
+        const action = accountAuthChangeAction(
+          event,
+          focusOwnerRef.current,
+          nextOwnerId,
+        );
+        if (action === "ignore") return;
+        // Clear account data synchronously, then reconcile against storage.
+        // BroadcastChannel senders do not provide a global ordering guarantee,
+        // so a late SIGNED_OUT must not erase a newer stored sign-in.
+        clearBootstrapRetry();
+        resetAccountState("checking");
+        const reconciliationGeneration = authEventGeneration.current;
+        window.setTimeout(() => {
+          void reconcileStoredSession(reconciliationGeneration, 1);
+        }, 0);
+      },
+    );
+    const initialReconciliationGeneration = authEventGeneration.current;
+    window.setTimeout(() => {
+      void reconcileStoredSession(initialReconciliationGeneration, 1);
+    }, 0);
+    const retryWhenOnline = () => sessionBootstrapRetryRef.current?.();
+    window.addEventListener("online", retryWhenOnline);
+
+    return () => {
+      active = false;
+      clearBootstrapRetry();
+      authEventGeneration.current += 1;
+      window.removeEventListener("online", retryWhenOnline);
+      subscription.unsubscribe();
+    };
+  }, [loadDashboard, resetAccountState, showRetryableError]);
+
   useEffect(() => {
     const nextOwner = user?.id ?? null;
     if (draftOwnerRef.current === nextOwner) return;
@@ -1560,10 +2343,11 @@ export default function App() {
 
   const deleteTaskOnServer = async (task: Task): Promise<boolean> => {
     const idempotencyKey = newIdempotencyKey();
-    const deleted = await runTaskMutation(task.id, async () => {
+    const deleted = await runTaskMutation(task.id, async (ownerId) => {
       const deleteOptions = {
         baseVersion: task.version,
         idempotencyKey,
+        expectedOwnerId: ownerId,
       };
       try {
         await api.deleteTask(task.id, deleteOptions);
@@ -1573,7 +2357,7 @@ export default function App() {
           await api.deleteTask(task.id, deleteOptions);
         } catch (retryError) {
           try {
-            await api.task(task.id);
+            await api.task(task.id, { expectedOwnerId: ownerId });
           } catch (lookupError) {
             if (lookupError instanceof ApiError && lookupError.status === 404) {
               return true;
@@ -1589,6 +2373,7 @@ export default function App() {
   };
 
   const deleteSelectedTasks = async (): Promise<void> => {
+    const operationGeneration = accountStateGeneration.current;
     if (selectedTasks.length === 0) return;
     if (
       timer
@@ -1616,7 +2401,10 @@ export default function App() {
           };
         }
         try {
-          const canonical = await api.task(task.id);
+          const canonical = await runForCurrentAccount(
+            (ownerId) =>
+              api.task(task.id, { expectedOwnerId: ownerId }),
+          );
           return {
             task,
             canonical,
@@ -1641,6 +2429,7 @@ export default function App() {
         }
       },
     );
+    if (operationGeneration !== accountStateGeneration.current) return;
     const deletedIds = new Set(
       results.filter((result) => result.deleted).map((result) => result.task.id),
     );
@@ -1711,13 +2500,31 @@ export default function App() {
     action: "start" | "pause" | "resume" | "stop",
     task?: Task,
   ): Promise<boolean> {
+    const mutationOwner = focusOwnerRef.current;
+    if (!mutationOwner) return false;
+    const accountGeneration = accountStateGeneration.current;
+    const accountIsCurrent = () =>
+      focusOwnerRef.current === mutationOwner
+      && accountStateGeneration.current === accountGeneration;
+    if (!accountIsCurrent()) return false;
     if (timerActionPending.current) return false;
-    if (action === "pause" || action === "stop") {
-      taskRequest.current += 1;
-      dayPlanRequest.current += 1;
-      taskLoadAbortController.current?.abort();
-      dayPlanAbortController.current?.abort();
+    let baseRevision = focusSessionSync.getRevision();
+    if (baseRevision < 0) {
+      try {
+        await focusSessionSync.reconcile("initial");
+        if (!accountIsCurrent()) return false;
+        baseRevision = focusSessionSync.getRevision();
+      } catch (nextError) {
+        if (!accountIsCurrent()) return false;
+        setError(errorMessage(nextError));
+        return false;
+      }
     }
+    if (baseRevision < 0) {
+      setError("타이머의 최신 상태를 확인한 뒤 다시 시도해 주세요.");
+      return false;
+    }
+    if (!accountIsCurrent()) return false;
 
     const mutationNumber = ++timerMutation.current;
     const previousTimer = timer;
@@ -1760,10 +2567,10 @@ export default function App() {
     let mutationApplied = false;
     let serverStateConfirmed = false;
     let unknownOutcome = false;
-    let deferredReconciliation = false;
+    let forceReconciliation = false;
 
     timerActionPending.current = true;
-    timerRequest.current += 1;
+    const mutationLease = focusSessionSync.beginMutation();
     setTimerPending(true);
     setError("");
     clearRetry();
@@ -1793,87 +2600,80 @@ export default function App() {
 
     try {
       let response: TimerSnapshot;
+      const commandOptions = {
+        idempotencyKey,
+        expectedTimerId: action === "start" ? null : previousTimer?.id ?? null,
+        baseRevision,
+        expectedOwnerId: mutationOwner,
+      };
+      if (action !== "start" && commandOptions.expectedTimerId === null) {
+        throw new Error("변경할 활성 타이머가 없습니다.");
+      }
       try {
-        response = await api.timerAction(action, task?.id, idempotencyKey);
+        response = await api.timerAction(action, task?.id, commandOptions);
       } catch (initialError) {
         if (!isUnknownTimerMutationError(initialError)) throw initialError;
         unknownOutcome = true;
-        response = await api.timerAction(action, task?.id, idempotencyKey);
+        response = await api.timerAction(action, task?.id, commandOptions);
       }
       if (unknownOutcome) {
         // An idempotency replay can contain the snapshot captured by the first
         // attempt. Re-read current state so a delayed response does not move
         // the displayed clock backwards.
-        response = await api.timer();
+        response = await api.timer({ expectedOwnerId: mutationOwner });
       }
       if (mutationNumber !== timerMutation.current) return false;
-      applyTimerSnapshot(response);
+      focusSessionSync.applyCanonical(response);
       serverStateConfirmed = true;
+      const confirmedSnapshot = focusSessionSync.getSnapshot() ?? response;
       mutationApplied = timerMutationApplied(
-        response,
+        confirmedSnapshot,
         action,
         task?.id ?? previousTimer?.task_id,
+        baseRevision,
       );
       if (!mutationApplied) {
         throw new Error("서버가 요청한 타이머 상태를 확인하지 못했습니다.");
       }
     } catch (nextError) {
       if (mutationNumber !== timerMutation.current) return false;
-      if (unknownOutcome || isUnknownTimerMutationError(nextError)) {
-        try {
-          const response = await api.timer();
-          if (mutationNumber !== timerMutation.current) return false;
-          applyTimerSnapshot(response);
+      const shouldReadCanonical = (
+        nextError instanceof ApiError && nextError.status === 409
+      ) || unknownOutcome || isUnknownTimerMutationError(nextError);
+      if (shouldReadCanonical) {
+        const conflictSnapshot = timerSnapshotFromConflict(nextError);
+        if (conflictSnapshot) {
+          focusSessionSync.applyCanonical(conflictSnapshot);
           serverStateConfirmed = true;
+          const confirmedSnapshot =
+            focusSessionSync.getSnapshot() ?? conflictSnapshot;
           mutationApplied = timerMutationApplied(
-            response,
+            confirmedSnapshot,
             action,
             task?.id ?? previousTimer?.task_id,
+            baseRevision,
           );
-        } catch {
-          deferredReconciliation = true;
-          window.setTimeout(() => {
-            if (mutationNumber !== timerMutation.current) return;
-            const requestNumber = ++timerRequest.current;
-            void api.timer().then((response) => {
-              if (
-                mutationNumber === timerMutation.current
-                && requestNumber === timerRequest.current
-              ) {
-                applyTimerSnapshot(response);
-                if (
-                  (action === "pause" || action === "stop")
-                  && previousTimer
-                  && timerMutationApplied(
-                    response,
-                    action,
-                    previousTimer.task_id,
-                  )
-                ) {
-                  if (trackedSecondsAtIntent !== null) {
-                    carryTrackedTaskSeconds(
-                      previousTimer.task_id,
-                      trackedSecondsAtIntent,
-                    );
-                  }
-                  void refreshTrackedTask(previousTimer.task_id)
-                    .catch(() => undefined);
-                }
-                if (timerMutationApplied(
-                  response,
-                  action,
-                  task?.id ?? previousTimer?.task_id,
-                )) {
-                  refreshFocusReportAfterTimer(action);
-                }
-              }
-            }).catch(() => undefined).finally(() => {
-              if (mutationNumber === timerMutation.current) {
-                timerActionPending.current = false;
-                setTimerPending(false);
-              }
-            });
-          }, 1_500);
+        }
+        try {
+          const response = await api.timer({
+            expectedOwnerId: mutationOwner,
+          });
+          if (mutationNumber !== timerMutation.current) return false;
+          focusSessionSync.applyCanonical(response);
+          serverStateConfirmed = true;
+          const confirmedSnapshot = focusSessionSync.getSnapshot() ?? response;
+          mutationApplied = timerMutationApplied(
+            confirmedSnapshot,
+            action,
+            task?.id ?? previousTimer?.task_id,
+            baseRevision,
+          );
+        } catch (reconciliationError) {
+          forceReconciliation = true;
+          reportClientError(reconciliationError, {
+            source: "focus-mutation-reconciliation",
+            extra: { action },
+          });
         }
       }
 
@@ -1892,15 +2692,51 @@ export default function App() {
       }
       if (!mutationApplied) setError(errorMessage(nextError));
     } finally {
+      let finalReconciliationSucceeded = false;
+      try {
+        await mutationLease.finish({
+          reconcile: forceReconciliation,
+          reason: forceReconciliation ? "conflict" : "mutation",
+        });
+        finalReconciliationSucceeded = true;
+      } catch (nextError) {
+        reportClientError(nextError, {
+          source: "focus-mutation-final-reconciliation",
+          extra: { action },
+        });
+      }
       if (
         mutationNumber === timerMutation.current
-        && !deferredReconciliation
+        && finalReconciliationSucceeded
+        && !mutationApplied
       ) {
+        const reconciledSnapshot = focusSessionSync.getSnapshot();
+        if (
+          reconciledSnapshot
+          && timerMutationApplied(
+            reconciledSnapshot,
+            action,
+            task?.id ?? previousTimer?.task_id,
+            baseRevision,
+          )
+        ) {
+          mutationApplied = true;
+          setError("");
+          if (action === "start" && task) {
+            selectOnlyTask(task.id);
+            setActiveView("focus");
+          }
+        }
+      }
+      if (mutationNumber === timerMutation.current) {
         timerActionPending.current = false;
         setTimerPending(false);
       }
     }
 
+    if (!accountIsCurrent() || mutationNumber !== timerMutation.current) {
+      return false;
+    }
     if (
       mutationApplied
       && (action === "pause" || action === "stop")
@@ -1912,11 +2748,11 @@ export default function App() {
           trackedSecondsAtIntent,
         );
       }
-      void refreshTrackedTask(previousTimer.task_id).catch((nextError) => {
+      void refreshTrackedTask(previousTimer.task_id, mutationOwner).catch((nextError) => {
+        if (!accountIsCurrent()) return;
         setError(`타이머 상태는 변경됐지만 누적 시간을 새로 불러오지 못했습니다. ${errorMessage(nextError)}`);
       });
     }
-    if (mutationApplied) refreshFocusReportAfterTimer(action);
     return mutationApplied;
   }
 
@@ -2025,13 +2861,20 @@ export default function App() {
   }
 
   if (session === "checking") {
-    return <AppLoading />;
+    return (
+      <AppLoading
+        error={sessionError}
+        retrying={sessionRetrying}
+        onRetry={retrySessionBootstrap}
+      />
+    );
   }
 
   if (session === "anonymous") {
     return (
       <AuthScreen
         initialError={sessionError}
+        authStorageUpgradeNotice={hasLegacyAuthRetirementNotice()}
         onAuthenticate={authenticate}
         onGoogleCredential={authenticateGoogle}
         onGoogle={async () => {
@@ -2297,14 +3140,23 @@ export default function App() {
                   user={user}
                   busy={busy}
                   onUpdate={(timezone) => perform(async () => {
-                    const response = await api.updateMe(timezone);
+                    const response = await runForCurrentAccount(
+                      (ownerId) =>
+                        api.updateMe(timezone, {
+                          expectedOwnerId: ownerId,
+                        }),
+                    );
                     invalidateReports();
                     setUser(response.user);
                     setReportAnchor(todayInTimeZone(response.user.timezone));
                     await loadTasks(filters);
                   })}
                 />
-                <button className="text-button danger" disabled={busy} onClick={() => void logout()}>
+                <button
+                  className="text-button danger"
+                  disabled={busy || timerPending}
+                  onClick={() => void logout()}
+                >
                   로그아웃
                 </button>
               </section>
@@ -2312,17 +3164,29 @@ export default function App() {
                 projects={projects}
                 busy={busy}
                 onUpdate={(project, name) => perform(async () => {
-                  const updated = await api.updateProject(project.id, {
-                    name,
-                    color: project.color,
-                  });
+                  const updated = await runForCurrentAccount(
+                    (ownerId) =>
+                      api.updateProject(
+                        project.id,
+                        {
+                          name,
+                          color: project.color,
+                        },
+                        { expectedOwnerId: ownerId },
+                      ),
+                  );
                   setProjects((current) =>
                     current.map((item) => item.id === updated.id ? updated : item),
                   );
                 })}
                 onDelete={(project) => perform(async () => {
                   if (!window.confirm(`“${project.name}” 프로젝트를 삭제할까요?`)) return;
-                  await api.deleteProject(project.id);
+                  await runForCurrentAccount(
+                    (ownerId) =>
+                      api.deleteProject(project.id, {
+                        expectedOwnerId: ownerId,
+                      }),
+                  );
                   if (filters.projectId === project.id) {
                     const nextFilters = { ...filters, projectId: "" };
                     setFilters(nextFilters);
@@ -2370,10 +3234,14 @@ export default function App() {
           busy={busy}
           onClose={() => setProjectComposerOpen(false)}
           onCreate={(name, idempotencyKey) => performCreate(async () => {
-            const project = await api.createProject(
-              name,
-              null,
-              idempotencyKey,
+            const project = await runForCurrentAccount(
+              (ownerId) =>
+                api.createProject(
+                  name,
+                  null,
+                  idempotencyKey,
+                  { expectedOwnerId: ownerId },
+                ),
             );
             setProjects((current) => [...current, project]);
           })}
