@@ -12,6 +12,7 @@ import {
   dateValue,
   idempotencyKey,
   localTimeValue,
+  MAX_JSON_BODY_BYTES,
   readJsonObject,
   timestampValue,
   timezoneValue,
@@ -127,7 +128,7 @@ Deno.test("JSON reader drains an oversized body without waiting for transport ca
     finishCancellation = resolve;
   });
   const chunks = [
-    new Uint8Array(64 * 1024),
+    new Uint8Array(MAX_JSON_BODY_BYTES),
     new Uint8Array([0]),
     new Uint8Array([0]),
   ];

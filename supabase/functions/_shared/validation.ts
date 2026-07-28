@@ -9,7 +9,9 @@ const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const RFC3339_PATTERN =
   /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
-const MAX_BODY_BYTES = 64 * 1024;
+// Keep the application limit below Supabase's 64 KiB local gateway stream
+// boundary so oversized requests reach the function and receive a stable 413.
+export const MAX_JSON_BODY_BYTES = 48 * 1024;
 
 export function validationError(message: string, details?: unknown): ApiError {
   return new ApiError(422, "validation_error", message, details);
@@ -29,7 +31,7 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
   const contentLength = request.headers.get("content-length");
   if (contentLength) {
     const parsed = Number(contentLength);
-    if (Number.isFinite(parsed) && parsed > MAX_BODY_BYTES) {
+    if (Number.isFinite(parsed) && parsed > MAX_JSON_BODY_BYTES) {
       throw new ApiError(413, "payload_too_large", "Request body is too large");
     }
   }
@@ -48,7 +50,7 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
 
         if (oversized) continue;
         byteLength += value.byteLength;
-        if (byteLength > MAX_BODY_BYTES) {
+        if (byteLength > MAX_JSON_BODY_BYTES) {
           // Drain the gateway-buffered remainder without retaining it. Explicit
           // stream cancellation and returning with an unread body can both keep
           // the Supabase request open until its 150-second gateway timeout.
