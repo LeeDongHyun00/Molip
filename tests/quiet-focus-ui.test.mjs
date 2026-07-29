@@ -111,9 +111,9 @@ test("new tasks use the click time plus one minute in the account timezone", asy
   assert.match(app, /timeZone=\{timeZone\}/);
   assert.match(app, /new Date\(openedAtMs \+ 60_000\)\.toISOString\(\)/);
   assert.match(app, /dateTimeLocalValue/);
-  assert.match(newTaskForm, /sameDayMinutesRemaining/);
-  assert.match(newTaskForm, /needsNextValidDay/);
-  assert.match(newTaskForm, /addIsoDate\(selectedDate, 1\)/);
+  assert.match(newTaskForm, /resolveScheduleTiming\(\{/);
+  assert.match(newTaskForm, /end_day_offset:\s*endDayOffset/);
+  assert.doesNotMatch(newTaskForm, /sameDayMinutesRemaining|needsNextValidDay/);
   assert.doesNotMatch(newTaskForm, /start_time:\s*"09:00"/);
   assert.doesNotMatch(newTaskForm, /end_time:\s*"09:30"/);
 });
@@ -137,7 +137,7 @@ test("editorial layout declares alignment and overflow safeguards", async () => 
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\)/);
 });
 
-test("day navigation, compact quick actions, priority badges, and activity calendar are wired", async () => {
+test("day navigation, compact quick actions, priority signals, and activity calendar are wired", async () => {
   const [app, reportSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -158,6 +158,12 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(app, /className=\{`quick-property-panel/);
   assert.match(app, /className="quick-edit-actions"/);
   assert.match(app, /task-priority priority-/);
+  assert.match(app, /className="task-priority-meter"/);
+  assert.match(app, /aria-label=\{`중요도 \$\{priorityName\(task\.priority\)\}`\}/);
+  assert.match(
+    app,
+    /aria-label=\{\[[\s\S]*?task\.priority > 0 \? `중요도 \$\{priorityName\(task\.priority\)\}`/,
+  );
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
   assert.match(
     app,
@@ -183,7 +189,7 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(css, /\.quiet-task-row \+ \.quiet-task-row\s*\{/);
   assert.match(
     css,
-    /\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*translateY\(-3px\)/,
+    /\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*none/,
   );
   assert.match(
     css,
@@ -216,10 +222,77 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(css, /\.quick-property-tabs\s*\{/);
   assert.match(css, /\.quick-edit-actions\s*\{/);
   assert.match(css, /\.task-priority\.priority-4/);
+  assert.match(css, /\.task-priority-meter i:nth-child\(3\)/);
+  assert.match(css, /\.task-priority-meter i:nth-child\(4\)/);
   assert.match(css, /\.month-calendar\s*\{/);
   assert.match(css, /\.activity-skeleton\s*\{[\s\S]*?position:\s*static/);
   assert.match(css, /\.activity-summary-icon\s*\{/);
   assert.match(css, /\.activity-summary > div::after\s*\{[\s\S]*?display:\s*none/);
+});
+
+test("overdue, timezone, search, priority, and focus surfaces expose the refined states", async () => {
+  const [app, settingsSurfaces, timerSurfaces, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/SettingsSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readStyles(),
+  ]);
+
+  assert.match(app, /isTaskScheduleOverdue/);
+  assert.match(app, /overdueTasks\.length \? "has-overdue-tasks"/);
+  assert.match(app, /const taskListEntries = \[/);
+  assert.match(app, /taskListEntries\.map\(\(entry\) =>/);
+  assert.match(app, /className="task-list-group-heading"/);
+  assert.match(app, /지난 할 일/);
+  assert.doesNotMatch(app, /className="task-overdue-label"/);
+  assert.match(app, /overdue \? "종료 시간 지남"/);
+  assert.match(css, /\.quiet-task-row\.is-overdue/);
+  assert.ok(
+    app.indexOf("...otherTasks.map") < app.indexOf('"overdue-heading" as const'),
+    "current tasks are rendered before the overdue group",
+  );
+  assert.match(css, /\.task-priority\.priority-1\s*\{/);
+  assert.match(css, /\.task-priority\.priority-2\s*\{/);
+  assert.match(css, /\.task-priority\.priority-3\s*\{/);
+  assert.match(css, /\.task-priority\.priority-4\s*\{/);
+
+  assert.match(app, /className="find-today-toggle"/);
+  assert.match(app, /aria-pressed=\{draft\.today\}/);
+  assert.match(css, /\.find-today-switch\s*\{/);
+
+  for (const timezone of [
+    "Asia/Seoul",
+    "Asia/Tokyo",
+    "Asia/Shanghai",
+    "Asia/Singapore",
+    "Europe/London",
+    "America/New_York",
+    "America/Los_Angeles",
+    "Australia/Sydney",
+  ]) {
+    assert.match(settingsSurfaces, new RegExp(timezone.replace("/", "\\/")));
+  }
+  assert.match(settingsSurfaces, /className="timezone-city-grid"/);
+  assert.match(settingsSurfaces, /type="radio"/);
+  assert.match(settingsSurfaces, /name="featured-timezone"/);
+  assert.match(
+    settingsSurfaces,
+    /checked=\{\s*candidateTimezone === featuredTimezone\.value/,
+  );
+  assert.match(css, /\.timezone-city-button:has\(input:checked\)/);
+
+  assert.match(timerSurfaces, /aria-label="집중 할 일"/);
+  assert.match(timerSurfaces, /className="focus-task-picker-label"/);
+  assert.doesNotMatch(
+    timerSurfaces,
+    /다음 작업|집중 도구|next-task-card|focus-controls-heading|focus-shortcuts/,
+  );
 });
 
 test("timer mutations update optimistically and reconcile unknown outcomes", async () => {
@@ -234,11 +307,12 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(app, /from "\.\/timerState"/);
   assert.match(app, /durationElapsedSeconds/);
   assert.match(app, /function isUnknownTimerMutationError/);
-  assert.match(app, /setTimer\(optimisticSnapshot\)/);
   assert.match(
     app,
-    /setTimerEnded\(action === "stop"\);\s*setTimer\(optimisticSnapshot\)/,
+    /queueTimerIntent\([\s\S]*?setTimerEnded\(action === "stop"\);[\s\S]*?renderTimerCommandState\(\)/,
   );
+  assert.match(app, /visibleTimerProjectionForCommandState\(commandState\)/);
+  assert.match(app, /dequeueTimerCommand\(timerCommandStateRef\.current\)/);
   assert.match(
     timerSurfaces,
     /timerLifecycleLabel\(timer, timerEnded\)[\s\S]*?timerPending \? " · 저장 중" : ""/,
@@ -248,16 +322,34 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
     /timerPending\s*\?\s*"상태 동기화 중"|timerPending\s*\?\s*"동기화 중"/,
   );
   assert.match(app, /timerActionPending\.current = true/);
-  assert.match(app, /const elapsedAtIntent = elapsedFromServerObservation/);
   assert.match(
     app,
-    /api\.timerAction\(action, task\?\.id, commandOptions\)/,
+    /const elapsedAtIntent = action === "start"[\s\S]*?: elapsedFromServerObservation\(/,
+  );
+  assert.match(
+    app,
+    /api\.timerAction\(\s*action,\s*command\.taskId,\s*commandOptions/,
+  );
+  assert.match(
+    app,
+    /confirmTimerCommand\([\s\S]*?command\.sequence,[\s\S]*?commandResponse/,
+  );
+  assert.match(
+    app,
+    /observeTimerCanonicalSnapshot\(\s*timerCommandStateRef\.current,\s*snapshot/,
   );
   assert.match(
     app,
     /const response = await api\.timer\(\{[\s\S]*?expectedOwnerId: mutationOwner/,
   );
-  assert.match(app, /setTimer\(previousTimer\)/);
+  assert.doesNotMatch(
+    timerSurfaces,
+    /className="timer-primary"\s*disabled=\{timerPending\}/,
+  );
+  assert.doesNotMatch(
+    timerSurfaces,
+    /className="timer-stop"\s*disabled=\{timerPending\}/,
+  );
   assert.match(
     app,
     /refreshTrackedTask\(previousTimer\.task_id, mutationOwner\)/,
@@ -340,6 +432,10 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
   );
   assert.match(
     app,
+    /if \(task\.next_occurrence_id\) \{[\s\S]*?taskDraftSync\.removeDraft\(task\.next_occurrence_id\)[\s\S]*?removeTaskEverywhere\(task\.next_occurrence_id\)/,
+  );
+  assert.match(
+    app,
     /mapWithConcurrency\([\s\S]*?BULK_TASK_MUTATION_CONCURRENCY[\s\S]*?const canonical = await runForCurrentAccount\([\s\S]*?api\.task\(task\.id,[\s\S]*?expectedOwnerId: ownerId/,
   );
   assert.doesNotMatch(app, /taskDraftPatch\(taskDraftSync\.draftsById/);
@@ -359,17 +455,53 @@ test("task conflicts and atomic completion reconcile targeted server state", asy
     app,
     /if \(completesActiveTimer && updated\.completed_at\)[\s\S]*?setTimer\(null\)/,
   );
+  assert.match(
+    app,
+    /completionFocusRevision[\s\S]*?timerCanonicalRevisionRequiredRef\.current/,
+  );
+  assert.match(
+    app,
+    /requiredCanonicalRevision[\s\S]*?focusSessionSync\.reconcile\("completion"\)[\s\S]*?completionCanonical\.revision < requiredCanonicalRevision/,
+  );
   assert.match(app, /checked=\{Boolean\(task\.completed_at\)\}\s*disabled=\{taskBusy\}/);
   assert.doesNotMatch(app, /집중을 종료한 뒤 할 일을 완료해 주세요/);
 
   assert.match(
     app,
-    /if \(updated\.next_occurrence_id\)[\s\S]*?runForCurrentAccount\([\s\S]*?api\.task\(updated\.next_occurrence_id as string,[\s\S]*?expectedOwnerId: ownerId[\s\S]*?insertTaskEverywhere\(nextOccurrence\)/,
+    /async function hydrateNextOccurrence[\s\S]*?api\.task\(task\.next_occurrence_id as string,[\s\S]*?insertTaskEverywhere\(nextOccurrence\)/,
   );
   assert.equal(
-    app.match(/api\.task\(updated\.next_occurrence_id/g)?.length,
+    app.match(/await hydrateNextOccurrence\(/g)?.length,
+    3,
+    "create, completion, and recurrence edits hydrate the materialized successor",
+  );
+  assert.match(
+    app,
+    /previous\?\.next_occurrence_id[\s\S]*?previous\.next_occurrence_id !== updated\.next_occurrence_id[\s\S]*?removeTaskEverywhere\(previous\.next_occurrence_id\)/,
+  );
+  assert.match(app, /api\.task\(updated\.next_occurrence_id,/);
+
+  assert.match(app, /const FOCUS_TASK_QUERY = "focus"/);
+  assert.match(
+    app,
+    /const loadFocusTasks = useCallback\(async \(\) => \{[\s\S]*?api\.allTasks\([\s\S]*?completed: false[\s\S]*?setFocusTasks/,
+  );
+  assert.match(
+    app,
+    /function openFocusView\(task\?: Task\)[\s\S]*?void performRead\(loadFocusTasks\)/,
+  );
+  assert.match(
+    app,
+    /hasFocusTaskQuery[\s\S]*?\? focusQueryTasks[\s\S]*?: Object\.values\(knownTasks\)[\s\S]*?isFocusTaskCandidate/,
+  );
+  assert.match(
+    app,
+    /options\.onlyIfLoaded[\s\S]*?hasOwnProperty\.call\([\s\S]*?FOCUS_TASK_QUERY[\s\S]*?return current/,
+  );
+  assert.equal(
+    app.match(/\}, \{ onlyIfLoaded: true \}\);/g)?.length,
     2,
-    "local completion and remote focus reconciliation each load the generated occurrence once",
+    "ordinary create and update mutations must not mark a partial focus query as loaded",
   );
 });
 
@@ -461,11 +593,54 @@ test("quick edit is manual, compact, and absent from Search", async () => {
     app,
     /selectableVisibleTasks[\s\S]*?visibleIds[\s\S]*?setTaskSelection/,
   );
-  assert.match(app, /onDeleteSelected=\{deleteSelectedTasks\}/);
-  assert.match(app, /announceStatus\(`\$\{deletedIds\.size\}개 할 일을 삭제했습니다\.`\)/);
+  assert.match(app, /onDeleteSelected:\s*deleteSelectedTasks/);
+  assert.match(
+    app,
+    /announceStatus\(`\$\{deletedResultCount\}개 할 일을 삭제했습니다\.`\)/,
+  );
   assert.match(app, /is-mobile-sheet/);
-  assert.match(app, /quick-panel-mobile-selection/);
-  assert.match(app, /목록에서 할 일을 더 선택할 수 있습니다/);
+  assert.doesNotMatch(app, /quick-panel-mobile-selection|mobile-selection-count/);
+  assert.doesNotMatch(app, /선택됨|다중 선택/);
+  assert.match(
+    app,
+    /\{props\.compact && props\.selectedTaskIds\.size > 0 \? \([\s\S]*?className="list-selection-delete"[\s\S]*?선택한 할 일 \$\{props\.selectedTaskIds\.size\}개 삭제[\s\S]*?\) : null\}/,
+  );
+  assert.match(
+    app,
+    /className="list-selection-delete"\s*aria-label=/,
+  );
+  assert.match(app, /className="task-swipe-actions"/);
+  assert.match(
+    app,
+    /const swipeActionsVisible = compact[\s\S]*?swipeOpen[\s\S]*?swipeDragX < 0/,
+  );
+  assert.match(app, /\{swipeActionsVisible \? \([\s\S]*?className="task-swipe-actions"/);
+  assert.match(app, /className="task-swipe-action task-swipe-edit"/);
+  assert.match(app, /className="task-swipe-action task-swipe-delete"/);
+  assert.match(app, /onPointerMove=\{\(event\) => \{/);
+  assert.match(app, /TASK_SWIPE_OPEN_THRESHOLD_PX/);
+  assert.match(app, /openCompactTaskEditor/);
+  assert.match(
+    app,
+    /\{!compactLayout \|\| compactEditingTask \? \([\s\S]*?<QuickEditPanel/,
+  );
+  assert.match(app, /compactOpen=\{[\s\S]*?Boolean\(compactEditingTask\)/);
+  assert.match(app, /window\.confirm\(`\$\{label\} 삭제할까요\?`\)/);
+  assert.match(app, /<PencilIcon \/>/);
+  assert.doesNotMatch(app, /mobile-selection-close-button/);
+  assert.doesNotMatch(app, /목록에서 할 일을 더 선택할 수 있습니다/);
+  assert.match(
+    css,
+    /\.task-swipe-surface\s*\{[\s\S]*?translate3d\(var\(--task-swipe-x,[\s\S]*?transition:/,
+  );
+  assert.match(
+    css,
+    /\.task-swipe-actions\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?width:\s*112px/,
+  );
+  assert.match(
+    css,
+    /\.list-selection-delete\s*\{[\s\S]*?animation:\s*list-selection-delete-in/,
+  );
   assert.match(
     app,
     /panelHeadingRef\.current\?\.focus\(\{ preventScroll: true \}\)/,
@@ -481,12 +656,20 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.match(css, /\.quick-edit-layer\s*\{[\s\S]*?position:\s*fixed/);
   assert.match(css, /--quick-edit-viewport-height/);
   assert.match(css, /place-items:\s*center/);
+  assert.match(
+    css,
+    /@media \(min-width:\s*600px\) and \(max-width:\s*960px\)[\s\S]*?height:\s*min\(760px,\s*calc\(100% - 16px\)\)/,
+  );
+  const shortViewportRules = css.match(
+    /@media \(max-width:\s*960px\) and \(max-height:\s*640px\)\s*\{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.doesNotMatch(shortViewportRules, /height:\s*100%/);
   assert.match(app, /flushTaskFully/);
   assert.match(app, /restoreFocusRef/);
   assert.doesNotMatch(app, /taskDraftSync\.flushAll\(\)/);
 });
 
-test("projects are created from the sidebar and only managed in Settings", async () => {
+test("project creation lives with page actions instead of navigation or Settings", async () => {
   const [app, settings, timerSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -500,19 +683,43 @@ test("projects are created from the sidebar and only managed in Settings", async
     readStyles(),
   ]);
 
-  assert.match(app, /className="sidebar-project-add"/);
-  assert.match(app, /className="mobile-project-add"/);
+  assert.match(app, /className="add-project-button"/);
+  assert.match(app, /className="create-action-icon project-create-icon"/);
+  assert.match(app, /className="create-action-icon task-create-icon"/);
   assert.match(app, /aria-label="프로젝트 추가"/);
+  assert.match(app, /aria-label="할 일 추가"/);
+  assert.doesNotMatch(app, /sidebar-project-add|mobile-project-add/);
   assert.match(app, /<ProjectComposerDialog/);
   assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
   assert.doesNotMatch(timerSurfaces, /onAddProject/);
   assert.match(timerSurfaces, /className="timer-mobile-close"/);
   assert.doesNotMatch(settings, /새 프로젝트 이름/);
   assert.doesNotMatch(settings, /onCreate\(name:/);
+  assert.match(app, /aria-describedby="new-project-description"/);
+  assert.match(app, /관련된 할 일을 한곳에 모아보세요/);
+  assert.match(app, /프로젝트 만들기/);
+  assert.match(app, /nameInputRef\.current\?\.focus/);
+  assert.match(settings, /기준 시간대/);
+  assert.match(settings, /어느 날짜에 표시될지 정합니다/);
+  assert.match(settings, /현재 기기 시간대 사용/);
+  assert.match(settings, /href="\/privacy"/);
+  assert.match(settings, /href="\/terms"/);
+  assert.match(settings, /id="projects-title">프로젝트</);
+  assert.match(settings, /className="project-menu-popover"/);
+  assert.match(settings, /role="group"/);
+  assert.doesNotMatch(settings, /role="menu"/);
+  assert.doesNotMatch(settings, /로그인됨|작업 공간|서비스 정책/);
+  assert.doesNotMatch(settings, /계정 시간대/);
   assert.match(
     css,
-    /\.sidebar-footer\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    /\.app-sidebar\s*\{[\s\S]*?grid-template-columns:\s*4fr 1fr/,
   );
+  assert.match(css, /\.create-action-icon\s*\{[^}]*display:\s*block/);
+  assert.match(
+    css,
+    /\.add-task-button,\s*\n\s*\.add-project-button\s*\{[\s\S]*?gap:\s*0;[\s\S]*?place-items:\s*center/,
+  );
+  assert.match(app, /<path d="M12 5v14M5 12h14" \/>/);
 });
 
 test("task planning, countdown ring, tab title, and important Top 4 are wired", async () => {
@@ -533,8 +740,9 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.doesNotMatch(app, /<TimeRangeField/);
   assert.match(
     app,
-    /scheduleOptionsPatchForModeTransition[\s\S]*?addMinutesToClock/,
+    /scheduleOptionsPatchForModeTransition[\s\S]*?resolveScheduleTiming[\s\S]*?end_day_offset:\s*timing\.value\.endDayOffset/,
   );
+  assert.match(app, /shiftScheduleStartPreservingDuration/);
   assert.match(app, /plannedMinutesBetween/);
   assert.match(
     app,
@@ -542,22 +750,36 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   );
   assert.match(scheduleFields, /role="spinbutton"/);
   assert.match(scheduleFields, /event\.key === "ArrowUp"/);
-  assert.match(timerSurfaces, /className="focus-countdown"/);
+  assert.match(timerSurfaces, /"focus-countdown"/);
   assert.match(timerSurfaces, /role="progressbar"/);
   assert.match(timerSurfaces, /className="focus-primary-actions"/);
   assert.match(timerSurfaces, /className=\{`focus-session-label/);
   assert.doesNotMatch(timerSurfaces, /className=\{`session-pill/);
   assert.doesNotMatch(timerSurfaces, /className="focus-status-card"/);
   assert.match(timerSurfaces, /timerDocumentTitle/);
+  assert.match(
+    app,
+    /taskCountdownState\(task,[\s\S]*?elapsedSeconds:\s*task\.tracked_seconds/,
+  );
+  assert.match(app, /remainingDuration\.startsWith\("00:"\)/);
+  assert.match(app, /\}\s*남음`/);
   assert.match(app, /importantTasksTop4/);
   assert.match(app, /중요 업무 Top 4/);
   assert.match(app, /label: "검색", icon: "nav-search\.svg"/);
   assert.match(css, /\.focus-countdown-value/);
   assert.match(css, /\.workspace-progress/);
   assert.match(css, /\.app-loading/);
+  assert.match(
+    css,
+    /\.timer-primary:hover:not\(:disabled\),\s*\.timer-primary:focus-visible:not\(:disabled\)/,
+  );
+  assert.doesNotMatch(
+    css,
+    /\.timer-primary:hover:not\(:disabled\)[^{]*\{[^}]*transform:\s*scale/,
+  );
 });
 
-test("compact navigation becomes an animated focus toolbar and resets page scroll", async () => {
+test("compact navigation uses an immediate focus toolbar and resets page scroll", async () => {
   const [app, timerSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -584,6 +806,10 @@ test("compact navigation becomes an animated focus toolbar and resets page scrol
   assert.match(timerSurfaces, /className="focus-desktop-close"/);
   assert.match(css, /\.focus-primary-actions\s*\{[\s\S]*?display:\s*none/);
   assert.match(css, /--mobile-enter-ease:\s*cubic-bezier\(0\.2, 0, 0, 1\)/);
+  assert.match(
+    css,
+    /\.focus-route-shell:not\(\.is-mobile-chrome-closing\)[\s\S]*?\.timer-dock\.context-focus\s*\{[\s\S]*?animation:\s*none;[\s\S]*?transition:\s*none;/,
+  );
   assert.match(css, /\.app-sidebar\.is-context-hidden/);
   assert.match(css, /\.is-mobile-chrome-closing \.timer-dock/);
 });

@@ -407,7 +407,7 @@
     display: grid;
     width: 100%;
     height: calc(74px + env(safe-area-inset-bottom));
-    grid-template-columns: 4fr 2fr;
+    grid-template-columns: 4fr 1fr;
     padding: 7px max(10px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
     border-top: 1px solid var(--line);
     border-right: 0;
@@ -466,19 +466,9 @@
   .sidebar-footer {
     display: grid;
     height: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     margin: 0;
-  }
-
-  .mobile-project-add-icon {
-    display: grid;
-    width: 20px;
-    height: 20px;
-    place-items: center;
-    font-size: 22px;
-    font-weight: 350;
-    line-height: 1;
   }
 
   .page-header,
@@ -662,16 +652,30 @@
     line-height: 33px;
   }
 
-  .add-task-button {
+  .header-create-actions {
+    gap: 6px;
+  }
+
+  .add-task-button,
+  .add-project-button {
+    display: grid;
     width: 44px;
+    min-height: 44px;
+    gap: 0;
     padding: 0;
-    justify-content: center;
+    place-items: center;
     font-size: 0;
   }
 
-  .add-task-button img {
+  .add-task-button > span,
+  .add-project-button > span {
+    display: none;
+  }
+
+  .create-action-icon {
     width: 20px;
     height: 20px;
+    flex-basis: 20px;
   }
 
   .avatar {
@@ -687,8 +691,8 @@
     padding: 14px 17px;
   }
 
-  .list-progress {
-    width: 88px;
+  .list-heading-action {
+    width: 96px;
   }
 
   .day-switcher {
@@ -700,8 +704,12 @@
     padding-inline: 14px;
   }
 
-  .quiet-task-row {
+  .quiet-task-row,
+  .task-swipe-surface {
     min-height: 70px;
+  }
+
+  .task-swipe-surface {
     grid-template-columns: 44px minmax(0, 1fr) 44px;
   }
 
@@ -860,7 +868,7 @@
     display: grid;
     min-height: 100dvh;
     grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto auto;
+    grid-template-rows: auto auto auto;
     gap: 28px;
     overflow: auto;
     padding: 20px 18px 30px;
@@ -868,8 +876,7 @@
 
   .focus-topbar,
   .focus-content,
-  .focus-controls,
-  .next-task-card {
+  .focus-controls {
     grid-column: 1;
   }
 
@@ -885,11 +892,6 @@
   .focus-controls {
     max-height: none;
     grid-row: 3;
-  }
-
-  .next-task-card {
-    width: 100%;
-    grid-row: 4;
   }
 
   .focus-halo {
@@ -943,12 +945,11 @@
     padding-left: 5px;
   }
 
-  .quiet-task-row {
+  .task-swipe-surface {
     grid-template-columns: 44px minmax(0, 1fr) 42px;
   }
 
-  .quick-panel.is-mobile-sheet,
-  .quick-panel-mobile-selection {
+  .quick-panel.is-mobile-sheet {
     right: 8px;
     left: 8px;
   }
@@ -1022,8 +1023,8 @@
     padding-inline: 14px;
   }
 
-  .list-progress {
-    width: 72px;
+  .list-heading-action {
+    width: 92px;
   }
 
   .activity-board {
@@ -1133,9 +1134,6 @@
     grid-template-columns: 1fr;
   }
 
-  .mobile-selection-summary small {
-    display: none;
-  }
 }
 
 @media (max-width: 960px) and (max-height: 640px) {
@@ -1213,10 +1211,10 @@
   .sidebar-nav button:hover,
   .sidebar-footer button:hover,
   .sidebar-projects li button:hover,
-  .quiet-task-row:hover:not(.is-selected),
-  .add-task-button:hover,
-  .auth-focus-preview:hover,
-  .next-task-card:hover {
+    .quiet-task-row:hover:not(.is-selected),
+    .add-task-button:hover,
+    .add-project-button:hover,
+    .auth-focus-preview:hover {
     transform: none;
   }
 }

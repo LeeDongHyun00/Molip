@@ -292,7 +292,6 @@ export function TimerDock({
             <button
               type="button"
               className="timer-primary"
-              disabled={timerPending}
               onClick={() =>
                 void onAction(timer.status === "running" ? "pause" : "resume")
               }
@@ -316,7 +315,6 @@ export function TimerDock({
             <button
               type="button"
               className="timer-stop"
-              disabled={timerPending}
               onClick={() => void onAction("stop")}
             >
               종료
@@ -358,7 +356,7 @@ export function TimerDock({
           aria-label={
             context === "focus"
               ? "집중 화면 닫기"
-              : "집중 도구 닫기"
+              : "타이머 닫기"
           }
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -411,9 +409,6 @@ export function FocusView({
     ?? selectedTask
     ?? tasks.find((task) => !task.completed_at);
   const project = projects.find((item) => item.id === displayTask?.project_id);
-  const nextTask = tasks.find(
-    (task) => !task.completed_at && task.id !== displayTask?.id,
-  );
   const plannedMinutes = plannedTaskMinutes(displayTask);
   const countdown = useTaskCountdown(
     displayTask,
@@ -437,14 +432,14 @@ export function FocusView({
         return;
       }
       if (event.key === "Escape") onExit();
-      if (event.code === "Space" && timer && !timerPending) {
+      if (event.code === "Space" && timer) {
         event.preventDefault();
         void onAction(timer.status === "running" ? "pause" : "resume");
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [onAction, onExit, timer, timerPending]);
+  }, [onAction, onExit, timer]);
 
   return (
     <main className="focus-screen" id="main-content" tabIndex={-1}>
@@ -487,11 +482,14 @@ export function FocusView({
         </p>
         {timerEnded && !timer ? (
           <p className="focus-ended-message" role="status">
-            집중 기록을 저장했습니다. 다시 시작하거나 다음 할 일을 선택하세요.
+            집중 기록을 저장했습니다. 다시 시작하거나 집중할 일을 선택하세요.
           </p>
         ) : null}
         <div
-          className="focus-countdown"
+          className={[
+            "focus-countdown",
+            timer?.status !== "running" ? "is-static" : "",
+          ].filter(Boolean).join(" ")}
           role="progressbar"
           aria-label="남은 집중 시간"
           aria-valuemin={0}
@@ -530,7 +528,6 @@ export function FocusView({
               <button
                 className="focus-action-primary"
                 type="button"
-                disabled={timerPending}
                 onClick={() =>
                   void onAction(
                     timer.status === "running" ? "pause" : "resume",
@@ -542,7 +539,6 @@ export function FocusView({
               <button
                 className="focus-action-secondary"
                 type="button"
-                disabled={timerPending}
                 onClick={() => void onAction("stop")}
               >
                 종료
@@ -566,32 +562,16 @@ export function FocusView({
             </button>
           )}
         </div>
-        {nextTask ? (
-          <button
-            type="button"
-            className="next-task-card"
-            disabled={Boolean(timer)}
-            onClick={() => onSelect(nextTask)}
-          >
-            <span>
-              <small>다음 작업</small>
-              <strong>{nextTask.title}</strong>
-            </span>
-            <span>
-              {timer ? "종료 후 선택" : `${plannedTaskMinutes(nextTask)}분`}
-            </span>
-          </button>
-        ) : null}
       </section>
-      <aside className="focus-controls" aria-labelledby="focus-controls-title">
-        <div className="focus-controls-heading">
-          <h2 id="focus-controls-title">집중 도구</h2>
-        </div>
-        {!timer ? (
-          <div className="focus-task-picker">
-            <label htmlFor="focus-task-select">집중할 할 일</label>
+      <aside className="focus-controls" aria-label="집중 할 일">
+        <div className="focus-task-picker">
+          <span className="focus-task-picker-label" id="focus-task-picker-label">
+            집중 할 일
+          </span>
+          {!timer ? (
             <select
               id="focus-task-select"
+              aria-labelledby="focus-task-picker-label"
               value={displayTask?.id ?? ""}
               onChange={(event) => {
                 const task = tasks.find(
@@ -605,12 +585,12 @@ export function FocusView({
                 <option key={task.id} value={task.id}>{task.title}</option>
               ))}
             </select>
-          </div>
-        ) : null}
-        <p className="focus-shortcuts">
-          <kbd>Space</kbd> 일시정지 <span aria-hidden="true">·</span>{" "}
-          <kbd>Esc</kbd> 화면 닫기
-        </p>
+          ) : (
+            <strong className="focus-task-current">
+              {displayTask?.title ?? "선택한 할 일이 없습니다"}
+            </strong>
+          )}
+        </div>
       </aside>
     </main>
   );

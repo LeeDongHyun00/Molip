@@ -10,6 +10,7 @@ export const TASK_INPUT_FIELDS = [
   "scheduled_date",
   "start_time",
   "end_time",
+  "end_day_offset",
   "schedule_input_mode",
   "duration_minutes",
   "reminder_enabled",
@@ -97,6 +98,7 @@ function taskValues(task: Task): TaskDraftValues {
     scheduled_date: task.scheduled_date,
     start_time: task.start_time,
     end_time: task.end_time,
+    end_day_offset: task.end_day_offset,
     schedule_input_mode: task.schedule_input_mode,
     duration_minutes: task.duration_minutes,
     reminder_enabled: task.reminder_enabled,
@@ -442,6 +444,8 @@ function validSafetyDraftValue(
     case "reminder_offset_minutes":
     case "repeat_end_count":
       return integerOrNull(value);
+    case "end_day_offset":
+      return value === 0 || value === 1;
     case "reminder_enabled":
       return typeof value === "boolean";
     case "schedule_input_mode":

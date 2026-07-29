@@ -78,27 +78,51 @@ export function normalizeClockTime(value) {
     : null;
 }
 
+/** @param {string} value */
+function clockMinutes(value) {
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+}
+
 /**
- * Calculate a strictly positive, same-day plan duration.
+ * Infer the civil day containing an end clock. A clock earlier than its start
+ * belongs to the following day; equal clocks remain deliberately ambiguous.
  *
  * @param {string|null|undefined} startTime
  * @param {string|null|undefined} endTime
+ * @returns {0|1|null}
  */
-export function plannedMinutesBetween(startTime, endTime) {
-  const start = parseClockTime(startTime);
-  const end = parseClockTime(endTime);
+export function scheduleEndDayOffset(startTime, endTime) {
+  const start = normalizeClockTime(startTime);
+  const end = normalizeClockTime(endTime);
   if (!start || !end) return null;
 
-  const startCanonical = composeClockTime(start.hour12, start.minute, start.period);
-  const endCanonical = composeClockTime(end.hour12, end.minute, end.period);
-  if (!startCanonical || !endCanonical) return null;
+  const startMinutes = clockMinutes(start);
+  const endMinutes = clockMinutes(end);
+  if (startMinutes === endMinutes) return null;
+  return endMinutes < startMinutes ? 1 : 0;
+}
 
-  const startMinutes =
-    Number(startCanonical.slice(0, 2)) * 60 + Number(startCanonical.slice(3, 5));
-  const endMinutes =
-    Number(endCanonical.slice(0, 2)) * 60 + Number(endCanonical.slice(3, 5));
-  const duration = endMinutes - startMinutes;
-  return duration > 0 ? duration : null;
+/**
+ * Calculate a strictly positive civil plan duration shorter than 24 hours.
+ * When the offset is omitted, an earlier end clock is inferred as next day.
+ *
+ * @param {string|null|undefined} startTime
+ * @param {string|null|undefined} endTime
+ * @param {0|1} [endDayOffset]
+ */
+export function plannedMinutesBetween(startTime, endTime, endDayOffset) {
+  const start = normalizeClockTime(startTime);
+  const end = normalizeClockTime(endTime);
+  const inferredOffset = scheduleEndDayOffset(start, end);
+  if (!start || !end || inferredOffset === null) return null;
+  if (
+    endDayOffset !== undefined
+    && (endDayOffset !== inferredOffset)
+  ) return null;
+
+  const duration =
+    clockMinutes(end) + inferredOffset * MINUTES_PER_DAY - clockMinutes(start);
+  return duration > 0 && duration < MINUTES_PER_DAY ? duration : null;
 }
 
 /**
@@ -108,6 +132,7 @@ export function plannedMinutesBetween(startTime, endTime) {
  * @param {{
  *   start_time?: string|null,
  *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
  *   estimate_minutes?: number|null
  * }|null|undefined} task
  */
@@ -115,6 +140,7 @@ export function plannedTaskMinutes(task) {
   const scheduledMinutes = plannedMinutesBetween(
     task?.start_time,
     task?.end_time,
+    task?.end_day_offset,
   );
   if (scheduledMinutes !== null) return scheduledMinutes;
 
@@ -277,7 +303,7 @@ export function stepIsoDatePart(value, part, amount = 1) {
 }
 
 export const MIN_SCHEDULE_DURATION_MINUTES = 5;
-export const MAX_SCHEDULE_DURATION_MINUTES = 24 * 60;
+export const MAX_SCHEDULE_DURATION_MINUTES = MINUTES_PER_DAY - 1;
 
 /** @template T @param {T} value */
 function valid(value) {
@@ -309,29 +335,22 @@ export function validateDurationMinutes(value) {
   return valid(value);
 }
 
-/** @param {string} value */
-function clockMinutes(value) {
-  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
-}
-
 /** @param {number} value */
 function formatClockMinutes(value) {
-  return `${twoDigits(Math.floor(value / 60))}:${twoDigits(value % 60)}`;
+  const normalized = positiveModulo(value, MINUTES_PER_DAY);
+  return `${twoDigits(Math.floor(normalized / 60))}:${twoDigits(normalized % 60)}`;
 }
 
 /**
- * Resolve either end-time or duration input into one canonical, same-day
+ * Resolve either end-time or duration input into one canonical civil
  * schedule. Both the derived end time and duration are returned so switching
  * input modes never loses information.
- *
- * A duration may independently be valid at 1,440 minutes, but no 1,440-minute
- * range fits inside a single civil date. The same-day check therefore remains
- * a separate validation step.
  *
  * @param {{
  *   mode:"end-time"|"duration",
  *   startTime:string|null|undefined,
  *   endTime?:string|null,
+ *   endDayOffset?:0|1,
  *   durationMinutes?:number|null
  * }} input
  * @returns {{
@@ -340,6 +359,7 @@ function formatClockMinutes(value) {
  *     inputMode:"end-time"|"duration",
  *     startTime:string,
  *     endTime:string,
+ *     endDayOffset:0|1,
  *     durationMinutes:number
  *   }
  * }|{valid:false,code:string,message:string}}
@@ -361,20 +381,34 @@ export function resolveScheduleTiming(input) {
       return invalid("invalid-end-time", "종료 시각을 확인해 주세요.");
     }
 
-    const endMinutes = clockMinutes(endTime);
-    if (endMinutes <= startMinutes) {
+    const inferredOffset = scheduleEndDayOffset(startTime, endTime);
+    if (inferredOffset === null) {
       return invalid(
-        "same-day-boundary",
-        "종료 시각은 같은 날짜의 시작 시각보다 늦어야 합니다.",
+        "equal-time-boundary",
+        "시작 시각과 종료 시각은 같을 수 없습니다.",
+      );
+    }
+    if (
+      input.endDayOffset !== undefined
+      && input.endDayOffset !== inferredOffset
+    ) {
+      return invalid(
+        "end-day-offset-mismatch",
+        "종료 날짜 경계를 다시 확인해 주세요.",
       );
     }
 
-    const duration = validateDurationMinutes(endMinutes - startMinutes);
+    const duration = validateDurationMinutes(
+      clockMinutes(endTime)
+        + inferredOffset * MINUTES_PER_DAY
+        - startMinutes,
+    );
     if (!duration.valid) return duration;
     return valid({
       inputMode: "end-time",
       startTime,
       endTime,
+      endDayOffset: inferredOffset,
       durationMinutes: duration.value,
     });
   }
@@ -382,18 +416,42 @@ export function resolveScheduleTiming(input) {
   const duration = validateDurationMinutes(input.durationMinutes);
   if (!duration.valid) return duration;
   const endMinutes = startMinutes + duration.value;
-  if (endMinutes >= MINUTES_PER_DAY) {
-    return invalid(
-      "same-day-boundary",
-      "소요 시간이 같은 날짜의 자정을 넘을 수 없습니다.",
-    );
-  }
 
   return valid({
     inputMode: "duration",
     startTime,
     endTime: formatClockMinutes(endMinutes),
+    endDayOffset: endMinutes >= MINUTES_PER_DAY ? 1 : 0,
     durationMinutes: duration.value,
+  });
+}
+
+/**
+ * Move a schedule's start while preserving its current civil duration.
+ *
+ * @param {{
+ *   startTime:string|null|undefined,
+ *   endTime:string|null|undefined,
+ *   endDayOffset?:0|1,
+ *   nextStartTime:string|null|undefined
+ * }} input
+ */
+export function shiftScheduleStartPreservingDuration(input) {
+  const durationMinutes = plannedMinutesBetween(
+    input?.startTime,
+    input?.endTime,
+    input?.endDayOffset,
+  );
+  if (durationMinutes === null) {
+    return invalid(
+      "invalid-current-timing",
+      "현재 시작 시각과 종료 시각을 확인해 주세요.",
+    );
+  }
+  return resolveScheduleTiming({
+    mode: "duration",
+    startTime: input?.nextStartTime,
+    durationMinutes,
   });
 }
 
@@ -589,16 +647,25 @@ function formatMinuteDuration(minutes) {
 /**
  * Format a canonical timing value without depending on the device locale.
  *
- * @param {{startTime:string,endTime:string,durationMinutes?:number}} timing
+ * @param {{
+ *   startTime:string,
+ *   endTime:string,
+ *   endDayOffset?:0|1,
+ *   durationMinutes?:number
+ * }} timing
  */
 export function formatScheduleTimingSummary(timing) {
   const resolved = resolveScheduleTiming({
     mode: "end-time",
     startTime: timing?.startTime,
     endTime: timing?.endTime,
+    endDayOffset: timing?.endDayOffset,
   });
   if (!resolved.valid) return null;
-  return `${resolved.value.startTime}–${resolved.value.endTime} · ${formatMinuteDuration(resolved.value.durationMinutes)}`;
+  const endLabel = resolved.value.endDayOffset === 1
+    ? `다음 날 ${resolved.value.endTime}`
+    : resolved.value.endTime;
+  return `${resolved.value.startTime}–${endLabel} · ${formatMinuteDuration(resolved.value.durationMinutes)}`;
 }
 
 /**

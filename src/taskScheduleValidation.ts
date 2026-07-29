@@ -36,6 +36,7 @@ export const TASK_SCHEDULE_FIELDS = [
   "scheduled_date",
   "start_time",
   "end_time",
+  "end_day_offset",
   "schedule_input_mode",
   "duration_minutes",
   "reminder_enabled",
@@ -132,6 +133,7 @@ export function validateTaskScheduleInput(
   const hasScheduledDate = hasValue(input.scheduled_date);
   const hasStartTime = hasValue(input.start_time);
   const hasEndTime = hasValue(input.end_time);
+  const hasEndDayOffset = input.end_day_offset !== undefined;
   const hasDuration = hasValue(input.duration_minutes);
 
   const scheduledDateIsValid = (
@@ -143,6 +145,13 @@ export function validateTaskScheduleInput(
   }
   if (hasStartTime && !normalizeClockTime(input.start_time)) {
     errors.start_time = "시작 시각을 확인해 주세요.";
+  }
+  if (
+    hasEndDayOffset
+    && input.end_day_offset !== 0
+    && input.end_day_offset !== 1
+  ) {
+    errors.end_day_offset = "종료 날짜 경계를 확인해 주세요.";
   }
 
   if (mode === "end_time") {
@@ -186,6 +195,7 @@ export function validateTaskScheduleInput(
         ? !errors.duration_minutes
         : !errors.end_time
     )
+    && !errors.end_day_offset
   );
 
   if (hasCompleteTimingInput && mode && timingFieldsAreValid) {
@@ -193,12 +203,16 @@ export function validateTaskScheduleInput(
       mode: mode === "end_time" ? "end-time" : "duration",
       startTime: input.start_time,
       endTime: input.end_time,
+      endDayOffset:
+        mode === "end_time" ? input.end_day_offset : undefined,
       durationMinutes: input.duration_minutes,
     });
 
     if (!timing.valid) {
       if (timing.code === "invalid-start-time") {
         errors.start_time = timing.message;
+      } else if (timing.code === "end-day-offset-mismatch") {
+        errors.end_day_offset = timing.message;
       } else if (mode === "duration") {
         errors.duration_minutes = timing.message;
       } else {
@@ -208,6 +222,7 @@ export function validateTaskScheduleInput(
       value.schedule_input_mode = mode;
       value.start_time = timing.value.startTime;
       value.end_time = timing.value.endTime;
+      value.end_day_offset = timing.value.endDayOffset;
       value.duration_minutes = timing.value.durationMinutes;
       value.estimate_minutes = timing.value.durationMinutes;
     }
@@ -219,6 +234,15 @@ export function validateTaskScheduleInput(
     }
     if (mode === "duration" && !hasStartTime && !hasDuration && hasEndTime) {
       value.end_time = null;
+    }
+    if (
+      hasOwn(input, "end_day_offset")
+      && !hasStartTime
+      && !hasEndTime
+      && !hasDuration
+      && !errors.end_day_offset
+    ) {
+      value.end_day_offset = 0;
     }
   }
 

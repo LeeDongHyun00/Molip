@@ -1,6 +1,7 @@
 export type ClockPeriod = "AM" | "PM";
 export type ClockPart = "hour" | "minute" | "period";
 export type IsoDatePart = "month" | "day";
+export type EndDayOffset = 0 | 1;
 
 export interface ClockTimeParts {
   hour12: number;
@@ -21,13 +22,19 @@ export function composeClockTime(
   period: ClockPeriod,
 ): string | null;
 export function normalizeClockTime(value: string | null | undefined): string | null;
+export function scheduleEndDayOffset(
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+): EndDayOffset | null;
 export function plannedMinutesBetween(
   startTime: string | null | undefined,
   endTime: string | null | undefined,
+  endDayOffset?: EndDayOffset,
 ): number | null;
 export function plannedTaskMinutes(task: {
   start_time?: string | null;
   end_time?: string | null;
+  end_day_offset?: EndDayOffset;
   estimate_minutes?: number | null;
 } | null | undefined): number;
 export function stepClockTime(
@@ -52,7 +59,7 @@ export function stepIsoDatePart(
 ): string | null;
 
 export const MIN_SCHEDULE_DURATION_MINUTES: 5;
-export const MAX_SCHEDULE_DURATION_MINUTES: 1440;
+export const MAX_SCHEDULE_DURATION_MINUTES: 1439;
 
 export type ValidationResult<T> =
   | { valid: true; value: T }
@@ -64,6 +71,7 @@ export interface ResolvedScheduleTiming {
   inputMode: ScheduleInputMode;
   startTime: string;
   endTime: string;
+  endDayOffset: EndDayOffset;
   durationMinutes: number;
 }
 
@@ -75,7 +83,15 @@ export function resolveScheduleTiming(input: {
   mode: ScheduleInputMode;
   startTime: string | null | undefined;
   endTime?: string | null;
+  endDayOffset?: EndDayOffset;
   durationMinutes?: number | null;
+}): ValidationResult<ResolvedScheduleTiming>;
+
+export function shiftScheduleStartPreservingDuration(input: {
+  startTime: string | null | undefined;
+  endTime: string | null | undefined;
+  endDayOffset?: EndDayOffset;
+  nextStartTime: string | null | undefined;
 }): ValidationResult<ResolvedScheduleTiming>;
 
 export interface ReminderTiming {
@@ -124,6 +140,7 @@ export function validateRecurrence(
 export function formatScheduleTimingSummary(timing: {
   startTime: string;
   endTime: string;
+  endDayOffset?: EndDayOffset;
   durationMinutes?: number;
 }): string | null;
 

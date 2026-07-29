@@ -35,6 +35,7 @@ function task(overrides = {}) {
     scheduled_date: null,
     start_time: null,
     end_time: null,
+    end_day_offset: 0,
     schedule_input_mode: "end_time",
     duration_minutes: null,
     reminder_enabled: false,
@@ -110,6 +111,7 @@ test("keeps schedule, reminder, and repeat edits in the same minimal patch", () 
   const edited = state.editTaskDraft(state.createTaskDraft(task()), {
     schedule_input_mode: "duration",
     duration_minutes: 45,
+    end_day_offset: 1,
     reminder_enabled: true,
     reminder_offset_minutes: 10,
     repeat_frequency: "weekly",
@@ -121,6 +123,7 @@ test("keeps schedule, reminder, and repeat edits in the same minimal patch", () 
   assert.deepEqual(state.taskDraftPatch(edited), {
     schedule_input_mode: "duration",
     duration_minutes: 45,
+    end_day_offset: 1,
     reminder_enabled: true,
     reminder_offset_minutes: 10,
     repeat_frequency: "weekly",
@@ -287,9 +290,17 @@ test("rejects malformed browser safety values before they reach the editor", () 
     changes: { reminder_enabled: "yes" },
     savedAt: 1234,
   });
+  const unsafeEndDayOffset = JSON.stringify({
+    schema: 1,
+    taskId: "task-1",
+    baseVersion: 1,
+    changes: { end_day_offset: 2 },
+    savedAt: 1234,
+  });
 
   assert.equal(state.parseTaskDraftSafetyRecord(malformed), null);
   assert.equal(state.parseTaskDraftSafetyRecord(unsafeSchedule), null);
+  assert.equal(state.parseTaskDraftSafetyRecord(unsafeEndDayOffset), null);
 });
 
 test("coalesces same-turn changes into one minimal mutation", async () => {

@@ -48,6 +48,7 @@ function taskResponse(overrides = {}) {
     scheduled_date: null,
     start_time: null,
     end_time: null,
+    end_day_offset: 0,
     schedule_input_mode: "end_time",
     duration_minutes: null,
     reminder_enabled: false,
@@ -240,6 +241,8 @@ test("create and timer writes keep stable or unique idempotency keys", async () 
       {
         expectedTimerId: null,
         baseRevision: 0,
+        effectiveAt: "2026-07-30T00:00:00.000Z",
+        effectiveElapsedSeconds: 0,
       },
     );
     await api.createProject("Retry project", null, "stable-project-retry-key");
@@ -313,6 +316,14 @@ test("day plans tolerate an older Edge Function that treats day as a task id", a
     scheduled_date: null,
     due_at: "2026-07-27T15:30:00Z",
   });
+  const overnightCarryOverTask = taskResponse({
+    id: "00000000-0000-4000-8000-000000000004",
+    scheduled_date: "2026-07-26",
+    start_time: "23:30",
+    end_time: "00:30",
+    end_day_offset: 1,
+    due_at: null,
+  });
 
   try {
     client.auth.getSession = async () => ({
@@ -334,7 +345,12 @@ test("day plans tolerate an older Edge Function that treats day as a task id", a
         });
       }
       return new Response(JSON.stringify({
-        tasks: [scheduledTask, dueOnlyTask, otherTask],
+        tasks: [
+          scheduledTask,
+          dueOnlyTask,
+          otherTask,
+          overnightCarryOverTask,
+        ],
         has_more: false,
         next_offset: null,
       }), {
@@ -347,7 +363,7 @@ test("day plans tolerate an older Edge Function that treats day as a task id", a
 
     assert.deepEqual(
       response.tasks.map((task) => task.id),
-      [scheduledTask.id, dueOnlyTask.id],
+      [overnightCarryOverTask.id, scheduledTask.id, dueOnlyTask.id],
     );
     assert.match(calls[0], /\/tasks\/day\?date=2026-07-27$/);
     assert.match(calls[1], /\/tasks\?limit=100&offset=0$/);
@@ -383,6 +399,8 @@ test("timer action accepts a caller-stable idempotency key", async () => {
       idempotencyKey: "stable-timer-key",
       expectedTimerId: "00000000-0000-4000-8000-000000000099",
       baseRevision: 1,
+      effectiveAt: "2026-07-30T00:00:15.000Z",
+      effectiveElapsedSeconds: 15,
     };
     await api.timerAction(
       "stop",
@@ -396,14 +414,44 @@ test("timer action accepts a caller-stable idempotency key", async () => {
       {
         expected_timer_id: options.expectedTimerId,
         base_revision: options.baseRevision,
+        effective_at: options.effectiveAt,
+        effective_elapsed_seconds: options.effectiveElapsedSeconds,
       },
       {
         expected_timer_id: options.expectedTimerId,
         base_revision: options.baseRevision,
+        effective_at: options.effectiveAt,
+        effective_elapsed_seconds: options.effectiveElapsedSeconds,
       },
     ]);
   } finally {
     globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("timer actions require a server-relative click instant and elapsed value", async () => {
+  const { vite, api } = await apiHarness();
+  try {
+    assert.throws(
+      () => api.timerAction("start", "00000000-0000-4000-8000-000000000001", {
+        expectedTimerId: null,
+        baseRevision: 0,
+        effectiveAt: "not-a-timestamp",
+        effectiveElapsedSeconds: 0,
+      }),
+      RangeError,
+    );
+    assert.throws(
+      () => api.timerAction("start", "00000000-0000-4000-8000-000000000001", {
+        expectedTimerId: null,
+        baseRevision: 0,
+        effectiveAt: "2026-07-30T00:00:00.000Z",
+        effectiveElapsedSeconds: -1,
+      }),
+      RangeError,
+    );
+  } finally {
     await vite.close();
   }
 });
@@ -2014,7 +2062,9 @@ test("task list and mutation responses reject structurally invalid canonical tas
           has_more: false,
           next_offset: null,
         }
-        : taskResponse({ version: undefined });
+        : requestNumber === 2
+          ? taskResponse({ version: undefined })
+          : taskResponse({ end_day_offset: 2 });
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -2040,6 +2090,14 @@ test("task list and mutation responses reject structurally invalid canonical tas
         && error.status === 200
         && error.cause instanceof TypeError
         && error.cause.message.includes("version"),
+    );
+    await assert.rejects(
+      api.task("00000000-0000-4000-8000-000000000001"),
+      (error) =>
+        error instanceof ApiInvalidResponseError
+        && error.status === 200
+        && error.cause instanceof TypeError
+        && error.cause.message.includes("end_day_offset"),
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -2251,7 +2309,7 @@ test("task scheduling, reminder, and recurrence metadata are sent losslessly", a
       return new Response(JSON.stringify(taskResponse({
         ...sentBody,
         id: "00000000-0000-4000-8000-000000000001",
-        end_time: "10:15",
+        end_time: "00:15",
         version: 1,
         updated_at: "2026-07-27T12:00:00Z",
       })), {
@@ -2263,8 +2321,9 @@ test("task scheduling, reminder, and recurrence metadata are sent losslessly", a
     await api.createTask({
       title: "Plan",
       scheduled_date: "2026-07-28",
-      start_time: "09:30",
+      start_time: "23:30",
       end_time: null,
+      end_day_offset: 1,
       schedule_input_mode: "duration",
       duration_minutes: 45,
       reminder_enabled: true,
@@ -2279,8 +2338,9 @@ test("task scheduling, reminder, and recurrence metadata are sent losslessly", a
     assert.deepEqual(sentBody, {
       title: "Plan",
       scheduled_date: "2026-07-28",
-      start_time: "09:30",
+      start_time: "23:30",
       end_time: null,
+      end_day_offset: 1,
       schedule_input_mode: "duration",
       duration_minutes: 45,
       reminder_enabled: true,
