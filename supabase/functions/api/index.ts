@@ -21,6 +21,7 @@ import {
   colorValue,
   dateOrTimestampValue,
   dateValue,
+  drainRequestBody,
   hasOwn,
   idempotencyKey,
   integerValue,
@@ -67,6 +68,7 @@ const TASK_MUTABLE_FIELDS = [
   "scheduled_date",
   "start_time",
   "end_time",
+  "end_day_offset",
   "schedule_input_mode",
   "duration_minutes",
   "reminder_enabled",
@@ -536,18 +538,33 @@ function parseTaskFields(
   if (hasEndTime) {
     payload.end_time = localTimeValue(input.end_time, "end_time");
   }
+  if (hasOwn(input, "end_day_offset")) {
+    payload.end_day_offset = integerValue(
+      input.end_day_offset,
+      "end_day_offset",
+      0,
+      1,
+    );
+  }
   if (
     hasStartTime &&
     hasEndTime &&
     payload.start_time !== null &&
-    payload.end_time !== null &&
-    (payload.end_time as string) <= (payload.start_time as string)
+    payload.end_time !== null
   ) {
+    const startTime = payload.start_time as string;
+    const endTime = payload.end_time as string;
+    if (endTime === startTime) {
+      throw validationError("start_time and end_time cannot be equal");
+    }
+    const inferredOffset = endTime < startTime ? 1 : 0;
     if (
-      input.schedule_input_mode !== "duration" &&
-      !hasOwn(input, "duration_minutes")
+      payload.end_day_offset !== undefined &&
+      payload.end_day_offset !== inferredOffset
     ) {
-      throw validationError("end_time must be later than start_time");
+      throw validationError(
+        "end_day_offset does not match the time range",
+      );
     }
   }
 
@@ -923,6 +940,7 @@ async function handleTimerCurrent(
   context: RequestContext,
   auth: AuthContext,
 ): Promise<Response> {
+  if (request.method !== "GET") await drainRequestBody(request);
   requireMethod(request, ["GET"]);
   const snapshot = ensureObject(
     await rpc(auth.client, "api_timer_current", {}, "Timer"),
@@ -936,15 +954,29 @@ async function handleTimerAction(
   auth: AuthContext,
   action: string,
 ): Promise<Response> {
+  if (request.method !== "POST") await drainRequestBody(request);
   requireMethod(request, ["POST"]);
   if (!["start", "pause", "resume", "stop"].includes(action)) {
+    await drainRequestBody(request);
     throw new ApiError(404, "not_found", "Endpoint not found");
   }
-  const key = idempotencyKey(request);
   const input = await readJsonObject(request);
+  const key = idempotencyKey(request);
   const hasExpectedTimer = hasOwn(input, "expected_timer_id");
   const hasBaseRevision = hasOwn(input, "base_revision");
-  const isLegacyRequest = !hasExpectedTimer && !hasBaseRevision;
+  const hasEffectiveAt = hasOwn(input, "effective_at");
+  const hasEffectiveElapsed = hasOwn(
+    input,
+    "effective_elapsed_seconds",
+  );
+  if (hasEffectiveAt !== hasEffectiveElapsed) {
+    throw validationError(
+      "effective_at and effective_elapsed_seconds must be provided together",
+    );
+  }
+  const hasEffectiveIntent = hasEffectiveAt && hasEffectiveElapsed;
+  const isLegacyRequest = !hasExpectedTimer && !hasBaseRevision &&
+    !hasEffectiveIntent;
 
   if (isLegacyRequest) {
     // The dedicated compatibility RPC is replay-only: a response-lost request
@@ -976,8 +1008,21 @@ async function handleTimerAction(
   assertAllowedKeys(
     input,
     action === "start"
-      ? ["task_id", "expected_timer_id", "base_revision"]
-      : ["expected_timer_id", "base_revision"],
+      ? [
+        "task_id",
+        "expected_timer_id",
+        "base_revision",
+        ...(hasEffectiveIntent
+          ? ["effective_at", "effective_elapsed_seconds"]
+          : []),
+      ]
+      : [
+        "expected_timer_id",
+        "base_revision",
+        ...(hasEffectiveIntent
+          ? ["effective_at", "effective_elapsed_seconds"]
+          : []),
+      ],
   );
   if (!hasExpectedTimer || !hasBaseRevision) {
     throw validationError(
@@ -1002,6 +1047,17 @@ async function handleTimerAction(
     0,
     Number.MAX_SAFE_INTEGER,
   );
+  const effectiveAt = hasEffectiveIntent
+    ? timestampValue(input.effective_at, "effective_at", false) as string
+    : null;
+  const effectiveElapsedSeconds = hasEffectiveIntent
+    ? integerValue(
+      input.effective_elapsed_seconds,
+      "effective_elapsed_seconds",
+      0,
+      Number.MAX_SAFE_INTEGER,
+    )
+    : null;
 
   if (action === "start" && expectedTimerId !== null) {
     throw validationError("expected_timer_id must be null to start a timer");
@@ -1013,18 +1069,33 @@ async function handleTimerAction(
   }
 
   const snapshot = ensureObject(
-    await rpc(
-      auth.client,
-      "api_timer_action",
-      {
-        action,
-        task_id: taskId,
-        expected_timer_id: expectedTimerId,
-        base_revision: baseRevision,
-        key,
-      },
-      "Timer",
-    ),
+    hasEffectiveIntent
+      ? await rpc(
+        auth.client,
+        "api_timer_action_v3",
+        {
+          action,
+          task_id: taskId,
+          expected_timer_id: expectedTimerId,
+          base_revision: baseRevision,
+          effective_at: effectiveAt,
+          effective_elapsed_seconds: effectiveElapsedSeconds,
+          key,
+        },
+        "Timer",
+      )
+      : await rpc(
+        auth.client,
+        "api_timer_action",
+        {
+          action,
+          task_id: taskId,
+          expected_timer_id: expectedTimerId,
+          base_revision: baseRevision,
+          key,
+        },
+        "Timer",
+      ),
   );
   return jsonResponse(context, snapshot);
 }

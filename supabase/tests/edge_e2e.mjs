@@ -405,6 +405,7 @@ function assertTaskContract(task) {
     const field of [
       "schedule_input_mode",
       "duration_minutes",
+      "end_day_offset",
       "reminder_enabled",
       "reminder_offset_minutes",
       "repeat_frequency",
@@ -423,6 +424,10 @@ function assertTaskContract(task) {
       `task response is missing ${field}: ${JSON.stringify(task)}`,
     );
   }
+  assert.ok(
+    task.end_day_offset === 0 || task.end_day_offset === 1,
+    `task end_day_offset must be 0 or 1: ${JSON.stringify(task)}`,
+  );
 }
 
 async function cleanup() {
@@ -518,6 +523,7 @@ async function main() {
 
   const alice = await signUp("alice", "Asia/Seoul");
   const bob = await signUp("bob", "UTC");
+  const effectiveTimerActor = await signUp("timer-effective", "UTC");
 
   const me = await request(alice, "/auth/me");
   assert.deepEqual(me.data.user, {
@@ -697,6 +703,7 @@ async function main() {
         title: "Duration, reminder, and repeat contract",
         scheduled_date: futureDate,
         start_time: "09:15",
+        end_day_offset: 0,
         schedule_input_mode: "duration",
         duration_minutes: 90,
         reminder_enabled: true,
@@ -715,6 +722,7 @@ async function main() {
   assert.equal(scheduleContractTask.end_time, "10:45");
   assert.equal(scheduleContractTask.schedule_input_mode, "duration");
   assert.equal(scheduleContractTask.duration_minutes, 90);
+  assert.equal(scheduleContractTask.end_day_offset, 0);
   assert.equal(scheduleContractTask.estimate_minutes, 90);
   assert.equal(scheduleContractTask.reminder_enabled, true);
   assert.equal(scheduleContractTask.reminder_offset_minutes, 15);
@@ -725,7 +733,166 @@ async function main() {
   assert.equal(scheduleContractTask.recurrence_series_id, scheduleContractTask.id);
   assert.equal(scheduleContractTask.recurrence_sequence, 1);
   assert.equal(scheduleContractTask.recurrence_anchor_date, futureDate);
-  assert.equal(scheduleContractTask.next_occurrence_id, null);
+  assert.match(
+    scheduleContractTask.next_occurrence_id,
+    /^[0-9a-f-]{36}$/i,
+  );
+  const scheduleContractPreview = (
+    await request(
+      alice,
+      `/tasks/${scheduleContractTask.next_occurrence_id}`,
+    )
+  ).data;
+  assert.equal(
+    scheduleContractPreview.scheduled_date,
+    shiftDate(futureDate, 14),
+  );
+  assert.equal(scheduleContractPreview.recurrence_sequence, 2);
+  assert.equal(scheduleContractPreview.end_day_offset, 0);
+
+  const overnightTask = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Overnight recurring contract",
+        scheduled_date: futureDate,
+        start_time: "23:30",
+        end_day_offset: 1,
+        schedule_input_mode: "duration",
+        duration_minutes: 90,
+        repeat_frequency: "daily",
+        repeat_end_type: "count",
+        repeat_end_count: 3,
+      },
+      idempotencyKey: `overnight-contract-${crypto.randomUUID()}`,
+    })
+  ).data;
+  assertTaskContract(overnightTask);
+  assert.equal(overnightTask.start_time, "23:30");
+  assert.equal(overnightTask.end_time, "01:00");
+  assert.equal(overnightTask.end_day_offset, 1);
+  assert.equal(overnightTask.duration_minutes, 90);
+  assert.equal(overnightTask.estimate_minutes, 90);
+  assert.match(overnightTask.next_occurrence_id, /^[0-9a-f-]{36}$/i);
+  const overnightPreview = (
+    await request(alice, `/tasks/${overnightTask.next_occurrence_id}`)
+  ).data;
+  assert.equal(overnightPreview.scheduled_date, shiftDate(futureDate, 1));
+  assert.equal(overnightPreview.end_day_offset, 1);
+  assert.equal(overnightPreview.duration_minutes, 90);
+
+  const completedOvernightPreview = (
+    await request(
+      alice,
+      `/tasks/${overnightPreview.id}/completion`,
+      {
+        method: "POST",
+        body: {
+          completed: true,
+          base_version: overnightPreview.version,
+        },
+        idempotencyKey:
+          `overnight-preview-complete-${crypto.randomUUID()}`,
+      },
+    )
+  ).data;
+  assert.ok(completedOvernightPreview.completed_at);
+  assert.equal(completedOvernightPreview.end_day_offset, 1);
+  assert.match(
+    completedOvernightPreview.next_occurrence_id,
+    /^[0-9a-f-]{36}$/i,
+  );
+  const overnightThirdOccurrence = (
+    await request(
+      alice,
+      `/tasks/${completedOvernightPreview.next_occurrence_id}`,
+    )
+  ).data;
+  assert.equal(
+    overnightThirdOccurrence.scheduled_date,
+    shiftDate(futureDate, 2),
+  );
+  assert.equal(overnightThirdOccurrence.end_day_offset, 1);
+  assert.equal(overnightThirdOccurrence.duration_minutes, 90);
+
+  const linkedPreviewDelete = await rawRequest(
+    alice,
+    `/tasks/${scheduleContractPreview.id}`
+      + `?base_version=${scheduleContractPreview.version}`,
+    {
+      method: "DELETE",
+      idempotencyKey: `linked-preview-delete-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(linkedPreviewDelete, 409, "conflict");
+  const protectedScheduleContract = (
+    await request(alice, `/tasks/${scheduleContractTask.id}`)
+  ).data;
+  assert.equal(
+    protectedScheduleContract.next_occurrence_id,
+    scheduleContractPreview.id,
+    "a rejected preview deletion must preserve the recurrence link",
+  );
+  const protectedSchedulePreview = (
+    await request(alice, `/tasks/${scheduleContractPreview.id}`)
+  ).data;
+  assert.equal(protectedSchedulePreview.id, scheduleContractPreview.id);
+  const terminateScheduleContractKey =
+    `terminate-schedule-contract-${crypto.randomUUID()}`;
+  const terminateScheduleContractPath =
+    `/tasks/${protectedScheduleContract.id}`
+    + `?base_version=${protectedScheduleContract.version}`;
+  const terminatedScheduleContract = await request(
+    alice,
+    terminateScheduleContractPath,
+    {
+      method: "DELETE",
+      idempotencyKey: terminateScheduleContractKey,
+    },
+  );
+  assert.equal(terminatedScheduleContract.response.status, 204);
+  const terminatedScheduleContractReplay = await request(
+    alice,
+    terminateScheduleContractPath,
+    {
+      method: "DELETE",
+      idempotencyKey: terminateScheduleContractKey,
+    },
+  );
+  assert.equal(terminatedScheduleContractReplay.response.status, 204);
+  expectError(
+    await rawRequest(alice, `/tasks/${scheduleContractTask.id}`),
+    404,
+    "not_found",
+  );
+  expectError(
+    await rawRequest(alice, `/tasks/${scheduleContractPreview.id}`),
+    404,
+    "not_found",
+  );
+
+  const mismatchedOvernightOffset = await rawRequest(alice, "/tasks", {
+    method: "POST",
+    body: {
+      title: "Mismatched overnight offset",
+      scheduled_date: futureDate,
+      start_time: "23:30",
+      end_time: "01:00",
+      end_day_offset: 0,
+    },
+    idempotencyKey: `overnight-mismatch-${crypto.randomUUID()}`,
+  });
+  expectError(mismatchedOvernightOffset, 422, "validation_error");
+
+  const unsupportedTaskField = await rawRequest(alice, "/tasks", {
+    method: "POST",
+    body: {
+      title: "Unsupported task contract",
+      bogus_field: true,
+    },
+    idempotencyKey: `unsupported-task-field-${crypto.randomUUID()}`,
+  });
+  expectError(unsupportedTaskField, 422, "validation_error");
 
   const finalSupportedDateTask = (
     await request(alice, "/tasks", {
@@ -778,6 +945,13 @@ async function main() {
       method: "POST",
       body: { title: "Bob private calendar task", scheduled_date: today },
       idempotencyKey: `bob-calendar-task-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const effectiveTimerTask = (
+    await request(effectiveTimerActor, "/tasks", {
+      method: "POST",
+      body: { title: "Effective intent timer task" },
+      idempotencyKey: `effective-timer-task-${crypto.randomUUID()}`,
     })
   ).data;
 
@@ -842,6 +1016,78 @@ async function main() {
     ),
     "a task inserted ahead of the cursor must not shift the remaining traversal",
   );
+
+  const todayCarryover = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Today pagination contract carryover",
+        scheduled_date: shiftDate(today, -1),
+        start_time: "23:30",
+        end_time: "01:00",
+      },
+      idempotencyKey: `today-carryover-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const todayPageItem = (
+    await request(alice, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Today pagination contract regular",
+        scheduled_date: today,
+      },
+      idempotencyKey: `today-page-item-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const todayPageOne = await request(
+    alice,
+    "/tasks?today=true&q=Today%20pagination%20contract&limit=1",
+  );
+  assert.equal(todayPageOne.data.tasks.length, 1);
+  assert.equal(todayPageOne.data.tasks[0].id, todayPageItem.id);
+  assert.equal(todayPageOne.data.has_more, true);
+  assert.match(todayPageOne.data.next_cursor, /^[A-Za-z0-9_-]+$/);
+  const todayPageTwo = await request(
+    alice,
+    "/tasks?today=true&q=Today%20pagination%20contract&limit=1"
+      + `&cursor=${encodeURIComponent(todayPageOne.data.next_cursor)}`,
+  );
+  assert.equal(todayPageTwo.data.tasks.length, 1);
+  assert.equal(todayPageTwo.data.tasks[0].id, todayCarryover.id);
+  assert.equal(todayPageTwo.data.has_more, false);
+  assert.equal(todayPageTwo.data.next_cursor, null);
+  const todayOffsetPage = await request(
+    alice,
+    "/tasks?today=true&q=Today%20pagination%20contract&limit=1&offset=1",
+  );
+  assert.deepEqual(
+    todayOffsetPage.data.tasks.map(({ id }) => id),
+    [todayCarryover.id],
+    "Today cursor and offset pages must use the same carry-over candidate set",
+  );
+  const todayDateWithCarryover = await request(
+    alice,
+    `/tasks/day?date=${today}`,
+  );
+  assert.ok(
+    todayDateWithCarryover.data.tasks.some(
+      ({ id, end_day_offset: endDayOffset }) =>
+        id === todayCarryover.id && endDayOffset === 1,
+    ),
+    "the date endpoint must include the same unfinished overnight carry-over",
+  );
+  for (const temporaryTask of [todayPageItem, todayCarryover]) {
+    const deletedTemporaryTask = await request(
+      alice,
+      `/tasks/${temporaryTask.id}?base_version=${temporaryTask.version}`,
+      {
+        method: "DELETE",
+        idempotencyKey:
+          `today-pagination-cleanup-${temporaryTask.id}`,
+      },
+    );
+    assert.equal(deletedTemporaryTask.response.status, 204);
+  }
 
   const filteredToday = await request(
     alice,
@@ -992,9 +1238,7 @@ async function main() {
 
   for (
     const body of [
-      { start_time: "11:00" },
       { start_time: "11:00", end_time: null },
-      { start_time: "11:00", end_time: "10:00" },
       { start_time: "9:00", end_time: "10:00" },
     ]
   ) {
@@ -1118,6 +1362,16 @@ async function main() {
   assert.equal(deleteReplay.response.status, 204);
   const deletedRead = await rawRequest(alice, `/tasks/${disposable.id}`);
   expectError(deletedRead, 404, "not_found");
+
+  const missingKeyOversizedTimer = await rawRequest(
+    alice,
+    "/timers/start",
+    {
+      method: "POST",
+      body: `"${"x".repeat(64 * 1024)}"`,
+    },
+  );
+  expectError(missingKeyOversizedTimer, 413, "payload_too_large");
 
   const focusBeforeInvalidStarts = await request(alice, "/timers/current");
   const completedTimerStart = await rawRequest(alice, "/timers/start", {
@@ -1286,6 +1540,301 @@ async function main() {
   const trackedTask = await request(alice, `/tasks/${trackedTaskId}`);
   assert.ok(trackedTask.data.tracked_seconds >= pausedElapsed + 1);
 
+  const effectiveFocusBeforeStart = await request(
+    effectiveTimerActor,
+    "/timers/current",
+  );
+  const incompleteEffectiveIntent = await rawRequest(
+    effectiveTimerActor,
+    "/timers/start",
+    {
+      method: "POST",
+      body: {
+        task_id: effectiveTimerTask.id,
+        expected_timer_id: null,
+        base_revision: effectiveFocusBeforeStart.data.revision,
+        effective_at: new Date().toISOString(),
+      },
+      idempotencyKey: `timer-effective-incomplete-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(incompleteEffectiveIntent, 422, "validation_error");
+  assert.match(
+    incompleteEffectiveIntent.data.error.message,
+    /effective_at.*effective_elapsed_seconds.*together/i,
+  );
+
+  const effectiveStartAt = new Date(Date.now() - 30_000);
+  const effectivePauseAt = new Date(effectiveStartAt.getTime() + 10_000);
+  const effectiveResumeAt = new Date(effectiveStartAt.getTime() + 12_000);
+  const effectiveStopAt = new Date(effectiveStartAt.getTime() + 17_000);
+  const effectiveStart = await request(effectiveTimerActor, "/timers/start", {
+    method: "POST",
+    body: {
+      task_id: effectiveTimerTask.id,
+      expected_timer_id: null,
+      base_revision: effectiveFocusBeforeStart.data.revision,
+      effective_at: effectiveStartAt.toISOString(),
+      effective_elapsed_seconds: 0,
+    },
+    idempotencyKey: `timer-effective-start-${crypto.randomUUID()}`,
+  });
+  assert.equal(
+    Date.parse(effectiveStart.data.timer.started_at),
+    effectiveStartAt.getTime(),
+    "v3 start stores the click time rather than request processing time",
+  );
+
+  const inconsistentEffectivePause = await rawRequest(
+    effectiveTimerActor,
+    "/timers/pause",
+    {
+      method: "POST",
+      body: {
+        expected_timer_id: effectiveStart.data.timer.id,
+        base_revision: effectiveStart.data.revision,
+        effective_at: effectivePauseAt.toISOString(),
+        effective_elapsed_seconds: 99,
+      },
+      idempotencyKey: `timer-effective-invalid-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(inconsistentEffectivePause, 422, "validation_error");
+
+  const effectivePauseKey = `timer-effective-pause-${crypto.randomUUID()}`;
+  const effectivePauseBody = {
+    expected_timer_id: effectiveStart.data.timer.id,
+    base_revision: effectiveStart.data.revision,
+    effective_at: effectivePauseAt.toISOString(),
+    effective_elapsed_seconds: 10,
+  };
+  const effectivePause = await request(
+    effectiveTimerActor,
+    "/timers/pause",
+    {
+    method: "POST",
+    body: effectivePauseBody,
+    idempotencyKey: effectivePauseKey,
+    },
+  );
+  assert.equal(effectivePause.data.timer.status, "paused");
+  assert.equal(effectivePause.data.elapsed_seconds, 10);
+
+  const effectivePauseReplay = await request(
+    effectiveTimerActor,
+    "/timers/pause",
+    {
+    method: "POST",
+    body: effectivePauseBody,
+    idempotencyKey: effectivePauseKey,
+    },
+  );
+  assert.deepEqual(
+    effectivePauseReplay.data,
+    effectivePause.data,
+    "v3 replays an identical effective intent exactly",
+  );
+  const changedEffectivePause = await rawRequest(
+    effectiveTimerActor,
+    "/timers/pause",
+    {
+    method: "POST",
+    body: {
+      ...effectivePauseBody,
+      effective_elapsed_seconds: 11,
+    },
+    idempotencyKey: effectivePauseKey,
+    },
+  );
+  expectError(changedEffectivePause, 409, "conflict");
+
+  const effectiveResume = await request(
+    effectiveTimerActor,
+    "/timers/resume",
+    {
+    method: "POST",
+    body: {
+      expected_timer_id: effectivePause.data.timer.id,
+      base_revision: effectivePause.data.revision,
+      effective_at: effectiveResumeAt.toISOString(),
+      effective_elapsed_seconds: 10,
+    },
+    idempotencyKey: `timer-effective-resume-${crypto.randomUUID()}`,
+    },
+  );
+  assert.equal(effectiveResume.data.timer.status, "running");
+
+  const effectiveStop = await request(effectiveTimerActor, "/timers/stop", {
+    method: "POST",
+    body: {
+      expected_timer_id: effectiveResume.data.timer.id,
+      base_revision: effectiveResume.data.revision,
+      effective_at: effectiveStopAt.toISOString(),
+      effective_elapsed_seconds: 15,
+    },
+    idempotencyKey: `timer-effective-stop-${crypto.randomUUID()}`,
+  });
+  assert.equal(effectiveStop.data.timer, null);
+  assert.equal(effectiveStop.data.elapsed_seconds, 15);
+
+  const effectiveTimerRow = await effectiveTimerActor.db
+    .from("timers")
+    .select("accumulated_milliseconds, stopped_at")
+    .eq("id", effectiveStart.data.timer.id)
+    .single();
+  assert.ifError(effectiveTimerRow.error);
+  assert.equal(
+    Number(effectiveTimerRow.data.accumulated_milliseconds),
+    15_000,
+  );
+  assert.equal(
+    Date.parse(effectiveTimerRow.data.stopped_at),
+    effectiveStopAt.getTime(),
+  );
+
+  const effectiveSegments = await effectiveTimerActor.db
+    .from("timer_segments")
+    .select("started_at, ended_at")
+    .eq("timer_id", effectiveStart.data.timer.id)
+    .order("started_at", { ascending: true });
+  assert.ifError(effectiveSegments.error);
+  assert.deepEqual(
+    effectiveSegments.data.map(({ started_at, ended_at }) => [
+      Date.parse(started_at),
+      Date.parse(ended_at),
+    ]),
+    [
+      [effectiveStartAt.getTime(), effectivePauseAt.getTime()],
+      [effectiveResumeAt.getTime(), effectiveStopAt.getTime()],
+    ],
+    "rapid pause, resume, and stop retain all click-time segment boundaries",
+  );
+
+  const overlappingEffectiveStart = await rawRequest(
+    effectiveTimerActor,
+    "/timers/start",
+    {
+      method: "POST",
+      body: {
+        task_id: effectiveTimerTask.id,
+        expected_timer_id: null,
+        base_revision: effectiveStop.data.revision,
+        effective_at: new Date(
+          effectiveStopAt.getTime() - 1_000,
+        ).toISOString(),
+        effective_elapsed_seconds: 0,
+      },
+      idempotencyKey: `timer-effective-overlap-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(overlappingEffectiveStart, 422, "validation_error");
+
+  const excessiveFutureStart = await rawRequest(
+    effectiveTimerActor,
+    "/timers/start",
+    {
+    method: "POST",
+    body: {
+      task_id: effectiveTimerTask.id,
+      expected_timer_id: null,
+      base_revision: effectiveStop.data.revision,
+      effective_at: new Date(Date.now() + 6_000).toISOString(),
+      effective_elapsed_seconds: 0,
+    },
+    idempotencyKey: `timer-effective-excessive-future-${crypto.randomUUID()}`,
+    },
+  );
+  expectError(excessiveFutureStart, 422, "validation_error");
+
+  const futureEffectiveStart = await request(
+    effectiveTimerActor,
+    "/timers/start",
+    {
+    method: "POST",
+    body: {
+      task_id: effectiveTimerTask.id,
+      expected_timer_id: null,
+      base_revision: effectiveStop.data.revision,
+      effective_at: new Date(Date.now() + 800).toISOString(),
+      effective_elapsed_seconds: 0,
+    },
+    idempotencyKey: `timer-effective-future-${crypto.randomUUID()}`,
+    },
+  );
+  assert.ok(
+    Date.parse(futureEffectiveStart.data.timer.started_at) <=
+      Date.parse(futureEffectiveStart.data.server_now),
+    "a tolerated future start never stores a future boundary",
+  );
+
+  const futurePauseAt = new Date(Date.now() + 800);
+  const futureEffectivePause = await request(
+    effectiveTimerActor,
+    "/timers/pause",
+    {
+    method: "POST",
+    body: {
+      expected_timer_id: futureEffectiveStart.data.timer.id,
+      base_revision: futureEffectiveStart.data.revision,
+      effective_at: futurePauseAt.toISOString(),
+      effective_elapsed_seconds: futureEffectiveStart.data.elapsed_seconds,
+    },
+    idempotencyKey: `timer-effective-future-pause-${crypto.randomUUID()}`,
+    },
+  );
+  const futurePauseSegments = await effectiveTimerActor.db
+    .from("timer_segments")
+    .select("ended_at")
+    .eq("timer_id", futureEffectiveStart.data.timer.id);
+  assert.ifError(futurePauseSegments.error);
+  assert.equal(futurePauseSegments.data.length, 1);
+  assert.ok(
+    Date.parse(futurePauseSegments.data[0].ended_at) <=
+      Date.parse(futureEffectivePause.data.server_now),
+    "future-skew pause validates and stores the same clamped boundary",
+  );
+
+  const futureEffectiveResume = await request(
+    effectiveTimerActor,
+    "/timers/resume",
+    {
+    method: "POST",
+    body: {
+      expected_timer_id: futureEffectivePause.data.timer.id,
+      base_revision: futureEffectivePause.data.revision,
+      effective_at: futureEffectivePause.data.server_now,
+      effective_elapsed_seconds: futureEffectivePause.data.elapsed_seconds,
+    },
+    idempotencyKey: `timer-effective-future-resume-${crypto.randomUUID()}`,
+    },
+  );
+  const futureStopAt = new Date(Date.now() + 800);
+  const futureEffectiveStop = await request(
+    effectiveTimerActor,
+    "/timers/stop",
+    {
+    method: "POST",
+    body: {
+      expected_timer_id: futureEffectiveResume.data.timer.id,
+      base_revision: futureEffectiveResume.data.revision,
+      effective_at: futureStopAt.toISOString(),
+      effective_elapsed_seconds: futureEffectiveResume.data.elapsed_seconds,
+    },
+    idempotencyKey: `timer-effective-future-stop-${crypto.randomUUID()}`,
+    },
+  );
+  const futureTimerRow = await effectiveTimerActor.db
+    .from("timers")
+    .select("stopped_at")
+    .eq("id", futureEffectiveStart.data.timer.id)
+    .single();
+  assert.ifError(futureTimerRow.error);
+  assert.ok(
+    Date.parse(futureTimerRow.data.stopped_at) <=
+      Date.parse(futureEffectiveStop.data.server_now),
+    "future-skew stop validates and stores the same clamped boundary",
+  );
+
   const legacyStart = await rawRequest(alice, "/timers/start", {
     method: "POST",
     body: { task_id: secondTimerTask.id },
@@ -1397,7 +1946,7 @@ async function main() {
       ({ task_id, seconds }) => task_id === atomicTimerTask.id && seconds >= 1,
     ),
   );
-  assert.equal(daily.data.completed_tasks, 3);
+  assert.equal(daily.data.completed_tasks, 4);
 
   const weekly = await request(
     alice,

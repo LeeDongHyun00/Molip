@@ -204,30 +204,69 @@ Hosted Edge Function에는 Supabase URL과 공개 키 관련 기본 환경 변�
 
 ## 6. 현재 task API와 DB 계약
 
-`20260727090000_task_consistency_and_pagination.sql`은 다음 규칙을 DB와 API
-양쪽에 반영합니다.
+`20260727090000_task_consistency_and_pagination.sql`과
+`20260729010000_overnight_and_recurrence_lookahead.sql`,
+`20260729011000_today_carryover_pagination.sql`,
+`20260729011500_recurrence_upgrade_repairs.sql`,
+`20260729012000_active_recurrence_delete_semantics.sql`,
+`20260729012500_timer_effective_intents.sql`은 다음 규칙을 DB와 API 양쪽에
+반영합니다.
 
-- 일정: `scheduled_date`, `start_time`, `end_time`과
-  `schedule_input_mode=end_time|duration`을 저장합니다. duration 입력은 종료
-  시각과 저장된 `duration_minutes`를 일관되게 계산합니다.
+- 일정: `scheduled_date`, `start_time`, `end_time`,
+  `end_day_offset=0|1`과 `schedule_input_mode=end_time|duration`을
+  저장합니다. 종료 시각이 시작 시각보다 이르면 다음 날(`end_day_offset=1`)로
+  정규화하며, duration 입력은 1–1439분 범위에서 종료 시각·날짜 오프셋과
+  저장된 `duration_minutes`를 일관되게 계산합니다. 시작·종료 시각이 같으면
+  0분/24시간의 의미가 모호하므로 거부합니다.
 - 알림 설정: `reminder_enabled`, `reminder_offset_minutes`를 저장합니다. 알림을
   켜려면 계획 날짜와 시작 시각이 필요합니다. 이 저장 계약은 브라우저/푸시
   알림 발송 서비스 자체를 포함하지 않습니다.
 - 반복: `daily|weekly|monthly|yearly`, 간격, 날짜 또는 횟수 종료 조건을
-  저장합니다. 반복 task를 완료하면 동일 transaction에서 조건에 맞는 다음
-  task를 한 번만 생성합니다.
+  저장합니다. 저장 직후 시스템 생성 후속 task를 정확히 하나만 선생성하고,
+  현재 task를 완료하면 그 후속 task를 활성 항목으로 승격한 뒤 다시 하나만
+  보충합니다. 자동 생성 후속 항목은 명시적으로 표시해 반복 규칙 변경 시
+  안전하게 다시 계산하되, 사용자가 수정하거나 timer를 연결한 후속 항목은
+  자동으로 덮어쓰지 않습니다. 기존 설치를 업그레이드할 때도 아직 완료하지
+  않은 반복 task의 누락된 후속 항목을 하나만 보충합니다. 아직 선행 항목이
+  완료되지 않은 preview 삭제는 conflict로 거부합니다. 활성 루트 또는 승격된
+  occurrence를 삭제하면 반복 종료로 처리해 완료된 선행 링크와 손대지 않은
+  미래 preview를 함께 정리하되, 사용자가 편집한 미래 occurrence가 있으면
+  암묵적으로 삭제하지 않고 conflict로 보호합니다.
 - 낙관적 동시성: task의 모든 변경은 `version`을 증가시킵니다. 수정, 삭제,
   완료 변경은 클라이언트가 읽은 `base_version`을 보내며, 오래된 version은
   conflict로 거부합니다.
 - 멱등성: task 생성·수정·삭제·완료와 timer 명령은
   `Idempotency-Key`를 사용합니다. 같은 키와 같은 요청의 재시도는 같은 결과를
   반환하고, 같은 키를 다른 요청에 재사용하면 conflict가 발생합니다.
-- 페이지네이션: `GET /tasks`는 `limit` 1–100과 `offset`을 받고 `tasks`,
-  `has_more`, `next_offset`을 반환합니다. 전체 목록이 필요한 클라이언트는
-  `has_more=false`까지 페이지를 순차 수집합니다.
+- 페이지네이션: `GET /tasks`는 `limit` 1–100과 `offset` 또는
+  `cursor`를 받고 `tasks`, `has_more`, `next_offset`, `next_cursor`를
+  반환합니다. Today 필터의 전날 미완료 야간 일정도 같은 정렬·페이지 후보
+  집합에 포함되므로 어떤 페이지도 `limit`을 넘지 않습니다. 전체 목록이
+  필요한 클라이언트는 `has_more=false`까지 페이지를 순차 수집합니다.
 - timer 일관성: 완료되거나 삭제된 task에는 timer를 시작·재개할 수 없습니다.
   실행 또는 일시정지 중인 task를 완료하면 timer segment 정리, 누적 시간 반영,
   timer stop, task 완료가 하나의 transaction에서 처리됩니다.
+- timer 유효 의도: revisioned v3 요청은 `effective_at`과
+  `effective_elapsed_seconds`를 항상 함께 보냅니다. `effective_at`은
+  start/pause/resume/stop을 누른 의미 시각이며, 서버는 이 시각으로 segment
+  경계를 기록합니다. `effective_elapsed_seconds`는 그 시점의 화면 경과 시간으로
+  두 값이 어긋난 요청을 거부하는 검증값입니다. 클라이언트는 임의의 로컬 벽시계가
+  아니라 최근 `server_now`와 단조 시계의 차이로 `effective_at`을 계산합니다.
+  두 필드가 없는 기존 요청은 revisioned v2로 계속 처리하고, 한 필드만 있는
+  요청은 validation error로 거부합니다. 최대 5초의 일시적인 미래 추정 오차는
+  화면의 정수 경과 초가 나타내는 millisecond 구간과 실제 서버 처리 시각의
+  교집합으로 정규화하고, 그 하나의 값으로 검증·누적·segment 저장을 모두
+  수행합니다. 5초보다 먼 미래는 거부합니다. 새 start가 같은 사용자의 직전
+  `stopped_at`보다 이르면 timer 간 구간 중첩을 막기 위해 거부합니다.
+
+`end_day_offset`을 사용하는 웹 릴리스는 반드시 위 migration과 Edge Function을
+먼저 배포한 뒤 배포합니다. 기존 웹은 응답의 추가 필드를 허용하므로 백엔드
+우선 배포는 호환되지만, 이전 Edge Function은 새 요청 필드를 허용하지 않습니다.
+
+timer v3 릴리스도 **DB migration → Edge Function → frontend** 순서로
+배포합니다. migration은 별도 `api_timer_action_v3` RPC만 추가하므로 기존
+3-argument replay RPC와 5-argument v2 RPC가 유지되고, Edge 배포 뒤에도 새
+필드가 없는 기존 frontend는 v2를 계속 사용할 수 있습니다.
 
 task mutation RPC는 `SECURITY DEFINER`이지만 직접 실행 권한을 공개 역할에
 노출하지 않고 Edge Function을 제품 API 경계로 사용합니다. 스키마 변경 뒤에는
@@ -291,9 +330,11 @@ npx -y deno@2.5.6 test --allow-env \
     반영되고, 재연결·화면 복귀 뒤 canonical revision으로 수렴하는지
 12. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
     timer를 중단하지 못하는지
-13. 사용자 시간대의 일·주간 경계와 report 집계
-14. Function log에 secret, JWT, 개인정보가 기록되지 않는지
-15. Database Security Advisor의 RLS와 권한 관련 경고
+13. 빠른 pause→resume→stop에서 서버 처리 지연과 관계없이 클릭 시각의 segment
+    경계와 화면 경과 시간이 보존되는지
+14. 사용자 시간대의 일·주간 경계와 report 집계
+15. Function log에 secret, JWT, 개인정보가 기록되지 않는지
+16. Database Security Advisor의 RLS와 권한 관련 경고
 
 공식 참고:
 

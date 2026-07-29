@@ -10,6 +10,7 @@ import {
 } from "../_shared/database.ts";
 import {
   dateValue,
+  drainRequestBody,
   idempotencyKey,
   localTimeValue,
   MAX_JSON_BODY_BYTES,
@@ -120,6 +121,39 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
+Deno.test("request body drain consumes the stream without canceling it", async () => {
+  const chunks = [
+    new TextEncoder().encode("first"),
+    new TextEncoder().encode("second"),
+  ];
+  let pullCount = 0;
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        canceled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("http://localhost", {
+    method: "POST",
+    body,
+  });
+
+  await drainRequestBody(request);
+
+  assert(pullCount === chunks.length + 1);
+  assert(!canceled);
+  assert(request.bodyUsed);
+});
+
 async function assertRejectedBodyIsDrained(
   chunks: Uint8Array[],
   headers: HeadersInit,
@@ -153,7 +187,7 @@ async function assertRejectedBodyIsDrained(
     body,
   });
 
-  let timeoutId: number | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const outcome = await Promise.race([
       readJsonObject(request).then(
