@@ -292,7 +292,6 @@ export function TimerDock({
             <button
               type="button"
               className="timer-primary"
-              disabled={timerPending}
               onClick={() =>
                 void onAction(timer.status === "running" ? "pause" : "resume")
               }
@@ -316,7 +315,6 @@ export function TimerDock({
             <button
               type="button"
               className="timer-stop"
-              disabled={timerPending}
               onClick={() => void onAction("stop")}
             >
               종료
@@ -434,14 +432,14 @@ export function FocusView({
         return;
       }
       if (event.key === "Escape") onExit();
-      if (event.code === "Space" && timer && !timerPending) {
+      if (event.code === "Space" && timer) {
         event.preventDefault();
         void onAction(timer.status === "running" ? "pause" : "resume");
       }
     };
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, [onAction, onExit, timer, timerPending]);
+  }, [onAction, onExit, timer]);
 
   return (
     <main className="focus-screen" id="main-content" tabIndex={-1}>
@@ -488,7 +486,10 @@ export function FocusView({
           </p>
         ) : null}
         <div
-          className="focus-countdown"
+          className={[
+            "focus-countdown",
+            timer?.status !== "running" ? "is-static" : "",
+          ].filter(Boolean).join(" ")}
           role="progressbar"
           aria-label="남은 집중 시간"
           aria-valuemin={0}
@@ -527,7 +528,6 @@ export function FocusView({
               <button
                 className="focus-action-primary"
                 type="button"
-                disabled={timerPending}
                 onClick={() =>
                   void onAction(
                     timer.status === "running" ? "pause" : "resume",
@@ -539,7 +539,6 @@ export function FocusView({
               <button
                 className="focus-action-secondary"
                 type="button"
-                disabled={timerPending}
                 onClick={() => void onAction("stop")}
               >
                 종료

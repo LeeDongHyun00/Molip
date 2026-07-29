@@ -16,7 +16,6 @@ import {
   type Timer,
 } from "../api";
 import {
-  addIsoDate,
   dateTimeLocalValue,
   dayOffsetAfterDrag,
   formatDateTimeInTimeZone,
@@ -34,10 +33,12 @@ import {
   type ScheduleOptionsValue,
 } from "../ScheduleFields";
 import {
-  addMinutesToClock,
   parseIsoDate,
   plannedMinutesBetween,
   plannedTaskMinutes,
+  resolveScheduleTiming,
+  scheduleEndDayOffset,
+  shiftScheduleStartPreservingDuration,
 } from "../schedule.js";
 import { validateTaskScheduleInput } from "../taskScheduleValidation";
 import type { UseTaskDraftSyncResult } from "../useTaskDraftSync";
@@ -76,15 +77,19 @@ function scheduleOptionsPatchForModeTransition(
   ) {
     return nextOptions;
   }
-  const endTime = addMinutesToClock(
+  const timing = resolveScheduleTiming({
+    mode: "duration",
     startTime,
-    nextOptions.duration_minutes ?? 30,
-  );
-  const estimateMinutes = plannedMinutesBetween(startTime, endTime);
+    durationMinutes: nextOptions.duration_minutes ?? 30,
+  });
+  if (!timing.valid) return nextOptions;
   return {
     ...nextOptions,
-    end_time: endTime,
-    estimate_minutes: estimateMinutes ?? fallbackEstimateMinutes,
+    end_time: timing.value.endTime,
+    end_day_offset: timing.value.endDayOffset,
+    duration_minutes: timing.value.durationMinutes,
+    estimate_minutes:
+      timing.value.durationMinutes ?? fallbackEstimateMinutes,
   };
 }
 
@@ -103,6 +108,7 @@ function taskToInput(task: Task): TaskInput {
     scheduled_date: task.scheduled_date,
     start_time: task.start_time,
     end_time: task.end_time,
+    end_day_offset: task.end_day_offset,
     schedule_input_mode: task.schedule_input_mode,
     duration_minutes: task.duration_minutes,
     reminder_enabled: task.reminder_enabled,
@@ -152,8 +158,16 @@ function TaskFormFields({
     schedule_input_mode: values.schedule_input_mode ?? "end_time",
     duration_minutes:
       values.duration_minutes
-      ?? plannedMinutesBetween(startTime, endTime)
+      ?? plannedMinutesBetween(
+        startTime,
+        endTime,
+        values.end_day_offset,
+      )
       ?? 30,
+    end_day_offset:
+      values.end_day_offset
+      ?? scheduleEndDayOffset(startTime, endTime)
+      ?? 0,
     reminder_enabled: values.reminder_enabled ?? false,
     reminder_offset_minutes: values.reminder_offset_minutes ?? 10,
     repeat_frequency: values.repeat_frequency ?? "none",
@@ -164,14 +178,59 @@ function TaskFormFields({
   };
 
   function updateTimes(nextStartTime: string, nextEndTime: string) {
-    const estimateMinutes = plannedMinutesBetween(nextStartTime, nextEndTime);
+    const timing = resolveScheduleTiming({
+      mode: "end-time",
+      startTime: nextStartTime,
+      endTime: nextEndTime,
+    });
+    if (!timing.valid) {
+      onChange({
+        ...values,
+        start_time: nextStartTime,
+        end_time: nextEndTime,
+        end_day_offset:
+          scheduleEndDayOffset(nextStartTime, nextEndTime)
+          ?? values.end_day_offset
+          ?? 0,
+        schedule_input_mode: "end_time",
+      });
+      return;
+    }
     onChange({
       ...values,
-      start_time: nextStartTime,
-      end_time: nextEndTime,
-      estimate_minutes: estimateMinutes ?? values.estimate_minutes,
+      start_time: timing.value.startTime,
+      end_time: timing.value.endTime,
+      end_day_offset: timing.value.endDayOffset,
+      estimate_minutes: timing.value.durationMinutes,
       schedule_input_mode: "end_time",
-      duration_minutes: estimateMinutes ?? values.duration_minutes ?? null,
+      duration_minutes: timing.value.durationMinutes,
+    });
+  }
+
+  function updateStartTime(nextStartTime: string) {
+    const timing = scheduleOptions.schedule_input_mode === "duration"
+      ? resolveScheduleTiming({
+          mode: "duration",
+          startTime: nextStartTime,
+          durationMinutes: scheduleOptions.duration_minutes,
+        })
+      : shiftScheduleStartPreservingDuration({
+          startTime,
+          endTime,
+          endDayOffset: scheduleOptions.end_day_offset,
+          nextStartTime,
+        });
+    if (!timing.valid) {
+      onChange({ ...values, start_time: nextStartTime });
+      return;
+    }
+    onChange({
+      ...values,
+      start_time: timing.value.startTime,
+      end_time: timing.value.endTime,
+      end_day_offset: timing.value.endDayOffset,
+      duration_minutes: timing.value.durationMinutes,
+      estimate_minutes: timing.value.durationMinutes,
     });
   }
 
@@ -227,6 +286,7 @@ function TaskFormFields({
               scheduled_date: defaultScheduleDate ?? "",
               start_time: values.start_time ?? "09:00",
               end_time: values.end_time ?? "09:30",
+              end_day_offset: values.end_day_offset ?? 0,
               schedule_input_mode: values.schedule_input_mode ?? "end_time",
               duration_minutes: values.duration_minutes ?? 30,
             })}
@@ -255,6 +315,7 @@ function TaskFormFields({
                   scheduled_date: null,
                   start_time: null,
                   end_time: null,
+                  end_day_offset: 0,
                   schedule_input_mode: "end_time",
                   duration_minutes: null,
                   reminder_enabled: false,
@@ -283,23 +344,15 @@ function TaskFormFields({
                   className="schedule-options-field"
                   htmlFor={`${idPrefix}-schedule-start`}
                 >
-                  시작 시각
+                  <span>시작 시각</span>
                   <input
                     id={`${idPrefix}-schedule-start`}
                     className="schedule-options-input"
                     type="time"
                     value={startTime}
-                    onChange={(event) => {
-                      const nextStartTime = event.currentTarget.value;
-                      if (scheduleOptions.schedule_input_mode === "end_time") {
-                        updateTimes(nextStartTime, endTime);
-                        return;
-                      }
-                      onChange({
-                        ...values,
-                        start_time: nextStartTime,
-                      });
-                    }}
+                    onChange={(event) =>
+                      updateStartTime(event.currentTarget.value)
+                    }
                   />
                 </label>
               )}
@@ -308,7 +361,12 @@ function TaskFormFields({
                   className="schedule-options-field"
                   htmlFor={`${idPrefix}-schedule-end`}
                 >
-                  종료 시각
+                  <span>
+                    종료 시각
+                    {scheduleOptions.end_day_offset === 1 ? (
+                      <small className="schedule-next-day-hint">다음 날</small>
+                    ) : null}
+                  </span>
                   <input
                     id={`${idPrefix}-schedule-end`}
                     className="schedule-options-input"
@@ -375,25 +433,21 @@ export function NewTaskForm({
         timeZone,
       );
       const suggestedStartTime = suggestedLocal.slice(11, 16);
-      const [suggestedHour = 0, suggestedMinute = 0] =
-        suggestedStartTime.split(":").map(Number);
-      const sameDayMinutesRemaining =
-        (23 * 60 + 59) - (suggestedHour * 60 + suggestedMinute);
-      const needsNextValidDay = sameDayMinutesRemaining < 5;
-      const startTime = needsNextValidDay ? "00:00" : suggestedStartTime;
-      const defaultDuration = needsNextValidDay
-        ? 30
-        : Math.min(30, sameDayMinutesRemaining);
-      const endTime = addMinutesToClock(startTime, defaultDuration);
+      const defaultDuration = 30;
+      const timing = resolveScheduleTiming({
+        mode: "duration",
+        startTime: suggestedStartTime,
+        durationMinutes: defaultDuration,
+      });
+      const startTime = timing.valid
+        ? timing.value.startTime
+        : suggestedStartTime;
+      const endTime = timing.valid ? timing.value.endTime : "00:30";
+      const endDayOffset = timing.valid ? timing.value.endDayOffset : 0;
       const clickedDate = openedLocal.slice(0, 10);
       const suggestedDate = suggestedLocal.slice(0, 10);
-      const selectedDate = today === clickedDate && suggestedDate
-        ? suggestedDate
-        : today;
       const scheduledDate =
-        needsNextValidDay && today === clickedDate
-          ? addIsoDate(selectedDate, 1)
-          : selectedDate;
+        today === clickedDate && suggestedDate ? suggestedDate : today;
 
       return {
         title: "",
@@ -405,6 +459,7 @@ export function NewTaskForm({
         scheduled_date: scheduledDate,
         start_time: startTime,
         end_time: endTime,
+        end_day_offset: endDayOffset,
         schedule_input_mode: "end_time",
         duration_minutes: defaultDuration,
         reminder_enabled: false,
@@ -434,7 +489,11 @@ export function NewTaskForm({
   const dateParts = parseIsoDate(values.scheduled_date);
   const plannedMinutes = values.schedule_input_mode === "duration"
     ? values.duration_minutes ?? null
-    : plannedMinutesBetween(values.start_time, values.end_time);
+    : plannedMinutesBetween(
+        values.start_time,
+        values.end_time,
+        values.end_day_offset,
+      );
   const scheduleValidation = validateTaskScheduleInput(values);
 
   return (
@@ -632,17 +691,22 @@ interface TaskListProps {
   tasks: Task[];
   projects: Project[];
   timezone: string;
+  compact: boolean;
   currentTimer: Timer | null;
   selectedTaskIds: ReadonlySet<string>;
   busy: boolean;
   pendingTaskIds: ReadonlySet<string>;
   onSelect(task: Task): void;
+  onEdit(task: Task): void;
+  onDelete(task: Task): Promise<void>;
+  onDeleteSelected(): Promise<void>;
   onComplete(task: Task, completed: boolean): Promise<void>;
   onStart(task: Task): Promise<void>;
 }
 
 export function TaskList(props: TaskListProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [swipeOpenTaskId, setSwipeOpenTaskId] = useState<string | null>(null);
   const openCount = props.tasks.filter((task) => !task.completed_at).length;
   const completedCount = props.tasks.length - openCount;
   const estimatedMinutes = props.tasks.reduce(
@@ -658,20 +722,17 @@ export function TaskList(props: TaskListProps) {
   const overdueTaskIds = new Set(overdueTasks.map((task) => task.id));
   const otherTasks = props.tasks.filter((task) => !overdueTaskIds.has(task.id));
   const taskListEntries = [
+    ...otherTasks.map((task) => ({
+      kind: "task" as const,
+      overdue: false,
+      task,
+    })),
     ...(overdueTasks.length
       ? [{ kind: "overdue-heading" as const }]
       : []),
     ...overdueTasks.map((task) => ({
       kind: "task" as const,
       overdue: true,
-      task,
-    })),
-    ...(overdueTasks.length && otherTasks.length
-      ? [{ kind: "divider" as const }]
-      : []),
-    ...otherTasks.map((task) => ({
-      kind: "task" as const,
-      overdue: false,
       task,
     })),
   ];
@@ -681,6 +742,7 @@ export function TaskList(props: TaskListProps) {
     task.schedule_input_mode ?? "",
     task.scheduled_date ?? "",
     task.end_time ?? "",
+    task.end_day_offset,
   ].join(":")).join("|");
 
   useEffect(() => {
@@ -718,6 +780,15 @@ export function TaskList(props: TaskListProps) {
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [deadlineScheduleKey, props.timezone]);
+  useEffect(() => {
+    if (swipeOpenTaskId === null) return;
+    if (
+      !props.compact
+      || !props.tasks.some((task) => task.id === swipeOpenTaskId)
+    ) {
+      setSwipeOpenTaskId(null);
+    }
+  }, [props.compact, props.tasks, swipeOpenTaskId]);
 
   return (
     <section className="today-list" aria-labelledby="tasks-title">
@@ -727,17 +798,48 @@ export function TaskList(props: TaskListProps) {
           <p>{openCount}개 남음 · 예상 {estimatedMinutes}분</p>
         </div>
         <div
-          className="list-progress"
-          aria-label={`전체 ${props.tasks.length}개 중 ${completedCount}개 완료`}
+          className={[
+            "list-heading-action",
+            props.compact && props.selectedTaskIds.size > 0
+              ? "has-selection"
+              : "",
+          ].filter(Boolean).join(" ")}
         >
-          <span>
-            {props.tasks.length
-              ? `${completedCount}/${props.tasks.length} 완료`
-              : "계획 없음"}
-          </span>
-          <span className="list-progress-track" aria-hidden="true">
-            <span style={{ width: `${completionRatio}%` }} />
-          </span>
+          <div
+            className="list-progress"
+            aria-hidden={
+              props.compact && props.selectedTaskIds.size > 0
+                ? true
+                : undefined
+            }
+            aria-label={
+              props.compact && props.selectedTaskIds.size > 0
+                ? undefined
+                : `전체 ${props.tasks.length}개 중 ${completedCount}개 완료`
+            }
+          >
+            <span>
+              {props.tasks.length
+                ? `${completedCount}/${props.tasks.length} 완료`
+                : "계획 없음"}
+            </span>
+            <span className="list-progress-track" aria-hidden="true">
+              <span style={{ width: `${completionRatio}%` }} />
+            </span>
+          </div>
+          {props.compact && props.selectedTaskIds.size > 0 ? (
+            <button
+              type="button"
+              className="list-selection-delete"
+              aria-label={`선택한 할 일 ${props.selectedTaskIds.size}개 삭제`}
+              disabled={props.busy}
+              onClick={() => void props.onDeleteSelected()}
+            >
+              <TrashIcon />
+              <span>삭제</span>
+              <small aria-hidden="true">{props.selectedTaskIds.size}</small>
+            </button>
+          ) : null}
         </div>
       </div>
       {props.tasks.length === 0 ? (
@@ -759,23 +861,10 @@ export function TaskList(props: TaskListProps) {
                 <li
                   key="overdue-heading"
                   className="task-list-group-heading"
-                  role="presentation"
                 >
-                  <span>
-                    <i className="overdue-group-symbol" aria-hidden="true" />
-                    지난 할 일
-                  </span>
+                  <span>지난 할 일</span>
                   <small>{overdueTasks.length}개</small>
                 </li>
-              );
-            }
-            if (entry.kind === "divider") {
-              return (
-                <li
-                  key="task-list-divider"
-                  className="task-list-group-divider"
-                  aria-hidden="true"
-                />
               );
             }
             return (
@@ -784,6 +873,15 @@ export function TaskList(props: TaskListProps) {
                 task={entry.task}
                 overdue={entry.overdue}
                 {...props}
+                swipeOpen={swipeOpenTaskId === entry.task.id}
+                onSwipeOpen={() => setSwipeOpenTaskId(entry.task.id)}
+                onSwipeClose={() => setSwipeOpenTaskId((current) =>
+                  current === entry.task.id ? null : current
+                )}
+                onSelect={(task) => {
+                  setSwipeOpenTaskId(null);
+                  props.onSelect(task);
+                }}
               />
             );
           })}
@@ -1001,25 +1099,54 @@ export function DayPlanner({
   );
 }
 
+const TASK_SWIPE_REVEAL_PX = 112;
+const TASK_SWIPE_OPEN_THRESHOLD_PX = 44;
+
 function TaskRow({
   task,
   overdue,
   projects,
   timezone,
+  compact,
   currentTimer,
   selectedTaskIds,
   busy,
   pendingTaskIds,
   onSelect,
+  onEdit,
+  onDelete,
   onComplete,
   onStart,
-}: TaskListProps & { task: Task; overdue: boolean }) {
+  swipeOpen,
+  onSwipeOpen,
+  onSwipeClose,
+}: TaskListProps & {
+  task: Task;
+  overdue: boolean;
+  swipeOpen: boolean;
+  onSwipeOpen(): void;
+  onSwipeClose(): void;
+}) {
+  const swipeStart = useRef<{
+    x: number;
+    y: number;
+    origin: number;
+  } | null>(null);
+  const suppressClick = useRef(false);
+  const [swipeDragX, setSwipeDragX] = useState<number | null>(null);
   const project = projects.find((item) => item.id === task.project_id);
   const isTimed = currentTimer?.task_id === task.id;
   const isSelected = selectedTaskIds.has(task.id);
   const taskBusy = busy || pendingTaskIds.has(task.id);
+  const swipeOffset = swipeDragX
+    ?? (compact && swipeOpen ? -TASK_SWIPE_REVEAL_PX : 0);
+  const swipeActionsVisible = compact
+    && (swipeOpen || (swipeDragX !== null && swipeDragX < 0));
+  const swipeActionsId = `task-${task.id}-swipe-actions`;
   const timeRange = task.start_time && task.end_time
-    ? `${task.start_time.slice(0, 5)}–${task.end_time.slice(0, 5)}`
+    ? `${task.start_time.slice(0, 5)}–${
+        task.end_day_offset === 1 ? "다음 날 " : ""
+      }${task.end_time.slice(0, 5)}`
     : "";
   const schedule = task.scheduled_date
     ? [
@@ -1044,6 +1171,36 @@ function TaskRow({
       ? remainingLabel
       : `${plannedTaskMinutes(task)}분`;
 
+  function clampSwipeOffset(value: number) {
+    return Math.max(-TASK_SWIPE_REVEAL_PX, Math.min(8, value));
+  }
+
+  function cancelSwipe(event: ReactPointerEvent<HTMLButtonElement>) {
+    swipeStart.current = null;
+    setSwipeDragX(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function finishSwipe(event: ReactPointerEvent<HTMLButtonElement>) {
+    const start = swipeStart.current;
+    if (!start) return;
+    const distanceX = event.clientX - start.x;
+    const finalOffset = clampSwipeOffset(start.origin + distanceX);
+    suppressClick.current = Math.abs(distanceX) > 8;
+    swipeStart.current = null;
+    setSwipeDragX(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (finalOffset <= -TASK_SWIPE_OPEN_THRESHOLD_PX) {
+      onSwipeOpen();
+    } else {
+      onSwipeClose();
+    }
+  }
+
   return (
     <li
       className={[
@@ -1055,88 +1212,180 @@ function TaskRow({
         `priority-${task.priority}`,
       ].filter(Boolean).join(" ")}
       data-task-id={task.id}
+      data-swipe-state={
+        swipeDragX !== null ? "dragging" : swipeOpen ? "open" : "closed"
+      }
+      style={{ "--task-swipe-x": `${swipeOffset}px` } as CSSProperties}
     >
-      <label className="task-check">
-        <span className="visually-hidden">
-          {task.title} {task.completed_at ? "완료 취소" : "완료"}
-        </span>
-        <input
-          type="checkbox"
-          checked={Boolean(task.completed_at)}
-          disabled={taskBusy}
-          onChange={(event) => void onComplete(task, event.target.checked)}
-        />
-        <span aria-hidden="true" />
-      </label>
-      <button
-        type="button"
-        className="task-row-main"
-        aria-pressed={isSelected}
-        aria-label={[
-          task.title,
-          task.priority > 0 ? `중요도 ${priorityName(task.priority)}` : "",
-          overdue ? "종료 시간 지남" : "",
-          isSelected ? "선택 해제" : "선택",
-        ].filter(Boolean).join(", ")}
-        onClick={() => onSelect(task)}
-      >
-        <span className="task-copy">
-          <span className="task-title-line">
-            <strong>{task.title}</strong>
-            {isTimed ? (
-              <span className="active-task-indicator">
-                <i aria-hidden="true" />
-                집중 중
-              </span>
-            ) : null}
-            {overdue ? (
-              <span className="task-overdue-label" aria-hidden="true">
-                <i />
-                시간 지남
-              </span>
+      {swipeActionsVisible ? (
+        <div
+          id={swipeActionsId}
+          className="task-swipe-actions"
+          aria-hidden={swipeOpen ? undefined : true}
+        >
+          <button
+            type="button"
+            className="task-swipe-action task-swipe-edit"
+            tabIndex={swipeOpen ? 0 : -1}
+            disabled={taskBusy}
+            aria-label={`${task.title} 편집`}
+            onClick={() => {
+              onSwipeClose();
+              onEdit(task);
+            }}
+          >
+            <PencilIcon />
+            <span>편집</span>
+          </button>
+          <button
+            type="button"
+            className="task-swipe-action task-swipe-delete"
+            tabIndex={swipeOpen ? 0 : -1}
+            disabled={taskBusy || isTimed}
+            aria-label={`${task.title} 삭제`}
+            onClick={() => {
+              onSwipeClose();
+              void onDelete(task);
+            }}
+          >
+            <TrashIcon />
+            <span>삭제</span>
+          </button>
+        </div>
+      ) : null}
+      <div className="task-swipe-surface">
+        <label className="task-check">
+          <span className="visually-hidden">
+            {task.title} {task.completed_at ? "완료 취소" : "완료"}
+          </span>
+          <input
+            type="checkbox"
+            checked={Boolean(task.completed_at)}
+            disabled={taskBusy}
+            onChange={(event) => void onComplete(task, event.target.checked)}
+          />
+          <span aria-hidden="true" />
+        </label>
+        <button
+          type="button"
+          className="task-row-main"
+          aria-pressed={isSelected}
+          aria-expanded={compact ? swipeOpen : undefined}
+          aria-controls={swipeActionsVisible ? swipeActionsId : undefined}
+          aria-label={[
+            task.title,
+            task.priority > 0 ? `중요도 ${priorityName(task.priority)}` : "",
+            overdue ? "종료 시간 지남" : "",
+            isSelected ? "선택 해제" : "선택",
+            compact ? "왼쪽으로 밀면 편집과 삭제 작업 표시" : "",
+          ].filter(Boolean).join(", ")}
+          onPointerDown={(event) => {
+            if (!compact || event.button !== 0 || taskBusy) return;
+            swipeStart.current = {
+              x: event.clientX,
+              y: event.clientY,
+              origin: swipeOpen ? -TASK_SWIPE_REVEAL_PX : 0,
+            };
+            suppressClick.current = false;
+          }}
+          onPointerMove={(event) => {
+            const start = swipeStart.current;
+            if (!start) return;
+            const distanceX = event.clientX - start.x;
+            const distanceY = event.clientY - start.y;
+            if (
+              Math.abs(distanceY) > Math.abs(distanceX)
+              && Math.abs(distanceY) > 9
+            ) {
+              cancelSwipe(event);
+              return;
+            }
+            if (Math.abs(distanceX) <= 5) return;
+            event.preventDefault();
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
+            setSwipeDragX(clampSwipeOffset(start.origin + distanceX));
+          }}
+          onPointerUp={finishSwipe}
+          onPointerCancel={cancelSwipe}
+          onKeyDown={(event) => {
+            if (!compact) return;
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              onSwipeOpen();
+            }
+            if (event.key === "ArrowRight" || event.key === "Escape") {
+              event.preventDefault();
+              onSwipeClose();
+            }
+          }}
+          onClick={() => {
+            if (suppressClick.current) {
+              suppressClick.current = false;
+              return;
+            }
+            if (swipeOpen) {
+              onSwipeClose();
+              return;
+            }
+            onSelect(task);
+          }}
+        >
+          <span className="task-copy">
+            <span className="task-title-line">
+              <strong>{task.title}</strong>
+              {isTimed ? (
+                <span className="active-task-indicator">
+                  <i aria-hidden="true" />
+                  집중 중
+                </span>
+              ) : null}
+            </span>
+            <span className="task-subline">
+              <span>{project?.name ?? "개인"}</span>
+              {task.priority > 0 ? (
+                <span
+                  className={`task-priority priority-${task.priority}`}
+                  aria-label={`중요도 ${priorityName(task.priority)}`}
+                  title={`중요도 ${priorityName(task.priority)}`}
+                >
+                  <span className="task-priority-meter" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="task-priority-label">
+                    {priorityName(task.priority)}
+                  </span>
+                </span>
+              ) : null}
+              {schedule ? (
+                <span className={overdue ? "task-schedule is-overdue" : "task-schedule"}>
+                  {schedule}
+                </span>
+              ) : null}
+            </span>
+          </span>
+          <span className="task-duration">
+            <span>{durationLabel}</span>
+            {task.tracked_seconds > 0 ? (
+              <small>{formatDuration(task.tracked_seconds)} 기록</small>
             ) : null}
           </span>
-          <span className="task-subline">
-            <span>{project?.name ?? "개인"}</span>
-            {task.priority > 0 ? (
-              <span
-                className={`task-priority priority-${task.priority}`}
-                aria-label={`중요도 ${priorityName(task.priority)}`}
-                title={`중요도 ${priorityName(task.priority)}`}
-              >
-                <span className="task-priority-meter" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span className="task-priority-label">
-                  {priorityName(task.priority)}
-                </span>
-              </span>
-            ) : null}
-            {schedule ? (
-              <span className={overdue ? "task-schedule is-overdue" : "task-schedule"}>
-                {schedule}
-              </span>
-            ) : null}
-          </span>
-        </span>
-        <span className="task-duration">
-          <span>{durationLabel}</span>
-          {task.tracked_seconds > 0 ? <small>{formatDuration(task.tracked_seconds)} 기록</small> : null}
-        </span>
-      </button>
-      <button
-        type="button"
-        className="task-focus-action"
-        aria-label={`${task.title} 집중 시작`}
-        disabled={taskBusy || Boolean(currentTimer) || Boolean(task.completed_at)}
-        onClick={() => void onStart(task)}
-      >
-        <span className="task-focus-icon" aria-hidden="true" />
-        <span>{isTimed ? "진행 중" : "집중"}</span>
-      </button>
+        </button>
+        <button
+          type="button"
+          className="task-focus-action"
+          aria-label={`${task.title} 집중 시작`}
+          disabled={taskBusy || Boolean(currentTimer) || Boolean(task.completed_at)}
+          onClick={() => void onStart(task)}
+        >
+          <span className="task-focus-icon" aria-hidden="true" />
+          <span>{isTimed ? "진행 중" : "집중"}</span>
+        </button>
+      </div>
     </li>
   );
 }
@@ -1153,14 +1402,6 @@ function PencilIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24">
       <path d="m4.75 15.75-.75 4.25 4.25-.75L18.5 9 15 5.5zM13.75 6.75l3.5 3.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24">
-      <path d="m6.5 6.5 11 11m0-11-11 11" />
     </svg>
   );
 }
@@ -1264,6 +1505,7 @@ export function QuickEditPanel({
   draftSync,
   defaultScheduleDate,
   compact,
+  compactOpen,
 }: {
   task: Task | null;
   selectedCount: number;
@@ -1275,6 +1517,7 @@ export function QuickEditPanel({
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
   compact: boolean;
+  compactOpen: boolean;
 }) {
   const onCloseRef = useRef(onClose);
   const panelRef = useRef<HTMLElement>(null);
@@ -1285,7 +1528,9 @@ export function QuickEditPanel({
   const [activeSection, setActiveSection] =
     useState<QuickEditSection>("schedule");
   const [mobileSheetState, setMobileSheetState] =
-    useState<MobileQuickEditState>("collapsed");
+    useState<MobileQuickEditState>(() =>
+      compact && compactOpen && task ? "opening" : "collapsed"
+    );
   const mobileExpanded = mobileSheetState !== "collapsed";
 
   function cancelMobileCloseTimer() {
@@ -1300,13 +1545,15 @@ export function QuickEditPanel({
   useEffect(() => {
     setActiveSection("schedule");
     cancelMobileCloseTimer();
-    setMobileSheetState("collapsed");
-  }, [task?.id]);
+    setMobileSheetState(
+      compact && compactOpen && task ? "opening" : "collapsed",
+    );
+  }, [compact, compactOpen, task?.id]);
   useEffect(() => {
-    if (selectedCount === 1 && compact) return;
+    if (selectedCount === 1 && compact && compactOpen) return;
     cancelMobileCloseTimer();
     setMobileSheetState("collapsed");
-  }, [compact, selectedCount]);
+  }, [compact, compactOpen, selectedCount]);
   useEffect(() => () => {
     cancelMobileCloseTimer();
   }, []);
@@ -1444,18 +1691,11 @@ export function QuickEditPanel({
     }
   }
 
-  function restoreMobileEditTriggerFocus() {
-    if (!compact) return;
-    window.requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(".mobile-quick-edit-open")
-        ?.focus({ preventScroll: true });
-    });
-  }
-
   function completeMobileClose() {
     cancelMobileCloseTimer();
     setMobileSheetState("collapsed");
-    restoreMobileEditTriggerFocus();
+    if (compact && compactOpen) onCloseRef.current();
+    restoreTaskFocus();
   }
 
   function requestMobileClose() {
@@ -1532,62 +1772,7 @@ export function QuickEditPanel({
     clearSelectionAndRestore();
   }
 
-  if (compact && selectedCount > 0 && !mobileExpanded) {
-    return (
-      <aside
-        className="quick-panel quick-panel-mobile-selection"
-        aria-label={`선택한 할 일 ${selectedCount}개 작업 메뉴`}
-      >
-        <div className="mobile-selection-summary">
-          <span
-            className="mobile-selection-count"
-            aria-hidden="true"
-          >
-            {selectedCount}
-          </span>
-          <strong id="mobile-selection-title">
-            {selectedCount === 1 && task
-              ? task.title
-              : "할 일"}
-          </strong>
-        </div>
-        <div className="mobile-selection-actions">
-          {selectedCount === 1 && task ? (
-            <button
-              type="button"
-              className="mobile-quick-edit-open"
-              disabled={busy}
-              aria-label={`${task.title} 편집`}
-              title="할 일 편집"
-              onClick={() => setMobileSheetState("opening")}
-            >
-              <PencilIcon />
-              <span className="mobile-quick-edit-label">편집</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-button quick-delete-button mobile-selection-delete-button"
-            disabled={busy}
-            aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
-            title="선택한 할 일 삭제"
-            onClick={() => void onDeleteSelected()}
-          >
-            <TrashIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button mobile-selection-close-button"
-            onClick={clearSelectionAndRestore}
-            aria-label="할 일 작업 메뉴 닫기"
-            title="닫기"
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      </aside>
-    );
-  }
+  if (compact && !compactOpen && !mobileExpanded) return null;
 
   if (!task || !editing) {
     return (
@@ -1656,8 +1841,16 @@ export function QuickEditPanel({
       ?? plannedMinutesBetween(
         currentEditing.start_time,
         currentEditing.end_time,
+        currentEditing.end_day_offset,
       )
       ?? 30,
+    end_day_offset:
+      currentEditing.end_day_offset
+      ?? scheduleEndDayOffset(
+        currentEditing.start_time,
+        currentEditing.end_time,
+      )
+      ?? 0,
     reminder_enabled: currentEditing.reminder_enabled ?? false,
     reminder_offset_minutes: currentEditing.reminder_offset_minutes ?? 10,
     repeat_frequency: currentEditing.repeat_frequency ?? "none",
@@ -1672,7 +1865,9 @@ export function QuickEditPanel({
   const scheduleSummary = currentEditing.scheduled_date
     ? currentEditing.schedule_input_mode === "duration"
       ? `${currentEditing.start_time?.slice(0, 5) ?? "시작"} · ${currentEditing.duration_minutes ?? 0}분`
-      : `${currentEditing.start_time?.slice(0, 5) ?? "시작"}–${currentEditing.end_time?.slice(0, 5) ?? "종료"}`
+      : `${currentEditing.start_time?.slice(0, 5) ?? "시작"}–${
+          currentEditing.end_day_offset === 1 ? "다음 날 " : ""
+        }${currentEditing.end_time?.slice(0, 5) ?? "종료"}`
     : "일정 없음";
   const reminderSummary = currentEditing.reminder_enabled
     ? `${currentEditing.reminder_offset_minutes ?? 0}분 전`
@@ -1687,6 +1882,57 @@ export function QuickEditPanel({
 
   function updateEditing(changes: Partial<TaskInput>) {
     draftSync.updateDraft(currentTask.id, changes);
+  }
+
+  function updateQuickStartTime(nextStartTime: string) {
+    const timing = scheduleOptions.schedule_input_mode === "duration"
+      ? resolveScheduleTiming({
+          mode: "duration",
+          startTime: nextStartTime,
+          durationMinutes: scheduleOptions.duration_minutes,
+        })
+      : shiftScheduleStartPreservingDuration({
+          startTime: currentEditing.start_time,
+          endTime: currentEditing.end_time,
+          endDayOffset: scheduleOptions.end_day_offset,
+          nextStartTime,
+        });
+    if (!timing.valid) {
+      updateEditing({ start_time: nextStartTime });
+      return;
+    }
+    updateEditing({
+      start_time: timing.value.startTime,
+      end_time: timing.value.endTime,
+      end_day_offset: timing.value.endDayOffset,
+      duration_minutes: timing.value.durationMinutes,
+      estimate_minutes: timing.value.durationMinutes,
+    });
+  }
+
+  function updateQuickEndTime(nextEndTime: string) {
+    const startTime = currentEditing.start_time ?? "09:00";
+    const timing = resolveScheduleTiming({
+      mode: "end-time",
+      startTime,
+      endTime: nextEndTime,
+    });
+    if (!timing.valid) {
+      updateEditing({
+        end_time: nextEndTime,
+        end_day_offset:
+          scheduleEndDayOffset(startTime, nextEndTime)
+          ?? currentEditing.end_day_offset
+          ?? 0,
+      });
+      return;
+    }
+    updateEditing({
+      end_time: timing.value.endTime,
+      end_day_offset: timing.value.endDayOffset,
+      duration_minutes: timing.value.durationMinutes,
+      estimate_minutes: timing.value.durationMinutes,
+    });
   }
 
   async function saveEditing(): Promise<Task | null> {
@@ -1909,6 +2155,7 @@ export function QuickEditPanel({
                         scheduled_date: null,
                         start_time: null,
                         end_time: null,
+                        end_day_offset: 0,
                         schedule_input_mode: "end_time",
                         duration_minutes: null,
                         reminder_enabled: false,
@@ -1942,31 +2189,15 @@ export function QuickEditPanel({
                         className="schedule-options-field"
                         htmlFor={`quick-${task.id}-start-time`}
                       >
-                        시작 시각
+                        <span>시작 시각</span>
                         <input
                           id={`quick-${task.id}-start-time`}
                           className="schedule-options-input"
                           type="time"
                           value={editing.start_time ?? "09:00"}
-                          onChange={(event) => {
-                            const startTime = event.currentTarget.value;
-                            const estimateMinutes =
-                              editing.schedule_input_mode === "end_time"
-                                ? plannedMinutesBetween(
-                                    startTime,
-                                    editing.end_time ?? "09:30",
-                                  )
-                                : null;
-                            updateEditing({
-                              start_time: startTime,
-                              ...(estimateMinutes === null
-                                ? {}
-                                : {
-                                    estimate_minutes: estimateMinutes,
-                                    duration_minutes: estimateMinutes,
-                                  }),
-                            });
-                          }}
+                          onChange={(event) =>
+                            updateQuickStartTime(event.currentTarget.value)
+                          }
                         />
                       </label>
                     )}
@@ -1975,28 +2206,22 @@ export function QuickEditPanel({
                         className="schedule-options-field"
                         htmlFor={`quick-${task.id}-end-time`}
                       >
-                        종료 시각
+                        <span>
+                          종료 시각
+                          {scheduleOptions.end_day_offset === 1 ? (
+                            <small className="schedule-next-day-hint">
+                              다음 날
+                            </small>
+                          ) : null}
+                        </span>
                         <input
                           id={`quick-${task.id}-end-time`}
                           className="schedule-options-input"
                           type="time"
                           value={editing.end_time ?? "09:30"}
-                          onChange={(event) => {
-                            const endTime = event.currentTarget.value;
-                            const estimateMinutes = plannedMinutesBetween(
-                              editing.start_time ?? "09:00",
-                              endTime,
-                            );
-                            updateEditing({
-                              end_time: endTime,
-                              ...(estimateMinutes === null
-                                ? {}
-                                : {
-                                    estimate_minutes: estimateMinutes,
-                                    duration_minutes: estimateMinutes,
-                                  }),
-                            });
-                          }}
+                          onChange={(event) =>
+                            updateQuickEndTime(event.currentTarget.value)
+                          }
                         />
                       </label>
                     )}
@@ -2018,6 +2243,7 @@ export function QuickEditPanel({
                     scheduled_date: defaultScheduleDate,
                     start_time: editing.start_time ?? "09:00",
                     end_time: editing.end_time ?? "09:30",
+                    end_day_offset: editing.end_day_offset ?? 0,
                     schedule_input_mode: editing.schedule_input_mode ?? "end_time",
                     duration_minutes: editing.duration_minutes ?? 30,
                   })}

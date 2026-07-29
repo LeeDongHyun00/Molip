@@ -259,6 +259,10 @@ kbd {
   transition: stroke-dashoffset 800ms linear;
 }
 
+.focus-countdown.is-static .focus-countdown-value {
+  transition: none;
+}
+
 .focus-countdown > div {
   z-index: 1;
   display: grid;

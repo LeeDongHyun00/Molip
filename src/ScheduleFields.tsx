@@ -11,7 +11,6 @@ import {
 } from "react";
 
 import {
-  MAX_SCHEDULE_DURATION_MINUTES,
   MIN_SCHEDULE_DURATION_MINUTES,
   changeIsoDatePart,
   composeClockTime,
@@ -21,6 +20,8 @@ import {
   parseIsoDate,
   plannedMinutesBetween,
   resolveScheduleTiming,
+  scheduleEndDayOffset,
+  shiftScheduleStartPreservingDuration,
   stepClockTime,
   stepIsoDatePart,
   validateDurationMinutes,
@@ -478,6 +479,7 @@ export function TimeRangeField({
   const canonicalStart = canonicalClockTime(startTime, "09:00");
   const canonicalEnd = canonicalClockTime(endTime, "09:30");
   const plannedMinutes = plannedMinutesBetween(canonicalStart, canonicalEnd);
+  const endDayOffset = scheduleEndDayOffset(canonicalStart, canonicalEnd);
 
   return (
     <div
@@ -492,7 +494,18 @@ export function TimeRangeField({
           value={canonicalStart}
           fallback="09:00"
           describedBy={durationId}
-          onChange={(nextStart) => onChange(nextStart, canonicalEnd)}
+          onChange={(nextStart) => {
+            const shifted = shiftScheduleStartPreservingDuration({
+              startTime: canonicalStart,
+              endTime: canonicalEnd,
+              endDayOffset: endDayOffset ?? undefined,
+              nextStartTime: nextStart,
+            });
+            onChange(
+              nextStart,
+              shifted.valid ? shifted.value.endTime : canonicalEnd,
+            );
+          }}
         />
         <span className="schedule-time-arrow" aria-hidden="true">
           <HorizontalChevron direction="right" />
@@ -513,7 +526,9 @@ export function TimeRangeField({
       >
         {plannedMinutes === null
           ? "종료 시각 확인"
-          : formatPlannedMinutes(plannedMinutes)}
+          : `${
+              endDayOffset === 1 ? "다음 날 · " : ""
+            }${formatPlannedMinutes(plannedMinutes)}`}
       </output>
     </div>
   );
@@ -535,6 +550,7 @@ export type ScheduleOptionsRepeatEndType = "never" | "date" | "count";
 export interface ScheduleOptionsValue {
   schedule_input_mode: ScheduleOptionsInputMode;
   duration_minutes: number | null;
+  end_day_offset: 0 | 1;
   reminder_enabled: boolean;
   reminder_offset_minutes: number | null;
   repeat_frequency: ScheduleOptionsRepeatFrequency;
@@ -569,7 +585,10 @@ export interface ScheduleOptionsFieldsProps {
    * The full create form keeps all groups by default.
    */
   sections?: readonly ScheduleOptionsSection[];
-  /** Uses denser select-based controls inside compact inspector panels. */
+  /**
+   * Retained for compact inspector callers; visual density is supplied by
+   * their `schedule-options-compact` class while control semantics stay shared.
+   */
   compactControls?: boolean;
   /**
    * Keeps the start input in the same visual position while the timing mode
@@ -588,6 +607,7 @@ export interface ScheduleOptionsFieldsProps {
 export const DEFAULT_SCHEDULE_OPTIONS_VALUE: Readonly<ScheduleOptionsValue> = {
   schedule_input_mode: "end_time",
   duration_minutes: 30,
+  end_day_offset: 0,
   reminder_enabled: false,
   reminder_offset_minutes: 10,
   repeat_frequency: "none",
@@ -602,6 +622,29 @@ export function mergeScheduleOptionsValue(
   patch: Partial<ScheduleOptionsValue>,
 ): ScheduleOptionsValue {
   return { ...value, ...patch };
+}
+
+const DEFAULT_REPEAT_END_COUNT = 10;
+
+export function repeatEndSelectionPatch(
+  value: Readonly<ScheduleOptionsValue>,
+  endType: ScheduleOptionsRepeatEndType,
+  scheduledDate: string | null | undefined,
+): Partial<ScheduleOptionsValue> {
+  if (endType === "date" && !value.repeat_end_date && scheduledDate) {
+    return {
+      repeat_end_type: endType,
+      repeat_end_date:
+        stepIsoDatePart(scheduledDate, "day", 30) ?? scheduledDate,
+    };
+  }
+  if (endType === "count" && value.repeat_end_count === null) {
+    return {
+      repeat_end_type: endType,
+      repeat_end_count: DEFAULT_REPEAT_END_COUNT,
+    };
+  }
+  return { repeat_end_type: endType };
 }
 
 function toUtilityScheduleInputMode(
@@ -731,7 +774,6 @@ export function ScheduleOptionsFields({
   startTime,
   endTime,
   sections = ["timing", "reminder", "recurrence"],
-  compactControls = false,
   startTimeControl,
   endTimeControl,
   defaultReminderExpanded = value.reminder_enabled,
@@ -773,12 +815,18 @@ export function ScheduleOptionsFields({
   const reminderOffsetHelpId = `${baseId}-reminder-offset-help`;
   const recurrencePanelId = `${baseId}-recurrence-panel`;
   const recurrenceSummaryId = `${baseId}-recurrence-summary`;
+  const recurrenceEndDetailId = `${baseId}-repeat-end-detail`;
+  const recurrenceEndHelpId = `${baseId}-repeat-end-help`;
 
   const resolvedTiming = startTime
     ? resolveScheduleTiming({
         mode: toUtilityScheduleInputMode(value.schedule_input_mode),
         startTime,
         endTime,
+        endDayOffset:
+          value.schedule_input_mode === "end_time"
+            ? value.end_day_offset
+            : undefined,
         durationMinutes: value.duration_minutes,
       })
     : null;
@@ -881,7 +929,7 @@ export function ScheduleOptionsFields({
                       type="number"
                       inputMode="numeric"
                       min={0}
-                      max={24}
+                      max={23}
                       step={1}
                       value={
                         value.duration_minutes === null
@@ -930,8 +978,7 @@ export function ScheduleOptionsFields({
                     <span>분</span>
                   </label>
                   <span id={durationHelpId} className="schedule-options-help">
-                    {MIN_SCHEDULE_DURATION_MINUTES}분 이상{" "}
-                    {MAX_SCHEDULE_DURATION_MINUTES / 60}시간 이하
+                    {MIN_SCHEDULE_DURATION_MINUTES}분 이상 23시간 59분 이하
                   </span>
                   <ErrorMessage
                     id={errorId("duration_minutes")}
@@ -1133,102 +1180,97 @@ export function ScheduleOptionsFields({
                 />
               </div>
 
-              {compactControls ? (
-                <div className="schedule-options-field">
-                  <label htmlFor={`${baseId}-repeat-end-type`}>
-                    반복 종료
-                  </label>
-                  <select
-                    id={`${baseId}-repeat-end-type`}
-                    className="schedule-options-select schedule-options-touch-target"
-                    value={value.repeat_end_type}
-                    disabled={disabled}
-                    aria-invalid={invalid("repeat_end_type")}
-                    aria-describedby={describedBy(
-                      "repeat_end_type",
-                      recurrenceSummaryId,
-                    )}
-                    onChange={(event) =>
-                      update({
-                        repeat_end_type:
-                          event.currentTarget
-                            .value as ScheduleOptionsRepeatEndType,
-                      })
-                    }
-                  >
-                    <option value="never">종료 안 함</option>
-                    <option value="date">날짜까지</option>
-                    <option value="count">횟수</option>
-                  </select>
-                  <ErrorMessage
-                    id={errorId("repeat_end_type")}
-                    children={errors.repeat_end_type}
-                  />
-                </div>
-              ) : (
-                <fieldset
-                  className="schedule-options-fieldset"
-                  aria-describedby={describedBy(
-                    "repeat_end_type",
-                    recurrenceSummaryId,
-                  )}
+              <fieldset
+                className="schedule-options-fieldset schedule-repeat-end"
+                aria-describedby={describedBy(
+                  "repeat_end_type",
+                  recurrenceSummaryId,
+                )}
+              >
+                <legend>반복 종료</legend>
+                <div
+                  className="schedule-repeat-end-segmented"
+                  data-end-type={value.repeat_end_type}
                 >
-                  <legend>반복 종료</legend>
-                  <div className="schedule-options-radio-group">
-                    {([
-                      ["never", "종료 안 함"],
-                      ["date", "날짜까지"],
-                      ["count", "횟수"],
-                    ] as const).map(([endType, label]) => (
-                      <label
-                        key={endType}
-                        className="schedule-options-radio schedule-options-touch-target"
-                      >
-                        <input
-                          type="radio"
-                          name={`${baseId}-repeat-end-type`}
-                          value={endType}
-                          checked={value.repeat_end_type === endType}
-                          disabled={disabled}
-                          aria-invalid={invalid("repeat_end_type")}
-                          onChange={() =>
-                            update({ repeat_end_type: endType })
-                          }
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  <ErrorMessage
-                    id={errorId("repeat_end_type")}
-                    children={errors.repeat_end_type}
-                  />
-                </fieldset>
-              )}
+                  {([
+                    ["never", "계속"],
+                    ["date", "날짜"],
+                    ["count", "횟수"],
+                  ] as const).map(([endType, label]) => (
+                    <label
+                      key={endType}
+                      className="schedule-repeat-end-option schedule-options-touch-target"
+                    >
+                      <input
+                        type="radio"
+                        name={`${baseId}-repeat-end-type`}
+                        value={endType}
+                        checked={value.repeat_end_type === endType}
+                        disabled={disabled}
+                        aria-invalid={invalid("repeat_end_type")}
+                        aria-controls={
+                          value.repeat_end_type === endType
+                          && endType !== "never"
+                            ? recurrenceEndDetailId
+                            : undefined
+                        }
+                        onChange={() =>
+                          update(
+                            repeatEndSelectionPatch(
+                              value,
+                              endType,
+                              scheduledDate,
+                            ),
+                          )
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <ErrorMessage
+                  id={errorId("repeat_end_type")}
+                  children={errors.repeat_end_type}
+                />
+              </fieldset>
 
               {value.repeat_end_type === "date" ? (
-                <div className="schedule-options-field">
-                  <label htmlFor={`${baseId}-repeat-end-date`}>
-                    반복 종료 날짜
-                  </label>
-                  <input
-                    id={`${baseId}-repeat-end-date`}
-                    className="schedule-options-input schedule-options-touch-target"
-                    type="date"
-                    value={value.repeat_end_date ?? ""}
-                    disabled={disabled}
-                    aria-invalid={invalid("repeat_end_date")}
-                    aria-describedby={describedBy(
-                      "repeat_end_date",
-                      recurrenceSummaryId,
-                    )}
-                    onChange={(event) =>
-                      update({
-                        repeat_end_date:
-                          event.currentTarget.value || null,
-                      })
-                    }
-                  />
+                <div
+                  key="date"
+                  id={recurrenceEndDetailId}
+                  className="schedule-repeat-end-detail"
+                  data-kind="date"
+                >
+                  <div className="schedule-options-field">
+                    <label htmlFor={`${baseId}-repeat-end-date`}>
+                      마지막 반복 날짜
+                    </label>
+                    <input
+                      id={`${baseId}-repeat-end-date`}
+                      className="schedule-options-input schedule-options-touch-target"
+                      type="date"
+                      value={value.repeat_end_date ?? ""}
+                      disabled={disabled}
+                      aria-invalid={invalid("repeat_end_date")}
+                      aria-describedby={describedBy(
+                        "repeat_end_date",
+                        recurrenceEndHelpId,
+                        recurrenceSummaryId,
+                      )}
+                      onChange={(event) =>
+                        update({
+                          repeat_end_date:
+                            event.currentTarget.value || null,
+                        })
+                      }
+                    />
+                  </div>
+                  <p
+                    id={recurrenceEndHelpId}
+                    className="schedule-options-help"
+                  >
+                    선택한 날짜의 반복 일정까지 포함합니다.
+                  </p>
                   <ErrorMessage
                     id={errorId("repeat_end_date")}
                     children={errors.repeat_end_date}
@@ -1237,33 +1279,50 @@ export function ScheduleOptionsFields({
               ) : null}
 
               {value.repeat_end_type === "count" ? (
-                <div className="schedule-options-field">
-                  <label htmlFor={`${baseId}-repeat-end-count`}>
-                    반복 횟수
-                  </label>
-                  <input
-                    id={`${baseId}-repeat-end-count`}
-                    className="schedule-options-input schedule-options-touch-target"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={10_000}
-                    step={1}
-                    value={value.repeat_end_count ?? ""}
-                    disabled={disabled}
-                    aria-invalid={invalid("repeat_end_count")}
-                    aria-describedby={describedBy(
-                      "repeat_end_count",
-                      recurrenceSummaryId,
-                    )}
-                    onChange={(event) =>
-                      update({
-                        repeat_end_count: optionalNumber(
-                          event.currentTarget.value,
-                        ),
-                      })
-                    }
-                  />
+                <div
+                  key="count"
+                  id={recurrenceEndDetailId}
+                  className="schedule-repeat-end-detail"
+                  data-kind="count"
+                >
+                  <div className="schedule-options-field">
+                    <label htmlFor={`${baseId}-repeat-end-count`}>
+                      전체 반복 횟수
+                    </label>
+                    <span className="schedule-repeat-end-count">
+                      <input
+                        id={`${baseId}-repeat-end-count`}
+                        className="schedule-options-input schedule-options-touch-target"
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={10_000}
+                        step={1}
+                        value={value.repeat_end_count ?? ""}
+                        disabled={disabled}
+                        aria-invalid={invalid("repeat_end_count")}
+                        aria-describedby={describedBy(
+                          "repeat_end_count",
+                          recurrenceEndHelpId,
+                          recurrenceSummaryId,
+                        )}
+                        onChange={(event) =>
+                          update({
+                            repeat_end_count: optionalNumber(
+                              event.currentTarget.value,
+                            ),
+                          })
+                        }
+                      />
+                      <span aria-hidden="true">회</span>
+                    </span>
+                  </div>
+                  <p
+                    id={recurrenceEndHelpId}
+                    className="schedule-options-help"
+                  >
+                    처음 일정을 포함한 전체 반복 횟수입니다.
+                  </p>
                   <ErrorMessage
                     id={errorId("repeat_end_count")}
                     children={errors.repeat_end_count}

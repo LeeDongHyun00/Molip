@@ -15,6 +15,8 @@ import {
   plannedMinutesBetween,
   plannedTaskMinutes,
   resolveScheduleTiming,
+  scheduleEndDayOffset,
+  shiftScheduleStartPreservingDuration,
   stepClockTime,
   stepIsoDatePart,
   validateDurationMinutes,
@@ -52,11 +54,16 @@ test("composes and normalizes canonical 24-hour values", () => {
   assert.equal(normalizeClockTime("25:05"), null);
 });
 
-test("calculates only positive same-day planned durations", () => {
+test("calculates positive civil durations and infers an overnight end", () => {
   assert.equal(plannedMinutesBetween("09:15", "10:00:59"), 45);
   assert.equal(plannedMinutesBetween("11:30", "13:05"), 95);
   assert.equal(plannedMinutesBetween("09:00", "09:00"), null);
-  assert.equal(plannedMinutesBetween("23:30", "00:15"), null);
+  assert.equal(plannedMinutesBetween("23:30", "00:15"), 45);
+  assert.equal(plannedMinutesBetween("23:30", "00:15", 1), 45);
+  assert.equal(plannedMinutesBetween("23:30", "00:15", 0), null);
+  assert.equal(scheduleEndDayOffset("23:30", "00:15"), 1);
+  assert.equal(scheduleEndDayOffset("09:00", "10:00"), 0);
+  assert.equal(scheduleEndDayOffset("09:00", "09:00"), null);
   assert.equal(plannedMinutesBetween("broken", "10:00"), null);
 });
 
@@ -64,8 +71,15 @@ test("task duration prefers a saved time range and keeps legacy estimates", () =
   assert.equal(plannedTaskMinutes({
     start_time: "09:00",
     end_time: "09:31",
+    end_day_offset: 0,
     estimate_minutes: 25,
   }), 31);
+  assert.equal(plannedTaskMinutes({
+    start_time: "23:30",
+    end_time: "00:15",
+    end_day_offset: 1,
+    estimate_minutes: 25,
+  }), 45);
   assert.equal(plannedTaskMinutes({
     start_time: null,
     end_time: null,
@@ -124,13 +138,13 @@ test("steps date segments across month and year boundaries in UTC", () => {
 
 test("validates the inclusive duration limits without coercion", () => {
   assert.equal(MIN_SCHEDULE_DURATION_MINUTES, 5);
-  assert.equal(MAX_SCHEDULE_DURATION_MINUTES, 1_440);
+  assert.equal(MAX_SCHEDULE_DURATION_MINUTES, 1_439);
   assert.deepEqual(validateDurationMinutes(5), { valid: true, value: 5 });
-  assert.deepEqual(validateDurationMinutes(1_440), {
+  assert.deepEqual(validateDurationMinutes(1_439), {
     valid: true,
-    value: 1_440,
+    value: 1_439,
   });
-  for (const value of [4, 1_441, 25.5, "25", null]) {
+  for (const value of [4, 1_440, 25.5, "25", null]) {
     const result = validateDurationMinutes(value);
     assert.equal(result.valid, false);
     assert.equal(result.code, "duration-out-of-range");
@@ -148,6 +162,7 @@ test("converts end-time and duration modes into one canonical timing", () => {
       inputMode: "end-time",
       startTime: "09:00",
       endTime: "10:35",
+      endDayOffset: 0,
       durationMinutes: 95,
     },
   });
@@ -162,12 +177,43 @@ test("converts end-time and duration modes into one canonical timing", () => {
       inputMode: "duration",
       startTime: "09:00",
       endTime: "10:35",
+      endDayOffset: 0,
       durationMinutes: 95,
+    },
+  });
+
+  assert.deepEqual(resolveScheduleTiming({
+    mode: "end-time",
+    startTime: "23:30",
+    endTime: "00:15",
+  }), {
+    valid: true,
+    value: {
+      inputMode: "end-time",
+      startTime: "23:30",
+      endTime: "00:15",
+      endDayOffset: 1,
+      durationMinutes: 45,
+    },
+  });
+
+  assert.deepEqual(resolveScheduleTiming({
+    mode: "duration",
+    startTime: "23:30",
+    durationMinutes: 45,
+  }), {
+    valid: true,
+    value: {
+      inputMode: "duration",
+      startTime: "23:30",
+      endTime: "00:15",
+      endDayOffset: 1,
+      durationMinutes: 45,
     },
   });
 });
 
-test("rejects short ranges and duration input that crosses the civil day", () => {
+test("rejects short, equal, contradictory, and 24-hour ranges", () => {
   const short = resolveScheduleTiming({
     mode: "end-time",
     startTime: "09:00",
@@ -176,22 +222,70 @@ test("rejects short ranges and duration input that crosses the civil day", () =>
   assert.equal(short.valid, false);
   assert.equal(short.code, "duration-out-of-range");
 
-  for (const input of [
-    { mode: "end-time", startTime: "09:00", endTime: "09:00" },
-    { mode: "end-time", startTime: "23:30", endTime: "00:15" },
-    { mode: "duration", startTime: "23:30", durationMinutes: 30 },
-    { mode: "duration", startTime: "00:00", durationMinutes: 1_440 },
-  ]) {
-    const result = resolveScheduleTiming(input);
-    assert.equal(result.valid, false);
-    assert.equal(result.code, "same-day-boundary");
-  }
+  const equal = resolveScheduleTiming({
+    mode: "end-time",
+    startTime: "09:00",
+    endTime: "09:00",
+  });
+  assert.equal(equal.valid, false);
+  assert.equal(equal.code, "equal-time-boundary");
 
-  assert.equal(resolveScheduleTiming({
+  const contradictoryOffset = resolveScheduleTiming({
+    mode: "end-time",
+    startTime: "23:30",
+    endTime: "00:15",
+    endDayOffset: 0,
+  });
+  assert.equal(contradictoryOffset.valid, false);
+  assert.equal(contradictoryOffset.code, "end-day-offset-mismatch");
+
+  const fullDay = resolveScheduleTiming({
     mode: "duration",
     startTime: "00:00",
+    durationMinutes: 1_440,
+  });
+  assert.equal(fullDay.valid, false);
+  assert.equal(fullDay.code, "duration-out-of-range");
+
+  assert.deepEqual(resolveScheduleTiming({
+    mode: "duration",
+    startTime: "00:01",
     durationMinutes: 1_439,
-  }).valid, true);
+  }), {
+    valid: true,
+    value: {
+      inputMode: "duration",
+      startTime: "00:01",
+      endTime: "00:00",
+      endDayOffset: 1,
+      durationMinutes: 1_439,
+    },
+  });
+});
+
+test("moves a start clock while preserving duration across midnight", () => {
+  assert.deepEqual(shiftScheduleStartPreservingDuration({
+    startTime: "09:00",
+    endTime: "09:30",
+    endDayOffset: 0,
+    nextStartTime: "23:45",
+  }), {
+    valid: true,
+    value: {
+      inputMode: "duration",
+      startTime: "23:45",
+      endTime: "00:15",
+      endDayOffset: 1,
+      durationMinutes: 30,
+    },
+  });
+
+  assert.equal(shiftScheduleStartPreservingDuration({
+    startTime: "09:00",
+    endTime: "09:00",
+    endDayOffset: 0,
+    nextStartTime: "10:00",
+  }).code, "invalid-current-timing");
 });
 
 test("validates reminders strictly before the scheduled civil start", () => {
@@ -329,7 +423,8 @@ test("formats compact timing and recurrence summaries", () => {
   assert.equal(formatScheduleTimingSummary({
     startTime: "23:30",
     endTime: "00:30",
-  }), null);
+    endDayOffset: 1,
+  }), "23:30–다음 날 00:30 · 1시간");
 
   assert.equal(formatRecurrenceSummary(null), "반복 안 함");
   assert.equal(formatRecurrenceSummary({

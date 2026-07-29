@@ -691,8 +691,8 @@
     padding: 14px 17px;
   }
 
-  .list-progress {
-    width: 88px;
+  .list-heading-action {
+    width: 96px;
   }
 
   .day-switcher {
@@ -704,8 +704,12 @@
     padding-inline: 14px;
   }
 
-  .quiet-task-row {
+  .quiet-task-row,
+  .task-swipe-surface {
     min-height: 70px;
+  }
+
+  .task-swipe-surface {
     grid-template-columns: 44px minmax(0, 1fr) 44px;
   }
 
@@ -941,12 +945,11 @@
     padding-left: 5px;
   }
 
-  .quiet-task-row {
+  .task-swipe-surface {
     grid-template-columns: 44px minmax(0, 1fr) 42px;
   }
 
-  .quick-panel.is-mobile-sheet,
-  .quick-panel-mobile-selection {
+  .quick-panel.is-mobile-sheet {
     right: 8px;
     left: 8px;
   }
@@ -1020,8 +1023,8 @@
     padding-inline: 14px;
   }
 
-  .list-progress {
-    width: 72px;
+  .list-heading-action {
+    width: 92px;
   }
 
   .activity-board {
@@ -1131,9 +1134,6 @@
     grid-template-columns: 1fr;
   }
 
-  .mobile-selection-summary small {
-    display: none;
-  }
 }
 
 @media (max-width: 960px) and (max-height: 640px) {

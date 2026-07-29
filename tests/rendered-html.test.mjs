@@ -29,7 +29,7 @@ test("Vite entry mounts the Korean Molip application", async () => {
   assert.match(app, /<TimerDock/);
   assert.match(authSurfaces, /해야 할 일은 선명하게/);
   assert.doesNotMatch(timerSurfaces, /웹 펫|Document Picture-in-Picture/);
-  assert.match(timerSurfaces, /className="focus-countdown"/);
+  assert.match(timerSurfaces, /"focus-countdown"/);
   assert.match(css, /background:\s*#f7f7f7|--background/);
   assert.doesNotMatch(css, /background:\s*#000(?:000)?\b/i);
   assert.doesNotMatch(`${html}\n${css}`, /fonts\.(?:googleapis|gstatic)\.com/i);

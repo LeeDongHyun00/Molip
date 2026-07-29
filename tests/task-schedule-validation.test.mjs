@@ -26,6 +26,7 @@ function scheduledTask(overrides = {}) {
     scheduled_date: "2026-07-27",
     start_time: "09:00",
     end_time: "09:30",
+    end_day_offset: 0,
     schedule_input_mode: "end_time",
     duration_minutes: 30,
     reminder_enabled: false,
@@ -51,6 +52,7 @@ test("preserves minimal and explicit-null Inbox tasks without inventing a schedu
     scheduled_date: null,
     start_time: null,
     end_time: null,
+    end_day_offset: 0,
     schedule_input_mode: "end_time",
     duration_minutes: null,
     reminder_enabled: false,
@@ -80,6 +82,7 @@ test("canonicalizes an end-time range and derives its estimate", () => {
     ...input,
     start_time: "09:05",
     end_time: "10:20",
+    end_day_offset: 0,
     duration_minutes: 75,
     estimate_minutes: 75,
   });
@@ -99,6 +102,7 @@ test("derives canonical end_time and estimate_minutes in duration mode", () => {
   assert.equal(result.valid, true);
   assert.equal(result.value.start_time, "09:10");
   assert.equal(result.value.end_time, "09:55");
+  assert.equal(result.value.end_day_offset, 0);
   assert.equal(result.value.duration_minutes, 45);
   assert.equal(result.value.estimate_minutes, 45);
   assert.equal(result.value.due_at, input.due_at);
@@ -158,7 +162,7 @@ test("rejects partial time shapes with field-keyed Korean errors", () => {
   assert.match(durationWithoutStart.errors.duration_minutes, /소요 시간/);
 });
 
-test("rejects malformed dates, clocks, short or reversed end ranges", () => {
+test("rejects malformed dates, clocks, equal, short, or contradictory ranges", () => {
   const invalidDate = validation.validateTaskScheduleInput(scheduledTask({
     scheduled_date: "2026-02-29",
   }));
@@ -173,17 +177,51 @@ test("rejects malformed dates, clocks, short or reversed end ranges", () => {
   assert.match(invalidStart.errors.start_time, /시작 시각/);
   assert.match(invalidStart.errors.end_time, /종료 시각/);
 
-  for (const end_time of ["09:00", "08:59", "09:04"]) {
+  for (const end_time of ["09:00", "09:04"]) {
     const result = validation.validateTaskScheduleInput(scheduledTask({
       end_time,
     }));
     assert.equal(result.valid, false);
     assert.equal(typeof result.errors.end_time, "string");
   }
+
+  const overnight = validation.validateTaskScheduleInput(scheduledTask({
+    start_time: "23:00",
+    end_time: "01:00",
+    end_day_offset: 1,
+  }));
+  assert.equal(overnight.valid, true);
+  assert.equal(overnight.value.duration_minutes, 120);
+  assert.equal(overnight.value.estimate_minutes, 120);
+  assert.equal(overnight.value.end_day_offset, 1);
+
+  const contradictory = validation.validateTaskScheduleInput(scheduledTask({
+    start_time: "23:00",
+    end_time: "01:00",
+    end_day_offset: 0,
+  }));
+  assert.equal(contradictory.valid, false);
+  assert.match(contradictory.errors.end_day_offset, /종료 날짜/);
+
+  for (const end_day_offset of [null, 2, 0.5]) {
+    const invalidOffset = validation.validateTaskScheduleInput(scheduledTask({
+      end_day_offset,
+    }));
+    assert.equal(invalidOffset.valid, false);
+    assert.match(invalidOffset.errors.end_day_offset, /종료 날짜/);
+  }
+
+  const inferred = validation.validateTaskScheduleInput(scheduledTask({
+    start_time: "23:00",
+    end_time: "01:00",
+    end_day_offset: undefined,
+  }));
+  assert.equal(inferred.valid, true);
+  assert.equal(inferred.value.end_day_offset, 1);
 });
 
-test("enforces duration 5-1440 and a strictly same-day range", () => {
-  for (const duration_minutes of [4, 1_441, 25.5]) {
+test("enforces duration 5-1439 and derives an overnight boundary", () => {
+  for (const duration_minutes of [4, 1_440, 25.5]) {
     const result = validation.validateTaskScheduleInput(scheduledTask({
       schedule_input_mode: "duration",
       duration_minutes,
@@ -205,19 +243,25 @@ test("enforces duration 5-1440 and a strictly same-day range", () => {
   }));
   assert.equal(latestSameDay.valid, true);
   assert.equal(latestSameDay.value.end_time, "23:59");
+  assert.equal(latestSameDay.value.end_day_offset, 0);
 
-  for (const [start_time, duration_minutes] of [
-    ["23:30", 30],
-    ["00:00", 1_440],
-  ]) {
-    const result = validation.validateTaskScheduleInput(scheduledTask({
-      start_time,
-      schedule_input_mode: "duration",
-      duration_minutes,
-    }));
-    assert.equal(result.valid, false);
-    assert.match(result.errors.duration_minutes, /같은 날짜/);
-  }
+  const overnight = validation.validateTaskScheduleInput(scheduledTask({
+    start_time: "23:30",
+    schedule_input_mode: "duration",
+    duration_minutes: 30,
+  }));
+  assert.equal(overnight.valid, true);
+  assert.equal(overnight.value.end_time, "00:00");
+  assert.equal(overnight.value.end_day_offset, 1);
+
+  const maximum = validation.validateTaskScheduleInput(scheduledTask({
+    start_time: "00:01",
+    schedule_input_mode: "duration",
+    duration_minutes: 1_439,
+  }));
+  assert.equal(maximum.valid, true);
+  assert.equal(maximum.value.end_time, "00:00");
+  assert.equal(maximum.value.end_day_offset, 1);
 });
 
 test("requires a scheduled start and a bounded integer for enabled reminders", () => {

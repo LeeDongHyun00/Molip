@@ -7,6 +7,7 @@ import {
   countdownProgress,
   countdownSeconds,
   durationElapsedSeconds,
+  isFocusTaskCandidate,
   isTaskScheduleOverdue,
   taskCountdownState,
   taskEndDeadlineMs,
@@ -327,29 +328,56 @@ test("end-time focus stays coherent through run, pause, resume, and stop", () =>
   }).remainingSeconds, 1_485);
 });
 
-test("end-time boundaries do not invent an overnight rollover", () => {
+test("end-time boundaries honor an explicit overnight rollover", () => {
   const task = {
     schedule_input_mode: "end_time",
     scheduled_date: "2026-07-27",
     start_time: "23:00",
     end_time: "00:15",
+    end_day_offset: 1,
   };
-  const invalid = taskCountdownState(task, {
+  const overnight = taskCountdownState(task, {
     timeZone: "UTC",
   });
-  assert.equal(invalid.available, false);
-  assert.equal(invalid.remainingSeconds, 0);
+  assert.equal(overnight.available, true);
+  assert.equal(overnight.deadlineMs, Date.parse("2026-07-28T00:15:00.000Z"));
+  assert.equal(overnight.totalSeconds, 4_500);
+  assert.equal(overnight.remainingSeconds, 4_500);
 
   const sameDay = taskCountdownState({
     ...task,
     start_time: "00:00",
     end_time: "23:45",
+    end_day_offset: 0,
   }, {
     elapsedSeconds: 45,
     timeZone: "UTC",
   });
   assert.equal(sameDay.totalSeconds, 85_500);
   assert.equal(sameDay.remainingSeconds, 85_455);
+});
+
+test("overnight schedules become overdue only after the next-day end", () => {
+  const task = {
+    completed_at: null,
+    schedule_input_mode: "duration",
+    scheduled_date: "2026-07-27",
+    start_time: "23:30",
+    end_time: "00:15",
+    end_day_offset: 1,
+  };
+  const deadline = Date.parse("2026-07-27T15:15:00.000Z");
+
+  assert.equal(isTaskScheduleOverdue(
+    task,
+    "Asia/Seoul",
+    deadline,
+  ), false);
+  assert.equal(isTaskScheduleOverdue(
+    task,
+    "Asia/Seoul",
+    deadline + 1,
+  ), true);
 });
 
 test("invalid DST gap deadlines remain unavailable", () => {
@@ -374,6 +402,51 @@ test("ambiguous DST deadlines use the domain's deterministic first instant", () 
     start_time: "00:30",
     end_time: "01:30",
   }, "America/New_York"), Date.parse("2026-11-01T05:30:00.000Z"));
+});
+
+test("focus candidates exclude prior civil dates while retaining future and undated tasks", () => {
+  const now = Date.parse("2026-07-29T03:00:00.000Z");
+
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: "2026-07-28",
+    due_at: null,
+  }, "Asia/Seoul", now), false);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: "2026-07-29",
+    due_at: null,
+  }, "Asia/Seoul", now), true);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: "2026-07-30",
+    due_at: null,
+  }, "Asia/Seoul", now), true);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: null,
+    due_at: "2026-07-28T14:59:00.000Z",
+  }, "Asia/Seoul", now), false);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: null,
+    due_at: "2026-07-28T15:00:00.000Z",
+  }, "Asia/Seoul", now), true);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: null,
+    due_at: null,
+  }, "Asia/Seoul", now), true);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: "2026-07-29T02:00:00.000Z",
+    scheduled_date: "2026-07-30",
+    due_at: null,
+  }, "Asia/Seoul", now), false);
+  assert.equal(isFocusTaskCandidate({
+    completed_at: null,
+    scheduled_date: "not-a-date",
+    due_at: null,
+  }, "Asia/Seoul", now), false);
 });
 
 test("derives browser titles from explicit timer lifecycle states", () => {

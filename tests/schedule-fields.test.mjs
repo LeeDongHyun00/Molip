@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import React from "react";
@@ -8,6 +9,7 @@ import { createServer } from "vite";
 const baseValue = {
   schedule_input_mode: "end_time",
   duration_minutes: 45,
+  end_day_offset: 0,
   reminder_enabled: false,
   reminder_offset_minutes: 15,
   repeat_frequency: "none",
@@ -28,6 +30,7 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
   const {
     ScheduleOptionsFields,
     mergeScheduleOptionsValue,
+    repeatEndSelectionPatch,
   } = await vite.ssrLoadModule("/src/ScheduleFields.tsx");
 
   await t.test("patches one option without clearing hidden values", () => {
@@ -43,6 +46,43 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
     assert.equal(durationMode.repeat_end_date, "2026-09-30");
     assert.equal(durationMode.repeat_end_count, 8);
     assert.equal(baseValue.schedule_input_mode, "end_time");
+  });
+
+  await t.test("seeds only missing repeat-end values", () => {
+    const missingValues = {
+      ...baseValue,
+      repeat_end_date: null,
+      repeat_end_count: null,
+    };
+
+    assert.deepEqual(
+      repeatEndSelectionPatch(missingValues, "date", "2026-07-27"),
+      {
+        repeat_end_type: "date",
+        repeat_end_date: "2026-08-26",
+      },
+    );
+    assert.deepEqual(
+      repeatEndSelectionPatch(missingValues, "count", "2026-07-27"),
+      {
+        repeat_end_type: "count",
+        repeat_end_count: 10,
+      },
+    );
+    assert.deepEqual(
+      repeatEndSelectionPatch(baseValue, "date", "2026-07-27"),
+      { repeat_end_type: "date" },
+    );
+    assert.deepEqual(
+      mergeScheduleOptionsValue(
+        baseValue,
+        repeatEndSelectionPatch(baseValue, "never", "2026-07-27"),
+      ),
+      {
+        ...baseValue,
+        repeat_end_type: "never",
+      },
+    );
   });
 
   await t.test("renders native mode radios and closed disclosures", () => {
@@ -145,11 +185,102 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
       markup,
       /aria-expanded="true" aria-controls="focus-schedule-recurrence-panel"/,
     );
-    assert.match(markup, /<label for="focus-schedule-repeat-end-date">반복 종료 날짜<\/label>/);
+    assert.match(markup, /<legend>반복 종료<\/legend>/);
+    assert.match(
+      markup,
+      /class="schedule-repeat-end-segmented" data-end-type="date"/,
+    );
+    for (const [value, label] of [
+      ["never", "계속"],
+      ["date", "날짜"],
+      ["count", "횟수"],
+    ]) {
+      assert.match(
+        markup,
+        new RegExp(
+          `type="radio"[^>]*name="focus-schedule-repeat-end-type"`
+          + `[^>]*value="${value}"[^>]*>[\\s\\S]*?<span>${label}<\\/span>`,
+        ),
+      );
+    }
+    assert.match(
+      markup,
+      /<input type="radio"[^>]*aria-controls="focus-schedule-repeat-end-detail"[^>]*name="focus-schedule-repeat-end-type"[^>]*checked=""[^>]*value="date"/,
+    );
+    assert.equal(
+      markup.match(
+        /aria-controls="focus-schedule-repeat-end-detail"/g,
+      )?.length,
+      1,
+      "only the selected repeat-ending option controls the visible detail",
+    );
+    assert.match(
+      markup,
+      /id="focus-schedule-repeat-end-detail" class="schedule-repeat-end-detail" data-kind="date"/,
+    );
+    assert.match(markup, /<label for="focus-schedule-repeat-end-date">마지막 반복 날짜<\/label>/);
+    assert.match(markup, /선택한 날짜의 반복 일정까지 포함합니다\./);
     assert.match(
       markup,
       /id="focus-schedule-repeat_end_date-error" class="schedule-options-error">반복 종료 날짜를 확인해 주세요\./,
     );
     assert.match(markup, /09:00–09:45 · 45분/);
+  });
+
+  await t.test("uses the same repeat-end fieldset in compact controls", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(ScheduleOptionsFields, {
+        idPrefix: "quick-repeat",
+        value: {
+          ...baseValue,
+          repeat_frequency: "daily",
+          repeat_end_type: "count",
+        },
+        scheduledDate: "2026-07-27",
+        sections: ["recurrence"],
+        compactControls: true,
+        defaultRecurrenceExpanded: true,
+        onChange() {},
+      }),
+    );
+
+    assert.match(markup, /<legend>반복 종료<\/legend>/);
+    assert.match(
+      markup,
+      /class="schedule-repeat-end-segmented" data-end-type="count"/,
+    );
+    assert.doesNotMatch(
+      markup,
+      /<select[^>]*id="quick-repeat-repeat-end-type"/,
+    );
+    assert.match(
+      markup,
+      /id="quick-repeat-repeat-end-detail" class="schedule-repeat-end-detail" data-kind="count"/,
+    );
+    assert.equal(
+      markup.match(
+        /aria-controls="quick-repeat-repeat-end-detail"/g,
+      )?.length,
+      1,
+    );
+    assert.match(markup, /<label for="quick-repeat-repeat-end-count">전체 반복 횟수<\/label>/);
+    assert.match(markup, /처음 일정을 포함한 전체 반복 횟수입니다\./);
+  });
+
+  await t.test("keeps repeat-end motion quiet and reducible", async () => {
+    const css = await readFile(
+      new URL("../src/styles/schedule.css", import.meta.url),
+      "utf8",
+    );
+
+    assert.match(
+      css,
+      /\.schedule-repeat-end-segmented\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/,
+    );
+    assert.match(css, /\.schedule-repeat-end-detail\s*\{/);
+    assert.match(
+      css,
+      /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.schedule-repeat-end-detail\s*\{[\s\S]*?animation:\s*none/,
+    );
   });
 });

@@ -289,21 +289,29 @@ test("timer commands carry the expected timer identity and base revision", async
       idempotencyKey: "focus-start-command",
       expectedTimerId: null,
       baseRevision: 0,
+      effectiveAt: "2026-07-27T00:00:00.000Z",
+      effectiveElapsedSeconds: 0,
     });
     await api.timerAction("pause", undefined, {
       idempotencyKey: "focus-pause-command",
       expectedTimerId: TIMER_A,
       baseRevision: 1,
+      effectiveAt: "2026-07-27T00:00:10.000Z",
+      effectiveElapsedSeconds: 10,
     });
     await api.timerAction("resume", undefined, {
       idempotencyKey: "focus-resume-command",
       expectedTimerId: TIMER_A,
       baseRevision: 2,
+      effectiveAt: "2026-07-27T00:00:10.050Z",
+      effectiveElapsedSeconds: 10,
     });
     await api.timerAction("stop", undefined, {
       idempotencyKey: "focus-stop-command",
       expectedTimerId: TIMER_A,
       baseRevision: 3,
+      effectiveAt: "2026-07-27T00:00:20.000Z",
+      effectiveElapsedSeconds: 20,
     });
 
     assert.deepEqual(requests.map(({ body }) => body), [
@@ -311,18 +319,26 @@ test("timer commands carry the expected timer identity and base revision", async
         task_id: TASK_A,
         expected_timer_id: null,
         base_revision: 0,
+        effective_at: "2026-07-27T00:00:00.000Z",
+        effective_elapsed_seconds: 0,
       },
       {
         expected_timer_id: TIMER_A,
         base_revision: 1,
+        effective_at: "2026-07-27T00:00:10.000Z",
+        effective_elapsed_seconds: 10,
       },
       {
         expected_timer_id: TIMER_A,
         base_revision: 2,
+        effective_at: "2026-07-27T00:00:10.050Z",
+        effective_elapsed_seconds: 10,
       },
       {
         expected_timer_id: TIMER_A,
         base_revision: 3,
+        effective_at: "2026-07-27T00:00:20.000Z",
+        effective_elapsed_seconds: 20,
       },
     ]);
     assert.deepEqual(requests.map(({ key }) => key), [
@@ -364,6 +380,8 @@ test("a 409 exposes the canonical snapshot for immediate reconciliation", async 
         idempotencyKey: "stale-focus-start-command",
         expectedTimerId: null,
         baseRevision: 0,
+        effectiveAt: "2026-07-27T00:00:00.000Z",
+        effectiveElapsedSeconds: 0,
       }),
       (error) => {
         assert.ok(error instanceof ApiError);
@@ -1371,13 +1389,14 @@ test("App brackets mutations and immediately reconciles known conflicts", async 
   );
   assert.match(
     source,
-    /const accountGeneration = accountStateGeneration\.current[\s\S]*?await focusSessionSync\.reconcile\("initial"\)[\s\S]*?if \(!accountIsCurrent\(\)\) return false[\s\S]*?const mutationNumber = \+\+timerMutation\.current/,
-    "timer preflight must not survive an account switch",
+    /async function drainTimerCommandQueue\([\s\S]*?const drainIsCurrent = \(\) =>[\s\S]*?accountStateGeneration\.current === accountGeneration[\s\S]*?await focusSessionSync\.reconcile\("initial"\)[\s\S]*?if \(!drainIsCurrent\(\)\) return/,
+    "the command drain must not survive an account switch",
   );
   assert.match(
     source,
-    /expectedTimerId:\s*action === "start" \? null : previousTimer\?\.id \?\? null/,
+    /expectedTimerId:\s*command\.expectedTimerId/,
   );
+  assert.match(source, /dequeueTimerCommand\(timerCommandStateRef\.current\)/);
   assert.match(source, /baseRevision/);
   assert.match(
     source,
@@ -1389,8 +1408,13 @@ test("App brackets mutations and immediately reconciles known conflicts", async 
   );
   assert.match(
     source,
-    /finalReconciliationSucceeded[\s\S]*?timerMutationApplied\([\s\S]*?mutationApplied = true/,
-    "a successful final reconciliation must promote the mutation outcome",
+    /timerMutationApplied\(\s*commandResponse[\s\S]*?confirmTimerCommand\([\s\S]*?commandResponse/,
+    "only the direct idempotent response may acknowledge the local command",
+  );
+  assert.doesNotMatch(
+    source,
+    /finalReconciliationSucceeded[\s\S]*?mutationApplied = true/,
+    "a matching external reconciliation must not claim the local command",
   );
   const refreshFocusTaskSource = source.slice(
     source.indexOf("const refreshFocusTask"),

@@ -1,5 +1,9 @@
-import { localDateTimeToIso } from "./domain.js";
-import { plannedTaskMinutes } from "./schedule.js";
+import {
+  addIsoDate,
+  localDateTimeToIso,
+  todayInTimeZone,
+} from "./domain.js";
+import { parseIsoDate, plannedTaskMinutes } from "./schedule.js";
 
 /**
  * Convert a planned duration and server-derived elapsed time into the remaining
@@ -209,14 +213,15 @@ export function advanceDurationTimerAccounting(previous, input) {
 
 /**
  * Resolve a task's scheduled civil clock inside the account time zone.
- * There is deliberately no implicit overnight rollover: scheduled_date owns
- * the calendar day, and invalid DST wall times stay invalid.
+ * The canonical end-day offset is applied only to the end clock; invalid DST
+ * wall times stay invalid.
  *
  * @param {{
  *   schedule_input_mode?: string|null,
  *   scheduled_date?: string|null,
  *   start_time?: string|null,
  *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
  * }|null|undefined} task
  * @param {string} timeZone
  */
@@ -224,13 +229,18 @@ function scheduledTaskClockInstantMs(task, timeZone, field) {
   if (!task?.scheduled_date || !task[field]) {
     return null;
   }
+  const endDayOffset = task.end_day_offset ?? 0;
+  if (endDayOffset !== 0 && endDayOffset !== 1) return null;
+  const scheduleDate = field === "end_time" && endDayOffset === 1
+    ? addIsoDate(task.scheduled_date, 1)
+    : task.scheduled_date;
   const timeMatch =
     /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?$/.exec(
       task[field],
     );
   if (!timeMatch) return null;
   const instant = localDateTimeToIso(
-    `${task.scheduled_date}T${timeMatch[1]}:${timeMatch[2]}:${timeMatch[3] ?? "00"}`,
+    `${scheduleDate}T${timeMatch[1]}:${timeMatch[2]}:${timeMatch[3] ?? "00"}`,
     timeZone,
   );
   if (instant === null) return null;
@@ -256,6 +266,7 @@ export function taskEndDeadlineMs(task, timeZone) {
  *   schedule_input_mode?: string|null,
  *   scheduled_date?: string|null,
  *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
  * }|null|undefined} task
  * @param {string} timeZone
  */
@@ -274,6 +285,7 @@ export function taskScheduleEndMs(task, timeZone) {
  *   schedule_input_mode?: string|null,
  *   scheduled_date?: string|null,
  *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
  * }|null|undefined} task
  * @param {string} timeZone
  * @param {number} [nowMs]
@@ -282,6 +294,45 @@ export function isTaskScheduleOverdue(task, timeZone, nowMs = Date.now()) {
   if (task?.completed_at || !Number.isFinite(nowMs)) return false;
   const deadlineMs = taskScheduleEndMs(task, timeZone);
   return deadlineMs !== null && deadlineMs < nowMs;
+}
+
+/**
+ * Decide whether an unfinished task belongs in the focus picker. Scheduled
+ * civil dates take precedence over due timestamps; tasks without either remain
+ * available, while anything dated before today in the account zone is hidden.
+ *
+ * @param {{
+ *   completed_at?: string|null,
+ *   scheduled_date?: string|null,
+ *   due_at?: string|null,
+ * }|null|undefined} task
+ * @param {string} timeZone
+ * @param {number} [nowMs]
+ */
+export function isFocusTaskCandidate(task, timeZone, nowMs = Date.now()) {
+  if (!task || task.completed_at || !Number.isFinite(nowMs)) return false;
+
+  let today;
+  try {
+    today = todayInTimeZone(timeZone, nowMs);
+  } catch {
+    return false;
+  }
+
+  if (task.scheduled_date) {
+    return parseIsoDate(task.scheduled_date) !== null
+      && task.scheduled_date >= today;
+  }
+  if (task.due_at) {
+    const dueMs = Date.parse(task.due_at);
+    if (!Number.isFinite(dueMs)) return false;
+    try {
+      return todayInTimeZone(timeZone, dueMs) >= today;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -298,6 +349,7 @@ export function isTaskScheduleOverdue(task, timeZone, nowMs = Date.now()) {
  *   scheduled_date?: string|null,
  *   start_time?: string|null,
  *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
  *   duration_minutes?: number|null,
  *   estimate_minutes?: number|null,
  * }|null|undefined} task

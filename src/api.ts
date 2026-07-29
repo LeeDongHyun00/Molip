@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js";
 
+import { addIsoDate } from "./domain.js";
 import {
   clearStoredSupabaseSessionIf,
   getSupabaseClient,
@@ -21,6 +22,7 @@ export interface Project {
 }
 
 export type ScheduleInputMode = "end_time" | "duration";
+export type EndDayOffset = 0 | 1;
 export type RepeatFrequency =
   | "none"
   | "daily"
@@ -40,6 +42,7 @@ export interface Task {
   scheduled_date: string | null;
   start_time: string | null;
   end_time: string | null;
+  end_day_offset: EndDayOffset;
   schedule_input_mode: ScheduleInputMode;
   duration_minutes: number | null;
   reminder_enabled: boolean;
@@ -76,6 +79,8 @@ export interface TaskInput {
   scheduled_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
+  /** Zero for a same-day end and one when the end clock is on the next day. */
+  end_day_offset?: EndDayOffset;
   schedule_input_mode?: ScheduleInputMode;
   /**
    * Required with a scheduled start in duration mode. The server derives
@@ -170,6 +175,10 @@ export interface TimerActionOptions extends IdempotentRequestOptions {
   expectedTimerId: string | null;
   /** Revision observed with `expectedTimerId`. */
   baseRevision: number;
+  /** Click instant projected onto the latest server clock observation. */
+  effectiveAt: string;
+  /** Total active seconds visible when the user issued the command. */
+  effectiveElapsedSeconds: number;
 }
 
 export interface ReportTask {
@@ -460,6 +469,11 @@ async function legacyTasksForDate(
       .filter((task) =>
         task.scheduled_date === date
         || (
+          task.end_day_offset === 1
+          && task.scheduled_date !== null
+          && addIsoDate(task.scheduled_date, 1) === date
+        )
+        || (
           task.scheduled_date === null
           && task.due_at !== null
           && isoDateInTimeZone(task.due_at, timezone) === date
@@ -575,6 +589,12 @@ function decodeTask(value: unknown, status: number): Task {
   if (!isNullableString(value.start_time) || !isNullableString(value.end_time)) {
     invalidTaskResponse(status, "task start/end times must be strings or null");
   }
+  const endDayOffset = value.end_day_offset === undefined
+    ? 0
+    : value.end_day_offset;
+  if (endDayOffset !== 0 && endDayOffset !== 1) {
+    invalidTaskResponse(status, "task.end_day_offset must be 0 or 1");
+  }
   if (
     typeof value.schedule_input_mode !== "string"
     || !scheduleInputModes.has(value.schedule_input_mode as ScheduleInputMode)
@@ -583,9 +603,12 @@ function decodeTask(value: unknown, status: number): Task {
   }
   if (
     value.duration_minutes !== null
-    && !isIntegerInRange(value.duration_minutes, 1, 1_440)
+    && !isIntegerInRange(value.duration_minutes, 1, 1_439)
   ) {
-    invalidTaskResponse(status, "task.duration_minutes must be positive or null");
+    invalidTaskResponse(
+      status,
+      "task.duration_minutes must be between 1 and 1439 or null",
+    );
   }
   if (typeof value.reminder_enabled !== "boolean") {
     invalidTaskResponse(status, "task.reminder_enabled must be boolean");
@@ -686,7 +709,10 @@ function decodeTask(value: unknown, status: number): Task {
   ) {
     invalidTaskResponse(status, "task.updated_at must be an ISO timestamp");
   }
-  return value as unknown as Task;
+  return {
+    ...value,
+    end_day_offset: endDayOffset,
+  } as unknown as Task;
 }
 
 function decodeTimer(value: unknown, status: number): Timer {
@@ -1704,6 +1730,19 @@ export const api = {
         "A non-negative baseRevision is required for timer actions",
       );
     }
+    if (
+      typeof options.effectiveAt !== "string"
+      || !Number.isFinite(Date.parse(options.effectiveAt))
+    ) {
+      throw new RangeError(
+        "A valid effectiveAt timestamp is required for timer actions",
+      );
+    }
+    if (!isIntegerAtLeast(options.effectiveElapsedSeconds, 0)) {
+      throw new RangeError(
+        "A non-negative effectiveElapsedSeconds is required for timer actions",
+      );
+    }
     if (action === "start" && options.expectedTimerId !== null) {
       throw new RangeError("Starting a timer must explicitly expect no timer");
     }
@@ -1726,6 +1765,8 @@ export const api = {
         ...(action === "start" && taskId ? { task_id: taskId } : {}),
         expected_timer_id: options.expectedTimerId,
         base_revision: options.baseRevision,
+        effective_at: options.effectiveAt,
+        effective_elapsed_seconds: options.effectiveElapsedSeconds,
       }),
     }, write.options, decodeTimerSnapshot);
   },

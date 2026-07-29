@@ -43,6 +43,7 @@ import {
 } from "./domain.js";
 import {
   durationElapsedSeconds,
+  isFocusTaskCandidate,
   taskCountdownState,
 } from "./focus.js";
 import {
@@ -57,8 +58,18 @@ import {
   hasLegacyAuthRetirementNotice,
 } from "./supabase";
 import {
-  optimisticTimer,
+  confirmTimerCommand,
+  createTimerCommandState,
+  dequeueTimerCommand,
+  hasPendingTimerCommands,
+  observeTimerCanonicalSnapshot,
+  queueTimerIntent,
+  resolveTimerIntentEffectiveTimes,
   timerMutationApplied,
+  visibleTimerProjectionForCommandState,
+  type TimerCommand,
+  type TimerCommandState,
+  type TimerMutationAction,
 } from "./timerState";
 import type {
   TaskMutationContext,
@@ -116,6 +127,7 @@ import {
 } from "./components/TaskSurfaces";
 
 const ACTIVE_TASK_QUERY = "active";
+const FOCUS_TASK_QUERY = "focus";
 const DAY_TASK_QUERY_PREFIX = "day:";
 const BULK_TASK_MUTATION_CONCURRENCY = 4;
 const EMPTY_TASKS: Task[] = [];
@@ -236,6 +248,11 @@ function taskBelongsToDay(
 ): boolean {
   return task.scheduled_date === date
     || (
+      task.end_day_offset === 1
+      && task.scheduled_date !== null
+      && addIsoDate(task.scheduled_date, 1) === date
+    )
+    || (
       !task.scheduled_date
       && dateTimeDateInTimeZone(task.due_at, timezone) === date
   );
@@ -267,7 +284,7 @@ function taskMatchesFilters(
   const dueDate = dateTimeDateInTimeZone(task.due_at, timezone);
   if (
     filters.today
-    && task.scheduled_date !== today
+    && !taskBelongsToDay(task, today, timezone)
     && dueDate !== today
   ) {
     return false;
@@ -312,6 +329,14 @@ export default function App() {
     () => selectTaskQuery(taskEntityState, ACTIVE_TASK_QUERY),
     [taskEntityState],
   );
+  const focusQueryTasks = useMemo(
+    () => selectTaskQuery(taskEntityState, FOCUS_TASK_QUERY),
+    [taskEntityState],
+  );
+  const hasFocusTaskQuery = Object.prototype.hasOwnProperty.call(
+    taskEntityState.queryIdsByKey,
+    FOCUS_TASK_QUERY,
+  );
   const knownTasks = taskEntityState.entitiesById;
   const [timer, setTimer] = useState<Timer | null>(null);
   const [timerObservation, setTimerObservation] = useState({ seconds: 0, at: 0 });
@@ -334,6 +359,8 @@ export default function App() {
   }>(() => ({ ids: new Set(), primaryId: null }));
   const selectedTaskId = taskSelection.primaryId;
   const selectedTaskIds = taskSelection.ids;
+  const [compactEditingTaskId, setCompactEditingTaskId] =
+    useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerOpenedAtMs, setComposerOpenedAtMs] = useState(() => Date.now());
   const [projectComposerOpen, setProjectComposerOpen] = useState(false);
@@ -356,15 +383,41 @@ export default function App() {
   const taskEntityStateRef = useRef(taskEntityState);
   const dashboardRequest = useRef(0);
   const taskRequest = useRef(0);
+  const focusTaskRequest = useRef(0);
   const taskDataGeneration = useRef(0);
   const taskLoadAbortController = useRef<AbortController | null>(null);
   const timerMutation = useRef(0);
   const timerActionPending = useRef(false);
+  const timerUiRef = useRef<Timer | null>(timer);
+  const timerObservationRef = useRef(timerObservation);
+  const timerCommandStateRef = useRef<TimerCommandState>(
+    createTimerCommandState(null),
+  );
+  const timerCommandGenerationRef = useRef(0);
+  const timerCommandDrainRef = useRef<Promise<void> | null>(null);
+  const timerCommandResolversRef = useRef(
+    new Map<number, (applied: boolean) => void>(),
+  );
+  const timerCanonicalObservationRef = useRef<{
+    serverNow: string;
+    observedAt: number;
+  } | null>(null);
+  const timerCanonicalRevisionRequiredRef = useRef<number | null>(null);
   const timerTaskBaselineRef = useRef<{
     timerId: string;
     taskId: string;
     priorTrackedSeconds: number;
   } | null>(null);
+  const timerStartContextRef = useRef(new Map<number, {
+    taskId: string;
+    view: AppView;
+    selection: typeof taskSelection;
+    baseline: {
+      timerId: string;
+      taskId: string;
+      priorTrackedSeconds: number;
+    } | null;
+  }>());
   const pendingTaskIdsRef = useRef(new Set<string>());
   const dayPlanRequest = useRef(0);
   const dayPlanAbortController = useRef<AbortController | null>(null);
@@ -390,6 +443,8 @@ export default function App() {
   const accountStateGeneration = useRef(0);
   const invalidateReportsRef = useRef<() => void>(() => {});
   const detachAllDraftsRef = useRef<() => void>(() => {});
+  timerUiRef.current = timer;
+  timerObservationRef.current = timerObservation;
   const insertTaskEverywhereRef = useRef<(task: Task) => void>(() => {});
   const refreshFocusReportsRef = useRef<
     (transition: FocusTimerTransition, ownerId: string) => void
@@ -407,10 +462,12 @@ export default function App() {
   }, []);
 
   const clearTaskSelection = useCallback(() => {
+    setCompactEditingTaskId(null);
     setTaskSelection({ ids: new Set(), primaryId: null });
   }, []);
 
   const toggleTaskSelection = useCallback((task: Task) => {
+    setCompactEditingTaskId(null);
     setMobileChromeDismissed(false);
     setMobileChromeClosing(false);
     setTaskSelection((current) => {
@@ -478,11 +535,27 @@ export default function App() {
 
   const applyTimerSnapshot = useCallback((snapshot: TimerSnapshot) => {
     const observedAt = performance.now();
+    if (
+      timerCanonicalRevisionRequiredRef.current !== null
+      && snapshot.revision >= timerCanonicalRevisionRequiredRef.current
+    ) {
+      timerCanonicalRevisionRequiredRef.current = null;
+    }
+    timerCanonicalObservationRef.current = {
+      serverNow: snapshot.server_now,
+      observedAt,
+    };
     const elapsedSeconds = snapshotElapsedSeconds(snapshot);
     const nextTimer = snapshot.timer;
-    if (!nextTimer) {
+    const hasPendingStart = Boolean(
+      timerCommandStateRef.current.inFlight?.action === "start"
+      || timerCommandStateRef.current.queued.some(
+        (intent) => intent.action === "start",
+      ),
+    );
+    if (!nextTimer && !hasPendingStart) {
       timerTaskBaselineRef.current = null;
-    } else {
+    } else if (nextTimer) {
       const currentBaseline = timerTaskBaselineRef.current;
       const preserveBaseline = (
         currentBaseline?.taskId === nextTimer.task_id
@@ -503,11 +576,34 @@ export default function App() {
           : Math.max(0, trackedSeconds - elapsedSeconds),
       };
     }
-    setTimer(snapshot.timer);
-    setTimerObservation({
+    const nextCommandState = observeTimerCanonicalSnapshot(
+      timerCommandStateRef.current,
+      snapshot,
+    );
+    timerCommandStateRef.current = nextCommandState;
+    const pending = hasPendingTimerCommands(nextCommandState);
+    const projection =
+      visibleTimerProjectionForCommandState(nextCommandState);
+    const visibleTimer = projection.timer;
+    timerUiRef.current = visibleTimer;
+    setTimer(visibleTimer);
+    setTimerPending(pending);
+    if (visibleTimer) setTimerEnded(false);
+
+    if (pending && projection.observedAt !== null) {
+      timerObservationRef.current = {
+        seconds: projection.elapsedSeconds,
+        at: projection.observedAt,
+      };
+      setTimerObservation(timerObservationRef.current);
+      return;
+    }
+
+    timerObservationRef.current = {
       seconds: elapsedSeconds,
       at: observedAt,
-    });
+    };
+    setTimerObservation(timerObservationRef.current);
   }, []);
 
   const commitTaskEntityState = useCallback((
@@ -529,6 +625,28 @@ export default function App() {
         ? update(currentTasks)
         : update;
       return replaceTaskQuery(current, ACTIVE_TASK_QUERY, nextTasks);
+    });
+  }, [commitTaskEntityState]);
+
+  const setFocusTasks = useCallback((
+    update: Task[] | ((current: Task[]) => Task[]),
+    options: { onlyIfLoaded?: boolean } = {},
+  ) => {
+    commitTaskEntityState((current) => {
+      if (
+        options.onlyIfLoaded
+        && !Object.prototype.hasOwnProperty.call(
+          current.queryIdsByKey,
+          FOCUS_TASK_QUERY,
+        )
+      ) {
+        return current;
+      }
+      const currentTasks = selectTaskQuery(current, FOCUS_TASK_QUERY);
+      const nextTasks = typeof update === "function"
+        ? update(currentTasks)
+        : update;
+      return replaceTaskQuery(current, FOCUS_TASK_QUERY, nextTasks);
     });
   }, [commitTaskEntityState]);
 
@@ -610,6 +728,22 @@ export default function App() {
           : task
       );
     });
+    setFocusTasks((current) => {
+      const existingIndex = current.findIndex(
+        (task) => task.id === updated.id,
+      );
+      const withoutUpdated = current.filter(
+        (task) => task.id !== updated.id,
+      );
+      if (!isFocusTaskCandidate(updated, user?.timezone ?? "UTC")) {
+        return withoutUpdated;
+      }
+      const insertAt = existingIndex < 0
+        ? withoutUpdated.length
+        : Math.min(existingIndex, withoutUpdated.length);
+      withoutUpdated.splice(insertAt, 0, updated);
+      return withoutUpdated;
+    }, { onlyIfLoaded: true });
     setDayPlans((current) => {
       let changed = false;
       const next: Record<string, Task[]> = {};
@@ -637,7 +771,13 @@ export default function App() {
       }
       return changed ? next : current;
     });
-  }, [filters, localToday, rememberTasks, user?.timezone]);
+  }, [
+    filters,
+    localToday,
+    rememberTasks,
+    setFocusTasks,
+    user?.timezone,
+  ]);
 
   const refreshTrackedTask = useCallback(async (
     taskId: string,
@@ -688,6 +828,13 @@ export default function App() {
       commitTaskEntityState((current) => {
         let next = replaceTaskQuery(
           current,
+          FOCUS_TASK_QUERY,
+          response.tasks.filter((task) =>
+            isFocusTaskCandidate(task, timezone)
+          ),
+        );
+        next = replaceTaskQuery(
+          next,
           ACTIVE_TASK_QUERY,
           response.tasks.filter((task) =>
             taskMatchesFilters(task, filters, timezone, today)
@@ -884,6 +1031,12 @@ export default function App() {
         ? current.map((task) => task.id === created.id ? created : task)
         : [...current, created];
     });
+    setFocusTasks((current) => {
+      const withoutCreated = current.filter((task) => task.id !== created.id);
+      return isFocusTaskCandidate(created, user?.timezone ?? "UTC")
+        ? [...withoutCreated, created]
+        : withoutCreated;
+    }, { onlyIfLoaded: true });
     setDayPlans((current) => {
       let changed = false;
       const next: Record<string, Task[]> = {};
@@ -900,13 +1053,40 @@ export default function App() {
       }
       return changed ? next : current;
     });
-  }, [filters, localToday, rememberTasks, user?.timezone]);
+  }, [filters, localToday, rememberTasks, setFocusTasks, user?.timezone]);
   insertTaskEverywhereRef.current = insertTaskEverywhere;
 
   const removeTaskEverywhere = useCallback((taskId: string) => {
     taskDataGeneration.current += 1;
     commitTaskEntityState((current) => removeTaskEntity(current, taskId));
   }, [commitTaskEntityState]);
+
+  const loadFocusTasks = useCallback(async () => {
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) return;
+    const requestNumber = ++focusTaskRequest.current;
+    for (;;) {
+      const observedTaskDataGeneration = taskDataGeneration.current;
+      const response = await api.allTasks(
+        { completed: false },
+        { expectedOwnerId: ownerId },
+      );
+      if (
+        requestNumber !== focusTaskRequest.current
+        || focusOwnerRef.current !== ownerId
+      ) {
+        return;
+      }
+      if (observedTaskDataGeneration !== taskDataGeneration.current) {
+        continue;
+      }
+      taskDataGeneration.current += 1;
+      setFocusTasks(response.tasks.filter((task) =>
+        isFocusTaskCandidate(task, user?.timezone ?? "UTC")
+      ));
+      return;
+    }
+  }, [setFocusTasks, user?.timezone]);
 
   const loadTasks = useCallback(async (nextFilters: Filters) => {
     const ownerId = focusOwnerRef.current;
@@ -1464,6 +1644,9 @@ export default function App() {
   const editableTask = selectedTasks.length === 1
     ? selectedTasks[0]
     : null;
+  const compactEditingTask = compactEditingTaskId
+    ? knownTasks[compactEditingTaskId] ?? null
+    : null;
   const hasActiveInboxSearch = Boolean(
     filters.q.trim()
     || filters.projectId
@@ -1828,6 +2011,27 @@ export default function App() {
     });
   }
 
+  async function hydrateNextOccurrence(
+    task: Task,
+    failureMessage: string,
+  ): Promise<Task | null> {
+    if (!task.next_occurrence_id) return null;
+    try {
+      const nextOccurrence = await runForCurrentAccount(
+        (ownerId) =>
+          api.task(task.next_occurrence_id as string, {
+            expectedOwnerId: ownerId,
+          }),
+      );
+      insertTaskEverywhere(nextOccurrence);
+      return nextOccurrence;
+    } catch (nextError) {
+      if (nextError instanceof AccountStateChangedError) return null;
+      setError(`${failureMessage} ${errorMessage(nextError)}`);
+      return null;
+    }
+  }
+
   const createTask = (input: TaskInput, idempotencyKey: string) =>
     performCreate(async () => {
       const created = await runForCurrentAccount(
@@ -1839,6 +2043,10 @@ export default function App() {
           ),
       );
       insertTaskEverywhere(created);
+      await hydrateNextOccurrence(
+        created,
+        "할 일은 추가됐지만 다음 반복 일정을 불러오지 못했습니다.",
+      );
       selectOnlyTask(created.id);
       setMobileChromeDismissed(false);
       setMobileChromeClosing(false);
@@ -1855,6 +2063,14 @@ export default function App() {
   const completeTask = async (task: Task, completed: boolean) => {
     const operationGeneration = accountStateGeneration.current;
     const completesActiveTimer = completed && timer?.task_id === task.id;
+    const canonicalBeforeCompletion = focusSessionSync.getSnapshot()
+      ?? timerCommandStateRef.current.canonical;
+    const completionFocusRevision = (
+        completed
+        && canonicalBeforeCompletion?.timer?.task_id === task.id
+      )
+      ? canonicalBeforeCompletion.revision + 1
+      : null;
     const idempotencyKey = newIdempotencyKey();
     const optimisticTask: Task = {
       ...task,
@@ -1907,14 +2123,33 @@ export default function App() {
     }
     replaceTaskEverywhere(updated);
     if (completesActiveTimer && updated.completed_at) {
+      const latestCanonical = focusSessionSync.getSnapshot();
+      timerCanonicalRevisionRequiredRef.current = (
+          completionFocusRevision !== null
+          && (
+            !latestCanonical
+            || latestCanonical.revision < completionFocusRevision
+          )
+        )
+        ? completionFocusRevision
+        : null;
       // Completion and timer stop are one server transaction. Invalidate any
       // older timer reads before reflecting that canonical outcome locally.
       timerMutation.current += 1;
       timerActionPending.current = false;
+      timerCommandGenerationRef.current += 1;
+      timerCommandResolversRef.current.forEach((resolve) => resolve(false));
+      timerCommandResolversRef.current.clear();
+      timerCommandStateRef.current = createTimerCommandState(null);
+      timerStartContextRef.current.clear();
+      timerCommandDrainRef.current = null;
+      timerCanonicalObservationRef.current = null;
       timerTaskBaselineRef.current = null;
       setTimerPending(false);
+      timerUiRef.current = null;
       setTimer(null);
-      setTimerObservation({ seconds: 0, at: performance.now() });
+      timerObservationRef.current = { seconds: 0, at: performance.now() };
+      setTimerObservation(timerObservationRef.current);
       try {
         await runForCurrentAccount(
           () => focusSessionSync.reconcile("completion"),
@@ -1927,23 +2162,10 @@ export default function App() {
       }
     }
 
-    let nextOccurrence: Task | null = null;
-    if (updated.next_occurrence_id) {
-      try {
-        nextOccurrence = await runForCurrentAccount(
-          (ownerId) =>
-            api.task(updated.next_occurrence_id as string, {
-              expectedOwnerId: ownerId,
-            }),
-        );
-        insertTaskEverywhere(nextOccurrence);
-      } catch (nextError) {
-        if (nextError instanceof AccountStateChangedError) return;
-        setError(
-          `완료 상태는 저장됐지만 다음 반복 일정을 불러오지 못했습니다. ${errorMessage(nextError)}`,
-        );
-      }
-    }
+    const nextOccurrence = await hydrateNextOccurrence(
+      updated,
+      "완료 상태는 저장됐지만 다음 반복 일정을 불러오지 못했습니다.",
+    );
 
     const affectedDate = updated.scheduled_date
       ?? dateTimeDateInTimeZone(updated.due_at, user?.timezone ?? "UTC");
@@ -1992,6 +2214,17 @@ export default function App() {
     }
     if (draftOwnerRef.current !== mutationOwner) return updated;
     replaceTaskEverywhere(updated);
+    await hydrateNextOccurrence(
+      updated,
+      "변경은 저장됐지만 다음 반복 일정을 불러오지 못했습니다.",
+    );
+    if (draftOwnerRef.current !== mutationOwner) return updated;
+    if (
+      previous?.next_occurrence_id
+      && previous.next_occurrence_id !== updated.next_occurrence_id
+    ) {
+      removeTaskEverywhere(previous.next_occurrence_id);
+    }
     const previousDate = previous?.scheduled_date
       ?? dateTimeDateInTimeZone(previous?.due_at ?? null, user?.timezone ?? "UTC");
     const updatedDate = updated.scheduled_date
@@ -2058,6 +2291,14 @@ export default function App() {
     taskLoadAbortController.current?.abort();
     dayPlanAbortController.current?.abort();
     invalidateReportsRef.current();
+    timerCommandResolversRef.current.forEach((resolve) => resolve(false));
+    timerCommandResolversRef.current.clear();
+    timerCommandGenerationRef.current += 1;
+    timerCommandStateRef.current = createTimerCommandState(null);
+    timerStartContextRef.current.clear();
+    timerCommandDrainRef.current = null;
+    timerCanonicalObservationRef.current = null;
+    timerCanonicalRevisionRequiredRef.current = null;
 
     setUser(null);
     setProjects([]);
@@ -2066,9 +2307,11 @@ export default function App() {
     setTaskEntityState(emptyTaskState);
     hadActiveTimer.current = false;
     timerTaskBaselineRef.current = null;
+    timerUiRef.current = null;
     setTimer(null);
     setTimerEnded(false);
-    setTimerObservation({ seconds: 0, at: performance.now() });
+    timerObservationRef.current = { seconds: 0, at: performance.now() };
+    setTimerObservation(timerObservationRef.current);
     setTimerPending(false);
     timerActionPending.current = false;
     pendingTaskIdsRef.current.clear();
@@ -2415,23 +2658,23 @@ export default function App() {
     return Boolean(deleted);
   };
 
-  const deleteSelectedTasks = async (): Promise<void> => {
+  const deleteTasks = async (tasksToDelete: Task[]): Promise<void> => {
     const operationGeneration = accountStateGeneration.current;
-    if (selectedTasks.length === 0) return;
+    if (tasksToDelete.length === 0) return;
     if (
       timer
-      && selectedTasks.some((task) => task.id === timer.task_id)
+      && tasksToDelete.some((task) => task.id === timer.task_id)
     ) {
       setError("집중 중인 할 일은 타이머를 종료한 뒤 삭제해 주세요.");
       return;
     }
-    const label = selectedTasks.length === 1
-      ? `“${selectedTasks[0].title}” 할 일을`
-      : `선택한 할 일 ${selectedTasks.length}개를`;
+    const label = tasksToDelete.length === 1
+      ? `“${tasksToDelete[0].title}” 할 일을`
+      : `선택한 할 일 ${tasksToDelete.length}개를`;
     if (!window.confirm(`${label} 삭제할까요?`)) return;
 
     const results = await mapWithConcurrency(
-      selectedTasks,
+      tasksToDelete,
       BULK_TASK_MUTATION_CONCURRENCY,
       async (task) => {
         const deleted = await deleteTaskOnServer(task);
@@ -2473,19 +2716,34 @@ export default function App() {
       },
     );
     if (operationGeneration !== accountStateGeneration.current) return;
+    const deletedResultCount = results.filter((result) => result.deleted).length;
     const deletedIds = new Set(
-      results.filter((result) => result.deleted).map((result) => result.task.id),
+      results
+        .filter((result) => result.deleted)
+        .flatMap((result) => [
+          result.task.id,
+          ...(result.task.next_occurrence_id
+            ? [result.task.next_occurrence_id]
+            : []),
+        ]),
     );
     results.forEach(({ task, canonical, deleted }) => {
       if (deleted) {
         taskDraftSync.removeDraft(task.id);
         removeTaskEverywhere(task.id);
+        if (task.next_occurrence_id) {
+          taskDraftSync.removeDraft(task.next_occurrence_id);
+          removeTaskEverywhere(task.next_occurrence_id);
+        }
         return;
       }
       taskDraftSync.mergeServerTask(canonical ?? task);
     });
 
     if (deletedIds.size > 0) {
+      setCompactEditingTaskId((current) =>
+        current && deletedIds.has(current) ? null : current
+      );
       setTaskSelection((current) => {
         const nextIds = new Set(
           [...current.ids].filter((taskId) => !deletedIds.has(taskId)),
@@ -2513,13 +2771,15 @@ export default function App() {
         "할 일은 삭제됐지만 기록을 새로 불러오지 못했습니다.",
       );
     }
-    const failedCount = results.length - deletedIds.size;
+    const failedCount = results.length - deletedResultCount;
     const recoveryFailedCount = results.filter(
       (result) => result.recoveryFailed,
     ).length;
     if (failedCount > 0) {
       const message = [
-        deletedIds.size > 0 ? `${deletedIds.size}개를 삭제했습니다.` : "",
+        deletedResultCount > 0
+          ? `${deletedResultCount}개를 삭제했습니다.`
+          : "",
         `${failedCount}개는 삭제되지 않아 선택 상태로 남겼습니다.`,
         recoveryFailedCount > 0
           ? `${recoveryFailedCount}개의 최신 상태는 다시 불러오지 못했습니다.`
@@ -2529,7 +2789,7 @@ export default function App() {
       announceStatus(message);
     } else {
       setError("");
-      announceStatus(`${deletedIds.size}개 할 일을 삭제했습니다.`);
+      announceStatus(`${deletedResultCount}개 할 일을 삭제했습니다.`);
       window.requestAnimationFrame(() => {
         const nextTask = document.querySelector<HTMLElement>(
           ".quiet-task-row .task-row-main",
@@ -2539,10 +2799,13 @@ export default function App() {
     }
   };
 
-  async function runTimerMutation(
-    action: "start" | "pause" | "resume" | "stop",
-    task?: Task,
+  const deleteSelectedTasks = () => deleteTasks(selectedTasks);
+  const deleteSingleTask = (task: Task) => deleteTasks([task]);
+
+  async function executeTimerCommand(
+    command: TimerCommand,
   ): Promise<boolean> {
+    const action = command.action;
     const mutationOwner = focusOwnerRef.current;
     if (!mutationOwner) return false;
     const accountGeneration = accountStateGeneration.current;
@@ -2550,39 +2813,16 @@ export default function App() {
       focusOwnerRef.current === mutationOwner
       && accountStateGeneration.current === accountGeneration;
     if (!accountIsCurrent()) return false;
-    if (timerActionPending.current) return false;
-    let baseRevision = focusSessionSync.getRevision();
-    if (baseRevision < 0) {
-      try {
-        await focusSessionSync.reconcile("initial");
-        if (!accountIsCurrent()) return false;
-        baseRevision = focusSessionSync.getRevision();
-      } catch (nextError) {
-        if (!accountIsCurrent()) return false;
-        setError(errorMessage(nextError));
-        return false;
-      }
-    }
-    if (baseRevision < 0) {
-      setError("타이머의 최신 상태를 확인한 뒤 다시 시도해 주세요.");
-      return false;
-    }
-    if (!accountIsCurrent()) return false;
 
     const mutationNumber = ++timerMutation.current;
-    const previousTimer = timer;
-    const previousObservation = timerObservation;
-    const previousView = activeView;
-    const previousTaskSelection = taskSelection;
-    const previousTimerEnded = timerEnded;
+    const canonicalSnapshot = timerCommandStateRef.current.canonical
+      ?? focusSessionSync.getSnapshot();
+    const previousTimer = canonicalSnapshot?.timer ?? null;
+    const previousElapsedSeconds = canonicalSnapshot
+      ? snapshotElapsedSeconds(canonicalSnapshot)
+      : 0;
     const previousTimerBaseline = timerTaskBaselineRef.current;
-    const observedAt = performance.now();
-    const elapsedAtIntent = elapsedFromServerObservation(
-      timer,
-      timerObservation.seconds,
-      timerObservation.at,
-      observedAt,
-    );
+    const elapsedAtIntent = command.elapsedSeconds;
     const previousTask = previousTimer
       ? taskEntityStateRef.current.entitiesById[previousTimer.task_id]
       : null;
@@ -2598,7 +2838,7 @@ export default function App() {
       ? previousTimerBaseline.priorTrackedSeconds
       : Math.max(
           0,
-          previousTrackedSeconds - timerObservation.seconds,
+          previousTrackedSeconds - previousElapsedSeconds,
         );
     const trackedSecondsAtIntent = previousTimer
       ? durationElapsedSeconds(
@@ -2607,7 +2847,8 @@ export default function App() {
           elapsedAtIntent,
         )
       : null;
-    const idempotencyKey = newIdempotencyKey();
+    const idempotencyKey = command.idempotencyKey;
+    const baseRevision = command.baseRevision;
     let mutationApplied = false;
     let serverStateConfirmed = false;
     let unknownOutcome = false;
@@ -2615,75 +2856,74 @@ export default function App() {
 
     timerActionPending.current = true;
     const mutationLease = focusSessionSync.beginMutation();
-    setTimerPending(true);
     setError("");
     clearRetry();
 
-    const optimisticSnapshot = optimisticTimer(
-      timer,
-      action,
-      elapsedAtIntent,
-      task?.id,
-    );
-    setTimerEnded(action === "stop");
-    setTimer(optimisticSnapshot);
-    setTimerObservation({
-      seconds: action === "start" ? 0 : elapsedAtIntent,
-      at: observedAt,
-    });
-
-    if (action === "start" && task) {
-      timerTaskBaselineRef.current = {
-        timerId: "pending",
-        taskId: task.id,
-        priorTrackedSeconds: task.tracked_seconds,
-      };
-      rememberTasks([task]);
-      selectOnlyTask(task.id);
-      if (previousView !== "focus") {
-        lastWorkspaceView.current = previousView;
-      }
-      setMobileChromeDismissed(false);
-      setMobileChromeClosing(false);
-      setActiveView("focus");
-    }
-
     try {
-      let response: TimerSnapshot;
+      let commandResponse: TimerSnapshot;
       const commandOptions = {
         idempotencyKey,
-        expectedTimerId: action === "start" ? null : previousTimer?.id ?? null,
+        expectedTimerId: command.expectedTimerId,
         baseRevision,
+        effectiveAt: command.effectiveAt,
+        effectiveElapsedSeconds: command.elapsedSeconds,
         expectedOwnerId: mutationOwner,
       };
       if (action !== "start" && commandOptions.expectedTimerId === null) {
         throw new Error("변경할 활성 타이머가 없습니다.");
       }
       try {
-        response = await api.timerAction(action, task?.id, commandOptions);
+        commandResponse = await api.timerAction(
+          action,
+          command.taskId,
+          commandOptions,
+        );
       } catch (initialError) {
         if (!isUnknownTimerMutationError(initialError)) throw initialError;
         unknownOutcome = true;
-        response = await api.timerAction(action, task?.id, commandOptions);
-      }
-      if (unknownOutcome) {
-        // An idempotency replay can contain the snapshot captured by the first
-        // attempt. Re-read current state so a delayed response does not move
-        // the displayed clock backwards.
-        response = await api.timer({ expectedOwnerId: mutationOwner });
+        commandResponse = await api.timerAction(
+          action,
+          command.taskId,
+          commandOptions,
+        );
       }
       if (mutationNumber !== timerMutation.current) return false;
-      focusSessionSync.applyCanonical(response);
-      serverStateConfirmed = true;
-      const confirmedSnapshot = focusSessionSync.getSnapshot() ?? response;
-      mutationApplied = timerMutationApplied(
-        confirmedSnapshot,
+      if (!timerMutationApplied(
+        commandResponse,
         action,
-        task?.id ?? previousTimer?.task_id,
+        command.taskId ?? previousTimer?.task_id,
         baseRevision,
-      );
-      if (!mutationApplied) {
+      )) {
         throw new Error("서버가 요청한 타이머 상태를 확인하지 못했습니다.");
+      }
+      focusSessionSync.applyCanonical(commandResponse);
+      timerCommandStateRef.current = confirmTimerCommand(
+        timerCommandStateRef.current,
+        command.sequence,
+        commandResponse,
+      );
+      mutationApplied =
+        timerCommandStateRef.current.acknowledgedSequence >= command.sequence;
+      if (!mutationApplied) {
+        throw new Error("서버 응답을 로컬 타이머 명령과 연결하지 못했습니다.");
+      }
+      serverStateConfirmed = true;
+
+      if (unknownOutcome) {
+        // The stable key proves this command committed. A fresh read is only
+        // used to catch up with any later command without changing ownership of
+        // this acknowledgement.
+        try {
+          const current = await api.timer({ expectedOwnerId: mutationOwner });
+          if (mutationNumber !== timerMutation.current) return false;
+          focusSessionSync.applyCanonical(current);
+        } catch (refreshError) {
+          forceReconciliation = true;
+          reportClientError(refreshError, {
+            source: "focus-mutation-post-replay-refresh",
+            extra: { action },
+          });
+        }
       }
     } catch (nextError) {
       if (mutationNumber !== timerMutation.current) return false;
@@ -2695,14 +2935,6 @@ export default function App() {
         if (conflictSnapshot) {
           focusSessionSync.applyCanonical(conflictSnapshot);
           serverStateConfirmed = true;
-          const confirmedSnapshot =
-            focusSessionSync.getSnapshot() ?? conflictSnapshot;
-          mutationApplied = timerMutationApplied(
-            confirmedSnapshot,
-            action,
-            task?.id ?? previousTimer?.task_id,
-            baseRevision,
-          );
         }
         try {
           const response = await api.timer({
@@ -2711,13 +2943,6 @@ export default function App() {
           if (mutationNumber !== timerMutation.current) return false;
           focusSessionSync.applyCanonical(response);
           serverStateConfirmed = true;
-          const confirmedSnapshot = focusSessionSync.getSnapshot() ?? response;
-          mutationApplied = timerMutationApplied(
-            confirmedSnapshot,
-            action,
-            task?.id ?? previousTimer?.task_id,
-            baseRevision,
-          );
         } catch (reconciliationError) {
           forceReconciliation = true;
           reportClientError(reconciliationError, {
@@ -2729,64 +2954,22 @@ export default function App() {
 
       if (!serverStateConfirmed) {
         timerTaskBaselineRef.current = previousTimerBaseline;
-        setTimerEnded(previousTimerEnded);
-        setTimer(previousTimer);
-        setTimerObservation(previousObservation);
-      }
-      if (action === "start" && !mutationApplied) {
-        setActiveView((current) =>
-          current === "focus" ? previousView : current
-        );
-        setTaskSelection((current) =>
-          current.primaryId === task?.id ? previousTaskSelection : current
-        );
       }
       if (!mutationApplied) setError(errorMessage(nextError));
     } finally {
-      let finalReconciliationSucceeded = false;
       try {
         await mutationLease.finish({
           reconcile: forceReconciliation,
           reason: forceReconciliation ? "conflict" : "mutation",
         });
-        finalReconciliationSucceeded = true;
       } catch (nextError) {
         reportClientError(nextError, {
           source: "focus-mutation-final-reconciliation",
           extra: { action },
         });
       }
-      if (
-        mutationNumber === timerMutation.current
-        && finalReconciliationSucceeded
-        && !mutationApplied
-      ) {
-        const reconciledSnapshot = focusSessionSync.getSnapshot();
-        if (
-          reconciledSnapshot
-          && timerMutationApplied(
-            reconciledSnapshot,
-            action,
-            task?.id ?? previousTimer?.task_id,
-            baseRevision,
-          )
-        ) {
-          mutationApplied = true;
-          setError("");
-          if (action === "start" && task) {
-            selectOnlyTask(task.id);
-            if (previousView !== "focus") {
-              lastWorkspaceView.current = previousView;
-            }
-            setMobileChromeDismissed(false);
-            setMobileChromeClosing(false);
-            setActiveView("focus");
-          }
-        }
-      }
       if (mutationNumber === timerMutation.current) {
         timerActionPending.current = false;
-        setTimerPending(false);
       }
     }
 
@@ -2810,6 +2993,354 @@ export default function App() {
       });
     }
     return mutationApplied;
+  }
+
+  function effectiveServerTimeAt(observedAt: number): string | null {
+    const commandState = timerCommandStateRef.current;
+    const latestPending =
+      commandState.queued[commandState.queued.length - 1]
+      ?? commandState.inFlight;
+    const pendingTimestamp = latestPending?.effectiveAt
+      ? Date.parse(latestPending.effectiveAt)
+      : Number.NaN;
+    const canonicalObservation = timerCanonicalObservationRef.current;
+    const baseTimestamp = Number.isFinite(pendingTimestamp)
+      ? pendingTimestamp
+      : Date.parse(canonicalObservation?.serverNow ?? "");
+    const baseObservedAt = Number.isFinite(pendingTimestamp)
+      ? latestPending?.observedAt
+      : canonicalObservation?.observedAt;
+    if (
+      !Number.isFinite(baseTimestamp)
+      || !Number.isFinite(baseObservedAt)
+    ) {
+      return null;
+    }
+    const effectiveTimestamp =
+      baseTimestamp + Math.max(0, observedAt - Number(baseObservedAt));
+    try {
+      return new Date(effectiveTimestamp).toISOString();
+    } catch {
+      return null;
+    }
+  }
+
+  function renderTimerCommandState() {
+    const commandState = timerCommandStateRef.current;
+    const projection =
+      visibleTimerProjectionForCommandState(commandState);
+    const pending = hasPendingTimerCommands(commandState);
+
+    timerUiRef.current = projection.timer;
+    setTimer(projection.timer);
+    setTimerPending(pending);
+    if (projection.timer) {
+      setTimerEnded(false);
+    } else if (
+      pending
+      && commandState.latestDesiredIntent?.action === "stop"
+    ) {
+      setTimerEnded(true);
+    }
+
+    if (projection.observedAt !== null) {
+      timerObservationRef.current = {
+        seconds: projection.elapsedSeconds,
+        at: projection.observedAt,
+      };
+    } else {
+      timerObservationRef.current = {
+        seconds: commandState.canonical
+          ? snapshotElapsedSeconds(commandState.canonical)
+          : 0,
+        at: performance.now(),
+      };
+    }
+    setTimerObservation(timerObservationRef.current);
+  }
+
+  function resolveTimerCommand(sequence: number, applied: boolean) {
+    const resolve = timerCommandResolversRef.current.get(sequence);
+    if (!resolve) return;
+    timerCommandResolversRef.current.delete(sequence);
+    resolve(applied);
+  }
+
+  function settleAcknowledgedTimerCommands() {
+    const acknowledgedSequence =
+      timerCommandStateRef.current.acknowledgedSequence;
+    for (const sequence of timerCommandResolversRef.current.keys()) {
+      if (sequence > acknowledgedSequence) continue;
+      timerStartContextRef.current.delete(sequence);
+      resolveTimerCommand(sequence, true);
+    }
+  }
+
+  function rollbackTimerStart(sequence: number) {
+    const context = timerStartContextRef.current.get(sequence);
+    if (!context) return;
+    timerStartContextRef.current.delete(sequence);
+    timerTaskBaselineRef.current = context.baseline;
+    setTimerEnded(false);
+    setActiveView((current) =>
+      current === "focus" ? context.view : current
+    );
+    setTaskSelection((current) =>
+      current.primaryId === context.taskId ? context.selection : current
+    );
+  }
+
+  function failTimerCommandBurst(message?: string) {
+    const pendingSequences = [
+      ...timerCommandResolversRef.current.keys(),
+    ];
+    const canonical = focusSessionSync.getSnapshot()
+      ?? timerCommandStateRef.current.canonical;
+    timerCommandStateRef.current = createTimerCommandState(canonical);
+    timerActionPending.current = false;
+    renderTimerCommandState();
+    for (const sequence of pendingSequences) {
+      rollbackTimerStart(sequence);
+      resolveTimerCommand(sequence, false);
+    }
+    timerStartContextRef.current.clear();
+    if (message) setError(message);
+  }
+
+  async function drainTimerCommandQueue(
+    ownerId: string,
+    accountGeneration: number,
+    commandGeneration: number,
+  ) {
+    const drainIsCurrent = () =>
+      focusOwnerRef.current === ownerId
+      && accountStateGeneration.current === accountGeneration
+      && timerCommandGenerationRef.current === commandGeneration;
+
+    while (drainIsCurrent()) {
+      const requiredCanonicalRevision =
+        timerCanonicalRevisionRequiredRef.current;
+      if (requiredCanonicalRevision !== null) {
+        try {
+          await focusSessionSync.reconcile("completion");
+        } catch (nextError) {
+          if (drainIsCurrent()) {
+            failTimerCommandBurst(errorMessage(nextError));
+          }
+          return;
+        }
+        if (!drainIsCurrent()) return;
+        const completionCanonical = focusSessionSync.getSnapshot();
+        if (
+          !completionCanonical
+          || completionCanonical.revision < requiredCanonicalRevision
+        ) {
+          failTimerCommandBurst(
+            "완료된 타이머 상태를 확인한 뒤 다시 시도해 주세요.",
+          );
+          return;
+        }
+        timerCanonicalRevisionRequiredRef.current = null;
+        timerCommandStateRef.current = observeTimerCanonicalSnapshot(
+          timerCommandStateRef.current,
+          completionCanonical,
+        );
+        renderTimerCommandState();
+      }
+
+      if (!timerCommandStateRef.current.canonical) {
+        let canonical = focusSessionSync.getSnapshot();
+        if (!canonical) {
+          try {
+            await focusSessionSync.reconcile("initial");
+          } catch (nextError) {
+            if (drainIsCurrent()) {
+              failTimerCommandBurst(errorMessage(nextError));
+            }
+            return;
+          }
+          if (!drainIsCurrent()) return;
+          canonical = focusSessionSync.getSnapshot();
+        }
+        if (!canonical) {
+          failTimerCommandBurst(
+            "타이머의 최신 상태를 확인한 뒤 다시 시도해 주세요.",
+          );
+          return;
+        }
+        timerCommandStateRef.current = observeTimerCanonicalSnapshot(
+          timerCommandStateRef.current,
+          canonical,
+        );
+        renderTimerCommandState();
+      }
+
+      const canonicalObservation = timerCanonicalObservationRef.current;
+      if (canonicalObservation) {
+        timerCommandStateRef.current = resolveTimerIntentEffectiveTimes(
+          timerCommandStateRef.current,
+          canonicalObservation.serverNow,
+          canonicalObservation.observedAt,
+        );
+      }
+      const dispatch = dequeueTimerCommand(timerCommandStateRef.current);
+      timerCommandStateRef.current = dispatch.state;
+      settleAcknowledgedTimerCommands();
+      renderTimerCommandState();
+
+      if (!dispatch.command) {
+        if (timerCommandStateRef.current.queued.length > 0) {
+          failTimerCommandBurst(
+            "다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다.",
+          );
+        }
+        return;
+      }
+
+      try {
+        await executeTimerCommand(dispatch.command);
+      } catch (nextError) {
+        if (drainIsCurrent()) {
+          reportClientError(nextError, {
+            source: "focus-command-drain",
+            extra: { action: dispatch.command.action },
+          });
+          failTimerCommandBurst(errorMessage(nextError));
+        }
+        return;
+      }
+      if (!drainIsCurrent()) return;
+
+      settleAcknowledgedTimerCommands();
+      if (
+        timerCommandStateRef.current.acknowledgedSequence
+        < dispatch.command.sequence
+      ) {
+        failTimerCommandBurst();
+        return;
+      }
+      renderTimerCommandState();
+    }
+  }
+
+  function ensureTimerCommandDrain() {
+    if (timerCommandDrainRef.current) return;
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) {
+      failTimerCommandBurst();
+      return;
+    }
+    const accountGeneration = accountStateGeneration.current;
+    const commandGeneration = timerCommandGenerationRef.current;
+    const drain = drainTimerCommandQueue(
+      ownerId,
+      accountGeneration,
+      commandGeneration,
+    );
+    timerCommandDrainRef.current = drain;
+    void drain.then(
+      () => {
+        if (timerCommandDrainRef.current !== drain) return;
+        timerCommandDrainRef.current = null;
+        if (
+          focusOwnerRef.current === ownerId
+          && accountStateGeneration.current === accountGeneration
+          && timerCommandGenerationRef.current === commandGeneration
+          && hasPendingTimerCommands(timerCommandStateRef.current)
+        ) {
+          ensureTimerCommandDrain();
+        }
+      },
+      (nextError) => {
+        if (timerCommandDrainRef.current !== drain) return;
+        timerCommandDrainRef.current = null;
+        reportClientError(nextError, {
+          source: "focus-command-drain-finalizer",
+        });
+        if (
+          focusOwnerRef.current === ownerId
+          && accountStateGeneration.current === accountGeneration
+          && timerCommandGenerationRef.current === commandGeneration
+        ) {
+          failTimerCommandBurst(errorMessage(nextError));
+        }
+      },
+    );
+  }
+
+  async function runTimerMutation(
+    action: TimerMutationAction,
+    task?: Task,
+  ): Promise<boolean> {
+    const mutationOwner = focusOwnerRef.current;
+    if (!mutationOwner) return false;
+
+    const visibleTimer = timerUiRef.current;
+    const actionIsValid =
+      action === "start"
+        ? Boolean(task) && visibleTimer === null
+        : action === "pause"
+          ? visibleTimer?.status === "running"
+          : action === "resume"
+            ? visibleTimer?.status === "paused"
+            : visibleTimer !== null;
+    if (!actionIsValid) return false;
+
+    const observedAt = performance.now();
+    const elapsedAtIntent = action === "start"
+      ? 0
+      : elapsedFromServerObservation(
+          visibleTimer,
+          timerObservationRef.current.seconds,
+          timerObservationRef.current.at,
+          observedAt,
+        );
+    const nextCommandState = queueTimerIntent(
+      timerCommandStateRef.current,
+      {
+        action,
+        taskId: task?.id,
+        elapsedSeconds: elapsedAtIntent,
+        effectiveAt: effectiveServerTimeAt(observedAt),
+        observedAt,
+        idempotencyKey: newIdempotencyKey(),
+      },
+    );
+    const sequence = nextCommandState.latestDesiredSequence;
+
+    if (action === "start" && task) {
+      timerStartContextRef.current.set(sequence, {
+        taskId: task.id,
+        view: activeView,
+        selection: {
+          ids: new Set(taskSelection.ids),
+          primaryId: taskSelection.primaryId,
+        },
+        baseline: timerTaskBaselineRef.current,
+      });
+      timerTaskBaselineRef.current = {
+        timerId: "pending",
+        taskId: task.id,
+        priorTrackedSeconds: task.tracked_seconds,
+      };
+      rememberTasks([task]);
+    }
+
+    timerCommandStateRef.current = nextCommandState;
+    setError("");
+    clearRetry();
+    setTimerEnded(action === "stop");
+    renderTimerCommandState();
+
+    if (action === "start" && task) {
+      openFocusView(task);
+    }
+
+    const result = new Promise<boolean>((resolve) => {
+      timerCommandResolversRef.current.set(sequence, resolve);
+    });
+    ensureTimerCommandDrain();
+    return result;
   }
 
   const startTimer = async (task: Task) => {
@@ -2890,7 +3421,13 @@ export default function App() {
     setComposerOpen(true);
   }
 
+  function openCompactTaskEditor(task: Task) {
+    selectOnlyTask(task.id);
+    setCompactEditingTaskId(task.id);
+  }
+
   function openFocusView(task?: Task) {
+    setCompactEditingTaskId(null);
     if (task) selectOnlyTask(task.id);
     if (activeView !== "focus") {
       lastWorkspaceView.current = activeView;
@@ -2903,6 +3440,7 @@ export default function App() {
     setMobileChromeClosing(false);
     setMobileChromeDismissed(false);
     setActiveView("focus");
+    void performRead(loadFocusTasks);
   }
 
   async function openOrStartFocusForTask(task: Task) {
@@ -3002,9 +3540,18 @@ export default function App() {
   }
 
   if (activeView === "focus") {
-    const focusDockTask = editableTask
-      ?? tasks.find((task) => !task.completed_at)
-      ?? null;
+    const focusTasks = (
+      hasFocusTaskQuery
+        ? focusQueryTasks
+        : Object.values(knownTasks)
+    ).filter((task) =>
+      isFocusTaskCandidate(task, user.timezone)
+    );
+    const focusSelectedTask = editableTask
+      && focusTasks.some((task) => task.id === editableTask.id)
+      ? editableTask
+      : null;
+    const focusDockTask = focusSelectedTask ?? focusTasks[0] ?? null;
     return (
       <div
         className={[
@@ -3034,11 +3581,11 @@ export default function App() {
           onProject={openProject}
         />
         <FocusView
-          tasks={tasks}
+          tasks={focusTasks}
           projects={projects}
           timer={timer}
           activeTask={activeTask}
-          selectedTask={editableTask}
+          selectedTask={focusSelectedTask}
           observation={timerObservation}
           timerEnded={timerEnded}
           timerPending={timerPending}
@@ -3087,7 +3634,7 @@ export default function App() {
   const mobileControlsActive =
     compactLayout
     && !mobileChromeDismissed
-    && Boolean(timer || selectedTaskIds.size > 0);
+    && Boolean(timer);
 
   return (
     <div
@@ -3158,11 +3705,15 @@ export default function App() {
                 taskListProps={{
                   projects,
                   timezone: user.timezone,
+                  compact: compactLayout,
                   currentTimer: timer,
                   selectedTaskIds,
                   busy: busy || timerPending,
                   pendingTaskIds,
                   onSelect: toggleTaskSelection,
+                  onEdit: openCompactTaskEditor,
+                  onDelete: deleteSingleTask,
+                  onDeleteSelected: deleteSelectedTasks,
                   onComplete: completeTask,
                   onStart: openOrStartFocusForTask,
                 }}
@@ -3172,10 +3723,14 @@ export default function App() {
                   clearTaskSelection();
                 }}
               />
-              {!compactLayout || selectedTaskIds.size > 0 ? (
+              {!compactLayout || compactEditingTask ? (
                 <QuickEditPanel
-                  task={editableTask}
-                  selectedCount={selectedTaskIds.size}
+                  task={compactLayout ? compactEditingTask : editableTask}
+                  selectedCount={
+                    compactLayout
+                      ? compactEditingTask ? 1 : 0
+                      : selectedTaskIds.size
+                  }
                   projects={projects}
                   currentTimer={timer}
                   busy={
@@ -3188,10 +3743,17 @@ export default function App() {
                     )
                   }
                   onClose={clearTaskSelection}
-                  onDeleteSelected={deleteSelectedTasks}
+                  onDeleteSelected={
+                    compactLayout && compactEditingTask
+                      ? () => deleteSingleTask(compactEditingTask)
+                      : deleteSelectedTasks
+                  }
                   draftSync={taskDraftSync}
                   defaultScheduleDate={selectedDayDate}
                   compact={compactLayout}
+                  compactOpen={
+                    compactLayout && Boolean(compactEditingTask)
+                  }
                 />
               ) : null}
             </div>
@@ -3212,31 +3774,37 @@ export default function App() {
                   })}
                 />
               </section>
-              <TaskSelectionBar
-                count={selectedTaskIds.size}
-                busy={
-                  busy
-                  || timerPending
-                  || selectedTasks.some((task) => pendingTaskIds.has(task.id))
-                  || Boolean(
-                    timer
-                    && selectedTasks.some((task) => task.id === timer.task_id)
-                  )
-                }
-                onClear={clearTaskSelection}
-                onDelete={deleteSelectedTasks}
-              />
+              {!compactLayout ? (
+                <TaskSelectionBar
+                  count={selectedTaskIds.size}
+                  busy={
+                    busy
+                    || timerPending
+                    || selectedTasks.some((task) => pendingTaskIds.has(task.id))
+                    || Boolean(
+                      timer
+                      && selectedTasks.some((task) => task.id === timer.task_id)
+                    )
+                  }
+                  onClear={clearTaskSelection}
+                  onDelete={deleteSelectedTasks}
+                />
+              ) : null}
               <div className="find-results">
                 <TaskList
                   title={hasActiveInboxSearch ? "검색 결과" : "중요 업무 Top 4"}
                   tasks={inboxTasks}
                   projects={projects}
                   timezone={user.timezone}
+                  compact={compactLayout}
                   currentTimer={timer}
                   selectedTaskIds={selectedTaskIds}
                   busy={busy || timerPending}
                   pendingTaskIds={pendingTaskIds}
                   onSelect={toggleTaskSelection}
+                  onEdit={openCompactTaskEditor}
+                  onDelete={deleteSingleTask}
+                  onDeleteSelected={deleteSelectedTasks}
                   onComplete={completeTask}
                   onStart={openOrStartFocusForTask}
                 />

@@ -18,6 +18,7 @@ export interface TimerCountdownTask {
   scheduled_date?: string | null;
   start_time?: string | null;
   end_time?: string | null;
+  end_day_offset?: 0 | 1;
   duration_minutes?: number | null;
   estimate_minutes?: number | null;
 }
@@ -81,6 +82,16 @@ export function taskScheduleEndMs(
 
 export function isTaskScheduleOverdue(
   task: TimerCountdownTask | null | undefined,
+  timeZone: string,
+  nowMs?: number,
+): boolean;
+
+export function isFocusTaskCandidate(
+  task: {
+    completed_at?: string | null;
+    scheduled_date?: string | null;
+    due_at?: string | null;
+  } | null | undefined,
   timeZone: string,
   nowMs?: number,
 ): boolean;
