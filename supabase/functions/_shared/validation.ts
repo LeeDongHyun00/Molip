@@ -9,7 +9,7 @@ const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const RFC3339_PATTERN =
   /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
-const MAX_BODY_BYTES = 64 * 1024;
+export const MAX_JSON_BODY_BYTES = 64 * 1024;
 
 export function validationError(message: string, details?: unknown): ApiError {
   return new ApiError(422, "validation_error", message, details);
@@ -18,26 +18,23 @@ export function validationError(message: string, details?: unknown): ApiError {
 export async function readJsonObject(request: Request): Promise<JsonObject> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0]
     .trim().toLowerCase();
-  if (contentType !== "application/json") {
-    throw new ApiError(
-      415,
-      "unsupported_media_type",
-      "Content-Type must be application/json",
-    );
-  }
+  const unsupportedMediaType = contentType !== "application/json";
 
   const contentLength = request.headers.get("content-length");
-  if (contentLength) {
-    const parsed = Number(contentLength);
-    if (Number.isFinite(parsed) && parsed > MAX_BODY_BYTES) {
-      throw new ApiError(413, "payload_too_large", "Request body is too large");
-    }
-  }
+  const parsedContentLength = contentLength === null
+    ? null
+    : Number(contentLength);
 
   const reader = request.body?.getReader();
   const decoder = new TextDecoder();
   let byteLength = 0;
   let text = "";
+  // A declared oversized body still has to be drained. Returning while the
+  // Supabase gateway is forwarding an unread request can hold the response
+  // until its upstream timeout, and canceling the stream can remain pending.
+  let oversized = parsedContentLength !== null &&
+    Number.isFinite(parsedContentLength) &&
+    parsedContentLength > MAX_JSON_BODY_BYTES;
 
   if (reader) {
     try {
@@ -45,21 +42,31 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
         const { done, value } = await reader.read();
         if (done) break;
 
+        if (unsupportedMediaType || oversized) continue;
         byteLength += value.byteLength;
-        if (byteLength > MAX_BODY_BYTES) {
-          await reader.cancel();
-          throw new ApiError(
-            413,
-            "payload_too_large",
-            "Request body is too large",
-          );
+        if (byteLength > MAX_JSON_BODY_BYTES) {
+          oversized = true;
+          text = "";
+          continue;
         }
         text += decoder.decode(value, { stream: true });
       }
-      text += decoder.decode();
+      if (!oversized) text += decoder.decode();
     } finally {
       reader.releaseLock();
     }
+  }
+
+  if (unsupportedMediaType) {
+    throw new ApiError(
+      415,
+      "unsupported_media_type",
+      "Content-Type must be application/json",
+    );
+  }
+
+  if (oversized) {
+    throw new ApiError(413, "payload_too_large", "Request body is too large");
   }
 
   let value: unknown;
