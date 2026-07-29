@@ -127,37 +127,6 @@
   text-transform: uppercase;
 }
 
-.sidebar-project-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.sidebar-project-add {
-  display: grid;
-  width: 28px;
-  min-height: 28px;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  color: var(--muted);
-  background: transparent;
-  font-size: 20px;
-  font-weight: 400;
-  line-height: 1;
-  transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    transform 120ms ease;
-}
-
-.sidebar-project-add:hover {
-  color: var(--ink);
-  background: var(--surface);
-  transform: scale(1.04);
-}
-
 .sidebar-projects li button {
   display: grid;
   width: 100%;
@@ -206,10 +175,6 @@
 
 .sidebar-footer {
   margin-top: auto;
-}
-
-.mobile-project-add {
-  display: none;
 }
 
 .workspace {
@@ -280,10 +245,18 @@
   gap: 12px;
 }
 
-.add-task-button {
+.header-create-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-task-button,
+.add-project-button {
   display: flex;
   min-height: 46px;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   padding: 10px 16px;
   border-radius: 10px;
@@ -291,23 +264,51 @@
   font-size: 14px;
   font-weight: 600;
   transition:
+    color 180ms var(--ease-out),
     background-color 180ms var(--ease-out),
+    border-color 180ms var(--ease-out),
     transform 180ms var(--ease-out),
     box-shadow 180ms var(--ease-out);
 }
 
-.add-task-button:hover {
+.add-project-button {
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  background: rgba(255, 254, 250, 0.78);
+}
+
+.add-task-button:hover,
+.add-project-button:hover {
   box-shadow: var(--shadow-floating);
   transform: translateY(-2px);
 }
 
-.add-task-button:active {
+.add-project-button:hover {
+  border-color: rgba(47, 107, 255, 0.28);
+  color: var(--focus-deep);
+  background: rgba(47, 107, 255, 0.06);
+}
+
+.add-task-button:active,
+.add-project-button:active {
   transform: translateY(1px);
 }
 
-.add-task-button img {
+.create-action-icon {
+  display: block;
   width: 18px;
   height: 18px;
+  flex: 0 0 18px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.task-create-icon {
+  stroke-width: 2;
 }
 
 .avatar {

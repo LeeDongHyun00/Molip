@@ -22,6 +22,7 @@ import {
   formatDateTimeInTimeZone,
   formatDuration,
 } from "../domain.js";
+import { taskCountdownState } from "../focus.js";
 import {
   ScheduleDateControl,
   ScheduleOptionsFields,
@@ -908,6 +909,20 @@ function TaskRow({
     : task.due_at
       ? formatDateTimeInTimeZone(task.due_at, timezone)
       : "";
+  const stoppedCountdown = taskCountdownState(task, {
+    elapsedSeconds: task.tracked_seconds,
+    timeZone: timezone,
+  });
+  const remainingDuration = formatDuration(stoppedCountdown.remainingSeconds);
+  const remainingLabel = `${
+    remainingDuration.startsWith("00:")
+      ? remainingDuration.slice(3)
+      : remainingDuration
+  } 남음`;
+  const durationLabel =
+    !isTimed && task.tracked_seconds > 0 && stoppedCountdown.available
+      ? remainingLabel
+      : `${plannedTaskMinutes(task)}분`;
 
   return (
     <li
@@ -961,7 +976,7 @@ function TaskRow({
           </span>
         </span>
         <span className="task-duration">
-          <span>{plannedTaskMinutes(task)}분</span>
+          <span>{durationLabel}</span>
           {task.tracked_seconds > 0 ? <small>{formatDuration(task.tracked_seconds)} 기록</small> : null}
         </span>
       </button>

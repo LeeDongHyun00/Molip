@@ -486,7 +486,7 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.doesNotMatch(app, /taskDraftSync\.flushAll\(\)/);
 });
 
-test("projects are created from the sidebar and only managed in Settings", async () => {
+test("project creation lives with page actions instead of navigation or Settings", async () => {
   const [app, settings, timerSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -500,9 +500,10 @@ test("projects are created from the sidebar and only managed in Settings", async
     readStyles(),
   ]);
 
-  assert.match(app, /className="sidebar-project-add"/);
-  assert.match(app, /className="mobile-project-add"/);
-  assert.match(app, /aria-label="프로젝트 추가"/);
+  assert.match(app, /className="add-project-button"/);
+  assert.match(app, /className="create-action-icon project-create-icon"/);
+  assert.match(app, /className="create-action-icon task-create-icon"/);
+  assert.doesNotMatch(app, /sidebar-project-add|mobile-project-add/);
   assert.match(app, /<ProjectComposerDialog/);
   assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
   assert.doesNotMatch(timerSurfaces, /onAddProject/);
@@ -511,8 +512,10 @@ test("projects are created from the sidebar and only managed in Settings", async
   assert.doesNotMatch(settings, /onCreate\(name:/);
   assert.match(
     css,
-    /\.sidebar-footer\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/,
+    /\.app-sidebar\s*\{[\s\S]*?grid-template-columns:\s*4fr 1fr/,
   );
+  assert.match(css, /\.create-action-icon\s*\{[^}]*display:\s*block/);
+  assert.match(app, /<path d="M12 5v14M5 12h14" \/>/);
 });
 
 test("task planning, countdown ring, tab title, and important Top 4 are wired", async () => {
@@ -549,12 +552,26 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.doesNotMatch(timerSurfaces, /className=\{`session-pill/);
   assert.doesNotMatch(timerSurfaces, /className="focus-status-card"/);
   assert.match(timerSurfaces, /timerDocumentTitle/);
+  assert.match(
+    app,
+    /taskCountdownState\(task,[\s\S]*?elapsedSeconds:\s*task\.tracked_seconds/,
+  );
+  assert.match(app, /remainingDuration\.startsWith\("00:"\)/);
+  assert.match(app, /\}\s*남음`/);
   assert.match(app, /importantTasksTop4/);
   assert.match(app, /중요 업무 Top 4/);
   assert.match(app, /label: "검색", icon: "nav-search\.svg"/);
   assert.match(css, /\.focus-countdown-value/);
   assert.match(css, /\.workspace-progress/);
   assert.match(css, /\.app-loading/);
+  assert.match(
+    css,
+    /\.timer-primary:hover:not\(:disabled\),\s*\.timer-primary:focus-visible:not\(:disabled\)/,
+  );
+  assert.doesNotMatch(
+    css,
+    /\.timer-primary:hover:not\(:disabled\)[^{]*\{[^}]*transform:\s*scale/,
+  );
 });
 
 test("compact navigation becomes an animated focus toolbar and resets page scroll", async () => {

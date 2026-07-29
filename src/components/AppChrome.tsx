@@ -51,7 +51,6 @@ export function AppSidebar({
   contextHidden = false,
   onNavigate,
   onProject,
-  onAddProject,
 }: {
   activeView: AppView;
   dayName: string;
@@ -60,7 +59,6 @@ export function AppSidebar({
   contextHidden?: boolean;
   onNavigate(view: AppView): void;
   onProject(projectId: string): void;
-  onAddProject(): void;
 }) {
   const openCount = tasks.filter((task) => !task.completed_at).length;
   const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
@@ -102,18 +100,7 @@ export function AppSidebar({
       <div className="sidebar-projects">
         <div className="sidebar-section-title">
           <span>프로젝트</span>
-          <span className="sidebar-project-actions">
-            <small>{projects.length}</small>
-            <button
-              type="button"
-              className="sidebar-project-add"
-              aria-label="프로젝트 추가"
-              title="프로젝트 추가"
-              onClick={onAddProject}
-            >
-              +
-            </button>
-          </span>
+          <small>{projects.length}</small>
         </div>
         {projects.length ? (
           <ul>
@@ -129,16 +116,6 @@ export function AppSidebar({
         ) : <p>프로젝트 없음</p>}
       </div>
       <nav className="sidebar-footer" aria-label="설정 메뉴">
-        <button
-          type="button"
-          className="mobile-project-add"
-          aria-label="프로젝트 추가"
-          title="프로젝트 추가"
-          onClick={onAddProject}
-        >
-          <span className="mobile-project-add-icon" aria-hidden="true">+</span>
-          <span>프로젝트</span>
-        </button>
         <button
           type="button"
           aria-current={activeView === "settings" ? "page" : undefined}
@@ -158,12 +135,14 @@ export function PageHeader({
   dayName,
   user,
   onAdd,
+  onAddProject,
 }: {
   view: AppView;
   date: string;
   dayName: string;
   user: User;
   onAdd(): void;
+  onAddProject(): void;
 }) {
   const titles: Record<Exclude<AppView, "focus">, { eyebrow?: string; title: string }> = {
     today: { eyebrow: date, title: dayName },
@@ -181,10 +160,34 @@ export function PageHeader({
       </div>
       <div className="header-actions">
         {view !== "settings" ? (
-          <button type="button" className="add-task-button" onClick={onAdd}>
-            <img src="/assets/figma/icon-add-white.svg" alt="" />
-            할 일 추가
-          </button>
+          <div className="header-create-actions">
+            <button
+              type="button"
+              className="add-project-button"
+              title="프로젝트 추가"
+              onClick={onAddProject}
+            >
+              <svg
+                className="create-action-icon project-create-icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+              >
+                <path d="M3.5 7.25h6l2 2h9v9.25h-17z" />
+                <path d="M16.5 11.5v4.5M14.25 13.75h4.5" />
+              </svg>
+              <span>프로젝트 추가</span>
+            </button>
+            <button type="button" className="add-task-button" onClick={onAdd}>
+              <svg
+                className="create-action-icon task-create-icon"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>할 일 추가</span>
+            </button>
+          </div>
         ) : null}
         <span className="avatar" aria-label={`${user.email} 계정`}>
           {user.email.slice(0, 1).toUpperCase()}

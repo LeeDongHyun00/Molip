@@ -3032,7 +3032,6 @@ export default function App() {
           contextHidden={!mobileChromeClosing}
           onNavigate={navigateTo}
           onProject={openProject}
-          onAddProject={() => setProjectComposerOpen(true)}
         />
         <FocusView
           tasks={tasks}
@@ -3122,7 +3121,6 @@ export default function App() {
         contextHidden={mobileControlsActive && !mobileChromeClosing}
         onNavigate={navigateTo}
         onProject={openProject}
-        onAddProject={() => setProjectComposerOpen(true)}
       />
       <div className="workspace">
         <PageHeader
@@ -3131,6 +3129,7 @@ export default function App() {
           dayName={selectedDayName}
           user={user}
           onAdd={openTaskComposer}
+          onAddProject={() => setProjectComposerOpen(true)}
         />
         {busy || timerPending || pendingTaskIds.size > 0 ? (
           <div className="workspace-progress" role="status">
