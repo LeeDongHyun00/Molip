@@ -48,6 +48,7 @@ export function AppSidebar({
   dayName,
   tasks,
   projects,
+  contextHidden = false,
   onNavigate,
   onProject,
   onAddProject,
@@ -56,6 +57,7 @@ export function AppSidebar({
   dayName: string;
   tasks: Task[];
   projects: Project[];
+  contextHidden?: boolean;
   onNavigate(view: AppView): void;
   onProject(projectId: string): void;
   onAddProject(): void;
@@ -69,7 +71,11 @@ export function AppSidebar({
   ];
 
   return (
-    <aside className="app-sidebar">
+    <aside
+      className={`app-sidebar${contextHidden ? " is-context-hidden" : ""}`}
+      aria-hidden={contextHidden || undefined}
+      inert={contextHidden || undefined}
+    >
       <div className="sidebar-brand">
         <span className="brand-mark">
           <img src="/assets/figma/brand-mark.svg" alt="" />
@@ -190,15 +196,19 @@ export function PageHeader({
 
 export function TaskComposerDialog({
   open,
+  openedAtMs,
   projects,
   today,
+  timeZone,
   busy,
   onClose,
   onCreate,
 }: {
   open: boolean;
+  openedAtMs: number;
   projects: Project[];
   today: string;
+  timeZone: string;
   busy: boolean;
   onClose(): void;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
@@ -226,8 +236,11 @@ export function TaskComposerDialog({
         ×
       </button>
       <NewTaskForm
+        key={openedAtMs}
         projects={projects}
         today={today}
+        openedAtMs={openedAtMs}
+        timeZone={timeZone}
         busy={busy}
         onCreate={onCreate}
         onCreated={onClose}

@@ -28,7 +28,7 @@ export type TimerObservation = {
 
 type TimerAction = "pause" | "resume" | "stop";
 type TimerSurfaceView = "today" | "inbox" | "calendar" | "focus" | "settings";
-type TimerNavigationView = Exclude<TimerSurfaceView, "focus">;
+type TimerDockContext = "workspace" | "focus";
 
 /**
  * The display clock intentionally lives below App. A one-second timer should
@@ -229,8 +229,9 @@ export function TimerDock({
   onStart,
   onAction,
   onOpenFocus,
-  onNavigate,
-  onAddProject,
+  onClose,
+  mobileOnly = false,
+  context = "workspace",
 }: {
   view: TimerSurfaceView;
   timer: Timer | null;
@@ -244,12 +245,11 @@ export function TimerDock({
   startBlocked: boolean;
   onStart(task: Task): Promise<void>;
   onAction(action: TimerAction): Promise<void>;
-  onOpenFocus(): void;
-  onNavigate(view: TimerNavigationView): void;
-  onAddProject(): void;
+  onOpenFocus?(): void;
+  onClose(): void;
+  mobileOnly?: boolean;
+  context?: TimerDockContext;
 }) {
-  const [navigationOpen, setNavigationOpen] = useState(false);
-  const navigationButtonRef = useRef<HTMLButtonElement>(null);
   const dockTask = task ?? fallbackTask;
   const countdown = useTaskCountdown(
     dockTask,
@@ -259,16 +259,23 @@ export function TimerDock({
     durationSessionBaselineSeconds,
   );
   const visibleRemainingSeconds = countdown.remainingSeconds;
+  const labeledPrimaryAction = context === "focus";
 
   return (
     <section
-      className={`timer-dock view-${view} ${timer ? "has-timer" : ""}`}
+      className={[
+        "timer-dock",
+        `view-${view}`,
+        `context-${context}`,
+        timer ? "has-timer" : "",
+        mobileOnly ? "is-mobile-only" : "",
+      ].filter(Boolean).join(" ")}
       aria-label="집중 타이머"
     >
       <button
         type="button"
         className="timer-task-copy"
-        disabled={!timer}
+        disabled={!timer || !onOpenFocus}
         onClick={onOpenFocus}
       >
         <span>
@@ -301,9 +308,16 @@ export function TimerDock({
                   : "타이머 재개"
               }
             >
-              {timer.status === "running"
-                ? "Ⅱ"
-                : <img src="/assets/figma/icon-play-white.svg" alt="" />}
+              <span className="timer-primary-symbol" aria-hidden="true">
+                {timer.status === "running"
+                  ? "Ⅱ"
+                  : <img src="/assets/figma/icon-play-white.svg" alt="" />}
+              </span>
+              {labeledPrimaryAction ? (
+                <span className="timer-primary-label">
+                  {timer.status === "running" ? "일시정지" : "집중 재개"}
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -333,64 +347,31 @@ export function TimerDock({
                 : "집중할 할 일을 선택하세요"
             }
           >
-            <img src="/assets/figma/icon-play-white.svg" alt="" />
+            <span className="timer-primary-symbol" aria-hidden="true">
+              <img src="/assets/figma/icon-play-white.svg" alt="" />
+            </span>
+            {labeledPrimaryAction ? (
+              <span className="timer-primary-label">
+                {timerEnded ? "다시 집중" : "집중 시작"}
+              </span>
+            ) : null}
           </button>
         )}
-        <div
-          className="timer-mobile-nav"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !navigationOpen) return;
-            event.preventDefault();
-            setNavigationOpen(false);
-            navigationButtonRef.current?.focus();
-          }}
+        <button
+          type="button"
+          className="timer-mobile-close"
+          onClick={onClose}
+          aria-label={
+            context === "focus"
+              ? "집중 화면 닫기"
+              : "집중 도구 닫기"
+          }
         >
-          <button
-            ref={navigationButtonRef}
-            type="button"
-            className="timer-nav-trigger"
-            aria-expanded={navigationOpen}
-            aria-controls="timer-navigation-menu"
-            onClick={() => setNavigationOpen((current) => !current)}
-          >
-            이동
-          </button>
-          {navigationOpen ? (
-            <div
-              className="timer-navigation-popover"
-              id="timer-navigation-menu"
-              aria-label="다른 화면으로 이동"
-            >
-              {([
-                ["today", "오늘"],
-                ["inbox", "검색"],
-                ["calendar", "기록"],
-                ["settings", "설정"],
-              ] as const).map(([destination, label]) => (
-                <button
-                  key={destination}
-                  type="button"
-                  aria-current={view === destination ? "page" : undefined}
-                  onClick={() => {
-                    setNavigationOpen(false);
-                    onNavigate(destination);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavigationOpen(false);
-                  onAddProject();
-                }}
-              >
-                프로젝트 추가
-              </button>
-            </div>
-          ) : null}
-        </div>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+          <span>닫기</span>
+        </button>
       </div>
       <span className="visually-hidden" aria-live="polite">
         {timerPending
@@ -480,13 +461,11 @@ export function FocusView({
   return (
     <main className="focus-screen" id="main-content" tabIndex={-1}>
       <header className="focus-topbar">
-        <div className="focus-brand">
-          <span className="brand-mark">
-            <img src="/assets/figma/focus-brand-mark.svg" alt="" />
-          </span>
-          <strong>몰입</strong>
-        </div>
-        <button type="button" onClick={onExit}>
+        <button
+          type="button"
+          className="focus-desktop-close"
+          onClick={onExit}
+        >
           집중 화면 닫기 <kbd>Esc</kbd>
         </button>
       </header>

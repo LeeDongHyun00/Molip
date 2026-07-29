@@ -28,7 +28,7 @@ test("Quiet Focus UI keeps the Figma shell, local assets, and product views", as
     readdir(new URL("../public/assets/figma/", import.meta.url)),
   ]);
 
-  assert.match(app, /className="app-sidebar"/);
+  assert.match(app, /className=\{`app-sidebar/);
   assert.match(app, /quick-panel/);
   assert.match(timerSurfaces, /timer-dock/);
   assert.match(timerSurfaces, /className="focus-screen"/);
@@ -96,6 +96,26 @@ test("task composer heading and title field use distinct IDs", async () => {
   assert.match(app, /aria-labelledby="new-task-heading"/);
   assert.match(app, /id="new-task-heading"/);
   assert.match(app, /idPrefix="new-task"/);
+});
+
+test("new tasks use the click time plus one minute in the account timezone", async () => {
+  const app = await readApplicationUi();
+  const newTaskForm = app.slice(
+    app.indexOf("export function NewTaskForm"),
+    app.indexOf("export function TaskFiltersForm"),
+  );
+
+  assert.match(app, /setComposerOpenedAtMs\(Date\.now\(\)\)/);
+  assert.match(app, /key=\{openedAtMs\}/);
+  assert.match(app, /openedAtMs=\{openedAtMs\}/);
+  assert.match(app, /timeZone=\{timeZone\}/);
+  assert.match(app, /new Date\(openedAtMs \+ 60_000\)\.toISOString\(\)/);
+  assert.match(app, /dateTimeLocalValue/);
+  assert.match(newTaskForm, /sameDayMinutesRemaining/);
+  assert.match(newTaskForm, /needsNextValidDay/);
+  assert.match(newTaskForm, /addIsoDate\(selectedDate, 1\)/);
+  assert.doesNotMatch(newTaskForm, /start_time:\s*"09:00"/);
+  assert.doesNotMatch(newTaskForm, /end_time:\s*"09:30"/);
 });
 
 test("editorial layout declares alignment and overflow safeguards", async () => {
@@ -427,14 +447,19 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.match(app, /목록에서 할 일을 더 선택할 수 있습니다/);
   assert.match(
     app,
-    /if \(!compact \|\| !mobileExpanded \|\| !task\) return;[\s\S]*?panelRef\.current\?\.focus\(\)/,
+    /panelHeadingRef\.current\?\.focus\(\{ preventScroll: true \}\)/,
   );
-  assert.doesNotMatch(app, /role=\{compact \? "dialog"/);
+  assert.match(app, /role=\{compact \? "dialog"/);
+  assert.match(app, /aria-modal=\{compact \? true/);
+  assert.match(app, /keepMobileFocusWithinLayer/);
+  assert.match(app, /element\.setAttribute\("inert", ""\)/);
+  assert.match(app, /createPortal\(/);
+  assert.match(app, /className="quick-edit-layer"/);
+  assert.match(app, /window\.visualViewport/);
   assert.match(app, /defaultScheduleDate=\{selectedDayDate\}/);
-  assert.match(
-    css,
-    /@media \(max-width: 960px\) and \(max-height: 640px\)[\s\S]*?top:\s*max\(6px, env\(safe-area-inset-top\)\)/,
-  );
+  assert.match(css, /\.quick-edit-layer\s*\{[\s\S]*?position:\s*fixed/);
+  assert.match(css, /--quick-edit-viewport-height/);
+  assert.match(css, /place-items:\s*center/);
   assert.match(app, /flushTaskFully/);
   assert.match(app, /restoreFocusRef/);
   assert.doesNotMatch(app, /taskDraftSync\.flushAll\(\)/);
@@ -459,7 +484,8 @@ test("projects are created from the sidebar and only managed in Settings", async
   assert.match(app, /aria-label="프로젝트 추가"/);
   assert.match(app, /<ProjectComposerDialog/);
   assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
-  assert.match(timerSurfaces, /onAddProject\(\)/);
+  assert.doesNotMatch(timerSurfaces, /onAddProject/);
+  assert.match(timerSurfaces, /className="timer-mobile-close"/);
   assert.doesNotMatch(settings, /새 프로젝트 이름/);
   assert.doesNotMatch(settings, /onCreate\(name:/);
   assert.match(
@@ -508,4 +534,35 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.match(css, /\.focus-countdown-value/);
   assert.match(css, /\.workspace-progress/);
   assert.match(css, /\.app-loading/);
+});
+
+test("compact navigation becomes an animated focus toolbar and resets page scroll", async () => {
+  const [app, timerSurfaces, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readStyles(),
+  ]);
+
+  assert.match(
+    app,
+    /useLayoutEffect\([\s\S]*?scrollingElement\.scrollTop = 0[\s\S]*?focus\(\{ preventScroll: true \}\)/,
+  );
+  assert.match(app, /openOrStartFocusForTask/);
+  assert.match(app, /context="focus"/);
+  assert.match(app, /mobileChromeClosing/);
+  assert.match(app, /MOBILE_CHROME_EXIT_MS/);
+  assert.doesNotMatch(timerSurfaces, />\s*이동\s*</);
+  assert.doesNotMatch(timerSurfaces, /timer-navigation-popover|navigationOpen/);
+  assert.match(timerSurfaces, /className="timer-mobile-close"/);
+  assert.match(timerSurfaces, /<span>닫기<\/span>/);
+  assert.match(timerSurfaces, /className="timer-primary-label"/);
+  assert.doesNotMatch(timerSurfaces, /className="focus-brand"/);
+  assert.match(timerSurfaces, /className="focus-desktop-close"/);
+  assert.match(css, /\.focus-primary-actions\s*\{[\s\S]*?display:\s*none/);
+  assert.match(css, /--mobile-enter-ease:\s*cubic-bezier\(0\.2, 0, 0, 1\)/);
+  assert.match(css, /\.app-sidebar\.is-context-hidden/);
+  assert.match(css, /\.is-mobile-chrome-closing \.timer-dock/);
 });

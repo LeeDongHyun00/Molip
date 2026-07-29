@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -187,6 +188,13 @@ function useCompactLayout(): boolean {
   return compact;
 }
 
+function reducedMotionRequested(): boolean {
+  return (
+    typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 function apiFilters(filters: Filters): TaskFilters {
   return {
     today: filters.today || undefined,
@@ -288,6 +296,7 @@ interface CachedActivityBundle {
 
 const REPORT_CACHE_TTL_MS = 60_000;
 const ALL_FOCUS_TASKS_REFRESH_KEY = "__all_focus_tasks__";
+const MOBILE_CHROME_EXIT_MS = 200;
 
 export default function App() {
   const compactLayout = useCompactLayout();
@@ -326,7 +335,10 @@ export default function App() {
   const selectedTaskId = taskSelection.primaryId;
   const selectedTaskIds = taskSelection.ids;
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerOpenedAtMs, setComposerOpenedAtMs] = useState(() => Date.now());
   const [projectComposerOpen, setProjectComposerOpen] = useState(false);
+  const [mobileChromeDismissed, setMobileChromeDismissed] = useState(false);
+  const [mobileChromeClosing, setMobileChromeClosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -368,6 +380,8 @@ export default function App() {
   const didAutoSelectTask = useRef(false);
   const hadActiveTimer = useRef(false);
   const lastFocusedView = useRef<AppView>(activeView);
+  const lastWorkspaceView = useRef<Exclude<AppView, "focus">>("today");
+  const mobileChromeCloseTimer = useRef<number | null>(null);
   const retryActionRef = useRef<(() => Promise<void>) | null>(null);
   const sessionBootstrapRetryRef = useRef<(() => void) | null>(null);
   const draftOwnerRef = useRef<string | null>(null);
@@ -397,6 +411,8 @@ export default function App() {
   }, []);
 
   const toggleTaskSelection = useCallback((task: Task) => {
+    setMobileChromeDismissed(false);
+    setMobileChromeClosing(false);
     setTaskSelection((current) => {
       const nextIds = new Set(current.ids);
       if (nextIds.has(task.id)) {
@@ -412,6 +428,12 @@ export default function App() {
       nextIds.add(task.id);
       return { ids: nextIds, primaryId: task.id };
     });
+  }, []);
+
+  useEffect(() => () => {
+    if (mobileChromeCloseTimer.current !== null) {
+      window.clearTimeout(mobileChromeCloseTimer.current);
+    }
   }, []);
 
   const clearRetry = useCallback(() => {
@@ -1412,6 +1434,16 @@ export default function App() {
     clearTaskSelection();
   }, [clearTaskSelection, compactLayout]);
 
+  useEffect(() => {
+    if (compactLayout) return;
+    if (mobileChromeCloseTimer.current !== null) {
+      window.clearTimeout(mobileChromeCloseTimer.current);
+      mobileChromeCloseTimer.current = null;
+    }
+    setMobileChromeClosing(false);
+    setMobileChromeDismissed(false);
+  }, [compactLayout]);
+
   const activeTask = timer ? knownTasks[timer.task_id] : undefined;
   const durationTimerBaseline = timerTaskBaselineRef.current;
   const durationSessionBaselineSeconds =
@@ -1442,7 +1474,7 @@ export default function App() {
     || filters.completion !== "all",
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       session !== "authenticated"
       || lastFocusedView.current === activeView
@@ -1450,10 +1482,19 @@ export default function App() {
       return;
     }
     lastFocusedView.current = activeView;
-    const frame = window.requestAnimationFrame(() => {
-      document.getElementById("main-content")?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
+    const scrollingElement = document.scrollingElement;
+    if (scrollingElement) {
+      scrollingElement.scrollTop = 0;
+      scrollingElement.scrollLeft = 0;
+    }
+    document.body.scrollTop = 0;
+    document.body.scrollLeft = 0;
+    const main = document.getElementById("main-content");
+    if (main) {
+      main.scrollTop = 0;
+      main.scrollLeft = 0;
+      main.focus({ preventScroll: true });
+    }
   }, [activeView, session]);
   const importantInboxTasks = useMemo(
     () => importantTasksTop4(tasks, user?.timezone ?? "UTC"),
@@ -1799,6 +1840,8 @@ export default function App() {
       );
       insertTaskEverywhere(created);
       selectOnlyTask(created.id);
+      setMobileChromeDismissed(false);
+      setMobileChromeClosing(false);
       const affectedDate = created.scheduled_date
         ?? dateTimeDateInTimeZone(created.due_at, user?.timezone ?? "UTC");
       invalidateReports(affectedDate);
@@ -2595,6 +2638,11 @@ export default function App() {
       };
       rememberTasks([task]);
       selectOnlyTask(task.id);
+      if (previousView !== "focus") {
+        lastWorkspaceView.current = previousView;
+      }
+      setMobileChromeDismissed(false);
+      setMobileChromeClosing(false);
       setActiveView("focus");
     }
 
@@ -2724,6 +2772,11 @@ export default function App() {
           setError("");
           if (action === "start" && task) {
             selectOnlyTask(task.id);
+            if (previousView !== "focus") {
+              lastWorkspaceView.current = previousView;
+            }
+            setMobileChromeDismissed(false);
+            setMobileChromeClosing(false);
             setActiveView("focus");
           }
         }
@@ -2830,11 +2883,68 @@ export default function App() {
   };
   const autoStopTimer = () => runTimerMutation("stop");
 
+  function openTaskComposer() {
+    setComposerOpenedAtMs(Date.now());
+    setComposerOpen(true);
+  }
+
+  function openFocusView(task?: Task) {
+    if (task) selectOnlyTask(task.id);
+    if (activeView !== "focus") {
+      lastWorkspaceView.current = activeView;
+    }
+    if (mobileChromeCloseTimer.current !== null) {
+      window.clearTimeout(mobileChromeCloseTimer.current);
+      mobileChromeCloseTimer.current = null;
+    }
+    setTimerEnded(false);
+    setMobileChromeClosing(false);
+    setMobileChromeDismissed(false);
+    setActiveView("focus");
+  }
+
+  async function openOrStartFocusForTask(task: Task) {
+    if (compactLayout) {
+      openFocusView(task);
+      return;
+    }
+    await startTaskFromSavedState(task);
+  }
+
+  function finishMobileChromeClose() {
+    mobileChromeCloseTimer.current = null;
+    setMobileChromeDismissed(true);
+    setMobileChromeClosing(false);
+    clearTaskSelection();
+    if (activeView === "focus") {
+      setTimerEnded(false);
+      setActiveView(lastWorkspaceView.current);
+    }
+  }
+
+  function closeMobileChrome() {
+    if (mobileChromeClosing) return;
+    if (!compactLayout || reducedMotionRequested()) {
+      finishMobileChromeClose();
+      return;
+    }
+    setMobileChromeClosing(true);
+    mobileChromeCloseTimer.current = window.setTimeout(
+      finishMobileChromeClose,
+      MOBILE_CHROME_EXIT_MS,
+    );
+  }
+
   function navigateTo(nextView: AppView) {
     setComposerOpen(false);
     setProjectComposerOpen(false);
     setTimerEnded(false);
-    if (nextView !== activeView && nextView !== "focus") {
+    if (nextView === "focus") {
+      openFocusView();
+      return;
+    }
+    lastWorkspaceView.current = nextView;
+    if (nextView !== activeView) {
       clearTaskSelection();
     }
     setActiveView(nextView);
@@ -2855,6 +2965,7 @@ export default function App() {
       projectId,
     };
     clearTaskSelection();
+    lastWorkspaceView.current = "inbox";
     setActiveView("inbox");
     setFilters(nextFilters);
     void performRead(() => loadTasks(nextFilters));
@@ -2889,8 +3000,17 @@ export default function App() {
   }
 
   if (activeView === "focus") {
+    const focusDockTask = editableTask
+      ?? tasks.find((task) => !task.completed_at)
+      ?? null;
     return (
-      <>
+      <div
+        className={[
+          "focus-route-shell",
+          "has-mobile-controls",
+          mobileChromeClosing ? "is-mobile-chrome-closing" : "",
+        ].filter(Boolean).join(" ")}
+      >
         <TimerRuntime
           timer={timer}
           task={activeTask}
@@ -2902,6 +3022,16 @@ export default function App() {
           onElapsed={autoStopTimer}
         />
         <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+        <AppSidebar
+          activeView={activeView}
+          dayName={selectedDayName}
+          tasks={plannerPlans[selectedDayDate] ?? []}
+          projects={projects}
+          contextHidden={!mobileChromeClosing}
+          onNavigate={navigateTo}
+          onProject={openProject}
+          onAddProject={() => setProjectComposerOpen(true)}
+        />
         <FocusView
           tasks={tasks}
           projects={projects}
@@ -2922,8 +3052,26 @@ export default function App() {
           onAction={timerAction}
           onExit={() => {
             setTimerEnded(false);
-            setActiveView("today");
+            clearTaskSelection();
+            setActiveView(lastWorkspaceView.current);
           }}
+        />
+        <TimerDock
+          view="focus"
+          timer={timer}
+          task={activeTask}
+          fallbackTask={focusDockTask}
+          observation={timerObservation}
+          timerEnded={timerEnded}
+          timerPending={timerPending}
+          durationSessionBaselineSeconds={durationSessionBaselineSeconds}
+          timeZone={user.timezone}
+          startBlocked={busy || selectedDraftStartBlocked}
+          context="focus"
+          mobileOnly
+          onStart={startTaskFromSavedState}
+          onAction={timerAction}
+          onClose={closeMobileChrome}
         />
         <GlobalErrorNotice
           message={error}
@@ -2931,16 +3079,22 @@ export default function App() {
           retrying={retrying}
           onRetry={() => void retryLastRead()}
         />
-      </>
+      </div>
     );
   }
 
   const mobileControlsActive =
-    compactLayout && Boolean(timer || selectedTaskIds.size > 0);
+    compactLayout
+    && !mobileChromeDismissed
+    && Boolean(timer || selectedTaskIds.size > 0);
 
   return (
     <div
-      className={`molip-app${mobileControlsActive ? " has-mobile-controls" : ""}`}
+      className={[
+        "molip-app",
+        mobileControlsActive ? "has-mobile-controls" : "",
+        mobileChromeClosing ? "is-mobile-chrome-closing" : "",
+      ].filter(Boolean).join(" ")}
     >
       <TimerRuntime
         timer={timer}
@@ -2963,6 +3117,7 @@ export default function App() {
         dayName={selectedDayName}
         tasks={plannerPlans[selectedDayDate] ?? []}
         projects={projects}
+        contextHidden={mobileControlsActive && !mobileChromeClosing}
         onNavigate={navigateTo}
         onProject={openProject}
         onAddProject={() => setProjectComposerOpen(true)}
@@ -2973,7 +3128,7 @@ export default function App() {
           date={selectedDayLabel}
           dayName={selectedDayName}
           user={user}
-          onAdd={() => setComposerOpen(true)}
+          onAdd={openTaskComposer}
         />
         {busy || timerPending || pendingTaskIds.size > 0 ? (
           <div className="workspace-progress" role="status">
@@ -3008,7 +3163,7 @@ export default function App() {
                   pendingTaskIds,
                   onSelect: toggleTaskSelection,
                   onComplete: completeTask,
-                  onStart: startTaskFromSavedState,
+                  onStart: openOrStartFocusForTask,
                 }}
                 onDayChange={(offset) => {
                   setDayOffset(offset);
@@ -3082,7 +3237,7 @@ export default function App() {
                   pendingTaskIds={pendingTaskIds}
                   onSelect={toggleTaskSelection}
                   onComplete={completeTask}
-                  onStart={startTaskFromSavedState}
+                  onStart={openOrStartFocusForTask}
                 />
               </div>
             </div>
@@ -3212,18 +3367,19 @@ export default function App() {
           startBlocked={busy || selectedDraftStartBlocked}
           onStart={startTaskFromSavedState}
           onAction={timerAction}
-          onOpenFocus={() => setActiveView("focus")}
-          onNavigate={navigateTo}
-          onAddProject={() => setProjectComposerOpen(true)}
+          onOpenFocus={() => openFocusView()}
+          onClose={closeMobileChrome}
         />
         <TaskComposerDialog
           open={composerOpen}
+          openedAtMs={composerOpenedAtMs}
           projects={projects}
           today={activeView === "today"
             ? selectedDayDate
             : activeView === "calendar" && reportAnchor
               ? reportAnchor
               : localToday || todayInTimeZone(user.timezone)}
+          timeZone={user.timezone}
           busy={busy}
           onClose={() => setComposerOpen(false)}
           onCreate={createTask}
