@@ -194,6 +194,14 @@ select col_type_is(
     'task end times are stored as local wall-clock values'
 );
 
+select col_type_is(
+    'public',
+    'tasks',
+    'planned_end_day_offset',
+    'smallint',
+    'task end dates use a bounded civil-day offset'
+);
+
 select is(
     (
         select count(*)::integer
@@ -202,13 +210,13 @@ select is(
            and conname in (
                'tasks_planned_time_pair_check',
                'tasks_planned_time_minute_precision_check',
-               'tasks_planned_time_order_check'
+               'tasks_planned_time_range_check'
            )
            and contype = 'c'
            and convalidated
     ),
     3,
-    'task schedule pair, minute precision, and ordering are DB constraints'
+    'task schedule pair, minute precision, and overnight range are DB constraints'
 );
 
 select ok(
@@ -275,6 +283,18 @@ select ok(
     and not has_column_privilege(
         'authenticated',
         'public.tasks',
+        'planned_end_day_offset',
+        'UPDATE'
+    )
+    and not has_column_privilege(
+        'authenticated',
+        'public.tasks',
+        'recurrence_materialized',
+        'UPDATE'
+    )
+    and not has_column_privilege(
+        'authenticated',
+        'public.tasks',
         'completed_at',
         'UPDATE'
     ),
@@ -318,6 +338,11 @@ select ok(
     and has_function_privilege(
         'authenticated',
         'public.api_timer_action(text,uuid,uuid,bigint,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_timer_action_v3(text,uuid,uuid,bigint,timestamptz,bigint,text)',
         'EXECUTE'
     )
     and has_function_privilege(
@@ -367,6 +392,11 @@ select ok(
     and not has_function_privilege(
         'anon',
         'public.api_timer_action(text,uuid,uuid,bigint,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_timer_action_v3(text,uuid,uuid,bigint,timestamptz,bigint,text)',
         'EXECUTE'
     )
     and not has_function_privilege(
@@ -426,6 +456,30 @@ select ok(
     'internal helpers are not directly executable'
 );
 
+select ok(
+    not has_function_privilege(
+        'authenticated',
+        'public._molip_sync_task_successor(uuid,uuid,uuid)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_api_create_task_before_overnight(jsonb,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_api_update_task_before_overnight(uuid,jsonb,bigint,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_api_set_task_completion_before_lookahead(uuid,boolean,bigint,text)',
+        'EXECUTE'
+    ),
+    'overnight and recurrence wrapper implementations remain private'
+);
+
 select is(
     (
         select count(*)::integer
@@ -441,13 +495,16 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    18,
+    19,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
 );
 
 select ok(
     pg_catalog.pg_get_functiondef(
         'public.api_timer_action(text,uuid,uuid,bigint,text)'::regprocedure
+    ) like '%set_config(%molip.timer_write_protocol%revisioned-v2%'
+    and pg_catalog.pg_get_functiondef(
+        'public.api_timer_action_v3(text,uuid,uuid,bigint,timestamptz,bigint,text)'::regprocedure
     ) like '%set_config(%molip.timer_write_protocol%revisioned-v2%'
     and pg_catalog.pg_get_functiondef(
         'public.api_set_task_completion(uuid,boolean,bigint,text)'::regprocedure
@@ -961,24 +1018,237 @@ select throws_ok(
         )
     $$,
     '22023',
-    'MOLIP_VALIDATION: start_time and end_time must be provided together',
+    'MOLIP_VALIDATION: end_time is required in end_time mode',
     'task creation rejects a partial time pair'
+);
+
+select is(
+    (
+        public.api_create_task(
+            jsonb_build_object(
+                'title', 'Overnight end-time schedule',
+                'scheduled_date', '2030-03-02',
+                'start_time', '23:00',
+                'end_time', '01:00'
+            ),
+            'overnight-end-time-key'
+        ) ->> 'end_day_offset'
+    )::integer,
+    1,
+    'an earlier end clock is canonically scheduled on the following day'
+);
+
+select is(
+    (
+        public.api_get_task((
+            select id
+              from public.tasks
+             where title = 'Overnight end-time schedule'
+        )) ->> 'duration_minutes'
+    )::integer,
+    120,
+    'overnight end-time schedules derive a positive duration'
+);
+
+select is(
+    (
+        public.api_create_task(
+            jsonb_build_object(
+                'title', 'Overnight duration schedule',
+                'scheduled_date', '2030-03-02',
+                'start_time', '23:30',
+                'schedule_input_mode', 'duration',
+                'duration_minutes', 90
+            ),
+            'overnight-duration-key'
+        ) ->> 'end_time'
+    ),
+    '01:00',
+    'duration mode wraps the canonical end clock across midnight'
+);
+
+select is(
+    (
+        public.api_get_task((
+            select id
+              from public.tasks
+             where title = 'Overnight duration schedule'
+        )) ->> 'end_day_offset'
+    )::integer,
+    1,
+    'duration mode returns the inferred following-day offset'
+);
+
+select set_config(
+    'molip.test_overnight_task_id',
+    (
+        select id::text
+          from public.tasks
+         where title = 'Overnight duration schedule'
+    ),
+    true
+);
+
+select set_config(
+    'molip.test_overnight_base_version',
+    (
+        select version::text
+          from public.tasks
+         where id = current_setting('molip.test_overnight_task_id')::uuid
+    ),
+    true
+);
+
+select set_config(
+    'molip.test_overnight_update_response',
+    public.api_update_task(
+        current_setting('molip.test_overnight_task_id')::uuid,
+        jsonb_build_object(
+            'start_time', '23:45',
+            'end_time', '00:15',
+            'end_day_offset', 1,
+            'schedule_input_mode', 'end_time'
+        ),
+        current_setting('molip.test_overnight_base_version')::bigint,
+        'overnight-update-idempotency-key'
+    )::text,
+    true
+);
+
+select is(
+    public.api_update_task(
+        current_setting('molip.test_overnight_task_id')::uuid,
+        jsonb_build_object(
+            'start_time', '23:45',
+            'end_time', '00:15',
+            'end_day_offset', 1,
+            'schedule_input_mode', 'end_time'
+        ),
+        current_setting('molip.test_overnight_base_version')::bigint,
+        'overnight-update-idempotency-key'
+    ),
+    current_setting('molip.test_overnight_update_response')::jsonb,
+    'an overnight PATCH retry replays the final canonical response'
+);
+
+select is(
+    (
+        public.api_get_task(
+            current_setting('molip.test_overnight_task_id')::uuid
+        ) ->> 'version'
+    )::bigint,
+    (
+        current_setting('molip.test_overnight_update_response')::jsonb
+            ->> 'version'
+    )::bigint,
+    'the rewritten idempotency response contains the final task version'
 );
 
 select throws_ok(
     $$
         select public.api_create_task(
             jsonb_build_object(
-                'title', 'Backwards schedule',
+                'title', 'Equal schedule',
                 'start_time', '11:00',
-                'end_time', '10:00'
+                'end_time', '11:00'
             ),
-            'backwards-schedule-key'
+            'equal-schedule-key'
         )
     $$,
     '22023',
-    'MOLIP_VALIDATION: end_time must be later than start_time',
-    'task creation rejects a same-day range that is not positive'
+    'MOLIP_VALIDATION: start_time and end_time cannot be equal',
+    'equal clocks remain invalid rather than implying 24 hours'
+);
+
+select throws_ok(
+    $$
+        select public.api_create_task(
+            jsonb_build_object(
+                'title', 'Mismatched overnight offset',
+                'start_time', '23:00',
+                'end_time', '01:00',
+                'end_day_offset', 0
+            ),
+            'mismatched-overnight-offset-key'
+        )
+    $$,
+    '22023',
+    'MOLIP_VALIDATION: end_day_offset does not match the time range',
+    'an explicit end-day offset must match the clock range'
+);
+
+select public.api_create_task(
+    jsonb_build_object(
+        'title', 'Today overnight carryover',
+        'scheduled_date', (
+            (
+                clock_timestamp() at time zone (
+                    select timezone
+                      from public.profiles
+                     where id = auth.uid()
+                )
+            )::date - 1
+        )::text,
+        'start_time', '23:30',
+        'end_time', '01:00'
+    ),
+    'today-overnight-carryover-key'
+);
+
+select public.api_create_task(
+    jsonb_build_object(
+        'title', 'Today regular page item',
+        'scheduled_date', (
+            clock_timestamp() at time zone (
+                select timezone
+                  from public.profiles
+                 where id = auth.uid()
+            )
+        )::date::text
+    ),
+    'today-regular-page-item-key'
+);
+
+select ok(
+    exists (
+        select 1
+          from jsonb_array_elements(
+              public.api_tasks_for_date(null) -> 'tasks'
+          ) as task_item(item)
+         where task_item.item ->> 'title' = 'Today overnight carryover'
+           and task_item.item ->> 'end_day_offset' = '1'
+    ),
+    'the date endpoint includes unfinished overnight carry-over'
+);
+
+select ok(
+    exists (
+        select 1
+          from jsonb_array_elements(
+              public.api_list_tasks('{"today":true}'::jsonb) -> 'tasks'
+          ) as task_item(item)
+         where task_item.item ->> 'title' = 'Today overnight carryover'
+           and task_item.item ->> 'end_day_offset' = '1'
+    ),
+    'the Today list uses the same unfinished overnight carry-over rule'
+);
+
+select is(
+    jsonb_array_length(
+        public.api_list_tasks(
+            '{"today":true,"limit":1}'::jsonb
+        ) -> 'tasks'
+    ),
+    1,
+    'Today carry-over respects the requested page-size ceiling'
+);
+
+select is(
+    public.api_list_tasks(
+        '{"today":true,"limit":1}'::jsonb
+    ) -> 'tasks' -> 0 ->> 'title',
+    'Today regular page item',
+    'Today carry-over shares the canonical created-at page ordering'
 );
 
 reset role;
@@ -1023,8 +1293,29 @@ select throws_ok(
          where title = 'Derived schedule task'
     $$,
     '22023',
-    'MOLIP_VALIDATION: end_time must be later than start_time',
-    'the DB trigger rejects a non-positive same-day range'
+    'MOLIP_VALIDATION: task duration must be between 1 and 1439 minutes',
+    'the DB trigger rejects an earlier end clock without offset 1'
+);
+
+select lives_ok(
+    $$
+        update public.tasks
+           set planned_start_time = '23:45',
+               planned_end_time = '00:15',
+               planned_end_day_offset = 1
+         where title = 'Derived schedule task'
+    $$,
+    'the DB accepts an explicit following-day civil range'
+);
+
+select is(
+    (
+        select duration_minutes
+          from public.tasks
+         where title = 'Derived schedule task'
+    ),
+    30,
+    'the generated duration includes the following-day offset'
 );
 
 select throws_ok(
@@ -1309,6 +1600,114 @@ select throws_ok(
     'recurrence cannot be enabled after task completion'
 );
 
+select public.api_create_task(
+    jsonb_build_object(
+        'title', 'Editable recurrence lookahead',
+        'scheduled_date', '2031-01-01',
+        'repeat_frequency', 'daily',
+        'repeat_interval', 1,
+        'repeat_end_type', 'count',
+        'repeat_end_count', 3
+    ),
+    'editable-lookahead-create-key'
+);
+
+select set_config(
+    'molip.test_lookahead_successor',
+    (
+        select recurrence_next_task_id::text
+          from public.tasks
+         where title = 'Editable recurrence lookahead'
+           and recurrence_sequence = 1
+    ),
+    true
+);
+
+select lives_ok(
+    $$
+        select public.api_update_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Editable recurrence lookahead'
+                   and recurrence_sequence = 1
+            ),
+            '{"repeat_interval":2}'::jsonb,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Editable recurrence lookahead'
+                   and recurrence_sequence = 1
+            ),
+            'editable-lookahead-update-key'
+        )
+    $$,
+    'recurrence edits can refresh an untouched generated successor'
+);
+
+select is(
+    (
+        select recurrence_next_task_id::text
+          from public.tasks
+         where title = 'Editable recurrence lookahead'
+           and recurrence_sequence = 1
+    ),
+    current_setting('molip.test_lookahead_successor'),
+    'safe recurrence edits retain the successor identity'
+);
+
+select is(
+    (
+        select scheduled_date::text
+          from public.tasks
+         where id =
+             current_setting('molip.test_lookahead_successor')::uuid
+    ),
+    '2031-01-03',
+    'the generated successor is recalculated from the edited interval'
+);
+
+select lives_ok(
+    $$
+        select public.api_update_task(
+            current_setting('molip.test_lookahead_successor')::uuid,
+            '{"title":"User-edited future occurrence"}'::jsonb,
+            (
+                select version
+                  from public.tasks
+                 where id =
+                     current_setting('molip.test_lookahead_successor')::uuid
+            ),
+            'touch-lookahead-successor-key'
+        )
+    $$,
+    'a generated successor becomes a user-owned occurrence when edited'
+);
+
+select throws_ok(
+    $$
+        select public.api_update_task(
+            (
+                select id
+                  from public.tasks
+                 where title = 'Editable recurrence lookahead'
+                   and recurrence_sequence = 1
+            ),
+            '{"repeat_interval":3}'::jsonb,
+            (
+                select version
+                  from public.tasks
+                 where title = 'Editable recurrence lookahead'
+                   and recurrence_sequence = 1
+            ),
+            'conflicting-lookahead-update-key'
+        )
+    $$,
+    'P0001',
+    'MOLIP_CONFLICT: A future occurrence was edited; recurrence settings require an explicit series scope',
+    'series edits never silently overwrite a user-modified future occurrence'
+);
+
 select lives_ok(
     $$
         select public.api_create_task(
@@ -1357,6 +1756,31 @@ select is(
     'duration input returns its calculated canonical end_time'
 );
 
+select is(
+    (
+        select count(*)
+          from public.tasks
+         where recurrence_series_id = (
+             select id
+               from public.tasks
+              where title = 'Recurring duration task'
+                and recurrence_sequence = 1
+         )
+    ),
+    2::bigint,
+    'recurring creation materializes exactly one visible successor'
+);
+
+select ok(
+    (
+        select recurrence_materialized
+          from public.tasks
+         where title = 'Recurring duration task'
+           and recurrence_sequence = 2
+    ),
+    'the untouched successor is explicitly marked as generated'
+);
+
 select lives_ok(
     $$
         select public.api_timer_action(
@@ -1398,6 +1822,12 @@ select lives_ok(
 );
 
 select is(
+    current_setting('molip.timer_write_protocol', true),
+    'revisioned-v2',
+    'the completion lookahead wrapper preserves the timer write protocol'
+);
+
+select is(
     public.api_timer_current() -> 'timer',
     'null'::jsonb,
     'completion finalizes the task active timer in the same transaction'
@@ -1421,8 +1851,8 @@ select is(
                 and recurrence_sequence = 1
          )
     ),
-    2::bigint,
-    'completion creates exactly one next occurrence'
+    3::bigint,
+    'completion promotes the successor and extends lookahead exactly once'
 );
 
 select is(
@@ -1540,7 +1970,7 @@ select is(
           from public.tasks
          where title = 'Recurring duration task'
     ),
-    2::bigint,
+    3::bigint,
     'recompleting does not duplicate the already-created next occurrence'
 );
 

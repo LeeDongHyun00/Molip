@@ -15,6 +15,18 @@ export function validationError(message: string, details?: unknown): ApiError {
   return new ApiError(422, "validation_error", message, details);
 }
 
+export async function drainRequestBody(request: Request): Promise<void> {
+  const reader = request.body?.getReader();
+  if (!reader) return;
+  try {
+    while (!(await reader.read()).done) {
+      // Consume every chunk so the upstream transport can finish cleanly.
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function readJsonObject(request: Request): Promise<JsonObject> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0]
     .trim().toLowerCase();
