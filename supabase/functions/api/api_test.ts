@@ -12,6 +12,7 @@ import {
   dateValue,
   idempotencyKey,
   localTimeValue,
+  MAX_JSON_BODY_BYTES,
   readJsonObject,
   timestampValue,
   timezoneValue,
@@ -119,42 +120,105 @@ Deno.test("JSON reader rejects a non-object request body", async () => {
   throw new Error("expected JSON reader to reject an array");
 });
 
-Deno.test("JSON reader stops a streaming body after MAX plus one byte", async () => {
+async function assertRejectedBodyIsDrained(
+  chunks: Uint8Array[],
+  headers: HeadersInit,
+  expectedStatus: number,
+  expectedCode: string,
+): Promise<void> {
   let pullCount = 0;
   let canceled = false;
-  const chunks = [
-    new Uint8Array(64 * 1024),
-    new Uint8Array([0]),
-    new Uint8Array([0]),
-  ];
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      const chunk = chunks[pullCount];
-      pullCount += 1;
-      if (chunk) controller.enqueue(chunk);
-      else controller.close();
-    },
-    cancel() {
-      canceled = true;
-    },
+  let finishCancellation: (() => void) | undefined;
+  const cancellationFinished = new Promise<void>((resolve) => {
+    finishCancellation = resolve;
   });
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        canceled = true;
+        return cancellationFinished;
+      },
+    },
+    { highWaterMark: 0 },
+  );
   const request = new Request("http://localhost", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body,
   });
 
+  let timeoutId: number | undefined;
   try {
-    await readJsonObject(request);
-  } catch (error) {
-    assert(error instanceof ApiError);
-    assert(error.status === 413);
-    assert(error.code === "payload_too_large");
-    assert(canceled, "oversized request stream must be canceled");
-    assert(pullCount < 3, "reader must stop before consuming the whole stream");
-    return;
+    const outcome = await Promise.race([
+      readJsonObject(request).then(
+        () => ({ type: "resolved" as const }),
+        (error: unknown) => ({ type: "rejected" as const, error }),
+      ),
+      new Promise<{ type: "timed_out" }>((resolve) => {
+        timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 100);
+      }),
+    ]);
+
+    assert(
+      outcome.type === "rejected",
+      "oversized request must reject without waiting for transport cancellation",
+    );
+    assert(outcome.error instanceof ApiError);
+    assert(outcome.error.status === expectedStatus);
+    assert(outcome.error.code === expectedCode);
+    assert(
+      !canceled,
+      "oversized request handling must not cancel the upstream transport",
+    );
+    assert(
+      pullCount === chunks.length + 1,
+      "the reader must drain the remaining chunks without retaining them",
+    );
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    finishCancellation?.();
+    await body.cancel();
   }
-  throw new Error("expected streaming JSON reader to reject an oversized body");
+}
+
+Deno.test("JSON reader drains a streamed oversized body", async () => {
+  await assertRejectedBodyIsDrained(
+    [
+      new Uint8Array(MAX_JSON_BODY_BYTES),
+      new Uint8Array([0]),
+      new Uint8Array([0]),
+    ],
+    { "content-type": "application/json" },
+    413,
+    "payload_too_large",
+  );
+});
+
+Deno.test("JSON reader drains a declared oversized body", async () => {
+  await assertRejectedBodyIsDrained(
+    [new TextEncoder().encode("{}")],
+    {
+      "content-type": "application/json",
+      "content-length": String(MAX_JSON_BODY_BYTES + 1),
+    },
+    413,
+    "payload_too_large",
+  );
+});
+
+Deno.test("JSON reader drains an unsupported media type body", async () => {
+  await assertRejectedBodyIsDrained(
+    [new TextEncoder().encode("{}")],
+    { "content-type": "text/plain" },
+    415,
+    "unsupported_media_type",
+  );
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {

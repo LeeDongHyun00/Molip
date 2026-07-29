@@ -110,25 +110,48 @@ function client(key = env.publishableKey, authorization) {
   });
 }
 
-async function observeFocusUpdate(
-  actor,
-  action,
-  payloadMatches,
-  timeoutMs = 12_000,
-) {
-  await actor.db.realtime.setAuth(actor.accessToken);
-  const channel = actor.db.channel(
-    `focus-e2e:${actor.id}:${crypto.randomUUID()}`,
-  );
-  const updates = [];
-  let wakeUpdate = null;
-  const receiveUpdate = (payload) => {
-    updates.push(payload);
-    wakeUpdate?.();
-    wakeUpdate = null;
-  };
-  const subscribed = new Promise((resolve, reject) => {
-    channel
+function waitForChannelSubscription(channel, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      callback(value);
+    };
+    const timeoutId = setTimeout(
+      () =>
+        finish(
+          reject,
+          new Error(
+            `Realtime subscription did not settle within ${timeoutMs}ms`,
+          ),
+        ),
+      timeoutMs,
+    );
+
+    channel.subscribe((status, error) => {
+      if (status === "SUBSCRIBED") finish(resolve);
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        finish(
+          reject,
+          error ?? new Error(`Realtime channel ${status}`),
+        );
+      }
+    });
+  });
+}
+
+async function openFocusChannel(actor, receiveUpdate, timeoutMs) {
+  const expiresAt = Date.now() + timeoutMs;
+  let attempt = 0;
+  let lastError;
+
+  while (Date.now() < expiresAt) {
+    const realtimeDb = client(env.publishableKey, actor.accessToken);
+    await realtimeDb.realtime.setAuth(actor.accessToken);
+    const channel = realtimeDb
+      .channel(`focus-e2e:${actor.id}:${crypto.randomUUID()}`)
       .on(
         "postgres_changes",
         {
@@ -138,18 +161,46 @@ async function observeFocusUpdate(
           filter: `user_id=eq.${actor.id}`,
         },
         receiveUpdate,
-      )
-      .subscribe((status, error) => {
-        if (status === "SUBSCRIBED") resolve();
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          reject(error ?? new Error(`Realtime channel ${status}`));
-        }
-      });
-  });
-  const deadline = (label) =>
-    delay(timeoutMs).then(() => {
-      throw new Error(`Timed out waiting for Realtime ${label}`);
-    });
+      );
+    const remainingMs = expiresAt - Date.now();
+
+    try {
+      await waitForChannelSubscription(
+        channel,
+        Math.min(4_000, remainingMs),
+      );
+      return { channel, realtimeDb };
+    } catch (error) {
+      lastError = error;
+      channel.teardown();
+      realtimeDb.realtime.disconnect();
+    }
+
+    attempt += 1;
+    const backoffMs = Math.min(250 * 2 ** (attempt - 1), 2_000);
+    const delayMs = Math.min(backoffMs, expiresAt - Date.now());
+    if (delayMs > 0) await delay(delayMs);
+  }
+
+  throw new Error(
+    `Realtime did not become ready within ${timeoutMs}ms`,
+    { cause: lastError },
+  );
+}
+
+async function observeFocusUpdate(
+  actor,
+  action,
+  payloadMatches,
+  timeoutMs = 12_000,
+) {
+  const updates = [];
+  let wakeUpdate = null;
+  const receiveUpdate = (payload) => {
+    updates.push(payload);
+    wakeUpdate?.();
+    wakeUpdate = null;
+  };
   const waitForUpdate = async (predicate, label, waitMs = timeoutMs) => {
     const expiresAt = Date.now() + waitMs;
     while (true) {
@@ -173,9 +224,14 @@ async function observeFocusUpdate(
       }
     }
   };
+  const readinessTimeoutMs = localGateway ? 20_000 : timeoutMs;
+  const { channel, realtimeDb } = await openFocusChannel(
+    actor,
+    receiveUpdate,
+    readinessTimeoutMs,
+  );
 
   try {
-    await Promise.race([subscribed, deadline("subscription")]);
     assert.ok(
       env.secretKey,
       "Realtime readiness probing requires the local secret/service-role key",
@@ -211,8 +267,8 @@ async function observeFocusUpdate(
     );
     return { result, payload };
   } finally {
-    await actor.db.removeChannel(channel);
-    actor.db.realtime.disconnect();
+    await realtimeDb.removeChannel(channel);
+    realtimeDb.realtime.disconnect();
   }
 }
 
