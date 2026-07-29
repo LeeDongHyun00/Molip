@@ -235,6 +235,18 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(app, /durationElapsedSeconds/);
   assert.match(app, /function isUnknownTimerMutationError/);
   assert.match(app, /setTimer\(optimisticSnapshot\)/);
+  assert.match(
+    app,
+    /setTimerEnded\(action === "stop"\);\s*setTimer\(optimisticSnapshot\)/,
+  );
+  assert.match(
+    timerSurfaces,
+    /timerLifecycleLabel\(timer, timerEnded\)[\s\S]*?timerPending \? " · 저장 중" : ""/,
+  );
+  assert.doesNotMatch(
+    timerSurfaces,
+    /timerPending\s*\?\s*"상태 동기화 중"|timerPending\s*\?\s*"동기화 중"/,
+  );
   assert.match(app, /timerActionPending\.current = true/);
   assert.match(app, /const elapsedAtIntent = elapsedFromServerObservation/);
   assert.match(
@@ -262,6 +274,15 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(
     timerSurfaces,
     /sessionBaselineSeconds:\s*activeTimer[\s\S]*?durationSessionBaselineSeconds/,
+  );
+  assert.match(
+    timerSurfaces,
+    /taskCountdownState\(task,\s*\{[\s\S]*?elapsedSeconds:\s*accounting\.elapsedSeconds/,
+  );
+  assert.doesNotMatch(timerSurfaces, /wallClockNowMs|taskEndDeadlineMs/);
+  assert.match(
+    timerSurfaces,
+    /timerPending[\s\S]*?\|\| timer\.status !== "running"[\s\S]*?\|\| !countdown\.available/,
   );
   assert.match(
     timerSurfaces,

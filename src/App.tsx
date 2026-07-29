@@ -2574,6 +2574,7 @@ export default function App() {
     const previousObservation = timerObservation;
     const previousView = activeView;
     const previousTaskSelection = taskSelection;
+    const previousTimerEnded = timerEnded;
     const previousTimerBaseline = timerTaskBaselineRef.current;
     const observedAt = performance.now();
     const elapsedAtIntent = elapsedFromServerObservation(
@@ -2624,6 +2625,7 @@ export default function App() {
       elapsedAtIntent,
       task?.id,
     );
+    setTimerEnded(action === "stop");
     setTimer(optimisticSnapshot);
     setTimerObservation({
       seconds: action === "start" ? 0 : elapsedAtIntent,
@@ -2727,6 +2729,7 @@ export default function App() {
 
       if (!serverStateConfirmed) {
         timerTaskBaselineRef.current = previousTimerBaseline;
+        setTimerEnded(previousTimerEnded);
         setTimer(previousTimer);
         setTimerObservation(previousObservation);
       }
@@ -2812,7 +2815,6 @@ export default function App() {
   const startTimer = async (task: Task) => {
     const countdown = taskCountdownState(task, {
       elapsedSeconds: task.tracked_seconds,
-      nowMs: Date.now(),
       timeZone: user?.timezone ?? "UTC",
     });
     if (!countdown.available || countdown.remainingSeconds <= 0) {

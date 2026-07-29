@@ -246,12 +246,13 @@ export function taskEndDeadlineMs(task, timeZone) {
 }
 
 /**
- * Derive one mode-aware display state.
+ * Derive the focus budget independently from the calendar schedule.
  *
- * Duration mode subtracts the aggregate tracked time supplied by the timer
- * accounting helper. End-time mode ignores tracked time and follows the civil
- * wall-clock deadline, so it keeps moving while focus is paused or stopped.
- * Unscheduled legacy tasks retain their estimate-based duration countdown.
+ * `schedule_input_mode` records how a user planned the task. It must not change
+ * the runtime meaning of pause or stop. Both input modes therefore resolve to a
+ * planned effort budget, and only server-tracked focus segments consume it.
+ * The civil deadline is returned as schedule metadata but never becomes the
+ * focus clock's source of truth.
  *
  * @param {{
  *   schedule_input_mode?: string|null,
@@ -263,20 +264,26 @@ export function taskEndDeadlineMs(task, timeZone) {
  * }|null|undefined} task
  * @param {{
  *   elapsedSeconds?: number,
- *   nowMs?: number,
  *   timeZone?: string,
  * }} [options]
  */
 export function taskCountdownState(task, options = {}) {
-  const nowMs = Number.isFinite(options.nowMs)
-    ? Number(options.nowMs)
-    : Date.now();
   const timeZone = options.timeZone ?? "UTC";
-  const deadlineMs = taskEndDeadlineMs(task, timeZone);
+  const endTimeMode = task?.schedule_input_mode === "end_time";
+  const deadlineMs = endTimeMode
+    ? taskEndDeadlineMs(task, timeZone)
+    : null;
 
-  if (deadlineMs !== null) {
+  if (endTimeMode) {
     const startMs = taskClockInstantMs(task, timeZone, "start_time");
-    if (startMs === null || startMs >= deadlineMs) {
+    if (
+      !task?.scheduled_date
+      || !task.start_time
+      || !task.end_time
+      || startMs === null
+      || deadlineMs === null
+      || startMs >= deadlineMs
+    ) {
       return {
         mode: "end_time",
         available: false,
@@ -287,40 +294,6 @@ export function taskCountdownState(task, options = {}) {
         progress: { ratio: 0, percent: 0 },
       };
     }
-    const totalSeconds = normalizedSeconds((deadlineMs - startMs) / 1_000);
-    // An end-time schedule begins following the wall clock at its planned
-    // start. Before then, show the planned interval rather than inflating a
-    // one-hour task into "five hours remaining".
-    const remainingSeconds = nowMs < startMs
-      ? totalSeconds
-      : Math.max(0, Math.ceil((deadlineMs - nowMs) / 1_000));
-    const ratio = totalSeconds > 0
-      ? Math.min(1, remainingSeconds / totalSeconds)
-      : 0;
-    return {
-      mode: "end_time",
-      available: true,
-      deadlineMs,
-      totalSeconds,
-      elapsedSeconds: Math.max(0, totalSeconds - remainingSeconds),
-      remainingSeconds,
-      progress: { ratio, percent: ratio * 100 },
-    };
-  }
-  if (
-    task?.schedule_input_mode === "end_time"
-    && task.scheduled_date
-    && task.end_time
-  ) {
-    return {
-      mode: "end_time",
-      available: false,
-      deadlineMs: null,
-      totalSeconds: 0,
-      elapsedSeconds: 0,
-      remainingSeconds: 0,
-      progress: { ratio: 0, percent: 0 },
-    };
   }
 
   const explicitDuration = Number(task?.duration_minutes);
@@ -335,9 +308,9 @@ export function taskCountdownState(task, options = {}) {
   const remainingSeconds = Math.max(0, totalSeconds - elapsedSeconds);
   const ratio = totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
   return {
-    mode: "duration",
+    mode: endTimeMode ? "end_time" : "duration",
     available: totalSeconds > 0,
-    deadlineMs: null,
+    deadlineMs,
     totalSeconds,
     elapsedSeconds,
     remainingSeconds,

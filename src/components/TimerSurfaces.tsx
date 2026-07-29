@@ -12,7 +12,6 @@ import {
 import {
   advanceDurationTimerAccounting,
   taskCountdownState,
-  taskEndDeadlineMs,
   timerDocumentTitle,
 } from "../focus.js";
 import type {
@@ -29,6 +28,24 @@ export type TimerObservation = {
 type TimerAction = "pause" | "resume" | "stop";
 type TimerSurfaceView = "today" | "inbox" | "calendar" | "focus" | "settings";
 type TimerDockContext = "workspace" | "focus";
+
+function timerLifecycleLabel(
+  timer: Timer | null,
+  timerEnded: boolean,
+): string {
+  if (timer?.status === "running") return "집중 중";
+  if (timer?.status === "paused") return "일시정지";
+  return timerEnded ? "집중 종료" : "집중 준비";
+}
+
+function timerLifecycleAnnouncement(
+  timer: Timer | null,
+  timerEnded: boolean,
+  timerPending: boolean,
+): string {
+  const lifecycle = timerLifecycleLabel(timer, timerEnded);
+  return timerPending ? `${lifecycle}, 서버 저장 중` : lifecycle;
+}
 
 /**
  * The display clock intentionally lives below App. A one-second timer should
@@ -61,8 +78,9 @@ function useDisplayedTimerSeconds(
 }
 
 /**
- * Keep duration accounting and wall-clock deadlines below App so the
- * once-per-second display tick does not repaint the whole workspace.
+ * Keep focus accounting below App so the once-per-second display tick does not
+ * repaint the whole workspace. Planned schedule times never advance this clock;
+ * only a server-confirmed running focus segment does.
  */
 function useTaskCountdown(
   task: Task | null | undefined,
@@ -86,24 +104,8 @@ function useTaskCountdown(
   });
   accountingRef.current = accounting;
 
-  const deadlineMs = taskEndDeadlineMs(task, timeZone);
-  const [wallClockNowMs, setWallClockNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const initialNowMs = Date.now();
-    setWallClockNowMs(initialNowMs);
-    if (deadlineMs === null || deadlineMs <= initialNowMs) return;
-
-    const interval = window.setInterval(() => {
-      const nextNowMs = Date.now();
-      setWallClockNowMs(nextNowMs);
-      if (nextNowMs >= deadlineMs) window.clearInterval(interval);
-    }, 1_000);
-    return () => window.clearInterval(interval);
-  }, [deadlineMs]);
-
   return taskCountdownState(task, {
     elapsedSeconds: accounting.elapsedSeconds,
-    nowMs: wallClockNowMs,
     timeZone,
   });
 }
@@ -166,10 +168,7 @@ export function TimerRuntime({
     }
     if (
       timerPending
-      || (
-        countdown.mode === "duration"
-        && timer.status !== "running"
-      )
+      || timer.status !== "running"
       || !countdown.available
       || elapsedTimerIdRef.current === timer.id
     ) {
@@ -279,13 +278,8 @@ export function TimerDock({
         onClick={onOpenFocus}
       >
         <span>
-          {timerPending
-            ? "상태 동기화 중"
-            : timer
-              ? (timer.status === "running" ? "집중 중" : "일시정지")
-              : timerEnded
-                ? "집중 종료"
-              : "집중 준비"}
+          {timerLifecycleLabel(timer, timerEnded)}
+          {timerPending ? " · 저장 중" : ""}
         </span>
         <strong>{dockTask?.title ?? "할 일을 선택하세요"}</strong>
       </button>
@@ -374,13 +368,7 @@ export function TimerDock({
         </button>
       </div>
       <span className="visually-hidden" aria-live="polite">
-        {timerPending
-          ? "타이머 상태를 서버와 동기화하는 중"
-          : timer
-            ? `타이머 ${timer.status === "running" ? "진행 중" : "일시정지"}`
-            : timerEnded
-              ? "집중 타이머가 종료되었습니다"
-            : "활성 타이머 없음"}
+        {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
       </span>
     </section>
   );
@@ -485,24 +473,11 @@ export function FocusView({
           </span>
           <span className="focus-session-name">몰입 타이머</span>
           <span className="focus-session-separator" aria-hidden="true">·</span>
-          {timerPending
-            ? "동기화 중"
-            : timer
-              ? (timer.status === "running" ? "집중 중" : "일시정지")
-              : timerEnded
-                ? "집중 종료"
-              : "준비"}
+          {timerLifecycleLabel(timer, timerEnded)}
+          {timerPending ? " · 저장 중" : ""}
         </p>
         <p className="visually-hidden" aria-live="polite">
-          {timerPending
-            ? "타이머 상태 동기화 중"
-            : timer?.status === "running"
-              ? "집중 타이머 실행 중"
-              : timer?.status === "paused"
-                ? "집중 타이머 일시정지"
-                : timerEnded
-                  ? "집중 타이머가 종료되었습니다"
-                : "집중 타이머 준비"}
+          {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
         </p>
         <h1 id="focus-task-title">
           {displayTask?.title ?? "집중할 일을 선택하세요"}

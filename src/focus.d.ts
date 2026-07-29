@@ -77,7 +77,6 @@ export function taskCountdownState(
   task: TimerCountdownTask | null | undefined,
   options?: {
     elapsedSeconds?: number;
-    nowMs?: number;
     timeZone?: string;
   },
 ): TaskCountdownState;
