@@ -3287,34 +3287,24 @@ export default function App() {
 
           {activeView === "settings" ? (
             <div className="settings-view">
-              <section className="panel settings-card" aria-labelledby="account-title">
-                <div className="section-heading">
-                  <h2 id="account-title">내 계정</h2>
-                </div>
-                <AccountSettings
-                  user={user}
-                  busy={busy}
-                  onUpdate={(timezone) => perform(async () => {
-                    const response = await runForCurrentAccount(
-                      (ownerId) =>
-                        api.updateMe(timezone, {
-                          expectedOwnerId: ownerId,
-                        }),
-                    );
-                    invalidateReports();
-                    setUser(response.user);
-                    setReportAnchor(todayInTimeZone(response.user.timezone));
-                    await loadTasks(filters);
-                  })}
-                />
-                <button
-                  className="text-button danger"
-                  disabled={busy || timerPending}
-                  onClick={() => void logout()}
-                >
-                  로그아웃
-                </button>
-              </section>
+              <AccountSettings
+                user={user}
+                busy={busy}
+                logoutDisabled={busy || timerPending}
+                onLogout={() => void logout()}
+                onUpdate={(timezone) => perform(async () => {
+                  const response = await runForCurrentAccount(
+                    (ownerId) =>
+                      api.updateMe(timezone, {
+                        expectedOwnerId: ownerId,
+                      }),
+                  );
+                  invalidateReports();
+                  setUser(response.user);
+                  setReportAnchor(todayInTimeZone(response.user.timezone));
+                  await loadTasks(filters);
+                })}
+              />
               <ProjectSection
                 projects={projects}
                 busy={busy}

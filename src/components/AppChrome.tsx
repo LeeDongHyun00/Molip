@@ -164,6 +164,7 @@ export function PageHeader({
             <button
               type="button"
               className="add-project-button"
+              aria-label="프로젝트 추가"
               title="프로젝트 추가"
               onClick={onAddProject}
             >
@@ -177,7 +178,13 @@ export function PageHeader({
               </svg>
               <span>프로젝트 추가</span>
             </button>
-            <button type="button" className="add-task-button" onClick={onAdd}>
+            <button
+              type="button"
+              className="add-task-button"
+              aria-label="할 일 추가"
+              title="할 일 추가"
+              onClick={onAdd}
+            >
               <svg
                 className="create-action-icon task-create-icon"
                 aria-hidden="true"
@@ -264,23 +271,49 @@ export function ProjectComposerDialog({
   onCreate(name: string, idempotencyKey: string): Promise<boolean>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const wasOpenRef = useRef(false);
   const [name, setName] = useState("");
   const [createKey, setCreateKey] = useState(newIdempotencyKey);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    let focusFrame: number | null = null;
+    if (open && !wasOpenRef.current) {
+      setName("");
+      setCreateKey(newIdempotencyKey());
+    }
+    if (open) {
+      if (!dialog.open) dialog.showModal();
+      focusFrame = window.requestAnimationFrame(() => {
+        nameInputRef.current?.focus({ preventScroll: true });
+      });
+    }
     if (!open && dialog.open) dialog.close();
+    wasOpenRef.current = open;
+    return () => {
+      if (focusFrame !== null) window.cancelAnimationFrame(focusFrame);
+    };
   }, [open]);
+
+  function resetDraft() {
+    setName("");
+    setCreateKey(newIdempotencyKey());
+  }
+
+  function closeDialog() {
+    if (busy) return;
+    resetDraft();
+    onClose();
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
     if (await onCreate(trimmed, createKey)) {
-      setName("");
-      setCreateKey(newIdempotencyKey());
+      resetDraft();
       onClose();
     }
   }
@@ -290,47 +323,110 @@ export function ProjectComposerDialog({
       ref={dialogRef}
       className="project-dialog"
       aria-labelledby="new-project-heading"
-      onClose={onClose}
+      aria-describedby="new-project-description"
+      aria-busy={busy}
+      onCancel={(event) => {
+        event.preventDefault();
+        closeDialog();
+      }}
+      onClose={() => {
+        if (open && !busy) closeDialog();
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) closeDialog();
       }}
     >
       <button
         type="button"
-        className="dialog-close icon-button"
-        onClick={onClose}
+        className="project-dialog-close"
+        onClick={closeDialog}
+        disabled={busy}
         aria-label="프로젝트 추가 창 닫기"
       >
-        ×
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="m5.5 5.5 9 9m0-9-9 9" />
+        </svg>
       </button>
-      <form className="project-composer" onSubmit={create}>
-        <p className="eyebrow">새 분류</p>
-        <h2 id="new-project-heading">프로젝트 추가</h2>
-        <label htmlFor="new-project-name">
-          프로젝트 이름
-          <input
-            id="new-project-name"
-            autoFocus
-            required
-            maxLength={100}
-            value={name}
-            placeholder="예: 웹 출시"
-            onChange={(event) => {
-              setName(event.currentTarget.value);
-              setCreateKey(newIdempotencyKey());
-            }}
-          />
-        </label>
+      <form className="project-composer" onSubmit={create} aria-busy={busy}>
+        <div className="project-composer-header">
+          <span className="project-composer-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M3.75 7.25h6.1l2.05 2.15h8.35v9.1H3.75z" />
+              <path d="M16.25 11.8v4.25M14.12 13.93h4.26" />
+            </svg>
+          </span>
+          <div>
+            <p className="eyebrow">PROJECT</p>
+            <h2 id="new-project-heading">새 프로젝트</h2>
+            <p id="new-project-description">
+              관련된 할 일을 한곳에 모아보세요.
+            </p>
+          </div>
+        </div>
+
+        <div className="project-composer-body">
+          <label className="project-name-label" htmlFor="new-project-name">
+            <span>
+              프로젝트 이름
+              <small>필수</small>
+            </span>
+          </label>
+          <div className="project-name-field">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M2.75 6.2h5.1L9.55 8h7.7v7.45H2.75z" />
+            </svg>
+            <input
+              ref={nameInputRef}
+              id="new-project-name"
+              required
+              maxLength={100}
+              autoComplete="off"
+              enterKeyHint="done"
+              aria-describedby="new-project-name-help"
+              value={name}
+              placeholder="예: 웹 출시"
+              onChange={(event) => {
+                setName(event.currentTarget.value);
+                setCreateKey(newIdempotencyKey());
+              }}
+            />
+          </div>
+          <div className="project-name-help" id="new-project-name-help">
+            <span>목적이 바로 보이는 짧은 이름이 좋아요.</span>
+            <span aria-label={`${name.length}자, 최대 100자`}>
+              {name.length}/100
+            </span>
+          </div>
+
+          <div className="project-composer-preview" aria-label="프로젝트 목록 미리보기">
+            <span className="project-preview-dot" aria-hidden="true" />
+            <span>
+              <small>프로젝트 목록</small>
+              <strong>{name.trim() || "프로젝트 이름"}</strong>
+            </span>
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="m7.5 4.75 5.25 5.25-5.25 5.25" />
+            </svg>
+          </div>
+        </div>
+
         <div className="project-composer-actions">
-          <button type="button" className="text-button" onClick={onClose}>
+          <button
+            type="button"
+            className="project-cancel-button"
+            onClick={closeDialog}
+            disabled={busy}
+          >
             취소
           </button>
           <button
             type="submit"
-            className="primary-button"
+            className="primary-button project-create-button"
             disabled={busy || !name.trim()}
           >
-            추가
+            <span aria-live="polite" aria-atomic="true">
+              {busy ? "만드는 중…" : "프로젝트 만들기"}
+            </span>
           </button>
         </div>
       </form>

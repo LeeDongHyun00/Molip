@@ -137,7 +137,7 @@ test("editorial layout declares alignment and overflow safeguards", async () => 
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\)/);
 });
 
-test("day navigation, compact quick actions, priority badges, and activity calendar are wired", async () => {
+test("day navigation, compact quick actions, priority signals, and activity calendar are wired", async () => {
   const [app, reportSurfaces, css] = await Promise.all([
     readApplicationUi(),
     readFile(
@@ -158,6 +158,12 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(app, /className=\{`quick-property-panel/);
   assert.match(app, /className="quick-edit-actions"/);
   assert.match(app, /task-priority priority-/);
+  assert.match(app, /className="task-priority-meter"/);
+  assert.match(app, /aria-label=\{`중요도 \$\{priorityName\(task\.priority\)\}`\}/);
+  assert.match(
+    app,
+    /aria-label=\{\[[\s\S]*?task\.priority > 0 \? `중요도 \$\{priorityName\(task\.priority\)\}`/,
+  );
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
   assert.match(
     app,
@@ -183,7 +189,7 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(css, /\.quiet-task-row \+ \.quiet-task-row\s*\{/);
   assert.match(
     css,
-    /\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*translateY\(-3px\)/,
+    /\.quiet-task-row\.is-selected\s*\{[\s\S]*?transform:\s*none/,
   );
   assert.match(
     css,
@@ -216,6 +222,8 @@ test("day navigation, compact quick actions, priority badges, and activity calen
   assert.match(css, /\.quick-property-tabs\s*\{/);
   assert.match(css, /\.quick-edit-actions\s*\{/);
   assert.match(css, /\.task-priority\.priority-4/);
+  assert.match(css, /\.task-priority-meter i:nth-child\(3\)/);
+  assert.match(css, /\.task-priority-meter i:nth-child\(4\)/);
   assert.match(css, /\.month-calendar\s*\{/);
   assert.match(css, /\.activity-skeleton\s*\{[\s\S]*?position:\s*static/);
   assert.match(css, /\.activity-summary-icon\s*\{/);
@@ -465,7 +473,19 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.match(app, /announceStatus\(`\$\{deletedIds\.size\}개 할 일을 삭제했습니다\.`\)/);
   assert.match(app, /is-mobile-sheet/);
   assert.match(app, /quick-panel-mobile-selection/);
-  assert.match(app, /목록에서 할 일을 더 선택할 수 있습니다/);
+  assert.match(app, /className="mobile-selection-count"/);
+  assert.doesNotMatch(app, /선택됨|다중 선택/);
+  assert.match(
+    app,
+    /aria-label=\{`선택한 할 일 \$\{selectedCount\}개 작업 메뉴`\}/,
+  );
+  assert.match(app, /<PencilIcon \/>/);
+  assert.match(app, /className="icon-button mobile-selection-close-button"/);
+  assert.doesNotMatch(app, /목록에서 할 일을 더 선택할 수 있습니다/);
+  assert.match(
+    css,
+    /\.quick-panel\.quick-panel-mobile-selection:not\(\.is-mobile-sheet\)\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?width:\s*min\(\s*560px,[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/,
+  );
   assert.match(
     app,
     /panelHeadingRef\.current\?\.focus\(\{ preventScroll: true \}\)/,
@@ -503,6 +523,8 @@ test("project creation lives with page actions instead of navigation or Settings
   assert.match(app, /className="add-project-button"/);
   assert.match(app, /className="create-action-icon project-create-icon"/);
   assert.match(app, /className="create-action-icon task-create-icon"/);
+  assert.match(app, /aria-label="프로젝트 추가"/);
+  assert.match(app, /aria-label="할 일 추가"/);
   assert.doesNotMatch(app, /sidebar-project-add|mobile-project-add/);
   assert.match(app, /<ProjectComposerDialog/);
   assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
@@ -510,11 +532,30 @@ test("project creation lives with page actions instead of navigation or Settings
   assert.match(timerSurfaces, /className="timer-mobile-close"/);
   assert.doesNotMatch(settings, /새 프로젝트 이름/);
   assert.doesNotMatch(settings, /onCreate\(name:/);
+  assert.match(app, /aria-describedby="new-project-description"/);
+  assert.match(app, /관련된 할 일을 한곳에 모아보세요/);
+  assert.match(app, /프로젝트 만들기/);
+  assert.match(app, /nameInputRef\.current\?\.focus/);
+  assert.match(settings, /기준 시간대/);
+  assert.match(settings, /어느 날짜에 표시될지 정합니다/);
+  assert.match(settings, /현재 기기 시간대 사용/);
+  assert.match(settings, /href="\/privacy"/);
+  assert.match(settings, /href="\/terms"/);
+  assert.match(settings, /id="projects-title">프로젝트</);
+  assert.match(settings, /className="project-menu-popover"/);
+  assert.match(settings, /role="group"/);
+  assert.doesNotMatch(settings, /role="menu"/);
+  assert.doesNotMatch(settings, /로그인됨|작업 공간|서비스 정책/);
+  assert.doesNotMatch(settings, /계정 시간대/);
   assert.match(
     css,
     /\.app-sidebar\s*\{[\s\S]*?grid-template-columns:\s*4fr 1fr/,
   );
   assert.match(css, /\.create-action-icon\s*\{[^}]*display:\s*block/);
+  assert.match(
+    css,
+    /\.add-task-button,\s*\n\s*\.add-project-button\s*\{[\s\S]*?gap:\s*0;[\s\S]*?place-items:\s*center/,
+  );
   assert.match(app, /<path d="M12 5v14M5 12h14" \/>/);
 });
 

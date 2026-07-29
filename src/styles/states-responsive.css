@@ -658,11 +658,18 @@
 
   .add-task-button,
   .add-project-button {
+    display: grid;
     width: 44px;
     min-height: 44px;
+    gap: 0;
     padding: 0;
-    justify-content: center;
+    place-items: center;
     font-size: 0;
+  }
+
+  .add-task-button > span,
+  .add-project-button > span {
+    display: none;
   }
 
   .create-action-icon {

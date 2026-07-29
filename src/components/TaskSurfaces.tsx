@@ -951,7 +951,11 @@ function TaskRow({
         type="button"
         className="task-row-main"
         aria-pressed={isSelected}
-        aria-label={`${task.title} ${isSelected ? "선택 해제" : "선택"}`}
+        aria-label={[
+          task.title,
+          task.priority > 0 ? `중요도 ${priorityName(task.priority)}` : "",
+          isSelected ? "선택 해제" : "선택",
+        ].filter(Boolean).join(", ")}
         onClick={() => onSelect(task)}
       >
         <span className="task-copy">
@@ -967,9 +971,20 @@ function TaskRow({
           <span className="task-subline">
             <span>{project?.name ?? "개인"}</span>
             {task.priority > 0 ? (
-              <span className={`task-priority priority-${task.priority}`}>
-                <i aria-hidden="true" />
-                {priorityName(task.priority)}
+              <span
+                className={`task-priority priority-${task.priority}`}
+                aria-label={`중요도 ${priorityName(task.priority)}`}
+                title={`중요도 ${priorityName(task.priority)}`}
+              >
+                <span className="task-priority-meter" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span className="task-priority-label">
+                  {priorityName(task.priority)}
+                </span>
               </span>
             ) : null}
             {schedule ? <span>{schedule}</span> : null}
@@ -998,6 +1013,22 @@ function TrashIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24">
       <path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" />
+    </svg>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="m4.75 15.75-.75 4.25 4.25-.75L18.5 9 15 5.5zM13.75 6.75l3.5 3.5" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="m6.5 6.5 11 11m0-11-11 11" />
     </svg>
   );
 }
@@ -1048,11 +1079,18 @@ export function TaskSelectionBar({
 }) {
   if (count === 0) return null;
   return (
-    <div className="task-selection-bar" role="region" aria-label="선택한 할 일 작업">
-      <strong>{count}개 선택됨</strong>
+    <div
+      className="task-selection-bar"
+      role="region"
+      aria-label={`선택한 할 일 ${count}개 작업`}
+    >
+      <span className="task-selection-summary">
+        <span aria-hidden="true">{count}</span>
+        <strong>할 일</strong>
+      </span>
       <div>
         <button type="button" className="text-button" onClick={onClear}>
-          선택 해제
+          닫기
         </button>
         <button
           type="button"
@@ -1366,34 +1404,38 @@ export function QuickEditPanel({
     return (
       <aside
         className="quick-panel quick-panel-mobile-selection"
-        aria-label="선택한 할 일 작업"
+        aria-label={`선택한 할 일 ${selectedCount}개 작업 메뉴`}
       >
         <div className="mobile-selection-summary">
-          <strong>
+          <span
+            className="mobile-selection-count"
+            aria-hidden="true"
+          >
+            {selectedCount}
+          </span>
+          <strong id="mobile-selection-title">
             {selectedCount === 1 && task
               ? task.title
-              : `${selectedCount}개 선택됨`}
+              : "할 일"}
           </strong>
-          <small>목록에서 할 일을 더 선택할 수 있습니다.</small>
         </div>
         <div className="mobile-selection-actions">
+          {selectedCount === 1 && task ? (
+            <button
+              type="button"
+              className="mobile-quick-edit-open"
+              disabled={busy}
+              aria-label={`${task.title} 편집`}
+              title="할 일 편집"
+              onClick={() => setMobileSheetState("opening")}
+            >
+              <PencilIcon />
+              <span className="mobile-quick-edit-label">편집</span>
+            </button>
+          ) : null}
           <button
             type="button"
-            className="mobile-quick-edit-open"
-            disabled={selectedCount !== 1 || !task || busy}
-            aria-label={
-              task
-                ? `${task.title} 빠른 편집 열기`
-                : "할 일 한 개를 선택하면 빠른 편집을 열 수 있습니다"
-            }
-            onClick={() => setMobileSheetState("opening")}
-          >
-            <span aria-hidden="true">✎</span>
-            편집
-          </button>
-          <button
-            type="button"
-            className="icon-button quick-delete-button"
+            className="icon-button quick-delete-button mobile-selection-delete-button"
             disabled={busy}
             aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
             title="선택한 할 일 삭제"
@@ -1403,11 +1445,12 @@ export function QuickEditPanel({
           </button>
           <button
             type="button"
-            className="icon-button"
+            className="icon-button mobile-selection-close-button"
             onClick={clearSelectionAndRestore}
-            aria-label="할 일 선택 해제"
+            aria-label="할 일 작업 메뉴 닫기"
+            title="닫기"
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
       </aside>
@@ -1427,7 +1470,7 @@ export function QuickEditPanel({
         <div className="quick-panel-heading">
           <div>
             <h2 id="quick-panel-title">빠른 편집</h2>
-            {selectedCount > 0 ? <p>{selectedCount}개 선택됨</p> : null}
+            {selectedCount > 0 ? <p>할 일 {selectedCount}개</p> : null}
           </div>
           <div className="quick-panel-heading-actions">
             <button
@@ -1455,8 +1498,8 @@ export function QuickEditPanel({
         <div className="quick-panel-placeholder">
           {selectedCount > 1 ? (
             <>
-              <strong>{selectedCount}개의 할 일을 선택했습니다</strong>
-              <p>한 개만 남기면 내용을 편집할 수 있습니다.</p>
+              <strong>할 일 {selectedCount}개</strong>
+              <p>편집하려면 할 일을 하나만 남겨 주세요.</p>
             </>
           ) : (
             <>
