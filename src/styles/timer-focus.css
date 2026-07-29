@@ -172,8 +172,7 @@
   font-size: 18px;
 }
 
-.focus-topbar > button,
-.focus-controls-heading button {
+.focus-topbar > button {
   min-height: 40px;
   padding: 9px 12px;
   border: 0;
@@ -299,24 +298,16 @@ kbd {
   animation: dark-panel-enter 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.focus-controls-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.focus-controls-heading h2 {
-  margin-bottom: 0;
-  font-size: 22px;
-  line-height: 30px;
-}
-
 .focus-status-card,
 .focus-task-picker {
   padding: 14px 16px;
   border-radius: 12px;
   background: #292a30;
+}
+
+.focus-task-picker {
+  display: grid;
+  gap: 7px;
 }
 
 .focus-status-card {
@@ -375,9 +366,8 @@ kbd {
   background: #292a30;
 }
 
-.focus-task-picker label {
-  display: grid;
-  gap: 7px;
+.focus-task-picker-label {
+  display: block;
   color: #a8abb8;
   font-size: 11px;
 }
@@ -390,54 +380,19 @@ kbd {
   font-size: 12px;
 }
 
-.focus-shortcuts {
-  margin: 5px 0 0;
-  color: #a8abb8;
-  font-size: 11px;
-}
-
-.focus-controls > small {
-  color: #80828f;
-  font-size: 10px;
-  line-height: 17px;
-}
-
-.next-task-card {
-  display: flex;
-  width: min(520px, 72%);
-  min-height: 64px;
-  grid-column: 1;
-  align-items: center;
-  justify-content: space-between;
-  justify-self: center;
-  gap: 20px;
-  padding: 13px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  border-radius: 12px;
+.focus-task-current {
+  display: block;
+  min-width: 0;
+  min-height: 40px;
+  overflow: hidden;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
   color: #f7f7f5;
-  background: #292a30;
-  text-align: left;
-  transition:
-    border-color 200ms var(--ease-out),
-    transform 200ms var(--ease-out);
-}
-
-.next-task-card:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  transform: translateY(-2px);
-}
-
-.next-task-card > span:first-child {
-  display: grid;
-  gap: 2px;
-}
-
-.next-task-card small,
-.next-task-card > span:last-child {
-  color: #a8abb8;
-  font-size: 11px;
-}
-
-.next-task-card strong {
-  font-size: 13px;
+  background: #1f2025;
+  font-size: 12px;
+  font-weight: 620;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -230,6 +230,67 @@ test("day navigation, compact quick actions, priority signals, and activity cale
   assert.match(css, /\.activity-summary > div::after\s*\{[\s\S]*?display:\s*none/);
 });
 
+test("overdue, timezone, search, priority, and focus surfaces expose the refined states", async () => {
+  const [app, settingsSurfaces, timerSurfaces, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/SettingsSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readStyles(),
+  ]);
+
+  assert.match(app, /isTaskScheduleOverdue/);
+  assert.match(app, /overdueTasks\.length \? "has-overdue-tasks"/);
+  assert.match(app, /const taskListEntries = \[/);
+  assert.match(app, /taskListEntries\.map\(\(entry\) =>/);
+  assert.match(app, /className="task-list-group-heading"/);
+  assert.match(app, /지난 할 일/);
+  assert.match(app, /시간 지남/);
+  assert.match(app, /overdue \? "종료 시간 지남"/);
+  assert.match(css, /\.quiet-task-row\.is-overdue/);
+  assert.match(css, /\.task-priority\.priority-1\s*\{/);
+  assert.match(css, /\.task-priority\.priority-2\s*\{/);
+  assert.match(css, /\.task-priority\.priority-3\s*\{/);
+  assert.match(css, /\.task-priority\.priority-4\s*\{/);
+
+  assert.match(app, /className="find-today-toggle"/);
+  assert.match(app, /aria-pressed=\{draft\.today\}/);
+  assert.match(css, /\.find-today-switch\s*\{/);
+
+  for (const timezone of [
+    "Asia/Seoul",
+    "Asia/Tokyo",
+    "Asia/Shanghai",
+    "Asia/Singapore",
+    "Europe/London",
+    "America/New_York",
+    "America/Los_Angeles",
+    "Australia/Sydney",
+  ]) {
+    assert.match(settingsSurfaces, new RegExp(timezone.replace("/", "\\/")));
+  }
+  assert.match(settingsSurfaces, /className="timezone-city-grid"/);
+  assert.match(settingsSurfaces, /type="radio"/);
+  assert.match(settingsSurfaces, /name="featured-timezone"/);
+  assert.match(
+    settingsSurfaces,
+    /checked=\{\s*candidateTimezone === featuredTimezone\.value/,
+  );
+  assert.match(css, /\.timezone-city-button:has\(input:checked\)/);
+
+  assert.match(timerSurfaces, /aria-label="집중 할 일"/);
+  assert.match(timerSurfaces, /className="focus-task-picker-label"/);
+  assert.doesNotMatch(
+    timerSurfaces,
+    /다음 작업|집중 도구|next-task-card|focus-controls-heading|focus-shortcuts/,
+  );
+});
+
 test("timer mutations update optimistically and reconcile unknown outcomes", async () => {
   const [app, timerSurfaces] = await Promise.all([
     readApplicationUi(),

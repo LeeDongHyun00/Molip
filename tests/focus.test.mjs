@@ -7,6 +7,7 @@ import {
   countdownProgress,
   countdownSeconds,
   durationElapsedSeconds,
+  isTaskScheduleOverdue,
   taskCountdownState,
   taskEndDeadlineMs,
   timerDocumentTitle,
@@ -160,6 +161,40 @@ test("end-time plans keep their civil deadline separate from tracked focus", () 
   assert.equal(stopped.totalSeconds, 3_600);
   assert.equal(stopped.elapsedSeconds, 3_599);
   assert.equal(stopped.remainingSeconds, 1);
+});
+
+test("marks unfinished scheduled intervals overdue after their canonical end", () => {
+  const task = {
+    completed_at: null,
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-07-27",
+    start_time: "09:00",
+    end_time: "10:00",
+  };
+  const deadline = Date.parse("2026-07-27T01:00:00.000Z");
+
+  assert.equal(isTaskScheduleOverdue(task, "Asia/Seoul", deadline), false);
+  assert.equal(isTaskScheduleOverdue(task, "Asia/Seoul", deadline + 1), true);
+  assert.equal(isTaskScheduleOverdue(
+    { ...task, completed_at: "2026-07-27T00:58:00.000Z" },
+    "Asia/Seoul",
+    deadline + 1,
+  ), false);
+  assert.equal(isTaskScheduleOverdue(
+    { ...task, schedule_input_mode: "duration" },
+    "Asia/Seoul",
+    deadline + 1,
+  ), true);
+  assert.equal(isTaskScheduleOverdue(
+    { ...task, end_time: null },
+    "Asia/Seoul",
+    deadline + 1,
+  ), false);
+  assert.equal(isTaskScheduleOverdue(
+    { ...task, schedule_input_mode: "unexpected" },
+    "Asia/Seoul",
+    deadline + 1,
+  ), false);
 });
 
 test("pause freezes end-time focus and resume consumes only new tracked time", () => {

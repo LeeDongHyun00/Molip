@@ -208,23 +208,20 @@ export function advanceDurationTimerAccounting(previous, input) {
 }
 
 /**
- * Resolve an end-time task's civil deadline inside the account time zone.
+ * Resolve a task's scheduled civil clock inside the account time zone.
  * There is deliberately no implicit overnight rollover: scheduled_date owns
  * the calendar day, and invalid DST wall times stay invalid.
  *
  * @param {{
  *   schedule_input_mode?: string|null,
  *   scheduled_date?: string|null,
+ *   start_time?: string|null,
  *   end_time?: string|null,
  * }|null|undefined} task
  * @param {string} timeZone
  */
-function taskClockInstantMs(task, timeZone, field) {
-  if (
-    task?.schedule_input_mode !== "end_time"
-    || !task.scheduled_date
-    || !task[field]
-  ) {
+function scheduledTaskClockInstantMs(task, timeZone, field) {
+  if (!task?.scheduled_date || !task[field]) {
     return null;
   }
   const timeMatch =
@@ -241,8 +238,50 @@ function taskClockInstantMs(task, timeZone, field) {
   return Number.isFinite(deadlineMs) ? deadlineMs : null;
 }
 
+function taskClockInstantMs(task, timeZone, field) {
+  if (task?.schedule_input_mode !== "end_time") return null;
+  return scheduledTaskClockInstantMs(task, timeZone, field);
+}
+
 export function taskEndDeadlineMs(task, timeZone) {
   return taskClockInstantMs(task, timeZone, "end_time");
+}
+
+/**
+ * Resolve the canonical calendar end shared by end-time and duration plans.
+ * Duration input is stored with a server-derived end_time, so the task list
+ * presents both modes as the same scheduled interval.
+ *
+ * @param {{
+ *   schedule_input_mode?: string|null,
+ *   scheduled_date?: string|null,
+ *   end_time?: string|null,
+ * }|null|undefined} task
+ * @param {string} timeZone
+ */
+export function taskScheduleEndMs(task, timeZone) {
+  if (!["end_time", "duration"].includes(task?.schedule_input_mode)) return null;
+  return scheduledTaskClockInstantMs(task, timeZone, "end_time");
+}
+
+/**
+ * An overdue task is an unfinished scheduled interval whose canonical civil
+ * end is strictly before the supplied instant. Invalid or missing wall times
+ * fail closed so the UI never labels a task from an ambiguous guess.
+ *
+ * @param {{
+ *   completed_at?: string|null,
+ *   schedule_input_mode?: string|null,
+ *   scheduled_date?: string|null,
+ *   end_time?: string|null,
+ * }|null|undefined} task
+ * @param {string} timeZone
+ * @param {number} [nowMs]
+ */
+export function isTaskScheduleOverdue(task, timeZone, nowMs = Date.now()) {
+  if (task?.completed_at || !Number.isFinite(nowMs)) return false;
+  const deadlineMs = taskScheduleEndMs(task, timeZone);
+  return deadlineMs !== null && deadlineMs < nowMs;
 }
 
 /**

@@ -625,6 +625,72 @@
   list-style: none;
 }
 
+.quiet-task-list.has-overdue-tasks {
+  padding-top: 5px;
+}
+
+.task-list-group-heading {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 9px 6px;
+  color: #913b37;
+  font-size: 11px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+}
+
+.task-list-group-heading > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.task-list-group-heading small {
+  color: #9d6561;
+  font-size: 10px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-list-group-divider {
+  height: 9px;
+  margin: 0 9px;
+  border-top: 1px solid rgba(22, 23, 19, 0.07);
+}
+
+.overdue-group-symbol {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.overdue-group-symbol::before,
+.overdue-group-symbol::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1px;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
+  transform-origin: 50% 100%;
+}
+
+.overdue-group-symbol::before {
+  height: 4px;
+  transform: translate(-50%, -100%);
+}
+
+.overdue-group-symbol::after {
+  height: 3px;
+  transform: translate(-50%, -100%) rotate(125deg);
+}
+
 .quiet-task-row {
   position: relative;
   display: grid;
@@ -658,6 +724,14 @@
 }
 
 .quiet-task-row:only-child {
+  border-radius: 11px;
+}
+
+.task-list-group-divider + .quiet-task-row {
+  border-radius: 11px 11px 0 0;
+}
+
+.task-list-group-divider + .quiet-task-row:last-child {
   border-radius: 11px;
 }
 
@@ -716,6 +790,18 @@
 .quiet-task-row.is-completed .task-copy strong {
   text-decoration: line-through;
   text-decoration-thickness: 1px;
+}
+
+.quiet-task-row.is-overdue {
+  border-radius: 9px;
+}
+
+.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed) {
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed):hover {
+  background: rgba(255, 255, 255, 0.84);
 }
 
 .task-check {
@@ -822,6 +908,25 @@
   white-space: nowrap;
 }
 
+.task-overdue-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  color: #a23f3a;
+  font-size: 9px;
+  font-weight: 680;
+  line-height: 14px;
+}
+
+.task-overdue-label i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgba(182, 58, 53, 0.08);
+}
+
 .task-subline {
   display: flex;
   min-width: 0;
@@ -845,6 +950,11 @@
   content: "·";
 }
 
+.task-schedule.is-overdue {
+  color: #9c4944;
+  font-weight: 590;
+}
+
 .task-priority {
   display: inline-flex;
   flex: 0 0 auto;
@@ -854,6 +964,14 @@
   color: #747771;
   background: transparent;
   font-weight: 580;
+}
+
+.task-priority.priority-1 {
+  color: #587087;
+}
+
+.task-priority.priority-2 {
+  color: #315fc4;
 }
 
 .task-subline .task-priority::before {

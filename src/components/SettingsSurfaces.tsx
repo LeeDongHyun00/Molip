@@ -15,6 +15,21 @@ const ACCOUNT_TIMEZONE_HELP_ID = "account-timezone-help";
 const ACCOUNT_TIMEZONE_PREVIEW_ID = "account-timezone-preview";
 const ACCOUNT_TIMEZONE_ERROR_ID = "account-timezone-error";
 
+const FEATURED_TIME_ZONES = [
+  { city: "서울", region: "대한민국", value: "Asia/Seoul" },
+  { city: "도쿄", region: "일본", value: "Asia/Tokyo" },
+  { city: "상하이", region: "중국", value: "Asia/Shanghai" },
+  { city: "싱가포르", region: "싱가포르", value: "Asia/Singapore" },
+  { city: "런던", region: "영국", value: "Europe/London" },
+  { city: "뉴욕", region: "미국 동부", value: "America/New_York" },
+  {
+    city: "로스앤젤레스",
+    region: "미국 서부",
+    value: "America/Los_Angeles",
+  },
+  { city: "시드니", region: "호주", value: "Australia/Sydney" },
+] as const;
+
 function detectedTimeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
@@ -37,6 +52,15 @@ function formattedTimeZone(timeZone: string, date: Date) {
     return [name, offset].filter(
       (part, index, parts) => Boolean(part) && parts.indexOf(part) === index,
     ).join(" · ") || timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
+function formattedTimeZoneOffset(timeZone: string, date: Date) {
+  try {
+    return timeZonePart(timeZone, date, "longOffset")?.replace("GMT", "UTC")
+      ?? timeZone;
   } catch {
     return timeZone;
   }
@@ -98,6 +122,13 @@ export function AccountSettings({
     window.requestAnimationFrame(() => {
       timezoneToggleRef.current?.focus({ preventScroll: true });
     });
+  }
+
+  function chooseTimezone(nextTimezone: string) {
+    setTimezone(nextTimezone);
+    setError("");
+    setStatusMessage("");
+    setSubmittedTimezone(null);
   }
 
   return (
@@ -186,8 +217,47 @@ export function AccountSettings({
                   await onUpdate(nextTimezone);
                 }}
               >
+                <fieldset className="timezone-city-picker">
+                  <legend>주요 도시</legend>
+                  <div className="timezone-city-grid">
+                    {FEATURED_TIME_ZONES.map((featuredTimezone) => (
+                      <label
+                        key={featuredTimezone.value}
+                        className="timezone-city-button"
+                      >
+                        <input
+                          type="radio"
+                          name="featured-timezone"
+                          value={featuredTimezone.value}
+                          checked={
+                            candidateTimezone === featuredTimezone.value
+                          }
+                          disabled={busy}
+                          aria-label={[
+                            featuredTimezone.city,
+                            featuredTimezone.region,
+                            formattedTimeZoneOffset(featuredTimezone.value, now),
+                          ].join(", ")}
+                          onChange={() => chooseTimezone(featuredTimezone.value)}
+                        />
+                        <span className="timezone-city-copy">
+                          <strong>{featuredTimezone.city}</strong>
+                          <small>{featuredTimezone.region}</small>
+                        </span>
+                        <span className="timezone-city-meta">
+                          <span className="timezone-city-offset">
+                            {formattedTimeZoneOffset(featuredTimezone.value, now)}
+                          </span>
+                          <span className="timezone-city-selection" aria-hidden="true">
+                            ✓
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <label htmlFor="account-timezone">
-                  시간대
+                  직접 입력
                   <input
                     id="account-timezone"
                     value={timezone}
@@ -198,12 +268,7 @@ export function AccountSettings({
                     placeholder="예: Asia/Seoul"
                     aria-invalid={Boolean(error)}
                     aria-describedby={timezoneDescriptionIds}
-                    onChange={(event) => {
-                      setTimezone(event.target.value);
-                      setError("");
-                      setStatusMessage("");
-                      setSubmittedTimezone(null);
-                    }}
+                    onChange={(event) => chooseTimezone(event.target.value)}
                   />
                 </label>
                 <div
@@ -218,12 +283,7 @@ export function AccountSettings({
                   className="device-timezone-button"
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    setTimezone(deviceTimezone);
-                    setError("");
-                    setStatusMessage("");
-                    setSubmittedTimezone(null);
-                  }}
+                  onClick={() => chooseTimezone(deviceTimezone)}
                 >
                   <span>현재 기기 시간대 사용</span>
                   <small>{deviceTimezone}</small>

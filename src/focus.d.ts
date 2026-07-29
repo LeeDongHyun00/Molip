@@ -13,6 +13,7 @@ export interface DurationTimerAccounting {
 }
 
 export interface TimerCountdownTask {
+  completed_at?: string | null;
   schedule_input_mode?: string | null;
   scheduled_date?: string | null;
   start_time?: string | null;
@@ -72,6 +73,17 @@ export function taskEndDeadlineMs(
   task: TimerCountdownTask | null | undefined,
   timeZone: string,
 ): number | null;
+
+export function taskScheduleEndMs(
+  task: TimerCountdownTask | null | undefined,
+  timeZone: string,
+): number | null;
+
+export function isTaskScheduleOverdue(
+  task: TimerCountdownTask | null | undefined,
+  timeZone: string,
+  nowMs?: number,
+): boolean;
 
 export function taskCountdownState(
   task: TimerCountdownTask | null | undefined,

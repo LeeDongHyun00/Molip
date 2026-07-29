@@ -864,7 +864,7 @@
     display: grid;
     min-height: 100dvh;
     grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto auto;
+    grid-template-rows: auto auto auto;
     gap: 28px;
     overflow: auto;
     padding: 20px 18px 30px;
@@ -872,8 +872,7 @@
 
   .focus-topbar,
   .focus-content,
-  .focus-controls,
-  .next-task-card {
+  .focus-controls {
     grid-column: 1;
   }
 
@@ -889,11 +888,6 @@
   .focus-controls {
     max-height: none;
     grid-row: 3;
-  }
-
-  .next-task-card {
-    width: 100%;
-    grid-row: 4;
   }
 
   .focus-halo {
@@ -1220,8 +1214,7 @@
     .quiet-task-row:hover:not(.is-selected),
     .add-task-button:hover,
     .add-project-button:hover,
-    .auth-focus-preview:hover,
-  .next-task-card:hover {
+    .auth-focus-preview:hover {
     transform: none;
   }
 }

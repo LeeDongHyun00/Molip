@@ -22,7 +22,11 @@ import {
   formatDateTimeInTimeZone,
   formatDuration,
 } from "../domain.js";
-import { taskCountdownState } from "../focus.js";
+import {
+  isTaskScheduleOverdue,
+  taskCountdownState,
+  taskScheduleEndMs,
+} from "../focus.js";
 import {
   ScheduleDateControl,
   ScheduleOptionsFields,
@@ -586,14 +590,22 @@ export function TaskFiltersForm({
             <option value="4">긴급</option>
           </select>
         </label>
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={draft.today}
-            onChange={(event) => setDraft({ ...draft, today: event.target.checked })}
-          />
-          오늘
-        </label>
+        <div className="find-today-field">
+          <span>날짜</span>
+          <button
+            type="button"
+            className="find-today-toggle"
+            aria-label="오늘 일정만"
+            aria-pressed={draft.today}
+            onClick={() => setDraft({ ...draft, today: !draft.today })}
+          >
+            <span className="find-today-calendar" aria-hidden="true" />
+            <strong>오늘</strong>
+            <span className="find-today-switch" aria-hidden="true">
+              <i />
+            </span>
+          </button>
+        </div>
         <div className="button-row">
           <button className="find-submit" disabled={busy}>
             {busy ? "검색 중…" : "검색"}
@@ -630,6 +642,7 @@ interface TaskListProps {
 }
 
 export function TaskList(props: TaskListProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const openCount = props.tasks.filter((task) => !task.completed_at).length;
   const completedCount = props.tasks.length - openCount;
   const estimatedMinutes = props.tasks.reduce(
@@ -639,6 +652,72 @@ export function TaskList(props: TaskListProps) {
   const completionRatio = props.tasks.length
     ? Math.round((completedCount / props.tasks.length) * 100)
     : 0;
+  const overdueTasks = props.tasks.filter((task) =>
+    isTaskScheduleOverdue(task, props.timezone, nowMs)
+  );
+  const overdueTaskIds = new Set(overdueTasks.map((task) => task.id));
+  const otherTasks = props.tasks.filter((task) => !overdueTaskIds.has(task.id));
+  const taskListEntries = [
+    ...(overdueTasks.length
+      ? [{ kind: "overdue-heading" as const }]
+      : []),
+    ...overdueTasks.map((task) => ({
+      kind: "task" as const,
+      overdue: true,
+      task,
+    })),
+    ...(overdueTasks.length && otherTasks.length
+      ? [{ kind: "divider" as const }]
+      : []),
+    ...otherTasks.map((task) => ({
+      kind: "task" as const,
+      overdue: false,
+      task,
+    })),
+  ];
+  const deadlineScheduleKey = props.tasks.map((task) => [
+    task.id,
+    task.completed_at ?? "",
+    task.schedule_input_mode ?? "",
+    task.scheduled_date ?? "",
+    task.end_time ?? "",
+  ].join(":")).join("|");
+
+  useEffect(() => {
+    let timeoutId: number | undefined;
+
+    const refreshDeadlineState = () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      const snapshot = Date.now();
+      setNowMs(snapshot);
+      const nextDeadline = props.tasks.reduce((soonest, task) => {
+        if (task.completed_at) return soonest;
+        const deadline = taskScheduleEndMs(task, props.timezone);
+        if (deadline === null || deadline <= snapshot) return soonest;
+        return Math.min(soonest, deadline);
+      }, Number.POSITIVE_INFINITY);
+
+      if (Number.isFinite(nextDeadline)) {
+        timeoutId = window.setTimeout(
+          refreshDeadlineState,
+          Math.min(nextDeadline - snapshot + 50, 2_147_483_647),
+        );
+      }
+    };
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshDeadlineState();
+    };
+
+    refreshDeadlineState();
+    window.addEventListener("focus", refreshDeadlineState);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      window.removeEventListener("focus", refreshDeadlineState);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [deadlineScheduleKey, props.timezone]);
 
   return (
     <section className="today-list" aria-labelledby="tasks-title">
@@ -667,9 +746,49 @@ export function TaskList(props: TaskListProps) {
           <h3>할 일이 없습니다</h3>
         </div>
       ) : null}
-      <ul className="quiet-task-list">
-        {props.tasks.map((task) => <TaskRow key={task.id} task={task} {...props} />)}
-      </ul>
+      {props.tasks.length ? (
+        <ul
+          className={[
+            "quiet-task-list",
+            overdueTasks.length ? "has-overdue-tasks" : "",
+          ].filter(Boolean).join(" ")}
+        >
+          {taskListEntries.map((entry) => {
+            if (entry.kind === "overdue-heading") {
+              return (
+                <li
+                  key="overdue-heading"
+                  className="task-list-group-heading"
+                  role="presentation"
+                >
+                  <span>
+                    <i className="overdue-group-symbol" aria-hidden="true" />
+                    지난 할 일
+                  </span>
+                  <small>{overdueTasks.length}개</small>
+                </li>
+              );
+            }
+            if (entry.kind === "divider") {
+              return (
+                <li
+                  key="task-list-divider"
+                  className="task-list-group-divider"
+                  aria-hidden="true"
+                />
+              );
+            }
+            return (
+              <TaskRow
+                key={entry.task.id}
+                task={entry.task}
+                overdue={entry.overdue}
+                {...props}
+              />
+            );
+          })}
+        </ul>
+      ) : null}
     </section>
   );
 }
@@ -884,6 +1003,7 @@ export function DayPlanner({
 
 function TaskRow({
   task,
+  overdue,
   projects,
   timezone,
   currentTimer,
@@ -893,7 +1013,7 @@ function TaskRow({
   onSelect,
   onComplete,
   onStart,
-}: TaskListProps & { task: Task }) {
+}: TaskListProps & { task: Task; overdue: boolean }) {
   const project = projects.find((item) => item.id === task.project_id);
   const isTimed = currentTimer?.task_id === task.id;
   const isSelected = selectedTaskIds.has(task.id);
@@ -931,6 +1051,7 @@ function TaskRow({
         task.completed_at ? "is-completed" : "",
         isSelected ? "is-selected" : "",
         isTimed ? "is-timed" : "",
+        overdue ? "is-overdue" : "",
         `priority-${task.priority}`,
       ].filter(Boolean).join(" ")}
       data-task-id={task.id}
@@ -954,6 +1075,7 @@ function TaskRow({
         aria-label={[
           task.title,
           task.priority > 0 ? `중요도 ${priorityName(task.priority)}` : "",
+          overdue ? "종료 시간 지남" : "",
           isSelected ? "선택 해제" : "선택",
         ].filter(Boolean).join(", ")}
         onClick={() => onSelect(task)}
@@ -965,6 +1087,12 @@ function TaskRow({
               <span className="active-task-indicator">
                 <i aria-hidden="true" />
                 집중 중
+              </span>
+            ) : null}
+            {overdue ? (
+              <span className="task-overdue-label" aria-hidden="true">
+                <i />
+                시간 지남
               </span>
             ) : null}
           </span>
@@ -987,7 +1115,11 @@ function TaskRow({
                 </span>
               </span>
             ) : null}
-            {schedule ? <span>{schedule}</span> : null}
+            {schedule ? (
+              <span className={overdue ? "task-schedule is-overdue" : "task-schedule"}>
+                {schedule}
+              </span>
+            ) : null}
           </span>
         </span>
         <span className="task-duration">
