@@ -228,7 +228,7 @@ export function validateTaskScheduleInput(
   } else if (rawReminderEnabled) {
     if (!scheduledDateIsValid || !hasStartTime || errors.start_time) {
       errors.reminder_enabled =
-        "알람을 사용하려면 일정 날짜와 시작 시각을 입력해 주세요.";
+        "알림을 사용하려면 일정 날짜와 시작 시각을 입력해 주세요.";
     }
     if (
       !isIntegerInRange(
@@ -238,7 +238,7 @@ export function validateTaskScheduleInput(
       )
     ) {
       errors.reminder_offset_minutes =
-        "알람 시점은 0분 이상 525600분 이하의 정수여야 합니다.";
+        "알림 시점은 0분 이상 525600분 이하의 정수여야 합니다.";
     }
   } else if (hasValue(input.reminder_offset_minutes)) {
     value.reminder_offset_minutes = null;

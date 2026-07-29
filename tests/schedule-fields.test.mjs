@@ -107,7 +107,7 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
         onChange() {},
         errors: {
           duration_minutes: "소요 시간을 확인해 주세요.",
-          reminder_offset_minutes: "알람 시점을 확인해 주세요.",
+          reminder_offset_minutes: "알림 시점을 확인해 주세요.",
           repeat_end_date: "반복 종료 날짜를 확인해 주세요.",
         },
       }),

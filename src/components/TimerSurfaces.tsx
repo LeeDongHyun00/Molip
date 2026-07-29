@@ -12,7 +12,6 @@ import {
 import {
   advanceDurationTimerAccounting,
   taskCountdownState,
-  taskEndDeadlineMs,
   timerDocumentTitle,
 } from "../focus.js";
 import type {
@@ -28,7 +27,25 @@ export type TimerObservation = {
 
 type TimerAction = "pause" | "resume" | "stop";
 type TimerSurfaceView = "today" | "inbox" | "calendar" | "focus" | "settings";
-type TimerNavigationView = Exclude<TimerSurfaceView, "focus">;
+type TimerDockContext = "workspace" | "focus";
+
+function timerLifecycleLabel(
+  timer: Timer | null,
+  timerEnded: boolean,
+): string {
+  if (timer?.status === "running") return "집중 중";
+  if (timer?.status === "paused") return "일시정지";
+  return timerEnded ? "집중 종료" : "집중 준비";
+}
+
+function timerLifecycleAnnouncement(
+  timer: Timer | null,
+  timerEnded: boolean,
+  timerPending: boolean,
+): string {
+  const lifecycle = timerLifecycleLabel(timer, timerEnded);
+  return timerPending ? `${lifecycle}, 서버 저장 중` : lifecycle;
+}
 
 /**
  * The display clock intentionally lives below App. A one-second timer should
@@ -61,8 +78,9 @@ function useDisplayedTimerSeconds(
 }
 
 /**
- * Keep duration accounting and wall-clock deadlines below App so the
- * once-per-second display tick does not repaint the whole workspace.
+ * Keep focus accounting below App so the once-per-second display tick does not
+ * repaint the whole workspace. Planned schedule times never advance this clock;
+ * only a server-confirmed running focus segment does.
  */
 function useTaskCountdown(
   task: Task | null | undefined,
@@ -86,24 +104,8 @@ function useTaskCountdown(
   });
   accountingRef.current = accounting;
 
-  const deadlineMs = taskEndDeadlineMs(task, timeZone);
-  const [wallClockNowMs, setWallClockNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const initialNowMs = Date.now();
-    setWallClockNowMs(initialNowMs);
-    if (deadlineMs === null || deadlineMs <= initialNowMs) return;
-
-    const interval = window.setInterval(() => {
-      const nextNowMs = Date.now();
-      setWallClockNowMs(nextNowMs);
-      if (nextNowMs >= deadlineMs) window.clearInterval(interval);
-    }, 1_000);
-    return () => window.clearInterval(interval);
-  }, [deadlineMs]);
-
   return taskCountdownState(task, {
     elapsedSeconds: accounting.elapsedSeconds,
-    nowMs: wallClockNowMs,
     timeZone,
   });
 }
@@ -166,10 +168,7 @@ export function TimerRuntime({
     }
     if (
       timerPending
-      || (
-        countdown.mode === "duration"
-        && timer.status !== "running"
-      )
+      || timer.status !== "running"
       || !countdown.available
       || elapsedTimerIdRef.current === timer.id
     ) {
@@ -229,8 +228,9 @@ export function TimerDock({
   onStart,
   onAction,
   onOpenFocus,
-  onNavigate,
-  onAddProject,
+  onClose,
+  mobileOnly = false,
+  context = "workspace",
 }: {
   view: TimerSurfaceView;
   timer: Timer | null;
@@ -244,12 +244,11 @@ export function TimerDock({
   startBlocked: boolean;
   onStart(task: Task): Promise<void>;
   onAction(action: TimerAction): Promise<void>;
-  onOpenFocus(): void;
-  onNavigate(view: TimerNavigationView): void;
-  onAddProject(): void;
+  onOpenFocus?(): void;
+  onClose(): void;
+  mobileOnly?: boolean;
+  context?: TimerDockContext;
 }) {
-  const [navigationOpen, setNavigationOpen] = useState(false);
-  const navigationButtonRef = useRef<HTMLButtonElement>(null);
   const dockTask = task ?? fallbackTask;
   const countdown = useTaskCountdown(
     dockTask,
@@ -259,26 +258,28 @@ export function TimerDock({
     durationSessionBaselineSeconds,
   );
   const visibleRemainingSeconds = countdown.remainingSeconds;
+  const labeledPrimaryAction = context === "focus";
 
   return (
     <section
-      className={`timer-dock view-${view} ${timer ? "has-timer" : ""}`}
+      className={[
+        "timer-dock",
+        `view-${view}`,
+        `context-${context}`,
+        timer ? "has-timer" : "",
+        mobileOnly ? "is-mobile-only" : "",
+      ].filter(Boolean).join(" ")}
       aria-label="집중 타이머"
     >
       <button
         type="button"
         className="timer-task-copy"
-        disabled={!timer}
+        disabled={!timer || !onOpenFocus}
         onClick={onOpenFocus}
       >
         <span>
-          {timerPending
-            ? "상태 동기화 중"
-            : timer
-              ? (timer.status === "running" ? "집중 중" : "일시정지")
-              : timerEnded
-                ? "집중 종료"
-              : "집중 준비"}
+          {timerLifecycleLabel(timer, timerEnded)}
+          {timerPending ? " · 저장 중" : ""}
         </span>
         <strong>{dockTask?.title ?? "할 일을 선택하세요"}</strong>
       </button>
@@ -301,9 +302,16 @@ export function TimerDock({
                   : "타이머 재개"
               }
             >
-              {timer.status === "running"
-                ? "Ⅱ"
-                : <img src="/assets/figma/icon-play-white.svg" alt="" />}
+              <span className="timer-primary-symbol" aria-hidden="true">
+                {timer.status === "running"
+                  ? "Ⅱ"
+                  : <img src="/assets/figma/icon-play-white.svg" alt="" />}
+              </span>
+              {labeledPrimaryAction ? (
+                <span className="timer-primary-label">
+                  {timer.status === "running" ? "일시정지" : "집중 재개"}
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -333,73 +341,34 @@ export function TimerDock({
                 : "집중할 할 일을 선택하세요"
             }
           >
-            <img src="/assets/figma/icon-play-white.svg" alt="" />
+            <span className="timer-primary-symbol" aria-hidden="true">
+              <img src="/assets/figma/icon-play-white.svg" alt="" />
+            </span>
+            {labeledPrimaryAction ? (
+              <span className="timer-primary-label">
+                {timerEnded ? "다시 집중" : "집중 시작"}
+              </span>
+            ) : null}
           </button>
         )}
-        <div
-          className="timer-mobile-nav"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !navigationOpen) return;
-            event.preventDefault();
-            setNavigationOpen(false);
-            navigationButtonRef.current?.focus();
-          }}
+        <button
+          type="button"
+          className="timer-mobile-close"
+          onClick={onClose}
+          aria-label={
+            context === "focus"
+              ? "집중 화면 닫기"
+              : "집중 도구 닫기"
+          }
         >
-          <button
-            ref={navigationButtonRef}
-            type="button"
-            className="timer-nav-trigger"
-            aria-expanded={navigationOpen}
-            aria-controls="timer-navigation-menu"
-            onClick={() => setNavigationOpen((current) => !current)}
-          >
-            이동
-          </button>
-          {navigationOpen ? (
-            <div
-              className="timer-navigation-popover"
-              id="timer-navigation-menu"
-              aria-label="다른 화면으로 이동"
-            >
-              {([
-                ["today", "오늘"],
-                ["inbox", "검색"],
-                ["calendar", "기록"],
-                ["settings", "설정"],
-              ] as const).map(([destination, label]) => (
-                <button
-                  key={destination}
-                  type="button"
-                  aria-current={view === destination ? "page" : undefined}
-                  onClick={() => {
-                    setNavigationOpen(false);
-                    onNavigate(destination);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavigationOpen(false);
-                  onAddProject();
-                }}
-              >
-                프로젝트 추가
-              </button>
-            </div>
-          ) : null}
-        </div>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+          <span>닫기</span>
+        </button>
       </div>
       <span className="visually-hidden" aria-live="polite">
-        {timerPending
-          ? "타이머 상태를 서버와 동기화하는 중"
-          : timer
-            ? `타이머 ${timer.status === "running" ? "진행 중" : "일시정지"}`
-            : timerEnded
-              ? "집중 타이머가 종료되었습니다"
-            : "활성 타이머 없음"}
+        {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
       </span>
     </section>
   );
@@ -480,19 +449,17 @@ export function FocusView({
   return (
     <main className="focus-screen" id="main-content" tabIndex={-1}>
       <header className="focus-topbar">
-        <div className="focus-brand">
-          <span className="brand-mark">
-            <img src="/assets/figma/focus-brand-mark.svg" alt="" />
-          </span>
-          <strong>몰입</strong>
-        </div>
-        <button type="button" onClick={onExit}>
+        <button
+          type="button"
+          className="focus-desktop-close"
+          onClick={onExit}
+        >
           집중 화면 닫기 <kbd>Esc</kbd>
         </button>
       </header>
       <section className="focus-content" aria-labelledby="focus-task-title">
         <p
-          className={`session-pill ${
+          className={`focus-session-label ${
             timer?.status === "paused"
               ? "is-paused"
               : timerEnded && !timer
@@ -500,25 +467,17 @@ export function FocusView({
                 : ""
           }`}
         >
-          <span aria-hidden="true" />
-          {timerPending
-            ? "동기화 중"
-            : timer
-              ? (timer.status === "running" ? "집중 중" : "일시정지")
-              : timerEnded
-                ? "집중 종료"
-              : "준비"}
+          <span className="focus-session-symbol" aria-hidden="true">
+            <i />
+            <i />
+          </span>
+          <span className="focus-session-name">몰입 타이머</span>
+          <span className="focus-session-separator" aria-hidden="true">·</span>
+          {timerLifecycleLabel(timer, timerEnded)}
+          {timerPending ? " · 저장 중" : ""}
         </p>
         <p className="visually-hidden" aria-live="polite">
-          {timerPending
-            ? "타이머 상태 동기화 중"
-            : timer?.status === "running"
-              ? "집중 타이머 실행 중"
-              : timer?.status === "paused"
-                ? "집중 타이머 일시정지"
-                : timerEnded
-                  ? "집중 타이머가 종료되었습니다"
-                : "집중 타이머 준비"}
+          {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
         </p>
         <h1 id="focus-task-title">
           {displayTask?.title ?? "집중할 일을 선택하세요"}

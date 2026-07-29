@@ -4,8 +4,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   newIdempotencyKey,
   type Project,
@@ -14,6 +16,8 @@ import {
   type Timer,
 } from "../api";
 import {
+  addIsoDate,
+  dateTimeLocalValue,
   dayOffsetAfterDrag,
   formatDateTimeInTimeZone,
   formatDuration,
@@ -341,38 +345,73 @@ function TaskFormFields({
 export function NewTaskForm({
   projects,
   today,
+  openedAtMs,
+  timeZone,
   busy,
   onCreate,
   onCreated,
 }: {
   projects: Project[];
   today: string;
+  openedAtMs: number;
+  timeZone: string;
   busy: boolean;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
   onCreated?(): void;
 }) {
   const emptyTask = useCallback(
-    (): TaskInput => ({
-      title: "",
-      project_id: null,
-      notes: "",
-      estimate_minutes: 30,
-      priority: 2,
-      due_at: null,
-      scheduled_date: today,
-      start_time: "09:00",
-      end_time: "09:30",
-      schedule_input_mode: "end_time",
-      duration_minutes: 30,
-      reminder_enabled: false,
-      reminder_offset_minutes: 10,
-      repeat_frequency: "none",
-      repeat_interval: 1,
-      repeat_end_type: "never",
-      repeat_end_date: null,
-      repeat_end_count: null,
-    }),
-    [today],
+    (): TaskInput => {
+      const openedLocal = dateTimeLocalValue(
+        new Date(openedAtMs).toISOString(),
+        timeZone,
+      );
+      const suggestedLocal = dateTimeLocalValue(
+        new Date(openedAtMs + 60_000).toISOString(),
+        timeZone,
+      );
+      const suggestedStartTime = suggestedLocal.slice(11, 16);
+      const [suggestedHour = 0, suggestedMinute = 0] =
+        suggestedStartTime.split(":").map(Number);
+      const sameDayMinutesRemaining =
+        (23 * 60 + 59) - (suggestedHour * 60 + suggestedMinute);
+      const needsNextValidDay = sameDayMinutesRemaining < 5;
+      const startTime = needsNextValidDay ? "00:00" : suggestedStartTime;
+      const defaultDuration = needsNextValidDay
+        ? 30
+        : Math.min(30, sameDayMinutesRemaining);
+      const endTime = addMinutesToClock(startTime, defaultDuration);
+      const clickedDate = openedLocal.slice(0, 10);
+      const suggestedDate = suggestedLocal.slice(0, 10);
+      const selectedDate = today === clickedDate && suggestedDate
+        ? suggestedDate
+        : today;
+      const scheduledDate =
+        needsNextValidDay && today === clickedDate
+          ? addIsoDate(selectedDate, 1)
+          : selectedDate;
+
+      return {
+        title: "",
+        project_id: null,
+        notes: "",
+        estimate_minutes: defaultDuration,
+        priority: 2,
+        due_at: null,
+        scheduled_date: scheduledDate,
+        start_time: startTime,
+        end_time: endTime,
+        schedule_input_mode: "end_time",
+        duration_minutes: defaultDuration,
+        reminder_enabled: false,
+        reminder_offset_minutes: 10,
+        repeat_frequency: "none",
+        repeat_interval: 1,
+        repeat_end_type: "never",
+        repeat_end_date: null,
+        repeat_end_count: null,
+      };
+    },
+    [openedAtMs, timeZone, today],
   );
   const [values, setValues] = useState<TaskInput>(emptyTask);
   const [createKey, setCreateKey] = useState(newIdempotencyKey);
@@ -381,11 +420,11 @@ export function NewTaskForm({
     setValues((current) => {
       const pristine = !current.title && !current.notes;
       return pristine
-        ? { ...current, scheduled_date: today }
+        ? { ...current, scheduled_date: emptyTask().scheduled_date }
         : current;
     });
     setCreateKey(newIdempotencyKey());
-  }, [today]);
+  }, [emptyTask]);
 
   const dateParts = parseIsoDate(values.scheduled_date);
   const plannedMinutes = values.schedule_input_mode === "duration"
@@ -900,9 +939,6 @@ function TaskRow({
         aria-label={`${task.title} ${isSelected ? "선택 해제" : "선택"}`}
         onClick={() => onSelect(task)}
       >
-        <span className="task-selection-indicator" aria-hidden="true">
-          {isSelected ? "✓" : ""}
-        </span>
         <span className="task-copy">
           <span className="task-title-line">
             <strong>{task.title}</strong>
@@ -1024,6 +1060,14 @@ type QuickEditSection =
   | "reminder"
   | "repeat";
 
+type MobileQuickEditState =
+  | "collapsed"
+  | "opening"
+  | "open"
+  | "closing";
+
+const MOBILE_QUICK_EDIT_CLOSE_FALLBACK_MS = 280;
+
 export function QuickEditPanel({
   task,
   selectedCount,
@@ -1032,7 +1076,6 @@ export function QuickEditPanel({
   busy,
   onClose,
   onDeleteSelected,
-  onStart,
   draftSync,
   defaultScheduleDate,
   compact,
@@ -1044,28 +1087,149 @@ export function QuickEditPanel({
   busy: boolean;
   onClose(): void;
   onDeleteSelected(): Promise<void>;
-  onStart(task: Task): Promise<void>;
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
   compact: boolean;
 }) {
   const onCloseRef = useRef(onClose);
   const panelRef = useRef<HTMLElement>(null);
+  const panelHeadingRef = useRef<HTMLHeadingElement>(null);
+  const mobileLayerRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const mobileCloseTimerRef = useRef<number | null>(null);
   const [activeSection, setActiveSection] =
     useState<QuickEditSection>("schedule");
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [mobileSheetState, setMobileSheetState] =
+    useState<MobileQuickEditState>("collapsed");
+  const mobileExpanded = mobileSheetState !== "collapsed";
+
+  function cancelMobileCloseTimer() {
+    if (mobileCloseTimerRef.current === null) return;
+    window.clearTimeout(mobileCloseTimerRef.current);
+    mobileCloseTimerRef.current = null;
+  }
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
   useEffect(() => {
     setActiveSection("schedule");
-    setMobileExpanded(false);
+    cancelMobileCloseTimer();
+    setMobileSheetState("collapsed");
   }, [task?.id]);
   useEffect(() => {
-    if (selectedCount !== 1) setMobileExpanded(false);
-  }, [selectedCount]);
+    if (selectedCount === 1 && compact) return;
+    cancelMobileCloseTimer();
+    setMobileSheetState("collapsed");
+  }, [compact, selectedCount]);
+  useEffect(() => () => {
+    cancelMobileCloseTimer();
+  }, []);
+  useEffect(() => {
+    if (!compact || !mobileExpanded) return;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const body = document.body;
+    const root = document.documentElement;
+    const previousBodyStyles = {
+      left: body.style.left,
+      overflow: body.style.overflow,
+      position: body.style.position,
+      right: body.style.right,
+      top: body.style.top,
+      width: body.style.width,
+    };
+    const previousRootOverflow = root.style.overflow;
+
+    root.style.overflow = "hidden";
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.right = "0";
+    body.style.left = `-${scrollX}px`;
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+
+    return () => {
+      root.style.overflow = previousRootOverflow;
+      body.style.position = previousBodyStyles.position;
+      body.style.top = previousBodyStyles.top;
+      body.style.right = previousBodyStyles.right;
+      body.style.left = previousBodyStyles.left;
+      body.style.width = previousBodyStyles.width;
+      body.style.overflow = previousBodyStyles.overflow;
+      const previousScrollBehavior = root.style.scrollBehavior;
+      root.style.scrollBehavior = "auto";
+      window.scrollTo(scrollX, scrollY);
+      root.style.scrollBehavior = previousScrollBehavior;
+    };
+  }, [compact, mobileExpanded]);
+  useEffect(() => {
+    if (!compact || !mobileExpanded) return;
+    const layer = mobileLayerRef.current;
+    if (!layer) return;
+    const backgroundElements = Array.from(document.body.children)
+      .filter((element): element is HTMLElement => (
+        element instanceof HTMLElement && element !== layer
+      ))
+      .map((element) => ({
+        element,
+        ariaHidden: element.getAttribute("aria-hidden"),
+        inert: element.hasAttribute("inert"),
+      }));
+
+    backgroundElements.forEach(({ element }) => {
+      element.setAttribute("aria-hidden", "true");
+      element.setAttribute("inert", "");
+    });
+
+    return () => {
+      backgroundElements.forEach(({ element, ariaHidden, inert }) => {
+        if (ariaHidden === null) {
+          element.removeAttribute("aria-hidden");
+        } else {
+          element.setAttribute("aria-hidden", ariaHidden);
+        }
+        if (!inert) element.removeAttribute("inert");
+      });
+    };
+  }, [compact, mobileExpanded]);
+  useEffect(() => {
+    if (!compact || !mobileExpanded) return;
+    const layer = mobileLayerRef.current;
+    if (!layer) return;
+    const viewport = window.visualViewport;
+
+    const syncViewport = () => {
+      layer.style.setProperty(
+        "--quick-edit-viewport-top",
+        `${viewport?.offsetTop ?? 0}px`,
+      );
+      layer.style.setProperty(
+        "--quick-edit-viewport-height",
+        `${viewport?.height ?? window.innerHeight}px`,
+      );
+    };
+
+    syncViewport();
+    viewport?.addEventListener("resize", syncViewport);
+    viewport?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+    return () => {
+      viewport?.removeEventListener("resize", syncViewport);
+      viewport?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+    };
+  }, [compact, mobileExpanded]);
+  useEffect(() => {
+    if (!compact || mobileSheetState !== "opening" || !task) return;
+    const frame = window.requestAnimationFrame(() => {
+      panelHeadingRef.current?.focus({ preventScroll: true });
+      setMobileSheetState((current) =>
+        current === "opening" ? "open" : current
+      );
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [compact, mobileSheetState, task?.id]);
   useEffect(() => {
     if (task) draftSync.registerTask(task);
   }, [draftSync.registerTask, task]);
@@ -1079,14 +1243,6 @@ export function QuickEditPanel({
           ".quiet-task-row.is-selected .task-row-main",
         );
   }, [compact, selectedCount, task?.id]);
-  useEffect(() => {
-    if (!compact || !mobileExpanded || !task) return;
-    const frame = window.requestAnimationFrame(() => {
-      panelRef.current?.focus();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [compact, mobileExpanded, task?.id]);
-
   const draft = task ? draftSync.draftsById[task.id] : undefined;
   const editing: TaskInput | null = draft?.values
     ?? (task ? taskToInput(task) : null);
@@ -1097,7 +1253,84 @@ export function QuickEditPanel({
   function restoreTaskFocus() {
     const restoreFocus = restoreFocusRef.current;
     if (compact && restoreFocus?.isConnected) {
-      window.requestAnimationFrame(() => restoreFocus.focus());
+      window.requestAnimationFrame(() =>
+        restoreFocus.focus({ preventScroll: true })
+      );
+    }
+  }
+
+  function restoreMobileEditTriggerFocus() {
+    if (!compact) return;
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(".mobile-quick-edit-open")
+        ?.focus({ preventScroll: true });
+    });
+  }
+
+  function completeMobileClose() {
+    cancelMobileCloseTimer();
+    setMobileSheetState("collapsed");
+    restoreMobileEditTriggerFocus();
+  }
+
+  function requestMobileClose() {
+    if (
+      !compact
+      || mobileSheetState === "collapsed"
+      || mobileSheetState === "closing"
+    ) {
+      return;
+    }
+    cancelMobileCloseTimer();
+    if (
+      typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      completeMobileClose();
+      return;
+    }
+    setMobileSheetState("closing");
+    mobileCloseTimerRef.current = window.setTimeout(
+      completeMobileClose,
+      MOBILE_QUICK_EDIT_CLOSE_FALLBACK_MS,
+    );
+  }
+
+  function keepMobileFocusWithinLayer(
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) {
+    if (event.key !== "Tab") return;
+    const layer = event.currentTarget;
+    const focusable = Array.from(
+      layer.querySelectorAll<HTMLElement>(
+        [
+          "button:not([disabled]):not([tabindex='-1'])",
+          "input:not([disabled]):not([tabindex='-1'])",
+          "select:not([disabled]):not([tabindex='-1'])",
+          "textarea:not([disabled]):not([tabindex='-1'])",
+          "[href]:not([tabindex='-1'])",
+          "[tabindex]:not([tabindex='-1'])",
+        ].join(","),
+      ),
+    ).filter((element) => (
+      element.getAttribute("aria-hidden") !== "true"
+      && element.getClientRects().length > 0
+    ));
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last) {
+      event.preventDefault();
+      panelHeadingRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const activeElement = document.activeElement;
+    const headingFocused = activeElement === panelHeadingRef.current;
+    if (event.shiftKey && (activeElement === first || headingFocused)) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && (activeElement === last || headingFocused)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
     }
   }
 
@@ -1108,8 +1341,7 @@ export function QuickEditPanel({
 
   function finishClose() {
     if (compact && mobileExpanded) {
-      setMobileExpanded(false);
-      restoreTaskFocus();
+      requestMobileClose();
       return;
     }
     clearSelectionAndRestore();
@@ -1139,7 +1371,7 @@ export function QuickEditPanel({
                 ? `${task.title} 빠른 편집 열기`
                 : "할 일 한 개를 선택하면 빠른 편집을 열 수 있습니다"
             }
-            onClick={() => setMobileExpanded(true)}
+            onClick={() => setMobileSheetState("opening")}
           >
             <span aria-hidden="true">✎</span>
             편집
@@ -1254,7 +1486,7 @@ export function QuickEditPanel({
     : "일정 없음";
   const reminderSummary = currentEditing.reminder_enabled
     ? `${currentEditing.reminder_offset_minutes ?? 0}분 전`
-    : "알람 없음";
+    : "알림 없음";
   const repeatSummary = {
     none: "반복 안 함",
     daily: "매일",
@@ -1277,10 +1509,13 @@ export function QuickEditPanel({
     return draftSync.flushTaskFully(currentTask.id).catch(() => null);
   }
 
-  return (
+  const quickEditPanel = (
     <aside
       ref={panelRef}
       className={`quick-panel${compact ? " is-mobile-sheet" : ""}`}
+      data-state={compact ? mobileSheetState : undefined}
+      role={compact ? "dialog" : undefined}
+      aria-modal={compact ? true : undefined}
       aria-labelledby="quick-panel-title"
       tabIndex={compact ? -1 : undefined}
       onKeyDown={(event) => {
@@ -1290,10 +1525,32 @@ export function QuickEditPanel({
         event.stopPropagation();
         finishClose();
       }}
+      onAnimationEnd={(event) => {
+        if (
+          event.target === event.currentTarget
+          && mobileSheetState === "closing"
+        ) {
+          completeMobileClose();
+        }
+      }}
+      onTransitionEnd={(event) => {
+        if (
+          event.target === event.currentTarget
+          && mobileSheetState === "closing"
+        ) {
+          completeMobileClose();
+        }
+      }}
     >
       <div className="quick-panel-heading">
         <div>
-          <h2 id="quick-panel-title">빠른 편집</h2>
+          <h2
+            ref={panelHeadingRef}
+            id="quick-panel-title"
+            tabIndex={compact ? -1 : undefined}
+          >
+            빠른 편집
+          </h2>
           <p>저장 버튼을 눌러야 서버에 반영됩니다.</p>
         </div>
         <div className="quick-panel-heading-actions">
@@ -1372,8 +1629,10 @@ export function QuickEditPanel({
           className="quick-edit-fieldset"
           disabled={saving}
           aria-busy={saving}
+          aria-label="빠른 편집 입력"
         >
           <legend className="visually-hidden">빠른 편집 입력</legend>
+          <div className="quick-edit-fieldset-body">
           <div className="quick-edit-content">
           <label className="quick-title-field" htmlFor={`quick-${task.id}-title`}>
             <span className="visually-hidden">제목</span>
@@ -1412,12 +1671,12 @@ export function QuickEditPanel({
               title={
                 !editing.scheduled_date
                   ? "일정을 먼저 추가하세요"
-                  : `알람 · ${reminderSummary}`
+                  : `알림 · ${reminderSummary}`
               }
               onClick={() => setActiveSection("reminder")}
             >
               <QuickPropertyIcon kind="reminder" />
-              <span><strong>알람</strong><small>{reminderSummary}</small></span>
+              <span><strong>알림</strong><small>{reminderSummary}</small></span>
             </button>
             <button
               type="button"
@@ -1688,34 +1947,40 @@ export function QuickEditPanel({
             >
               {saving ? "저장 중…" : dirty ? "변경 저장" : "저장됨"}
             </button>
-            <button
-              type="button"
-              className="focus-start-button"
-              disabled={
-                busy
-                || conflict
-                || dirty
-                || Boolean(currentTimer)
-                || Boolean(task.completed_at)
-                || !editing.title.trim()
-                || !scheduleIsValid
-              }
-              onClick={() => {
-                void onStart(task);
-              }}
-            >
-              <img src="/assets/figma/icon-focus-blue.svg" alt="" />
-              {isTimed
-                ? "이 할 일에 집중 중"
-                  : currentTimer
-                    ? "다른 집중이 진행 중"
-                    : dirty
-                      ? "저장 후 시작 가능"
-                      : "집중 시작"}
-            </button>
+          </div>
           </div>
         </fieldset>
       </form>
     </aside>
   );
+
+  if (compact && mobileExpanded && typeof document !== "undefined") {
+    return createPortal(
+      <div
+        ref={mobileLayerRef}
+        className="quick-edit-layer"
+        data-state={mobileSheetState}
+        onKeyDown={(event) => {
+          keepMobileFocusWithinLayer(event);
+          if (event.defaultPrevented) return;
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          event.stopPropagation();
+          requestMobileClose();
+        }}
+      >
+        <button
+          type="button"
+          className="quick-edit-backdrop"
+          aria-label="빠른 편집 닫기"
+          tabIndex={-1}
+          onClick={requestMobileClose}
+        />
+        {quickEditPanel}
+      </div>,
+      document.body,
+    );
+  }
+
+  return quickEditPanel;
 }

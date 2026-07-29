@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { elapsedFromServerObservation } from "../src/domain.js";
 import {
   advanceDurationTimerAccounting,
   countdownProgress,
@@ -128,7 +129,6 @@ test("duration tasks subtract aggregate tracked time after stop", () => {
     estimate_minutes: 99,
   }, {
     elapsedSeconds: 425,
-    nowMs: 0,
     timeZone: "Asia/Seoul",
   });
   assert.equal(state.mode, "duration");
@@ -140,7 +140,7 @@ test("duration tasks subtract aggregate tracked time after stop", () => {
   });
 });
 
-test("end-time tasks follow their zoned wall-clock while stopped", () => {
+test("end-time plans keep their civil deadline separate from tracked focus", () => {
   const task = {
     schedule_input_mode: "end_time",
     scheduled_date: "2026-07-27",
@@ -151,42 +151,145 @@ test("end-time tasks follow their zoned wall-clock while stopped", () => {
   const deadline = Date.parse("2026-07-27T01:00:00.000Z");
   assert.equal(taskEndDeadlineMs(task, "Asia/Seoul"), deadline);
 
-  const first = taskCountdownState(task, {
+  const stopped = taskCountdownState(task, {
     elapsedSeconds: 3_599,
-    nowMs: Date.parse("2026-07-27T00:30:00.000Z"),
     timeZone: "Asia/Seoul",
   });
-  const later = taskCountdownState(task, {
-    elapsedSeconds: 0,
-    nowMs: Date.parse("2026-07-27T00:30:30.000Z"),
-    timeZone: "Asia/Seoul",
-  });
-  assert.equal(first.mode, "end_time");
-  assert.equal(first.remainingSeconds, 1_800);
-  assert.equal(later.remainingSeconds, 1_770);
+  assert.equal(stopped.mode, "end_time");
+  assert.equal(stopped.deadlineMs, deadline);
+  assert.equal(stopped.totalSeconds, 3_600);
+  assert.equal(stopped.elapsedSeconds, 3_599);
+  assert.equal(stopped.remainingSeconds, 1);
 });
 
-test("end-time tasks wait for their planned start before wall-clock countdown", () => {
+test("pause freezes end-time focus and resume consumes only new tracked time", () => {
   const task = {
     schedule_input_mode: "end_time",
     scheduled_date: "2026-07-27",
     start_time: "14:00",
     end_time: "15:00",
   };
-  const beforeStart = taskCountdownState(task, {
-    nowMs: Date.parse("2026-07-27T01:00:00.000Z"),
+  const running = taskCountdownState(task, {
+    elapsedSeconds: 900,
     timeZone: "Asia/Seoul",
   });
-  const afterStart = taskCountdownState(task, {
-    nowMs: Date.parse("2026-07-27T05:15:00.000Z"),
+  const pausedLater = taskCountdownState(task, {
+    elapsedSeconds: 900,
+    timeZone: "Asia/Seoul",
+  });
+  const resumed = taskCountdownState(task, {
+    elapsedSeconds: 930,
     timeZone: "Asia/Seoul",
   });
 
-  assert.equal(beforeStart.totalSeconds, 3_600);
-  assert.equal(beforeStart.elapsedSeconds, 0);
-  assert.equal(beforeStart.remainingSeconds, 3_600);
-  assert.equal(afterStart.elapsedSeconds, 900);
-  assert.equal(afterStart.remainingSeconds, 2_700);
+  assert.equal(running.remainingSeconds, 2_700);
+  assert.equal(pausedLater.remainingSeconds, 2_700);
+  assert.equal(resumed.remainingSeconds, 2_670);
+});
+
+test("starting an end-time task early never inflates its planned budget", () => {
+  const task = {
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-07-27",
+    start_time: "14:00",
+    end_time: "15:00",
+  };
+  const first = taskCountdownState(task, {
+    elapsedSeconds: 0,
+    timeZone: "Asia/Seoul",
+  });
+  const later = taskCountdownState(task, {
+    elapsedSeconds: 2,
+    timeZone: "Asia/Seoul",
+  });
+
+  assert.equal(first.totalSeconds, 3_600);
+  assert.equal(first.remainingSeconds, 3_600);
+  assert.equal(later.remainingSeconds, 3_598);
+  assert.deepEqual(first.progress, { ratio: 1, percent: 100 });
+  assert.ok(later.remainingSeconds <= later.totalSeconds);
+});
+
+test("end-time focus stays coherent through run, pause, resume, and stop", () => {
+  const task = {
+    id: "task-1",
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-07-29",
+    start_time: "21:00",
+    end_time: "21:30",
+    tracked_seconds: 0,
+  };
+  const runningTimer = {
+    id: "timer-1",
+    task_id: task.id,
+    status: "running",
+  };
+  let accounting = advanceDurationTimerAccounting(null, {
+    taskId: task.id,
+    persistedSeconds: task.tracked_seconds,
+    timerId: runningTimer.id,
+    observationSeconds: 0,
+    displayedActiveSeconds: elapsedFromServerObservation(
+      runningTimer,
+      0,
+      0,
+      300_000,
+    ),
+    sessionBaselineSeconds: 0,
+  });
+  assert.equal(taskCountdownState(task, {
+    elapsedSeconds: accounting.elapsedSeconds,
+    timeZone: "Asia/Seoul",
+  }).remainingSeconds, 1_500);
+
+  const pausedTimer = { ...runningTimer, status: "paused" };
+  accounting = advanceDurationTimerAccounting(accounting, {
+    taskId: task.id,
+    persistedSeconds: 300,
+    timerId: pausedTimer.id,
+    observationSeconds: 300,
+    displayedActiveSeconds: elapsedFromServerObservation(
+      pausedTimer,
+      300,
+      300_000,
+      900_000,
+    ),
+    sessionBaselineSeconds: 0,
+  });
+  assert.equal(taskCountdownState(task, {
+    elapsedSeconds: accounting.elapsedSeconds,
+    timeZone: "Asia/Seoul",
+  }).remainingSeconds, 1_500);
+
+  accounting = advanceDurationTimerAccounting(accounting, {
+    taskId: task.id,
+    persistedSeconds: 300,
+    timerId: runningTimer.id,
+    observationSeconds: 300,
+    displayedActiveSeconds: elapsedFromServerObservation(
+      runningTimer,
+      300,
+      900_000,
+      915_000,
+    ),
+    sessionBaselineSeconds: 0,
+  });
+  assert.equal(taskCountdownState(task, {
+    elapsedSeconds: accounting.elapsedSeconds,
+    timeZone: "Asia/Seoul",
+  }).remainingSeconds, 1_485);
+
+  accounting = advanceDurationTimerAccounting(accounting, {
+    taskId: task.id,
+    persistedSeconds: 300,
+    timerId: null,
+    observationSeconds: 315,
+    displayedActiveSeconds: 0,
+  });
+  assert.equal(taskCountdownState(task, {
+    elapsedSeconds: accounting.elapsedSeconds,
+    timeZone: "Asia/Seoul",
+  }).remainingSeconds, 1_485);
 });
 
 test("end-time boundaries do not invent an overnight rollover", () => {
@@ -196,18 +299,22 @@ test("end-time boundaries do not invent an overnight rollover", () => {
     start_time: "23:00",
     end_time: "00:15",
   };
-  assert.equal(taskCountdownState(task, {
-    nowMs: Date.parse("2026-07-27T23:45:00.000Z"),
+  const invalid = taskCountdownState(task, {
     timeZone: "UTC",
-  }).remainingSeconds, 0);
-  assert.equal(taskCountdownState({
+  });
+  assert.equal(invalid.available, false);
+  assert.equal(invalid.remainingSeconds, 0);
+
+  const sameDay = taskCountdownState({
     ...task,
     start_time: "00:00",
     end_time: "23:45",
   }, {
-    nowMs: Date.parse("2026-07-27T23:45:00.000Z"),
+    elapsedSeconds: 45,
     timeZone: "UTC",
-  }).remainingSeconds, 0);
+  });
+  assert.equal(sameDay.totalSeconds, 85_500);
+  assert.equal(sameDay.remainingSeconds, 85_455);
 });
 
 test("invalid DST gap deadlines remain unavailable", () => {
@@ -219,7 +326,6 @@ test("invalid DST gap deadlines remain unavailable", () => {
   };
   assert.equal(taskEndDeadlineMs(task, "America/New_York"), null);
   const state = taskCountdownState(task, {
-    nowMs: Date.parse("2026-03-08T06:00:00.000Z"),
     timeZone: "America/New_York",
   });
   assert.equal(state.mode, "end_time");
