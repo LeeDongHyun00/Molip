@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { createServer } from "vite";
@@ -120,6 +121,21 @@ test("product requests use the Edge Function URL and Supabase bearer headers", a
     globalThis.fetch = originalFetch;
     await vite.close();
   }
+});
+
+test("browser development uses a same-origin API proxy without weakening production CORS", async () => {
+  const [apiSource, viteConfig] = await Promise.all([
+    readFile(new URL("../src/api.ts", import.meta.url), "utf8"),
+    readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(
+    apiSource,
+    /import\.meta\.env\.DEV && typeof window !== "undefined"[\s\S]*?"\/__molip_api"/,
+  );
+  assert.match(viteConfig, /"\/__molip_api"/);
+  assert.match(viteConfig, /functions\/v1\/api\/api\/v1/);
+  assert.match(viteConfig, /proxyRequest\.removeHeader\("origin"\)/);
 });
 
 test("expected owner rejects a switched account before fetch", async () => {

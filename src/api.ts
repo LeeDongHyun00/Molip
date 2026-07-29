@@ -332,7 +332,10 @@ export class ApiInvalidResponseError extends Error {
   }
 }
 
-const apiBase = `${supabaseUrl}/functions/v1/api/api/v1`;
+const apiBase =
+  import.meta.env.DEV && typeof window !== "undefined"
+    ? "/__molip_api"
+    : `${supabaseUrl}/functions/v1/api/api/v1`;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 export function newIdempotencyKey(): string {
