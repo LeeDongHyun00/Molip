@@ -492,7 +492,7 @@ export function FocusView({
       </header>
       <section className="focus-content" aria-labelledby="focus-task-title">
         <p
-          className={`session-pill ${
+          className={`focus-session-label ${
             timer?.status === "paused"
               ? "is-paused"
               : timerEnded && !timer
@@ -500,7 +500,12 @@ export function FocusView({
                 : ""
           }`}
         >
-          <span aria-hidden="true" />
+          <span className="focus-session-symbol" aria-hidden="true">
+            <i />
+            <i />
+          </span>
+          <span className="focus-session-name">몰입 타이머</span>
+          <span className="focus-session-separator" aria-hidden="true">·</span>
           {timerPending
             ? "동기화 중"
             : timer

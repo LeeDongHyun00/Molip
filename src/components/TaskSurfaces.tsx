@@ -900,9 +900,6 @@ function TaskRow({
         aria-label={`${task.title} ${isSelected ? "선택 해제" : "선택"}`}
         onClick={() => onSelect(task)}
       >
-        <span className="task-selection-indicator" aria-hidden="true">
-          {isSelected ? "✓" : ""}
-        </span>
         <span className="task-copy">
           <span className="task-title-line">
             <strong>{task.title}</strong>
@@ -1032,7 +1029,6 @@ export function QuickEditPanel({
   busy,
   onClose,
   onDeleteSelected,
-  onStart,
   draftSync,
   defaultScheduleDate,
   compact,
@@ -1044,7 +1040,6 @@ export function QuickEditPanel({
   busy: boolean;
   onClose(): void;
   onDeleteSelected(): Promise<void>;
-  onStart(task: Task): Promise<void>;
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
   compact: boolean;
@@ -1254,7 +1249,7 @@ export function QuickEditPanel({
     : "일정 없음";
   const reminderSummary = currentEditing.reminder_enabled
     ? `${currentEditing.reminder_offset_minutes ?? 0}분 전`
-    : "알람 없음";
+    : "알림 없음";
   const repeatSummary = {
     none: "반복 안 함",
     daily: "매일",
@@ -1412,12 +1407,12 @@ export function QuickEditPanel({
               title={
                 !editing.scheduled_date
                   ? "일정을 먼저 추가하세요"
-                  : `알람 · ${reminderSummary}`
+                  : `알림 · ${reminderSummary}`
               }
               onClick={() => setActiveSection("reminder")}
             >
               <QuickPropertyIcon kind="reminder" />
-              <span><strong>알람</strong><small>{reminderSummary}</small></span>
+              <span><strong>알림</strong><small>{reminderSummary}</small></span>
             </button>
             <button
               type="button"
@@ -1687,31 +1682,6 @@ export function QuickEditPanel({
               }
             >
               {saving ? "저장 중…" : dirty ? "변경 저장" : "저장됨"}
-            </button>
-            <button
-              type="button"
-              className="focus-start-button"
-              disabled={
-                busy
-                || conflict
-                || dirty
-                || Boolean(currentTimer)
-                || Boolean(task.completed_at)
-                || !editing.title.trim()
-                || !scheduleIsValid
-              }
-              onClick={() => {
-                void onStart(task);
-              }}
-            >
-              <img src="/assets/figma/icon-focus-blue.svg" alt="" />
-              {isTimed
-                ? "이 할 일에 집중 중"
-                  : currentTimer
-                    ? "다른 집중이 진행 중"
-                    : dirty
-                      ? "저장 후 시작 가능"
-                      : "집중 시작"}
             </button>
           </div>
         </fieldset>

@@ -620,9 +620,9 @@ function formatReminderSummary(
   enabled: boolean,
   offsetMinutes: number | null,
 ): string {
-  if (!enabled) return "알람 없음";
+  if (!enabled) return "알림 없음";
   if (offsetMinutes === null || !Number.isFinite(offsetMinutes)) {
-    return "알람 시간 확인 필요";
+    return "알림 시간 확인 필요";
   }
   if (offsetMinutes === 0) return "시작 시간";
   if (offsetMinutes % (24 * 60) === 0) {
@@ -693,6 +693,23 @@ function ErrorMessage({
     <p id={id} className="schedule-options-error">
       {children}
     </p>
+  );
+}
+
+function ReminderBellIcon() {
+  return (
+    <span className="schedule-reminder-bell" aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <path
+          className="schedule-reminder-bell-body"
+          d="M6.8 16.6h10.4l-1.5-2.4V9.8a3.7 3.7 0 0 0-7.4 0v4.4z"
+        />
+        <path
+          className="schedule-reminder-bell-clapper"
+          d="M10.2 19a2 2 0 0 0 3.6 0"
+        />
+      </svg>
+    </span>
   );
 }
 
@@ -948,29 +965,39 @@ export function ScheduleOptionsFields({
           <span id={reminderSummaryId}>{reminderSummary}</span>
         </button>
         <div id={reminderPanelId} hidden={!reminderExpanded}>
-          <label className="schedule-options-check schedule-options-touch-target">
-            <input
-              type="checkbox"
-              checked={value.reminder_enabled}
-              disabled={disabled}
-              aria-invalid={invalid("reminder_enabled")}
-              aria-describedby={describedBy(
-                "reminder_enabled",
-                reminderSummaryId,
-              )}
-              onChange={(event) =>
-                update({
-                  reminder_enabled: event.currentTarget.checked,
-                  reminder_offset_minutes:
-                    event.currentTarget.checked
-                    && value.reminder_offset_minutes === null
-                      ? 10
-                      : value.reminder_offset_minutes,
-                })
-              }
-            />
-            <span>알림 설정 저장</span>
-          </label>
+          <button
+            type="button"
+            className="schedule-reminder-toggle schedule-options-touch-target"
+            role="switch"
+            aria-checked={value.reminder_enabled}
+            aria-invalid={invalid("reminder_enabled")}
+            aria-describedby={describedBy(
+              "reminder_enabled",
+              reminderSummaryId,
+            )}
+            disabled={disabled}
+            onClick={() => {
+              const enabled = !value.reminder_enabled;
+              update({
+                reminder_enabled: enabled,
+                reminder_offset_minutes:
+                  enabled && value.reminder_offset_minutes === null
+                    ? 10
+                    : value.reminder_offset_minutes,
+              });
+            }}
+          >
+            <span className="schedule-reminder-toggle-copy">
+              <ReminderBellIcon />
+              <span>
+                <strong>알림</strong>
+                <small>{value.reminder_enabled ? "켜짐" : "꺼짐"}</small>
+              </span>
+            </span>
+            <span className="schedule-switch-track" aria-hidden="true">
+              <span />
+            </span>
+          </button>
           <ErrorMessage
             id={errorId("reminder_enabled")}
             children={errors.reminder_enabled}

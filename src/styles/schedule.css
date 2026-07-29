@@ -492,6 +492,131 @@ fieldset.schedule-options-section,
   accent-color: var(--ink);
 }
 
+.schedule-reminder-toggle {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 13px;
+  color: var(--ink);
+  background: var(--surface-soft);
+  text-align: left;
+  transition:
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 120ms ease;
+}
+
+.schedule-reminder-toggle[aria-checked="true"] {
+  background: color-mix(in srgb, var(--focus-soft) 74%, var(--surface));
+  box-shadow: inset 0 0 0 1px rgba(47, 107, 255, 0.08);
+}
+
+.schedule-reminder-toggle:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.schedule-reminder-toggle-copy {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.schedule-reminder-toggle-copy > span:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.schedule-reminder-toggle-copy strong {
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.schedule-reminder-toggle-copy small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.schedule-reminder-bell {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface);
+  transform-origin: 50% 18%;
+  transition:
+    color 180ms ease,
+    background-color 180ms ease;
+}
+
+.schedule-reminder-bell svg {
+  width: 19px;
+  height: 19px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.schedule-reminder-toggle[aria-checked="true"] .schedule-reminder-bell {
+  color: white;
+  background: var(--focus);
+  animation: reminder-bell-ring 520ms cubic-bezier(0.22, 0.9, 0.32, 1.2);
+}
+
+.schedule-reminder-bell-clapper {
+  transform-origin: 50% 68%;
+}
+
+.schedule-reminder-toggle[aria-checked="true"]
+  .schedule-reminder-bell-clapper {
+  animation: reminder-clapper-ring 520ms cubic-bezier(0.22, 0.9, 0.32, 1.2);
+}
+
+.schedule-switch-track {
+  position: relative;
+  display: block;
+  width: 44px;
+  height: 26px;
+  flex: 0 0 auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: #c9cbc6;
+  box-shadow: inset 0 0 0 1px rgba(22, 23, 19, 0.04);
+  transition: background-color 180ms ease;
+}
+
+.schedule-switch-track > span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 2px 6px rgba(22, 23, 19, 0.22);
+  transform: translateX(0);
+  transition: transform 220ms cubic-bezier(0.2, 0.85, 0.25, 1.15);
+}
+
+.schedule-reminder-toggle[aria-checked="true"] .schedule-switch-track {
+  background: var(--focus);
+}
+
+.schedule-reminder-toggle[aria-checked="true"] .schedule-switch-track > span {
+  transform: translateX(18px);
+}
+
 .schedule-options-touch-target {
   min-height: 44px;
 }
@@ -575,6 +700,7 @@ fieldset.schedule-options-section,
 .schedule-options-select:focus-visible,
 .schedule-options-radio:has(input:focus-visible),
 .schedule-options-check:has(input:focus-visible),
+.schedule-reminder-toggle:focus-visible,
 .schedule-options-disclosure:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--focus) 34%, transparent);
   outline-offset: 2px;
@@ -723,6 +849,10 @@ fieldset.schedule-options-section,
 .schedule-options-compact
   .schedule-options-section
   > div:not([hidden])
+  > .schedule-reminder-toggle,
+.schedule-options-compact
+  .schedule-options-section
+  > div:not([hidden])
   > .schedule-options-fieldset {
   grid-column: 1 / -1;
 }
@@ -746,6 +876,48 @@ fieldset.schedule-options-section,
 .schedule-options-compact .schedule-options-help {
   font-size: 9px;
   line-height: 13px;
+}
+
+@keyframes reminder-bell-ring {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+
+  22% {
+    transform: rotate(14deg);
+  }
+
+  46% {
+    transform: rotate(-12deg);
+  }
+
+  68% {
+    transform: rotate(7deg);
+  }
+
+  84% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes reminder-clapper-ring {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25% {
+    transform: translateX(-1.5px);
+  }
+
+  50% {
+    transform: translateX(1.5px);
+  }
+
+  75% {
+    transform: translateX(-0.75px);
+  }
 }
 
 @keyframes schedule-timing-enter {

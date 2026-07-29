@@ -195,42 +195,6 @@ kbd {
   text-align: center;
 }
 
-.session-pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  margin-bottom: 15px;
-  border-radius: 999px;
-  color: #89a8ff;
-  background: rgba(47, 107, 255, 0.23);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.session-pill span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--focus);
-  animation: status-pulse 2.4s ease-in-out infinite;
-}
-
-.session-pill.is-paused span {
-  animation: none;
-  background: #ffd62e;
-}
-
-.session-pill.is-ended {
-  color: #b8dfc6;
-  background: rgba(72, 154, 100, 0.18);
-}
-
-.session-pill.is-ended span {
-  animation: none;
-  background: #67c68a;
-}
-
 .focus-ended-message {
   max-width: 520px;
   margin: -12px 0 22px;
@@ -473,4 +437,3 @@ kbd {
 .next-task-card strong {
   font-size: 13px;
 }
-

@@ -781,44 +781,13 @@
   display: grid;
   min-width: 0;
   min-height: 70px;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 9px 10px 9px 0;
   border: 0;
   background: transparent;
   text-align: left;
-}
-
-.task-selection-indicator {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  place-items: center;
-  border-radius: 6px;
-  color: transparent;
-  background: color-mix(in srgb, var(--surface-soft) 72%, transparent);
-  font-size: 11px;
-  font-weight: 800;
-  opacity: 0.45;
-  transition:
-    color 140ms ease,
-    background-color 140ms ease,
-    opacity 140ms ease,
-    transform 140ms var(--ease-out);
-}
-
-.task-row-main:hover .task-selection-indicator,
-.task-row-main:focus-visible .task-selection-indicator {
-  color: var(--muted);
-  opacity: 1;
-}
-
-.task-row-main[aria-pressed="true"] .task-selection-indicator {
-  color: white;
-  background: var(--focus);
-  opacity: 1;
-  transform: scale(1.04);
 }
 
 .task-copy,
@@ -1242,7 +1211,10 @@
   flex: 1;
   align-content: start;
   gap: 9px;
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .icon-button {
@@ -1357,7 +1329,7 @@
 
 .quick-property-panel {
   min-width: 0;
-  min-height: 116px;
+  min-height: 124px;
   padding: 11px;
   border-radius: 13px;
   background: color-mix(in srgb, var(--surface-soft) 54%, var(--surface));
@@ -1387,13 +1359,47 @@
 }
 
 .quick-schedule-date-row label {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
 }
 
 .quick-schedule-date-row input,
 .quick-classification-fields select {
+  width: 100%;
+  min-width: 0;
   min-height: 38px;
+}
+
+.quick-property-schedule {
+  display: grid;
+  gap: 11px;
+}
+
+.quick-property-schedule .schedule-options-compact {
+  gap: 9px;
+}
+
+.quick-property-schedule
+  .schedule-options-compact
+  .schedule-options-timing-pane {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+}
+
+.quick-property-schedule .schedule-options-field {
+  gap: 5px;
+}
+
+.quick-property-schedule .schedule-duration-parts {
+  margin-top: 0;
+}
+
+.quick-property-schedule .schedule-options-summary {
+  overflow: visible;
+  line-height: 16px;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .quick-schedule-date-row .text-button {
@@ -1427,7 +1433,6 @@
   font-weight: 700;
 }
 
-.focus-start-button,
 .save-button {
   display: flex;
   width: 100%;
@@ -1444,27 +1449,15 @@
     transform 100ms ease;
 }
 
-.focus-start-button {
-  color: var(--ink);
-  background: var(--accent);
-}
-
-.focus-start-button img {
-  width: 20px;
-  height: 20px;
-}
-
 .save-button {
   color: white;
   background: var(--ink);
 }
 
-.focus-start-button:hover:not(:disabled),
 .save-button:hover:not(:disabled) {
   filter: brightness(0.97);
 }
 
-.focus-start-button:active:not(:disabled),
 .save-button:active:not(:disabled) {
   transform: translateY(1px);
 }
@@ -1490,7 +1483,7 @@ button.danger {
 .quick-edit-actions {
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   padding-top: 10px;
   margin-top: 10px;

@@ -3033,7 +3033,6 @@ export default function App() {
                   }
                   onClose={clearTaskSelection}
                   onDeleteSelected={deleteSelectedTasks}
-                  onStart={startTaskFromSavedState}
                   draftSync={taskDraftSync}
                   defaultScheduleDate={selectedDayDate}
                   compact={compactLayout}

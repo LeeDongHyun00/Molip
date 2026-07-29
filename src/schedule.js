@@ -427,11 +427,11 @@ export function validateReminderBeforeStart(input) {
     return invalid("invalid-start-time", "시작 시각을 확인해 주세요.");
   }
   if (!parseIsoDate(input?.reminderDate)) {
-    return invalid("invalid-reminder-date", "알람 날짜를 확인해 주세요.");
+    return invalid("invalid-reminder-date", "알림 날짜를 확인해 주세요.");
   }
   const reminderTime = normalizeClockTime(input?.reminderTime);
   if (!reminderTime) {
-    return invalid("invalid-reminder-time", "알람 시각을 확인해 주세요.");
+    return invalid("invalid-reminder-time", "알림 시각을 확인해 주세요.");
   }
 
   const scheduleDate = input.scheduleDate;
@@ -441,7 +441,7 @@ export function validateReminderBeforeStart(input) {
   if (reminderAt >= scheduledStart) {
     return invalid(
       "reminder-not-before-start",
-      "알람은 일정 시작 전으로 설정해 주세요.",
+      "알림은 일정 시작 전으로 설정해 주세요.",
     );
   }
 

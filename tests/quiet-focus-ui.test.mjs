@@ -360,12 +360,13 @@ test("small muted metadata keeps AA text contrast on the warm background", async
 });
 
 test("quick edit is manual, compact, and absent from Search", async () => {
-  const [app, timerSurfaces, css] = await Promise.all([
+  const [app, timerSurfaces, scheduleFields, css] = await Promise.all([
     readApplicationUi(),
     readFile(
       new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
       "utf8",
     ),
+    readFile(new URL("../src/ScheduleFields.tsx", import.meta.url), "utf8"),
     readStyles(),
   ]);
 
@@ -408,7 +409,11 @@ test("quick edit is manual, compact, and absent from Search", async () => {
     /className="quick-edit-fieldset"[\s\S]*?disabled=\{saving\}/,
   );
   assert.match(app, /\|\| !dirty/);
-  assert.match(app, /\|\| dirty[\s\S]*?Boolean\(currentTimer\)/);
+  assert.doesNotMatch(app, /className="focus-start-button"/);
+  assert.doesNotMatch(app, /task-selection-indicator/);
+  assert.match(app, /<strong>알림<\/strong>/);
+  assert.match(scheduleFields, /role="switch"/);
+  assert.match(scheduleFields, /className="schedule-reminder-bell"/);
   assert.match(app, /TaskSelectionBar/);
   assert.match(app, /selectedTaskIds\.has\(task\.id\)/);
   assert.match(
@@ -493,6 +498,8 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.match(timerSurfaces, /className="focus-countdown"/);
   assert.match(timerSurfaces, /role="progressbar"/);
   assert.match(timerSurfaces, /className="focus-primary-actions"/);
+  assert.match(timerSurfaces, /className=\{`focus-session-label/);
+  assert.doesNotMatch(timerSurfaces, /className=\{`session-pill/);
   assert.doesNotMatch(timerSurfaces, /className="focus-status-card"/);
   assert.match(timerSurfaces, /timerDocumentTitle/);
   assert.match(app, /importantTasksTop4/);
