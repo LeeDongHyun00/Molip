@@ -9,6 +9,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly details?: unknown;
   readonly headers?: HeadersInit;
+  readonly logCategory?: string;
 
   constructor(
     status: number,
@@ -16,6 +17,7 @@ export class ApiError extends Error {
     message: string,
     details?: unknown,
     headers?: HeadersInit,
+    logCategory?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -23,6 +25,7 @@ export class ApiError extends Error {
     this.code = code;
     this.details = details;
     this.headers = headers;
+    this.logCategory = logCategory;
   }
 }
 
@@ -161,7 +164,11 @@ export function errorResponse(
     console.error(JSON.stringify({
       request_id: context.requestId,
       code: apiError.code,
-      error: error instanceof Error ? error.message : String(error),
+      category: error instanceof ApiError
+        ? error.logCategory ?? error.name
+        : error instanceof Error
+        ? error.name
+        : "NonError",
     }));
   }
 

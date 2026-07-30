@@ -1,6 +1,7 @@
 import {
   ApiError,
   createRequestContext,
+  errorResponse,
   jsonResponse,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
@@ -8,10 +9,12 @@ import {
   controlledDatabaseDetails,
   controlledDatabaseMessage,
 } from "../_shared/database.ts";
+import { databaseError } from "../_shared/database-error.ts";
 import {
   dateValue,
   drainRequestBody,
   idempotencyKey,
+  localeValue,
   localTimeValue,
   MAX_JSON_BODY_BYTES,
   readJsonObject,
@@ -61,6 +64,10 @@ Deno.test("UUID, date, timestamp, and timezone validation accepts contract value
       "2026-07-26T12:34:56.123Z",
   );
   assert(timezoneValue("Asia/Seoul") === "Asia/Seoul");
+  assert(localeValue("ko") === "ko");
+  assert(localeValue("en") === "en");
+  assert(localeValue("ja") === "ja");
+  assert(localeValue("zh-CN") === "zh-CN");
 });
 
 Deno.test("calendar and timestamp validation rejects invalid or timezone-less input", () => {
@@ -87,6 +94,13 @@ Deno.test("calendar and timestamp validation rejects invalid or timezone-less in
   for (const value of ["9:05", "24:00", "09:60", "09:05:00"]) {
     assertApiError(
       () => localTimeValue(value, "start_time"),
+      422,
+      "validation_error",
+    );
+  }
+  for (const value of ["zh", "zh-cn", "fr", "", null, 1]) {
+    assertApiError(
+      () => localeValue(value),
       422,
       "validation_error",
     );
@@ -276,6 +290,20 @@ Deno.test("database messages are public only with an explicit MOLIP prefix", () 
   );
 });
 
+Deno.test("fresh-login database failures map to one safe Edge error", () => {
+  const mapped = databaseError({
+    code: "P0001",
+    message: "MOLIP_REAUTH: internal session lookup failed",
+    details: "PRIVATE_SESSION_ROW",
+    hint: "PRIVATE_AUTH_SCHEMA",
+  }, "User");
+
+  assert(mapped.status === 401);
+  assert(mapped.code === "reauth_required");
+  assert(mapped.message === "Sign in again before deleting your account");
+  assert(mapped.details === undefined);
+});
+
 Deno.test("only validated canonical focus conflict details are public", () => {
   const current = {
     timer: {
@@ -331,6 +359,46 @@ Deno.test("only validated canonical focus conflict details are public", () => {
       }),
     ) === undefined,
   );
+});
+
+Deno.test("server error logs never include raw error content", () => {
+  const sensitive = "PRIVATE_TASK_TITLE_DO_NOT_LOG";
+  const records: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+
+  try {
+    const context = {
+      requestId: "request-redaction-test",
+      origin: null,
+      allowedOrigin: null,
+    };
+    const response = errorResponse(context, new Error(sensitive));
+    assert(response.status === 500);
+    assert(records.length === 1);
+    assert(!records[0].includes(sensitive));
+    assert(records[0].includes("request-redaction-test"));
+    assert(records[0].includes("internal_error"));
+
+    records.length = 0;
+    errorResponse(
+      context,
+      new ApiError(
+        500,
+        "internal_error",
+        "The request could not be completed",
+        undefined,
+        undefined,
+        "database:23514",
+      ),
+    );
+    assert(records.length === 1);
+    assert(records[0].includes("database:23514"));
+  } finally {
+    console.error = original;
+  }
 });
 
 Deno.test({

@@ -30,7 +30,7 @@ test("legal route resolver accepts canonical and trailing-slash paths", async ()
   }
 });
 
-test("privacy and terms pages render as public Korean documents", async () => {
+test("privacy and terms pages render complete documents in all supported languages", async () => {
   const vite = await createServer({
     appType: "custom",
     logLevel: "silent",
@@ -38,39 +38,199 @@ test("privacy and terms pages render as public Korean documents", async () => {
   });
 
   try {
-    const { default: LegalPage } = await vite.ssrLoadModule(
+    const { default: LegalPage, getLegalPageMeta } = await vite.ssrLoadModule(
       "/src/LegalPage.tsx",
     );
-    const privacy = renderToStaticMarkup(
-      React.createElement(LegalPage, { kind: "privacy" }),
-    );
-    const terms = renderToStaticMarkup(
-      React.createElement(LegalPage, { kind: "terms" }),
-    );
 
-    assert.match(
-      privacy,
-      /<h1 id="privacy-title">개인정보 처리방침<\/h1>/,
-    );
-    assert.match(privacy, /처리 및 보유 기간/);
-    assert.match(privacy, /처리위탁 및 국외 이전/);
-    assert.match(privacy, /브라우저 저장 정보와 자동 수집 장치/);
-    assert.match(privacy, /현재 즉시 물리 삭제가 아니라/);
-    assert.match(privacy, /href="\/terms"/);
+    const cases = [
+      {
+        locale: "ko",
+        privacyTitle: "개인정보 처리방침",
+        privacyRetention: "보유 및 파기 기간",
+        termsTitle: "서비스 이용약관",
+        termsTimer: "타이머와 알림 설정의 한계",
+        languageLabel: "문서 언어 선택",
+        metaTitle: "개인정보 처리방침 · 몰입",
+        fingerprint: "일방향 요청 지문\\(해시\\)",
+        contentRemoved: "프로젝트 이름·색상 또는 할 일 내용은 즉시 제거",
+        replayMarker: "내용 없는 재실행 표식",
+      },
+      {
+        locale: "en",
+        privacyTitle: "Privacy Policy",
+        privacyRetention: "Retention and deletion",
+        termsTitle: "Terms of Service",
+        termsTimer: "Timer and reminder-setting limitations",
+        languageLabel: "Select document language",
+        metaTitle: "Privacy Policy · Molip",
+        fingerprint: "one-way request fingerprint \\(hash\\)",
+        contentRemoved:
+          "project name and color or task content is removed immediately",
+        replayMarker: "content-free replay marker",
+      },
+      {
+        locale: "ja",
+        privacyTitle: "プライバシーポリシー",
+        privacyRetention: "保存・削除期間",
+        termsTitle: "サービス利用規約",
+        termsTimer: "タイマーと通知設定の制限",
+        languageLabel: "文書の言語を選択",
+        metaTitle: "プライバシーポリシー · Molip",
+        fingerprint: "一方向のリクエストフィンガープリント（ハッシュ）",
+        contentRemoved:
+          "プロジェクト名・色またはタスク内容は直ちに削除",
+        replayMarker: "内容を含まないリプレイマーカー",
+      },
+      {
+        locale: "zh-CN",
+        privacyTitle: "隐私政策",
+        privacyRetention: "保存与删除期限",
+        termsTitle: "服务条款",
+        termsTimer: "计时器与提醒设置的限制",
+        languageLabel: "选择文件语言",
+        metaTitle: "隐私政策 · Molip",
+        fingerprint: "单向请求指纹（哈希）",
+        contentRemoved: "项目名称和颜色或待办内容会立即移除",
+        replayMarker: "不含内容的重放标记",
+      },
+    ];
 
-    assert.match(terms, /서비스 이용약관/);
-    assert.match(terms, /제공하는 서비스/);
-    assert.match(terms, /이용 종료와 계정 삭제/);
-    assert.match(terms, /고의 또는 중대한 과실/);
-    assert.match(terms, /href="\/privacy"/);
+    for (const item of cases) {
+      const privacy = renderToStaticMarkup(
+        React.createElement(LegalPage, {
+          kind: "privacy",
+          locale: item.locale,
+        }),
+      );
+      const terms = renderToStaticMarkup(
+        React.createElement(LegalPage, {
+          kind: "terms",
+          locale: item.locale,
+        }),
+      );
+      const privacyMeta = getLegalPageMeta("privacy", item.locale);
+      const termsMeta = getLegalPageMeta("terms", item.locale);
 
-    for (const markup of [privacy, terms]) {
-      assert.match(markup, /<main class="legal-page" id="main-content"/);
-      assert.match(markup, /공개 전 확인 필요/);
-      assert.match(markup, /href="\/"/);
-      assert.doesNotMatch(markup, /계정을 확인하는 중입니다/);
-      assert.doesNotMatch(markup, /VITE_SUPABASE/);
+      assert.match(
+        privacy,
+        new RegExp(`<h1 id="privacy-title">${item.privacyTitle}</h1>`),
+      );
+      assert.match(privacy, new RegExp(item.privacyRetention));
+      assert.match(privacy, new RegExp(item.fingerprint));
+      assert.match(privacy, new RegExp(item.contentRemoved));
+      assert.match(privacy, new RegExp(item.replayMarker));
+      assert.match(
+        terms,
+        new RegExp(`<h1 id="terms-title">${item.termsTitle}</h1>`),
+      );
+      assert.match(terms, new RegExp(item.termsTimer));
+
+      for (const markup of [privacy, terms]) {
+        assert.match(markup, /<main class="legal-page" id="main-content"/);
+        assert.match(
+          markup,
+          new RegExp(`aria-label="${item.languageLabel}"`),
+        );
+        assert.match(
+          markup,
+          /<option value="ko" lang="ko"(?: selected="")?>한국어<\/option>/,
+        );
+        assert.match(
+          markup,
+          /<option value="en" lang="en"(?: selected="")?>English<\/option>/,
+        );
+        assert.match(
+          markup,
+          /<option value="ja" lang="ja"(?: selected="")?>日本語<\/option>/,
+        );
+        assert.match(
+          markup,
+          /<option value="zh-CN" lang="zh-CN"(?: selected="")?>简体中文<\/option>/,
+        );
+        assert.match(markup, /href="\/"/);
+        assert.doesNotMatch(markup, /계정을 확인하는 중입니다/);
+        assert.doesNotMatch(markup, /VITE_SUPABASE/);
+        if (item.locale !== "ko") {
+          const withoutKoreanOption = markup.replace(
+            /<option value="ko" lang="ko"(?: selected="")?>한국어<\/option>/g,
+            "",
+          );
+          assert.doesNotMatch(withoutKoreanOption, /[가-힣]/);
+        }
+      }
+
+      assert.match(privacy, /href="\/terms"/);
+      assert.match(terms, /href="\/privacy"/);
+      assert.equal(
+        privacy.match(
+          /class="legal-table-wrap" role="region" aria-labelledby="privacy-(?:data|retention|processors)" tabindex="0"/g,
+        )?.length,
+        3,
+      );
+      assert.equal(privacyMeta.title, item.metaTitle);
+      assert.ok(privacyMeta.description.length > 20);
+      assert.ok(termsMeta.title.length > 10);
+      assert.ok(termsMeta.description.length > 20);
     }
+  } finally {
+    await vite.close();
+  }
+});
+
+test("legal metadata keeps Open Graph fields in sync with the document locale", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { applyLegalPageMeta } = await vite.ssrLoadModule(
+      "/src/LegalPage.tsx",
+    );
+    const elements = new Map([
+      ['meta[name="description"]', { content: "old description" }],
+      ['meta[property="og:title"]', { content: "old title" }],
+      ['meta[property="og:description"]', { content: "old OG description" }],
+      ['meta[property="og:site_name"]', { content: "old site" }],
+    ]);
+    const targetDocument = {
+      title: "old document title",
+      querySelector(selector) {
+        return elements.get(selector) ?? null;
+      },
+    };
+
+    const restore = applyLegalPageMeta(
+      "privacy",
+      "ja",
+      targetDocument,
+    );
+
+    assert.equal(targetDocument.title, "プライバシーポリシー · Molip");
+    assert.equal(
+      elements.get('meta[property="og:title"]').content,
+      "プライバシーポリシー · Molip",
+    );
+    assert.match(
+      elements.get('meta[property="og:description"]').content,
+      /Molip/,
+    );
+    assert.equal(
+      elements.get('meta[property="og:site_name"]').content,
+      "Molip",
+    );
+
+    restore();
+    assert.equal(targetDocument.title, "old document title");
+    assert.equal(
+      elements.get('meta[property="og:title"]').content,
+      "old title",
+    );
+    assert.equal(
+      elements.get('meta[property="og:site_name"]').content,
+      "old site",
+    );
   } finally {
     await vite.close();
   }
@@ -95,6 +255,13 @@ test("the application entry selects legal pages before mounting the app", async 
   );
   assert.match(authSurfaces, /href="\/terms"/);
   assert.match(authSurfaces, /href="\/privacy"/);
+  assert.match(authSurfaces, /target="_blank"/);
+  assert.match(authSurfaces, /rel="noopener noreferrer"/);
+  assert.match(
+    authSurfaces,
+    /aria-label=\{t\("\{label\}, 새 탭에서 열림", \{ label \}\)\}/,
+  );
+  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 6);
 });
 
 test("OpenAI Sites metadata is preserved by the SPA build", async () => {

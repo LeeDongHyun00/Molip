@@ -172,6 +172,140 @@ textarea,
   line-height: 16px;
 }
 
+.language-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+}
+
+.language-option {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.language-option:nth-child(even) {
+  box-shadow: -1px 0 0 var(--line);
+}
+
+.language-option:nth-child(n + 3) {
+  box-shadow: 0 -1px 0 var(--line);
+}
+
+.language-option:nth-child(4) {
+  box-shadow: -1px -1px 0 var(--line);
+}
+
+.language-option:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+.language-option.is-selected {
+  background: color-mix(in srgb, var(--focus) 7%, var(--surface));
+}
+
+.language-option-status {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--focus-deep);
+  background: color-mix(in srgb, var(--focus) 13%, transparent);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.settings-delete-account-button {
+  color: #a0443a;
+}
+
+.settings-delete-account-button:hover:not(:disabled) {
+  color: #842f27;
+  background: #fff2f0;
+}
+
+.settings-confirm-dialog {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  width: min(calc(100% - 48px), 440px);
+  max-height: calc(100dvh - 48px);
+  gap: 18px;
+  padding: 24px;
+  margin: auto;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface);
+  overflow-y: auto;
+  box-shadow:
+    0 28px 70px -32px rgba(21, 22, 18, 0.48),
+    0 10px 26px -20px rgba(21, 22, 18, 0.34);
+  animation: settings-row-editor-enter 180ms var(--ease-out) both;
+}
+
+.settings-confirm-dialog::backdrop {
+  background: rgba(22, 23, 19, 0.28);
+  backdrop-filter: blur(8px);
+}
+
+.settings-confirm-dialog h2,
+.settings-confirm-dialog p {
+  margin: 0;
+}
+
+.settings-confirm-dialog h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.settings-confirm-dialog p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 21px;
+}
+
+.settings-confirm-dialog label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 17px;
+}
+
+.settings-confirm-dialog input {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.settings-delete-confirm-button {
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 10px;
+  color: #fff;
+  background: #a0443a;
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.settings-delete-confirm-button:hover:not(:disabled) {
+  background: #842f27;
+}
+
 .settings-inline-button,
 .settings-secondary-button,
 .settings-save-button,
@@ -738,6 +872,8 @@ textarea,
 }
 
 .settings-inline-button:focus-visible,
+.language-option:focus-visible,
+.settings-delete-confirm-button:focus-visible,
 .settings-link-row:focus-visible,
 .settings-secondary-button:focus-visible,
 .settings-save-button:focus-visible,
@@ -776,6 +912,28 @@ textarea,
 @media (max-width: 680px) {
   .settings-view {
     gap: 24px;
+  }
+
+  .language-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .language-option:nth-child(even),
+  .language-option:nth-child(n + 3),
+  .language-option:nth-child(4) {
+    box-shadow: none;
+  }
+
+  .language-option + .language-option {
+    box-shadow: 0 -1px 0 var(--line);
+  }
+
+  .settings-confirm-dialog {
+    width: calc(100% - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 20px;
+    margin: auto 12px 12px;
+    border-radius: 20px;
   }
 
   .settings-group {

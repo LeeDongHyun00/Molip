@@ -1,9 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-import {
-  controlledDatabaseDetails,
-  controlledDatabaseMessage,
-} from "../_shared/database.ts";
+import { databaseError } from "../_shared/database-error.ts";
 import {
   ApiError,
   createRequestContext,
@@ -27,6 +24,7 @@ import {
   integerValue,
   isJsonObject,
   type JsonObject,
+  localeValue,
   localTimeValue,
   queryBoolean,
   queryInteger,
@@ -45,13 +43,6 @@ interface AuthContext {
     id: string;
     email: string;
   };
-}
-
-interface DatabaseError {
-  code?: string;
-  message?: string;
-  details?: string;
-  hint?: string;
 }
 
 const PROJECT_FIELDS = "id,name,color";
@@ -226,79 +217,6 @@ async function authenticate(request: Request): Promise<AuthContext> {
   };
 }
 
-function databaseError(error: DatabaseError, resource?: string): ApiError {
-  const message = error.message ?? "";
-  const lowerMessage = message.toLowerCase();
-
-  if (error.code === "PGRST116" || error.code === "P0002") {
-    return new ApiError(
-      404,
-      "not_found",
-      `${resource ?? "Resource"} not found`,
-    );
-  }
-  if (
-    error.code === "23505" ||
-    error.code === "23503" ||
-    error.code === "40001" ||
-    lowerMessage.includes("molip_conflict:") ||
-    lowerMessage.includes("already has an active timer") ||
-    lowerMessage.includes("already paused") ||
-    lowerMessage.includes("already running") ||
-    lowerMessage.includes("no active timer") ||
-    lowerMessage.includes("stop the active timer") ||
-    lowerMessage.includes("different request")
-  ) {
-    return new ApiError(
-      409,
-      "conflict",
-      controlledDatabaseMessage(
-        message,
-        "Request conflicts with current state",
-      ),
-      controlledDatabaseDetails(message, error.details),
-    );
-  }
-  if (
-    error.code === "23514" ||
-    error.code === "22007" ||
-    error.code === "22023" ||
-    error.code === "22P02" ||
-    error.code === "P0001"
-  ) {
-    if (lowerMessage.includes("not found")) {
-      return new ApiError(
-        404,
-        "not_found",
-        controlledDatabaseMessage(
-          message,
-          `${resource ?? "Resource"} not found`,
-        ),
-      );
-    }
-    return new ApiError(
-      422,
-      "validation_error",
-      controlledDatabaseMessage(message, "Request data is invalid"),
-    );
-  }
-  if (error.code === "42501") {
-    return new ApiError(403, "forbidden", "Operation is not permitted");
-  }
-
-  console.error(JSON.stringify({
-    database_error_code: error.code,
-    database_error_message: error.message,
-    database_error_details: error.details,
-    database_error_hint: error.hint,
-  }));
-  return new ApiError(
-    500,
-    "internal_error",
-    "The request could not be completed",
-  );
-}
-
 async function rpc<T>(
   client: SupabaseClient,
   name: string,
@@ -326,28 +244,36 @@ async function handleMe(
   context: RequestContext,
   auth: AuthContext,
 ): Promise<Response> {
-  requireMethod(request, ["GET", "PATCH"]);
+  requireMethod(request, ["GET", "PATCH", "DELETE"]);
 
   if (request.method === "PATCH") {
     const input = await readJsonObject(request);
-    assertAllowedKeys(input, ["timezone"]);
-    if (!hasOwn(input, "timezone")) {
-      throw validationError("timezone is required");
+    assertAllowedKeys(input, ["timezone", "locale"]);
+    if (!hasOwn(input, "timezone") && !hasOwn(input, "locale")) {
+      throw validationError("At least one profile field is required");
     }
-    const timezone = timezoneValue(input.timezone);
-    await rpc(auth.client, "api_update_timezone", { timezone }, "User");
-    return jsonResponse(context, {
-      user: {
-        id: auth.user.id,
-        email: auth.user.email ?? "",
-        timezone,
-      },
-    });
+    const patch: Record<string, unknown> = {};
+    if (hasOwn(input, "timezone")) {
+      patch.timezone = timezoneValue(input.timezone);
+    }
+    if (hasOwn(input, "locale")) {
+      patch.locale = localeValue(input.locale);
+    }
+    const profile = ensureObject(
+      await rpc(auth.client, "api_update_profile", { patch }, "User"),
+    );
+    return jsonResponse(context, { user: profile });
+  }
+
+  if (request.method === "DELETE") {
+    await drainRequestBody(request);
+    await rpc(auth.client, "api_delete_account", {}, "User");
+    return emptyResponse(context);
   }
 
   const { data, error } = await auth.client
     .from("profiles")
-    .select("timezone")
+    .select("timezone,locale,preferences_initialized")
     .eq("id", auth.user.id)
     .maybeSingle();
   if (error) throw databaseError(error, "User");
@@ -363,8 +289,30 @@ async function handleMe(
       id: auth.user.id,
       email: auth.user.email ?? "",
       timezone: data.timezone,
+      locale: data.locale,
+      preferences_initialized: data.preferences_initialized,
     },
   });
+}
+
+async function handlePreferenceClaim(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  const input = await readJsonObject(request);
+  assertAllowedKeys(input, ["timezone", "locale"]);
+  if (!hasOwn(input, "timezone") || !hasOwn(input, "locale")) {
+    throw validationError("timezone and locale are required");
+  }
+  const profile = ensureObject(
+    await rpc(auth.client, "api_claim_profile_preferences", {
+      timezone: timezoneValue(input.timezone),
+      locale: localeValue(input.locale),
+    }, "User"),
+  );
+  return jsonResponse(context, { user: profile });
 }
 
 function parseProjectCreate(input: JsonObject): {
@@ -1207,6 +1155,9 @@ async function route(
 
   if (path === "/auth/me") {
     return handleMe(request, context, auth);
+  }
+  if (path === "/auth/me/preferences/claim") {
+    return handlePreferenceClaim(request, context, auth);
   }
   if (path === "/projects") {
     return handleProjects(request, context, auth);

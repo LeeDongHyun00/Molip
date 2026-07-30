@@ -1,6 +1,9 @@
 import type { Session } from "@supabase/supabase-js";
 
 import { addIsoDate } from "./domain.js";
+import { translate as t } from "./i18n";
+import { getI18nRuntimeLocale } from "./i18nRuntime.js";
+import type { SupportedLocale } from "./locales/types";
 import {
   clearStoredSupabaseSessionIf,
   getSupabaseClient,
@@ -13,6 +16,13 @@ export interface User {
   id: string;
   email: string;
   timezone: string;
+  locale: SupportedLocale;
+  preferences_initialized: boolean;
+}
+
+export interface ProfilePreferences {
+  timezone: string;
+  locale: SupportedLocale;
 }
 
 export interface Project {
@@ -236,6 +246,58 @@ export type ApiFailureKind =
   | "timeout"
   | "invalid_response";
 
+const apiErrorMessages: Readonly<Record<string, string>> = {
+  unauthorized: "로그인이 필요합니다.",
+  reauth_required:
+    "보안을 위해 로그아웃한 뒤 다시 로그인하고 계정 삭제를 다시 시도해 주세요.",
+  forbidden: "이 작업을 수행할 권한이 없습니다.",
+  origin_not_allowed: "현재 접속 주소에서는 요청할 수 없습니다.",
+  not_found: "요청한 정보를 찾을 수 없습니다.",
+  conflict:
+    "다른 변경과 충돌했습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.",
+  validation_error: "입력한 내용을 확인해 주세요.",
+  invalid_json: "요청 형식이 올바르지 않습니다.",
+  unsupported_media_type: "지원하지 않는 요청 형식입니다.",
+  payload_too_large: "요청 내용이 너무 큽니다.",
+  idempotency_key_required:
+    "요청을 안전하게 처리하는 데 필요한 정보가 없습니다. 새로고침 후 다시 시도해 주세요.",
+  rate_limited: "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+  authentication_unavailable:
+    "로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+  profile_missing: "사용자 정보를 준비하지 못했습니다. 다시 로그인해 주세요.",
+  configuration_error:
+    "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  internal_error:
+    "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  unavailable:
+    "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+};
+
+function apiErrorMessage(status: number, code: string | undefined): string {
+  const source = code ? apiErrorMessages[code] : undefined;
+  if (source) return t(source);
+  if (status === 401) return t("로그인이 필요합니다.");
+  if (status === 403) return t("이 작업을 수행할 권한이 없습니다.");
+  if (status === 404) return t("요청한 정보를 찾을 수 없습니다.");
+  if (status === 409) {
+    return t(
+      "다른 변경과 충돌했습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.",
+    );
+  }
+  if (status === 413) return t("요청 내용이 너무 큽니다.");
+  if (status === 415) return t("지원하지 않는 요청 형식입니다.");
+  if (status === 422) return t("입력한 내용을 확인해 주세요.");
+  if (status === 429) {
+    return t("요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  if (status >= 500) {
+    return t("서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  return t("요청에 실패했습니다. ({status})", { status });
+}
+
+const apiErrorServerMessages = new WeakMap<object, string>();
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -244,11 +306,16 @@ export class ApiError extends Error {
   readonly retryable: boolean = false;
 
   constructor(status: number, body: ApiErrorBody) {
-    super(body.error?.message ?? `요청에 실패했습니다. (${status})`);
+    const error = isObject(body.error) ? body.error : undefined;
+    const code = typeof error?.code === "string" ? error.code : undefined;
+    super(apiErrorMessage(status, code));
     this.name = "ApiError";
     this.status = status;
-    this.code = body.error?.code;
-    this.details = body.error?.details;
+    this.code = code;
+    this.details = error?.details;
+    if (typeof error?.message === "string") {
+      apiErrorServerMessages.set(this, error.message);
+    }
   }
 }
 
@@ -280,9 +347,14 @@ export class ApiConnectionError extends Error {
   readonly retryable = true;
 
   constructor(origin: string | undefined, cause?: unknown) {
-    const originHint = origin ? ` 현재 접속 주소(${origin})` : " 현재 접속 주소";
+    const originHint = origin
+      ? t(" 현재 접속 주소({origin})", { origin })
+      : t(" 현재 접속 주소");
     super(
-      `앱 서버에 연결하지 못했습니다.${originHint}가 서버 허용 목록에 포함되어 있는지 확인하거나 잠시 후 다시 시도해 주세요.`,
+      t(
+        "앱 서버에 연결하지 못했습니다.{originHint}가 서버 허용 목록에 포함되어 있는지 확인하거나 잠시 후 다시 시도해 주세요.",
+        { originHint },
+      ),
       { cause },
     );
     this.name = "ApiConnectionError";
@@ -297,7 +369,7 @@ export class ApiAccountChangedError extends Error {
   readonly actualOwnerId: string | null;
 
   constructor(expectedOwnerId: string, actualOwnerId: string | null) {
-    super("로그인 계정이 변경되어 이전 계정의 요청을 중단했습니다.");
+    super(t("로그인 계정이 변경되어 이전 계정의 요청을 중단했습니다."));
     this.name = "ApiAccountChangedError";
     this.expectedOwnerId = expectedOwnerId;
     this.actualOwnerId = actualOwnerId;
@@ -309,7 +381,7 @@ export class ApiRequestAbortedError extends Error {
   readonly retryable = false;
 
   constructor(cause?: unknown) {
-    super("요청이 취소되었습니다.", { cause });
+    super(t("요청이 취소되었습니다."), { cause });
     this.name = "ApiRequestAbortedError";
   }
 }
@@ -321,7 +393,9 @@ export class ApiTimeoutError extends Error {
 
   constructor(timeoutMs: number, cause?: unknown) {
     super(
-      `서버 응답을 ${Math.max(0, Math.round(timeoutMs))}ms 동안 기다렸지만 완료되지 않았습니다.`,
+      t("서버 응답을 {milliseconds}ms 동안 기다렸지만 완료되지 않았습니다.", {
+        milliseconds: Math.max(0, Math.round(timeoutMs)),
+      }),
       { cause },
     );
     this.name = "ApiTimeoutError";
@@ -335,7 +409,7 @@ export class ApiInvalidResponseError extends Error {
   readonly status: number;
 
   constructor(status: number, cause?: unknown) {
-    super("서버가 올바른 JSON 응답을 반환하지 않았습니다.", { cause });
+    super(t("서버가 올바른 JSON 응답을 반환하지 않았습니다."), { cause });
     this.name = "ApiInvalidResponseError";
     this.status = status;
   }
@@ -399,7 +473,9 @@ function isLegacyTasksForDateRoutingError(error: unknown): boolean {
   return error instanceof ApiError
     && error.status === 422
     && error.code === "validation_error"
-    && /task id must be a valid uuid/i.test(error.message);
+    && /task id must be a valid uuid/i.test(
+      apiErrorServerMessages.get(error) ?? "",
+    );
 }
 
 function isoDateInTimeZone(value: string, timezone: string): string | null {
@@ -486,11 +562,13 @@ async function legacyTasksForDate(
 async function currentSession(): Promise<Session> {
   const { data, error } = await getSupabaseClient().auth.getSession();
   if (error) {
-    throw new Error(`로그인 정보를 확인하지 못했습니다: ${error.message}`);
+    throw new Error(t("로그인 정보를 확인하지 못했습니다: {message}", {
+      message: error.message,
+    }));
   }
   if (!data.session) {
     throw new ApiError(401, {
-      error: { code: "unauthorized", message: "로그인이 필요합니다." },
+      error: { code: "unauthorized", message: t("로그인이 필요합니다.") },
     });
   }
   return data.session;
@@ -511,8 +589,84 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function invalidTaskResponse(status: number, reason: string): never {
+function invalidResponse(status: number, reason: string): never {
   throw new ApiInvalidResponseError(status, new TypeError(reason));
+}
+
+function invalidTaskResponse(status: number, reason: string): never {
+  return invalidResponse(status, reason);
+}
+
+const supportedProfileLocales = new Set<SupportedLocale>([
+  "ko",
+  "en",
+  "ja",
+  "zh-CN",
+]);
+
+function isValidTimeZone(timezone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function decodeProfileResponse(
+  value: unknown,
+  status: number,
+): { user: User } {
+  if (!isObject(value) || !isObject(value.user)) {
+    invalidResponse(status, "profile response must contain a user object");
+  }
+  const user = value.user;
+  if (typeof user.id !== "string" || user.id.trim() === "") {
+    invalidResponse(status, "profile user.id must be a non-empty string");
+  }
+  if (typeof user.email !== "string" || user.email.trim() === "") {
+    invalidResponse(status, "profile user.email must be a non-empty string");
+  }
+  if (
+    typeof user.timezone !== "string"
+    || user.timezone.trim() === ""
+    || !isValidTimeZone(user.timezone)
+  ) {
+    invalidResponse(
+      status,
+      "profile user.timezone must be a valid IANA time zone",
+    );
+  }
+  const locale = user.locale === undefined
+    ? getI18nRuntimeLocale()
+    : user.locale;
+  if (
+    typeof locale !== "string"
+    || !supportedProfileLocales.has(locale as SupportedLocale)
+  ) {
+    invalidResponse(status, "profile user.locale is not supported");
+  }
+  if (
+    user.preferences_initialized !== undefined
+    && typeof user.preferences_initialized !== "boolean"
+  ) {
+    invalidResponse(
+      status,
+      "profile user.preferences_initialized must be boolean",
+    );
+  }
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      timezone: user.timezone,
+      locale: locale as SupportedLocale,
+      // An older Edge deployment predates the one-time preference claim.
+      // Treat those established accounts as initialized so a rolling frontend
+      // release can never overwrite their saved timezone.
+      preferences_initialized: user.preferences_initialized ?? true,
+    },
+  };
 }
 
 function isNullableString(value: unknown): value is string | null {
@@ -882,7 +1036,7 @@ async function parseResponse<T>(
       throw new ApiInvalidResponseError(response.status, error);
     }
     body = {
-      error: { message: "서버 응답을 읽을 수 없습니다." },
+      error: { message: t("서버 응답을 읽을 수 없습니다.") },
     } satisfies ApiErrorBody;
   }
 
@@ -1055,6 +1209,10 @@ interface SessionBoundary {
   accessToken: string;
 }
 
+interface SessionBoundRequestOptions extends ApiRequestOptions {
+  expectedSessionBoundary?: SessionBoundary;
+}
+
 function accessTokenClaims(
   accessToken: string,
 ): Record<string, unknown> | null {
@@ -1115,6 +1273,22 @@ function ensureExpectedOwner(
   const actualOwnerId = session?.user?.id ?? null;
   if (actualOwnerId !== expectedOwnerId) {
     throw new ApiAccountChangedError(expectedOwnerId, actualOwnerId);
+  }
+}
+
+function ensureExpectedSession(
+  session: Session | null,
+  options: SessionBoundRequestOptions,
+): void {
+  ensureExpectedOwner(session, options.expectedOwnerId);
+  const expected = options.expectedSessionBoundary;
+  if (!expected) return;
+  const actual = session ? sessionBoundary(session) : null;
+  if (!actual || !sameSessionLineage(expected, actual)) {
+    throw new ApiAccountChangedError(
+      expected.ownerId,
+      actual?.ownerId ?? session?.user?.id ?? null,
+    );
   }
 }
 
@@ -1263,7 +1437,7 @@ async function clearTerminalProfileSession(
 async function request<T>(
   path: string,
   init: RequestInit = {},
-  options: ApiRequestOptions = {},
+  options: SessionBoundRequestOptions = {},
   decoder?: ResponseDecoder<T>,
 ): Promise<T> {
   const scope = createRequestScope(init.signal, options);
@@ -1272,21 +1446,26 @@ async function request<T>(
     ensureRequestActive(scope);
     let session = await awaitWithinRequestScope(currentSession(), scope);
     ensureRequestActive(scope);
-    ensureExpectedOwner(session, options.expectedOwnerId);
+    ensureExpectedSession(session, options);
     let response = await send(path, session, requestInit, scope);
 
     if (response.status === 401) {
       const replacement = await sessionAfterUnauthorized(session, scope);
       ensureRequestActive(scope);
-      const current = options.expectedOwnerId === undefined
+      const current =
+        options.expectedOwnerId === undefined
+          && options.expectedSessionBoundary === undefined
         ? null
         : await awaitWithinRequestScope(storedSession(), scope);
       ensureRequestActive(scope);
-      if (options.expectedOwnerId !== undefined) {
-        ensureExpectedOwner(current, options.expectedOwnerId);
+      if (
+        options.expectedOwnerId !== undefined
+        || options.expectedSessionBoundary !== undefined
+      ) {
+        ensureExpectedSession(current, options);
       }
       if (replacement) {
-        ensureExpectedOwner(replacement, options.expectedOwnerId);
+        ensureExpectedSession(replacement, options);
       }
       if (
         replacement
@@ -1298,13 +1477,17 @@ async function request<T>(
         )
       ) {
         ensureRequestActive(scope);
-        ensureExpectedOwner(replacement, options.expectedOwnerId);
+        ensureExpectedSession(replacement, options);
         session = replacement;
         response = await send(path, session, requestInit, scope);
       }
     }
 
-    if (path === "/auth/me" && response.status === 401) {
+    if (
+      path === "/auth/me"
+      && (requestInit.method ?? "GET").toUpperCase() === "GET"
+      && response.status === 401
+    ) {
       // /auth/me is the bootstrap authority. Once both the original request
       // and its single refresh/retry are rejected, retire only the exact
       // owner + stable session_id lineage that produced the response. A newer
@@ -1321,11 +1504,78 @@ async function request<T>(
 }
 
 async function profile(options: ApiRequestOptions = {}): Promise<{ user: User }> {
-  return request<{ user: User }>("/auth/me", {}, options);
+  return request<{ user: User }>(
+    "/auth/me",
+    {},
+    options,
+    decodeProfileResponse,
+  );
 }
 
-function authError(prefix: string, message: string): Error {
-  return new Error(`${prefix}: ${message}`);
+function claimInitialPreferences(
+  preferences: ProfilePreferences,
+  options: ApiRequestOptions = {},
+): Promise<{ user: User }> {
+  return request<{ user: User }>("/auth/me/preferences/claim", {
+    method: "POST",
+    body: JSON.stringify(preferences),
+  }, options, decodeProfileResponse);
+}
+
+interface AuthProviderFailure {
+  code?: string;
+  name?: string;
+  status?: number;
+}
+
+const authRateLimitCodes = new Set([
+  "over_request_rate_limit",
+  "over_email_send_rate_limit",
+  "over_sms_send_rate_limit",
+]);
+
+const authUnavailableCodes = new Set([
+  "anonymous_provider_disabled",
+  "email_provider_disabled",
+  "hook_timeout",
+  "hook_timeout_after_retry",
+  "oauth_provider_not_supported",
+  "otp_disabled",
+  "phone_provider_disabled",
+  "provider_disabled",
+  "request_timeout",
+  "saml_provider_disabled",
+  "signup_disabled",
+  "sms_send_failed",
+  "unexpected_failure",
+]);
+
+const authUnavailableErrorNames = new Set([
+  "AuthRetryableFetchError",
+  "AuthUnknownError",
+]);
+
+function authPublicErrorDetail(error: AuthProviderFailure): string {
+  const code = typeof error.code === "string" ? error.code : "";
+  const status = typeof error.status === "number" ? error.status : undefined;
+
+  if (status === 429 || authRateLimitCodes.has(code)) {
+    return t("요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  if (
+    status === undefined
+    || status === 0
+    || status >= 500
+    || authUnavailableCodes.has(code)
+    || authUnavailableErrorNames.has(error.name ?? "")
+  ) {
+    return t("로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+  }
+  return t("입력한 내용을 확인해 주세요.");
+}
+
+function authError(prefix: string, error: AuthProviderFailure): Error {
+  return new Error(`${prefix}: ${authPublicErrorDetail(error)}`);
 }
 
 async function profileAfterLogin(
@@ -1335,7 +1585,9 @@ async function profileAfterLogin(
     return await profile(options);
   } catch (profileError) {
     if (profileError instanceof ApiConnectionError) {
-      throw new Error(`로그인은 완료됐지만 ${profileError.message}`, {
+      throw new Error(t("로그인은 완료됐지만 {message}", {
+        message: profileError.message,
+      }), {
         cause: profileError,
       });
     }
@@ -1391,15 +1643,16 @@ export const api = {
       email,
       password,
     });
-    if (error) throw authError("로그인하지 못했습니다", error.message);
+    if (error) throw authError(t("로그인하지 못했습니다"), error);
     if (!data.session) {
-      throw new Error("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.");
+      throw new Error(t("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요."));
     }
     return profileAfterLogin(options);
   },
   async loginWithGoogleIdToken(
     token: string,
     nonce: string,
+    preferences: ProfilePreferences,
     options: ApiRequestOptions = {},
   ) {
     const client = getSupabaseClient();
@@ -1409,14 +1662,16 @@ export const api = {
       nonce,
     });
     if (error) {
-      throw authError("Google로 로그인하지 못했습니다", error.message);
+      throw authError(t("Google로 로그인하지 못했습니다"), error);
     }
     if (!data.session) {
       throw new Error(
-        "Google 로그인 세션을 만들지 못했습니다. 다시 시도해 주세요.",
+        t("Google 로그인 세션을 만들지 못했습니다. 다시 시도해 주세요."),
       );
     }
-    return profileAfterLogin(options);
+    const response = await profileAfterLogin(options);
+    if (response.user.preferences_initialized) return response;
+    return claimInitialPreferences(preferences, options);
   },
   async loginWithGoogle() {
     const client = getSupabaseClient();
@@ -1425,7 +1680,7 @@ export const api = {
       options: { redirectTo: window.location.origin },
     });
     if (error) {
-      throw authError("Google로 로그인하지 못했습니다", error.message);
+      throw authError(t("Google로 로그인하지 못했습니다"), error);
     }
     return data;
   },
@@ -1433,18 +1688,19 @@ export const api = {
     email: string,
     password: string,
     timezone: string,
+    locale: SupportedLocale,
     options: ApiRequestOptions = {},
   ) {
     const client = getSupabaseClient();
     const { data, error } = await client.auth.signUp({
       email,
       password,
-      options: { data: { timezone } },
+      options: { data: { timezone, locale } },
     });
-    if (error) throw authError("계정을 만들지 못했습니다", error.message);
+    if (error) throw authError(t("계정을 만들지 못했습니다"), error);
     if (!data.session) {
       throw new Error(
-        "계정이 생성되었습니다. 받은 편지함의 확인 링크를 누른 뒤 로그인해 주세요.",
+        t("계정이 생성되었습니다. 받은 편지함의 확인 링크를 누른 뒤 로그인해 주세요."),
       );
     }
     return profile(options);
@@ -1453,7 +1709,72 @@ export const api = {
     request<{ user: User }>("/auth/me", {
       method: "PATCH",
       body: JSON.stringify({ timezone }),
-    }, options),
+    }, options, decodeProfileResponse),
+  updateLocale: (locale: SupportedLocale, options: ApiRequestOptions = {}) =>
+    request<{ user: User }>("/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify({ locale }),
+    }, options, decodeProfileResponse),
+  claimInitialPreferences,
+  async deleteMe(options: ApiRequestOptions = {}) {
+    const initialSession = await currentSession();
+    ensureExpectedOwner(initialSession, options.expectedOwnerId);
+    const initialBoundary = sessionBoundary(initialSession);
+    if (!initialBoundary) {
+      throw new ApiAccountChangedError(
+        options.expectedOwnerId ?? initialSession.user.id,
+        initialSession.user.id,
+      );
+    }
+    const expectedOwnerId = options.expectedOwnerId ?? initialBoundary.ownerId;
+    const deletionOptions: SessionBoundRequestOptions = {
+      ...options,
+      expectedOwnerId,
+      expectedSessionBoundary: initialBoundary,
+    };
+    const clearExpectedSession = async () => {
+      const clearResult = await clearStoredSupabaseSessionIf((current) => {
+        const currentBoundary = sessionBoundary(current);
+        return Boolean(
+          currentBoundary
+          && sameSessionLineage(initialBoundary, currentBoundary),
+        );
+      }, initialSession);
+      refreshFlights.delete(refreshFlightKey(initialBoundary));
+      if (clearResult === "mismatch") {
+        const current = await readStoredSupabaseSession();
+        throw new ApiAccountChangedError(
+          initialBoundary.ownerId,
+          current?.user.id ?? null,
+        );
+      }
+    };
+
+    try {
+      await request<void>(
+        "/auth/me",
+        { method: "DELETE" },
+        deletionOptions,
+      );
+    } catch (firstError) {
+      if (
+        typeof firstError !== "object"
+        || firstError === null
+        || !("retryable" in firstError)
+        || firstError.retryable !== true
+      ) {
+        throw firstError;
+      }
+
+      await request<void>(
+        "/auth/me",
+        { method: "DELETE" },
+        deletionOptions,
+      );
+    }
+
+    await clearExpectedSession();
+  },
   async logout(options: ApiRequestOptions = {}) {
     const client = getSupabaseClient();
     const scope = createRequestScope(options.signal, options);

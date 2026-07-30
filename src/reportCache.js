@@ -1,4 +1,5 @@
 import { addIsoDate, shiftReportAnchor } from "./domain.js";
+import { intlLocale, translate as t } from "./i18nRuntime.js";
 
 const REPORT_PERIODS = new Set(["day", "week", "month"]);
 
@@ -133,7 +134,12 @@ export function reportPrefetchAnchors(period, centerAnchor, radius = 1) {
  */
 function shortDate(value) {
   const parsed = parseIsoDate(value);
-  return parsed ? `${parsed.month}월 ${parsed.day}일` : value;
+  if (!parsed) return value;
+  return new Intl.DateTimeFormat(intlLocale(), {
+    month: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)));
 }
 
 /**
@@ -145,12 +151,26 @@ function weekRangeLabel(start, end) {
   const endParts = parseIsoDate(end);
   if (!startParts || !endParts) return `${start}–${end}`;
   if (startParts.year !== endParts.year) {
-    return `${startParts.year}년 ${shortDate(start)}–${endParts.year}년 ${shortDate(end)}`;
+    return t("{startYear}년 {startDate}–{endYear}년 {endDate}", {
+      startYear: startParts.year,
+      startDate: shortDate(start),
+      endYear: endParts.year,
+      endDate: shortDate(end),
+    });
   }
   if (startParts.month !== endParts.month) {
-    return `${startParts.year}년 ${shortDate(start)}–${shortDate(end)}`;
+    return t("{year}년 {startDate}–{endDate}", {
+      year: startParts.year,
+      startDate: shortDate(start),
+      endDate: shortDate(end),
+    });
   }
-  return `${startParts.year}년 ${startParts.month}월 ${startParts.day}일–${endParts.day}일`;
+  return t("{year}년 {month}월 {startDay}일–{endDay}일", {
+    year: startParts.year,
+    month: startParts.month,
+    startDay: startParts.day,
+    endDay: endParts.day,
+  });
 }
 
 const CURRENT_LABELS = {
@@ -193,28 +213,34 @@ export function reportNavigationLabel(period, anchor, today) {
 
   let relation = "";
   if (canonicalAnchor === canonicalToday) {
-    relation = CURRENT_LABELS[period];
+    relation = t(CURRENT_LABELS[period]);
   } else if (
     canonicalAnchor
     === canonicalReportAnchor(period, shiftReportAnchor(canonicalToday, period, -1))
   ) {
-    relation = PREVIOUS_LABELS[period];
+    relation = t(PREVIOUS_LABELS[period]);
   } else if (
     canonicalAnchor
     === canonicalReportAnchor(period, shiftReportAnchor(canonicalToday, period, 1))
   ) {
-    relation = NEXT_LABELS[period];
+    relation = t(NEXT_LABELS[period]);
   }
 
   let range;
   if (period === "day") {
     const parsed = parseIsoDate(canonicalAnchor);
-    range = `${parsed.year}년 ${shortDate(canonicalAnchor)}`;
+    range = t("{year}년 {date}", {
+      year: parsed.year,
+      date: shortDate(canonicalAnchor),
+    });
   } else if (period === "week") {
     range = weekRangeLabel(canonicalAnchor, addIsoDate(canonicalAnchor, 6));
   } else {
     const parsed = parseIsoDate(canonicalAnchor);
-    range = `${parsed.year}년 ${parsed.month}월`;
+    range = t("{year}년 {month}월", {
+      year: parsed.year,
+      month: parsed.month,
+    });
   }
 
   return relation ? `${relation} · ${range}` : range;

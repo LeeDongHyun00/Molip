@@ -4,6 +4,7 @@ import type {
   ScheduleInputMode,
   TaskInput,
 } from "./api";
+import { translate as t } from "./i18n";
 import {
   normalizeClockTime,
   parseIsoDate,
@@ -127,7 +128,7 @@ export function validateTaskScheduleInput(
   const mode = inputMode(input);
 
   if (!mode) {
-    errors.schedule_input_mode = "시간 입력 방식을 확인해 주세요.";
+    errors.schedule_input_mode = t("시간 입력 방식을 확인해 주세요.");
   }
 
   const hasScheduledDate = hasValue(input.scheduled_date);
@@ -141,35 +142,35 @@ export function validateTaskScheduleInput(
     && parseIsoDate(input.scheduled_date) !== null
   );
   if (hasScheduledDate && !scheduledDateIsValid) {
-    errors.scheduled_date = "일정 날짜를 확인해 주세요.";
+    errors.scheduled_date = t("일정 날짜를 확인해 주세요.");
   }
   if (hasStartTime && !normalizeClockTime(input.start_time)) {
-    errors.start_time = "시작 시각을 확인해 주세요.";
+    errors.start_time = t("시작 시각을 확인해 주세요.");
   }
   if (
     hasEndDayOffset
     && input.end_day_offset !== 0
     && input.end_day_offset !== 1
   ) {
-    errors.end_day_offset = "종료 날짜 경계를 확인해 주세요.";
+    errors.end_day_offset = t("종료 날짜 경계를 확인해 주세요.");
   }
 
   if (mode === "end_time") {
     if (hasStartTime && !hasEndTime) {
-      errors.end_time = "종료 시각을 입력해 주세요.";
+      errors.end_time = t("종료 시각을 입력해 주세요.");
     }
     if (!hasStartTime && hasEndTime) {
-      errors.start_time = "종료 시각과 함께 시작 시각을 입력해 주세요.";
+      errors.start_time = t("종료 시각과 함께 시작 시각을 입력해 주세요.");
     }
     if (hasEndTime && !normalizeClockTime(input.end_time)) {
-      errors.end_time = "종료 시각을 확인해 주세요.";
+      errors.end_time = t("종료 시각을 확인해 주세요.");
     }
   } else if (mode === "duration") {
     if (hasStartTime && !hasDuration) {
-      errors.duration_minutes = "소요 시간을 입력해 주세요.";
+      errors.duration_minutes = t("소요 시간을 입력해 주세요.");
     }
     if (!hasStartTime && hasDuration) {
-      errors.start_time = "소요 시간과 함께 시작 시각을 입력해 주세요.";
+      errors.start_time = t("소요 시간과 함께 시작 시각을 입력해 주세요.");
     }
     if (hasDuration) {
       const duration = validateDurationMinutes(input.duration_minutes);
@@ -248,11 +249,12 @@ export function validateTaskScheduleInput(
 
   const rawReminderEnabled: unknown = input.reminder_enabled ?? false;
   if (typeof rawReminderEnabled !== "boolean") {
-    errors.reminder_enabled = "알림 설정 저장 여부를 확인해 주세요.";
+    errors.reminder_enabled = t("알림 설정 저장 여부를 확인해 주세요.");
   } else if (rawReminderEnabled) {
     if (!scheduledDateIsValid || !hasStartTime || errors.start_time) {
-      errors.reminder_enabled =
-        "알림을 사용하려면 일정 날짜와 시작 시각을 입력해 주세요.";
+      errors.reminder_enabled = t(
+        "알림을 사용하려면 일정 날짜와 시작 시각을 입력해 주세요.",
+      );
     }
     if (
       !isIntegerInRange(
@@ -261,8 +263,9 @@ export function validateTaskScheduleInput(
         MAX_REMINDER_OFFSET_MINUTES,
       )
     ) {
-      errors.reminder_offset_minutes =
-        "알림 시점은 0분 이상 525600분 이하의 정수여야 합니다.";
+      errors.reminder_offset_minutes = t(
+        "알림 시점은 0분 이상 525600분 이하의 정수여야 합니다.",
+      );
     }
   } else if (hasValue(input.reminder_offset_minutes)) {
     value.reminder_offset_minutes = null;
@@ -279,10 +282,10 @@ export function validateTaskScheduleInput(
   );
 
   if (!frequency) {
-    errors.repeat_frequency = "반복 주기를 확인해 주세요.";
+    errors.repeat_frequency = t("반복 주기를 확인해 주세요.");
   }
   if (!endType) {
-    errors.repeat_end_type = "반복 종료 조건을 확인해 주세요.";
+    errors.repeat_end_type = t("반복 종료 조건을 확인해 주세요.");
   }
 
   if (frequency === "none") {
@@ -295,27 +298,29 @@ export function validateTaskScheduleInput(
     }
   } else if (frequency) {
     if (!scheduledDateIsValid) {
-      errors.repeat_frequency = "반복할 일에는 일정 날짜가 필요합니다.";
+      errors.repeat_frequency = t("반복할 일에는 일정 날짜가 필요합니다.");
     }
 
     const interval: unknown = input.repeat_interval ?? 1;
     if (!isIntegerInRange(interval, 1, MAX_REPEAT_INTERVAL)) {
-      errors.repeat_interval =
-        "반복 간격은 1 이상 365 이하의 정수여야 합니다.";
+      errors.repeat_interval = t(
+        "반복 간격은 1 이상 365 이하의 정수여야 합니다.",
+      );
     }
 
     if (endType === "date") {
       const endDate = input.repeat_end_date;
       if (!parseIsoDate(endDate)) {
-        errors.repeat_end_date = "반복 종료 날짜를 확인해 주세요.";
+        errors.repeat_end_date = t("반복 종료 날짜를 확인해 주세요.");
       } else if (
         scheduledDateIsValid
         && typeof input.scheduled_date === "string"
         && typeof endDate === "string"
         && endDate < input.scheduled_date
       ) {
-        errors.repeat_end_date =
-          "반복 종료 날짜는 일정 날짜보다 빠를 수 없습니다.";
+        errors.repeat_end_date = t(
+          "반복 종료 날짜는 일정 날짜보다 빠를 수 없습니다.",
+        );
       }
       value.repeat_end_count = null;
     } else if (endType === "count") {
@@ -326,8 +331,9 @@ export function validateTaskScheduleInput(
           MAX_REPEAT_END_COUNT,
         )
       ) {
-        errors.repeat_end_count =
-          "반복 횟수는 1 이상 10000 이하의 정수여야 합니다.";
+        errors.repeat_end_count = t(
+          "반복 횟수는 1 이상 10000 이하의 정수여야 합니다.",
+        );
       }
       value.repeat_end_date = null;
     } else if (endType === "never") {

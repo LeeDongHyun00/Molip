@@ -9,6 +9,8 @@ const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const RFC3339_PATTERN =
   /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+export const SUPPORTED_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
+export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 export const MAX_JSON_BODY_BYTES = 64 * 1024;
 
 export function validationError(message: string, details?: unknown): ApiError {
@@ -259,6 +261,18 @@ export function timezoneValue(value: unknown): string {
     throw validationError("timezone must be a valid IANA timezone");
   }
   return timezone;
+}
+
+export function localeValue(value: unknown): SupportedLocale {
+  if (
+    typeof value !== "string" ||
+    !(SUPPORTED_LOCALES as readonly string[]).includes(value)
+  ) {
+    throw validationError(
+      `locale must be one of ${SUPPORTED_LOCALES.join(", ")}`,
+    );
+  }
+  return value as SupportedLocale;
 }
 
 export function idempotencyKey(request: Request): string {

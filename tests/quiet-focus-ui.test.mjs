@@ -81,13 +81,30 @@ test("authentication surfaces serialize email and Google operations", async () =
   );
   assert.match(
     source,
-    /renderGoogleIdentityButton[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onGoogleCredential/,
+    /renderGoogleIdentityButton[\s\S]*?if \(googleConsentMissing\) return[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?setGoogleConsent\(false\)[\s\S]*?onGoogleCredential/,
   );
   assert.match(
     source,
     /async function submit[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onAuthenticate/,
   );
-  assert.match(source, /aria-disabled=\{busy \|\| googleBusy\}/);
+  assert.match(
+    source,
+    /const googleConsentMissing = !googleConsent[\s\S]*?className="auth-consent auth-google-consent"[\s\S]*?checked=\{googleConsent\}/,
+  );
+  assert.match(
+    source,
+    /const useGoogleIdentity =[\s\S]*?googleConsent[\s\S]*?hasGoogleIdentityClient\(\)[\s\S]*?useEffect\([\s\S]*?renderGoogleIdentityButton/,
+    "Google Identity must not load before the user opts into the Google continuation",
+  );
+  assert.match(
+    source,
+    /aria-disabled=\{busy \|\| googleBusy \|\| googleConsentMissing\}/,
+  );
+  assert.match(
+    source,
+    /className="primary-button auth-submit"[\s\S]*?disabled=\{busy \|\| googleBusy \|\| registrationConsentMissing\}/,
+    "ordinary email login must not be blocked by the Google confirmation",
+  );
 });
 
 test("task composer heading and title field use distinct IDs", async () => {
@@ -150,7 +167,7 @@ test("day navigation, compact quick actions, priority signals, and activity cale
   assert.match(app, /function DayPlanner/);
   assert.match(app, /function DaySwitchButton/);
   assert.match(app, /className="day-switcher"/);
-  assert.match(app, /aria-label="날짜 계획 이동"/);
+  assert.match(app, /aria-label=\{t\("날짜 계획 이동"\)\}/);
   assert.match(app, /onPointerMove=/);
   assert.match(app, /relativeDayName\(dayOffset\)/);
   assert.doesNotMatch(app, /className=\{`day-peek/);
@@ -159,10 +176,10 @@ test("day navigation, compact quick actions, priority signals, and activity cale
   assert.match(app, /className="quick-edit-actions"/);
   assert.match(app, /task-priority priority-/);
   assert.match(app, /className="task-priority-meter"/);
-  assert.match(app, /aria-label=\{`중요도 \$\{priorityName\(task\.priority\)\}`\}/);
+  assert.match(app, /aria-label=\{t\("중요도 \{priority\}"/);
   assert.match(
     app,
-    /aria-label=\{\[[\s\S]*?task\.priority > 0 \? `중요도 \$\{priorityName\(task\.priority\)\}`/,
+    /aria-label=\{\[[\s\S]*?task\.priority > 0[\s\S]*?\? t\("중요도 \{priority\}"/,
   );
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
   assert.match(
@@ -176,7 +193,7 @@ test("day navigation, compact quick actions, priority signals, and activity cale
     /reportNavigationLabel\(period, anchor, today\)/,
   );
   assert.match(reportSurfaces, /<ActivitySkeleton period=\{period\}/);
-  assert.match(app, /calendar: \{ title: "기록" \}/);
+  assert.match(app, /calendar: \{ title: t\("기록"\) \}/);
   assert.doesNotMatch(app, /calendar: \{ title: "업무 기록" \}/);
   assert.match(reportSurfaces, /className="focus-report-summary"/);
   assert.match(reportSurfaces, /할 일별 누적/);
@@ -249,9 +266,9 @@ test("overdue, timezone, search, priority, and focus surfaces expose the refined
   assert.match(app, /const taskListEntries = \[/);
   assert.match(app, /taskListEntries\.map\(\(entry\) =>/);
   assert.match(app, /className="task-list-group-heading"/);
-  assert.match(app, /지난 할 일/);
+  assert.match(app, /t\("지난 할 일"\)/);
   assert.doesNotMatch(app, /className="task-overdue-label"/);
-  assert.match(app, /overdue \? "종료 시간 지남"/);
+  assert.match(app, /overdue \? t\("종료 시간 지남"\)/);
   assert.match(css, /\.quiet-task-row\.is-overdue/);
   assert.ok(
     app.indexOf("...otherTasks.map") < app.indexOf('"overdue-heading" as const'),
@@ -287,7 +304,7 @@ test("overdue, timezone, search, priority, and focus surfaces expose the refined
   );
   assert.match(css, /\.timezone-city-button:has\(input:checked\)/);
 
-  assert.match(timerSurfaces, /aria-label="집중 할 일"/);
+  assert.match(timerSurfaces, /aria-label=\{t\("집중 할 일"\)\}/);
   assert.match(timerSurfaces, /className="focus-task-picker-label"/);
   assert.doesNotMatch(
     timerSurfaces,
@@ -315,7 +332,7 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(app, /dequeueTimerCommand\(timerCommandStateRef\.current\)/);
   assert.match(
     timerSurfaces,
-    /timerLifecycleLabel\(timer, timerEnded\)[\s\S]*?timerPending \? " · 저장 중" : ""/,
+    /timerLifecycleLabel\(timer, timerEnded\)[\s\S]*?timerPending \? t\(" · 저장 중"\) : ""/,
   );
   assert.doesNotMatch(
     timerSurfaces,
@@ -584,7 +601,7 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.match(app, /\|\| !dirty/);
   assert.doesNotMatch(app, /className="focus-start-button"/);
   assert.doesNotMatch(app, /task-selection-indicator/);
-  assert.match(app, /<strong>알림<\/strong>/);
+  assert.match(app, /<strong>\{t\("알림"\)\}<\/strong>/);
   assert.match(scheduleFields, /role="switch"/);
   assert.match(scheduleFields, /className="schedule-reminder-bell"/);
   assert.match(app, /TaskSelectionBar/);
@@ -596,14 +613,14 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.match(app, /onDeleteSelected:\s*deleteSelectedTasks/);
   assert.match(
     app,
-    /announceStatus\(`\$\{deletedResultCount\}개 할 일을 삭제했습니다\.`\)/,
+    /announceStatus\(t\("\{count\}개 할 일을 삭제했습니다\.", \{[\s\S]*?count: deletedResultCount/,
   );
   assert.match(app, /is-mobile-sheet/);
   assert.doesNotMatch(app, /quick-panel-mobile-selection|mobile-selection-count/);
   assert.doesNotMatch(app, /선택됨|다중 선택/);
   assert.match(
     app,
-    /\{props\.compact && props\.selectedTaskIds\.size > 0 \? \([\s\S]*?className="list-selection-delete"[\s\S]*?선택한 할 일 \$\{props\.selectedTaskIds\.size\}개 삭제[\s\S]*?\) : null\}/,
+    /\{props\.compact && props\.selectedTaskIds\.size > 0 \? \([\s\S]*?className="list-selection-delete"[\s\S]*?t\("선택한 할 일 \{count\}개 삭제"[\s\S]*?props\.selectedTaskIds\.size[\s\S]*?\) : null\}/,
   );
   assert.match(
     app,
@@ -625,8 +642,13 @@ test("quick edit is manual, compact, and absent from Search", async () => {
     /\{!compactLayout \|\| compactEditingTask \? \([\s\S]*?<QuickEditPanel/,
   );
   assert.match(app, /compactOpen=\{[\s\S]*?Boolean\(compactEditingTask\)/);
-  assert.match(app, /window\.confirm\(`\$\{label\} 삭제할까요\?`\)/);
+  assert.match(
+    app,
+    /window\.confirm\(t\("\{label\} 삭제할까요\?", \{ label \}\)\)/,
+  );
   assert.match(app, /<PencilIcon \/>/);
+  assert.match(app, /<p className="eyebrow">\{t\("프로젝트"\)\}<\/p>/);
+  assert.doesNotMatch(app, /<p className="eyebrow">PROJECT<\/p>/);
   assert.doesNotMatch(app, /mobile-selection-close-button/);
   assert.doesNotMatch(app, /목록에서 할 일을 더 선택할 수 있습니다/);
   assert.match(
@@ -686,8 +708,8 @@ test("project creation lives with page actions instead of navigation or Settings
   assert.match(app, /className="add-project-button"/);
   assert.match(app, /className="create-action-icon project-create-icon"/);
   assert.match(app, /className="create-action-icon task-create-icon"/);
-  assert.match(app, /aria-label="프로젝트 추가"/);
-  assert.match(app, /aria-label="할 일 추가"/);
+  assert.match(app, /aria-label=\{t\("프로젝트 추가"\)\}/);
+  assert.match(app, /aria-label=\{t\("할 일 추가"\)\}/);
   assert.doesNotMatch(app, /sidebar-project-add|mobile-project-add/);
   assert.match(app, /<ProjectComposerDialog/);
   assert.match(app, /onAddProject=\{\(\) => setProjectComposerOpen\(true\)\}/);
@@ -704,7 +726,15 @@ test("project creation lives with page actions instead of navigation or Settings
   assert.match(settings, /현재 기기 시간대 사용/);
   assert.match(settings, /href="\/privacy"/);
   assert.match(settings, /href="\/terms"/);
-  assert.match(settings, /id="projects-title">프로젝트</);
+  assert.match(
+    settings,
+    /\{submittedLocale \? t\("표시 언어 저장 중…"\) : languageStatus\}/,
+  );
+  assert.match(
+    settings,
+    /role="status"\s*aria-live="polite"\s*aria-atomic="true"/,
+  );
+  assert.match(settings, /id="projects-title">\{t\("프로젝트"\)\}</);
   assert.match(settings, /className="project-menu-popover"/);
   assert.match(settings, /role="group"/);
   assert.doesNotMatch(settings, /role="menu"/);
@@ -762,10 +792,10 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
     /taskCountdownState\(task,[\s\S]*?elapsedSeconds:\s*task\.tracked_seconds/,
   );
   assert.match(app, /remainingDuration\.startsWith\("00:"\)/);
-  assert.match(app, /\}\s*남음`/);
+  assert.match(app, /t\("\{duration\} 남음"/);
   assert.match(app, /importantTasksTop4/);
   assert.match(app, /중요 업무 Top 4/);
-  assert.match(app, /label: "검색", icon: "nav-search\.svg"/);
+  assert.match(app, /label: t\("검색"\), icon: "nav-search\.svg"/);
   assert.match(css, /\.focus-countdown-value/);
   assert.match(css, /\.workspace-progress/);
   assert.match(css, /\.app-loading/);
@@ -800,7 +830,7 @@ test("compact navigation uses an immediate focus toolbar and resets page scroll"
   assert.doesNotMatch(timerSurfaces, />\s*이동\s*</);
   assert.doesNotMatch(timerSurfaces, /timer-navigation-popover|navigationOpen/);
   assert.match(timerSurfaces, /className="timer-mobile-close"/);
-  assert.match(timerSurfaces, /<span>닫기<\/span>/);
+  assert.match(timerSurfaces, /<span>\{t\("닫기"\)\}<\/span>/);
   assert.match(timerSurfaces, /className="timer-primary-label"/);
   assert.doesNotMatch(timerSurfaces, /className="focus-brand"/);
   assert.match(timerSurfaces, /className="focus-desktop-close"/);

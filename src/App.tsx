@@ -37,6 +37,7 @@ import {
   addIsoDate,
   elapsedFromServerObservation,
   importantTasksTop4,
+  isValidTimeZone,
   snapshotElapsedSeconds,
   shiftReportAnchor,
   todayInTimeZone,
@@ -46,6 +47,11 @@ import {
   isFocusTaskCandidate,
   taskCountdownState,
 } from "./focus.js";
+import {
+  normalizeLocale,
+  translate as t,
+  useI18n,
+} from "./i18n";
 import {
   affectedReportCacheKeys,
   canonicalReportAnchor,
@@ -177,7 +183,27 @@ function dayPlansFromTaskState(
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
-  return "알 수 없는 오류가 발생했습니다.";
+  return t("알 수 없는 오류가 발생했습니다.");
+}
+
+function clearAccountBrowserData(userId: string) {
+  if (typeof window === "undefined") return;
+  const prefix = `molip:${userId}:`;
+  try {
+    const matchingKeys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith(prefix)) matchingKeys.push(key);
+    }
+    matchingKeys.forEach((key) => window.localStorage.removeItem(key));
+  } catch {
+    // Server deletion remains authoritative when browser storage is blocked.
+  }
+}
+
+function browserTimeZone(): string {
+  const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  return isValidTimeZone(detected) ? detected : "UTC";
 }
 
 function useCompactLayout(): boolean {
@@ -316,7 +342,28 @@ const ALL_FOCUS_TASKS_REFRESH_KEY = "__all_focus_tasks__";
 const MOBILE_CHROME_EXIT_MS = 200;
 
 export default function App() {
+  const {
+    locale,
+    intlLocale: displayLocale,
+    setLocale,
+  } = useI18n();
   const compactLayout = useCompactLayout();
+
+  useEffect(() => {
+    const title = t("몰입 · Quiet Focus");
+    const description = t("오늘 할 일과 집중 시간을 조용하고 정확하게 기록하는 몰입");
+    document.title = title;
+    document.querySelector<HTMLMetaElement>('meta[name="description"]')
+      ?.setAttribute("content", description);
+    document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
+      ?.setAttribute("content", title);
+    document.querySelector<HTMLMetaElement>('meta[property="og:description"]')
+      ?.setAttribute(
+        "content",
+        t("해야 할 일은 선명하게. 집중은 조용하게."),
+      );
+  }, [locale]);
+
   const [session, setSession] = useState<"checking" | "anonymous" | "authenticated">(
     "checking",
   );
@@ -380,6 +427,8 @@ export default function App() {
   const [sessionError, setSessionError] = useState("");
   const [sessionRetrying, setSessionRetrying] = useState(false);
   const [localToday, setLocalToday] = useState("");
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const taskEntityStateRef = useRef(taskEntityState);
   const dashboardRequest = useRef(0);
   const taskRequest = useRef(0);
@@ -1425,7 +1474,9 @@ export default function App() {
     void loader(true).catch((nextError) => {
       if (focusOwnerRef.current !== ownerId) return;
       showRetryableError(
-        `다른 기기의 타이머 기록을 새로 불러오지 못했습니다. ${errorMessage(nextError)}`,
+        t("다른 기기의 타이머 기록을 새로 불러오지 못했습니다. {message}", {
+          message: errorMessage(nextError),
+        }),
         () => loader(true),
       );
     });
@@ -1699,13 +1750,13 @@ export default function App() {
     const value = selectedDayDate;
     const [year, month, day] = value.split("-").map(Number);
     if (!year || !month || !day) return value;
-    return new Intl.DateTimeFormat("ko-KR", {
+    return new Intl.DateTimeFormat(displayLocale, {
       month: "long",
       day: "numeric",
       weekday: "long",
       timeZone: "UTC",
     }).format(new Date(Date.UTC(year, month - 1, day)));
-  }, [selectedDayDate]);
+  }, [displayLocale, selectedDayDate]);
   const plannerPlans = useMemo(() => {
     if (dayOffset !== 0 || dayPlans[selectedDayDate]) return dayPlans;
     return { ...dayPlans, [selectedDayDate]: tasks };
@@ -1865,7 +1916,7 @@ export default function App() {
     action: (ownerId: string) => Promise<Result>,
   ): Promise<Result> => {
     if (pendingTaskIdsRef.current.has(taskId)) {
-      throw new Error("이 할 일의 변경을 저장하는 중입니다.");
+      throw new Error(t("이 할 일의 변경을 저장하는 중입니다."));
     }
 
     pendingTaskIdsRef.current.add(taskId);
@@ -1909,7 +1960,7 @@ export default function App() {
     };
     const response = mode === "login"
       ? await api.login(email, password)
-      : await api.register(email, password, timezone);
+      : await api.register(email, password, timezone, locale);
     await finishAuthentication(response.user, attempt);
   }
 
@@ -1967,6 +2018,7 @@ export default function App() {
     dashboardRequest.current += 1;
     focusTaskRefreshQueue.clear();
     focusOwnerRef.current = authenticatedUser.id;
+    setLocale(normalizeLocale(authenticatedUser.locale, locale));
     setUser(authenticatedUser);
     setFilters(initialFilters);
     setSessionError("");
@@ -1976,7 +2028,9 @@ export default function App() {
     } catch (nextError) {
       if (!authenticationIsCurrent()) return;
       showRetryableError(
-        `로그인했지만 일부 데이터를 불러오지 못했습니다. ${errorMessage(nextError)}`,
+        t("로그인했지만 일부 데이터를 불러오지 못했습니다. {message}", {
+          message: errorMessage(nextError),
+        }),
         () => loadDashboard(initialFilters, authenticatedUser.id),
       );
     } finally {
@@ -1992,7 +2046,10 @@ export default function App() {
       accountGeneration: accountStateGeneration.current,
       ownerId: focusOwnerRef.current,
     };
-    const response = await api.loginWithGoogleIdToken(token, nonce);
+    const response = await api.loginWithGoogleIdToken(token, nonce, {
+      timezone: browserTimeZone(),
+      locale,
+    });
     await finishAuthentication(response.user, attempt);
   }
 
@@ -2008,6 +2065,18 @@ export default function App() {
           { source: "logout-remote-revocation" },
         );
       }
+    });
+  }
+
+  async function deleteAccount(): Promise<boolean> {
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) return false;
+    return performCreate(async () => {
+      await runForCurrentAccount((currentOwnerId) =>
+        api.deleteMe({ expectedOwnerId: currentOwnerId })
+      );
+      clearAccountBrowserData(ownerId);
+      resetAccountState("anonymous");
     });
   }
 
@@ -2045,7 +2114,7 @@ export default function App() {
       insertTaskEverywhere(created);
       await hydrateNextOccurrence(
         created,
-        "할 일은 추가됐지만 다음 반복 일정을 불러오지 못했습니다.",
+        t("할 일은 추가됐지만 다음 반복 일정을 불러오지 못했습니다."),
       );
       selectOnlyTask(created.id);
       setMobileChromeDismissed(false);
@@ -2055,7 +2124,7 @@ export default function App() {
       invalidateReports(affectedDate);
       if (affectedDate) {
         revalidateVisibleReport(
-          "할 일은 추가됐지만 기록을 새로 불러오지 못했습니다.",
+          t("할 일은 추가됐지만 기록을 새로 불러오지 못했습니다."),
         );
       }
     });
@@ -2157,14 +2226,17 @@ export default function App() {
       } catch (nextError) {
         if (nextError instanceof AccountStateChangedError) return;
         setError(
-          `완료 상태는 저장됐지만 타이머 상태를 새로 불러오지 못했습니다. ${errorMessage(nextError)}`,
+          t(
+            "완료 상태는 저장됐지만 타이머 상태를 새로 불러오지 못했습니다. {message}",
+            { message: errorMessage(nextError) },
+          ),
         );
       }
     }
 
     const nextOccurrence = await hydrateNextOccurrence(
       updated,
-      "완료 상태는 저장됐지만 다음 반복 일정을 불러오지 못했습니다.",
+      t("완료 상태는 저장됐지만 다음 반복 일정을 불러오지 못했습니다."),
     );
 
     const affectedDate = updated.scheduled_date
@@ -2180,7 +2252,7 @@ export default function App() {
     invalidateReports(affectedDate, nextOccurrenceDate, focusDate);
     if (affectedDate || nextOccurrenceDate || focusDate) {
       revalidateVisibleReport(
-        "완료 상태는 변경됐지만 기록을 새로 불러오지 못했습니다.",
+        t("완료 상태는 변경됐지만 기록을 새로 불러오지 못했습니다."),
       );
     }
   };
@@ -2216,7 +2288,7 @@ export default function App() {
     replaceTaskEverywhere(updated);
     await hydrateNextOccurrence(
       updated,
-      "변경은 저장됐지만 다음 반복 일정을 불러오지 못했습니다.",
+      t("변경은 저장됐지만 다음 반복 일정을 불러오지 못했습니다."),
     );
     if (draftOwnerRef.current !== mutationOwner) return updated;
     if (
@@ -2232,7 +2304,7 @@ export default function App() {
     invalidateReports(previousDate, updatedDate);
     if (previousDate || updatedDate) {
       revalidateVisibleReport(
-        "변경은 저장됐지만 기록을 새로 불러오지 못했습니다.",
+        t("변경은 저장됐지만 기록을 새로 불러오지 못했습니다."),
       );
     }
     return updated;
@@ -2244,6 +2316,7 @@ export default function App() {
         ? undefined
         : {
             storage: window.localStorage,
+            keyPrefix: `molip:${user.id}:task-draft:`,
             keyForTask: (taskId: string) =>
               `molip:${user.id}:task-draft:${taskId}`,
           },
@@ -2416,7 +2489,7 @@ export default function App() {
       resetAccountState("anonymous");
       setSessionError(
         nextError instanceof ApiError && nextError.status === 401
-          ? "로그인 세션이 만료되었습니다. 다시 로그인해 주세요."
+          ? t("로그인 세션이 만료되었습니다. 다시 로그인해 주세요.")
           : errorMessage(nextError),
       );
       return true;
@@ -2431,7 +2504,9 @@ export default function App() {
       if (!bootstrapIsCurrent(ownerId, generation)) return;
       setSession("checking");
       setSessionError(
-        `로그인 정보를 불러오지 못했습니다. ${errorMessage(nextError)}`,
+        t("로그인 정보를 불러오지 못했습니다. {message}", {
+          message: errorMessage(nextError),
+        }),
       );
       const retry = () => {
         if (!bootstrapIsCurrent(ownerId, generation)) return;
@@ -2461,6 +2536,15 @@ export default function App() {
         let response: { user: User };
         try {
           response = await api.me({ expectedOwnerId: ownerId });
+          if (!response.user.preferences_initialized) {
+            response = await api.claimInitialPreferences(
+              {
+                timezone: browserTimeZone(),
+                locale: localeRef.current,
+              },
+              { expectedOwnerId: ownerId },
+            );
+          }
         } catch (nextError) {
           if (
             await reconcileBootstrapFailure(
@@ -2494,11 +2578,12 @@ export default function App() {
           clearBootstrapRetry();
           resetAccountState("anonymous");
           setSessionError(
-            "로그인 세션과 사용자 정보가 일치하지 않습니다. 다시 로그인해 주세요.",
+            t("로그인 세션과 사용자 정보가 일치하지 않습니다. 다시 로그인해 주세요."),
           );
           return;
         }
 
+        setLocale(normalizeLocale(response.user.locale, locale));
         setUser(response.user);
         setFilters(initialFilters);
         setSessionError("");
@@ -2516,9 +2601,9 @@ export default function App() {
           }
           if (!bootstrapIsCurrent(ownerId, generation)) return;
           showRetryableError(
-            `로그인했지만 일부 데이터를 불러오지 못했습니다. ${
-              errorMessage(nextError)
-            }`,
+            t("로그인했지만 일부 데이터를 불러오지 못했습니다. {message}", {
+              message: errorMessage(nextError),
+            }),
             () => loadDashboard(initialFilters, ownerId),
           );
         }
@@ -2541,7 +2626,9 @@ export default function App() {
       setSession("checking");
       setSessionRetrying(false);
       setSessionError(
-        `로그인 세션을 확인하지 못했습니다. ${errorMessage(nextError)}`,
+        t("로그인 세션을 확인하지 못했습니다. {message}", {
+          message: errorMessage(nextError),
+        }),
       );
       const retry = () => {
         if (!active || generation !== authEventGeneration.current) return;
@@ -2665,13 +2752,13 @@ export default function App() {
       timer
       && tasksToDelete.some((task) => task.id === timer.task_id)
     ) {
-      setError("집중 중인 할 일은 타이머를 종료한 뒤 삭제해 주세요.");
+      setError(t("집중 중인 할 일은 타이머를 종료한 뒤 삭제해 주세요."));
       return;
     }
     const label = tasksToDelete.length === 1
-      ? `“${tasksToDelete[0].title}” 할 일을`
-      : `선택한 할 일 ${tasksToDelete.length}개를`;
-    if (!window.confirm(`${label} 삭제할까요?`)) return;
+      ? t("“{title}” 할 일을", { title: tasksToDelete[0].title })
+      : t("선택한 할 일 {count}개를", { count: tasksToDelete.length });
+    if (!window.confirm(t("{label} 삭제할까요?", { label }))) return;
 
     const results = await mapWithConcurrency(
       tasksToDelete,
@@ -2768,7 +2855,7 @@ export default function App() {
     if (affectedDates.length > 0) {
       invalidateReports(...affectedDates);
       revalidateVisibleReport(
-        "할 일은 삭제됐지만 기록을 새로 불러오지 못했습니다.",
+        t("할 일은 삭제됐지만 기록을 새로 불러오지 못했습니다."),
       );
     }
     const failedCount = results.length - deletedResultCount;
@@ -2778,18 +2865,24 @@ export default function App() {
     if (failedCount > 0) {
       const message = [
         deletedResultCount > 0
-          ? `${deletedResultCount}개를 삭제했습니다.`
+          ? t("{count}개를 삭제했습니다.", { count: deletedResultCount })
           : "",
-        `${failedCount}개는 삭제되지 않아 선택 상태로 남겼습니다.`,
+        t("{count}개는 삭제되지 않아 선택 상태로 남겼습니다.", {
+          count: failedCount,
+        }),
         recoveryFailedCount > 0
-          ? `${recoveryFailedCount}개의 최신 상태는 다시 불러오지 못했습니다.`
+          ? t("{count}개의 최신 상태는 다시 불러오지 못했습니다.", {
+            count: recoveryFailedCount,
+          })
           : "",
       ].filter(Boolean).join(" ");
       setError(message);
       announceStatus(message);
     } else {
       setError("");
-      announceStatus(`${deletedResultCount}개 할 일을 삭제했습니다.`);
+      announceStatus(t("{count}개 할 일을 삭제했습니다.", {
+        count: deletedResultCount,
+      }));
       window.requestAnimationFrame(() => {
         const nextTask = document.querySelector<HTMLElement>(
           ".quiet-task-row .task-row-main",
@@ -2870,7 +2963,7 @@ export default function App() {
         expectedOwnerId: mutationOwner,
       };
       if (action !== "start" && commandOptions.expectedTimerId === null) {
-        throw new Error("변경할 활성 타이머가 없습니다.");
+        throw new Error(t("변경할 활성 타이머가 없습니다."));
       }
       try {
         commandResponse = await api.timerAction(
@@ -2894,7 +2987,7 @@ export default function App() {
         command.taskId ?? previousTimer?.task_id,
         baseRevision,
       )) {
-        throw new Error("서버가 요청한 타이머 상태를 확인하지 못했습니다.");
+        throw new Error(t("서버가 요청한 타이머 상태를 확인하지 못했습니다."));
       }
       focusSessionSync.applyCanonical(commandResponse);
       timerCommandStateRef.current = confirmTimerCommand(
@@ -2905,7 +2998,7 @@ export default function App() {
       mutationApplied =
         timerCommandStateRef.current.acknowledgedSequence >= command.sequence;
       if (!mutationApplied) {
-        throw new Error("서버 응답을 로컬 타이머 명령과 연결하지 못했습니다.");
+        throw new Error(t("서버 응답을 로컬 타이머 명령과 연결하지 못했습니다."));
       }
       serverStateConfirmed = true;
 
@@ -2989,7 +3082,10 @@ export default function App() {
       }
       void refreshTrackedTask(previousTimer.task_id, mutationOwner).catch((nextError) => {
         if (!accountIsCurrent()) return;
-        setError(`타이머 상태는 변경됐지만 누적 시간을 새로 불러오지 못했습니다. ${errorMessage(nextError)}`);
+        setError(t(
+          "타이머 상태는 변경됐지만 누적 시간을 새로 불러오지 못했습니다. {message}",
+          { message: errorMessage(nextError) },
+        ));
       });
     }
     return mutationApplied;
@@ -3136,7 +3232,7 @@ export default function App() {
           || completionCanonical.revision < requiredCanonicalRevision
         ) {
           failTimerCommandBurst(
-            "완료된 타이머 상태를 확인한 뒤 다시 시도해 주세요.",
+            t("완료된 타이머 상태를 확인한 뒤 다시 시도해 주세요."),
           );
           return;
         }
@@ -3164,7 +3260,7 @@ export default function App() {
         }
         if (!canonical) {
           failTimerCommandBurst(
-            "타이머의 최신 상태를 확인한 뒤 다시 시도해 주세요.",
+            t("타이머의 최신 상태를 확인한 뒤 다시 시도해 주세요."),
           );
           return;
         }
@@ -3191,7 +3287,7 @@ export default function App() {
       if (!dispatch.command) {
         if (timerCommandStateRef.current.queued.length > 0) {
           failTimerCommandBurst(
-            "다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다.",
+            t("다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다."),
           );
         }
         return;
@@ -3351,8 +3447,8 @@ export default function App() {
     if (!countdown.available || countdown.remainingSeconds <= 0) {
       setError(
         countdown.mode === "end_time"
-          ? "종료 시각이 지났거나 시간 설정이 올바르지 않습니다."
-          : "설정한 소요 시간을 모두 사용했습니다.",
+          ? t("종료 시각이 지났거나 시간 설정이 올바르지 않습니다.")
+          : t("설정한 소요 시간을 모두 사용했습니다."),
       );
       return;
     }
@@ -3385,7 +3481,7 @@ export default function App() {
       pendingTaskIdsRef.current.has(task.id)
       || taskDraftSync.hasPendingSave(task.id)
     ) {
-      setError("변경 저장이 끝난 뒤 집중을 시작해 주세요.");
+      setError(t("변경 저장이 끝난 뒤 집중을 시작해 주세요."));
       return;
     }
     const draft = taskDraftSync.draftsById[task.id];
@@ -3394,18 +3490,18 @@ export default function App() {
       return;
     }
     if (draft.status === "conflict") {
-      setError("서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.");
+      setError(t("서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요."));
       return;
     }
     if (draft.dirtyFields.size > 0) {
-      setError("빠른 편집의 변경 저장 버튼을 누른 뒤 집중을 시작해 주세요.");
+      setError(t("빠른 편집의 변경 저장 버튼을 누른 뒤 집중을 시작해 주세요."));
       return;
     }
     if (
       !draft.values.title.trim()
       || !validateTaskScheduleInput(draft.values).valid
     ) {
-      setError("할 일의 제목과 일정 입력을 확인한 뒤 집중을 시작해 주세요.");
+      setError(t("할 일의 제목과 일정 입력을 확인한 뒤 집중을 시작해 주세요."));
       return;
     }
     await startTimer(draft.persisted);
@@ -3570,7 +3666,9 @@ export default function App() {
           timeZone={user.timezone}
           onElapsed={autoStopTimer}
         />
-        <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+        <a className="skip-link" href="#main-content">
+          {t("본문으로 건너뛰기")}
+        </a>
         <AppSidebar
           activeView={activeView}
           dayName={selectedDayName}
@@ -3654,7 +3752,9 @@ export default function App() {
         timeZone={user.timezone}
         onElapsed={autoStopTimer}
       />
-      <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
+      <a className="skip-link" href="#main-content">
+        {t("본문으로 건너뛰기")}
+      </a>
       <p className="visually-hidden" role="status" aria-live="polite">
         <span key={statusAnnouncement.revision}>
           {statusAnnouncement.message}
@@ -3681,7 +3781,7 @@ export default function App() {
         {busy || timerPending || pendingTaskIds.size > 0 ? (
           <div className="workspace-progress" role="status">
             <span aria-hidden="true" />
-            <span className="visually-hidden">처리 중</span>
+            <span className="visually-hidden">{t("처리 중")}</span>
           </div>
         ) : null}
         <main
@@ -3762,7 +3862,9 @@ export default function App() {
           {activeView === "inbox" ? (
             <div className="inbox-view">
               <section className="panel filter-card" aria-labelledby="task-view-title">
-                <h2 className="visually-hidden" id="task-view-title">할 일 검색</h2>
+                <h2 className="visually-hidden" id="task-view-title">
+                  {t("할 일 검색")}
+                </h2>
                 <TaskFiltersForm
                   projects={projects}
                   filters={filters}
@@ -3792,7 +3894,9 @@ export default function App() {
               ) : null}
               <div className="find-results">
                 <TaskList
-                  title={hasActiveInboxSearch ? "검색 결과" : "중요 업무 Top 4"}
+                  title={hasActiveInboxSearch
+                    ? t("검색 결과")
+                    : t("중요 업무 Top 4")}
                   tasks={inboxTasks}
                   projects={projects}
                   timezone={user.timezone}
@@ -3860,6 +3964,18 @@ export default function App() {
                 busy={busy}
                 logoutDisabled={busy || timerPending}
                 onLogout={() => void logout()}
+                onDeleteAccount={deleteAccount}
+                onLocaleChange={async (nextLocale) => {
+                  return performCreate(async () => {
+                    const response = await runForCurrentAccount(
+                      (ownerId) =>
+                        api.updateLocale(nextLocale, {
+                          expectedOwnerId: ownerId,
+                        }),
+                    );
+                    setUser(response.user);
+                  });
+                }}
                 onUpdate={(timezone) => perform(async () => {
                   const response = await runForCurrentAccount(
                     (ownerId) =>
@@ -3868,6 +3984,7 @@ export default function App() {
                       }),
                   );
                   invalidateReports();
+                  setLocale(normalizeLocale(response.user.locale, locale));
                   setUser(response.user);
                   setReportAnchor(todayInTimeZone(response.user.timezone));
                   await loadTasks(filters);
@@ -3893,7 +4010,10 @@ export default function App() {
                   );
                 })}
                 onDelete={(project) => perform(async () => {
-                  if (!window.confirm(`“${project.name}” 프로젝트를 삭제할까요?`)) return;
+                  if (!window.confirm(t(
+                    "“{name}” 프로젝트를 삭제할까요?",
+                    { name: project.name },
+                  ))) return;
                   await runForCurrentAccount(
                     (ownerId) =>
                       api.deleteProject(project.id, {

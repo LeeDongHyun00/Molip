@@ -30,13 +30,226 @@ import {
   type TaskPatch,
 } from "./taskState";
 
+export type TaskDraftSafetyStorage =
+  Pick<Storage, "getItem" | "setItem" | "removeItem">
+  & Partial<Pick<Storage, "key" | "length">>;
+
 export interface TaskDraftSafetyStore {
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  storage: TaskDraftSafetyStorage;
   /**
    * Must be scoped to the signed-in user, for example
    * `molip:${userId}:task-draft:${taskId}`.
    */
   keyForTask: (taskId: string) => string;
+  /**
+   * Prefix shared by this account's draft keys. When omitted it is derived by
+   * calling `keyForTask("")`. A non-empty prefix is required before sweeping.
+   */
+  keyPrefix?: string;
+}
+
+export interface TaskDraftSafetySweepResult {
+  inspected: number;
+  removed: number;
+}
+
+export const TASK_DRAFT_RETENTION_SWEEP_INTERVAL_MS = 6 * 60 * 60_000;
+export const TASK_DRAFT_RETENTION_VISIBILITY_MIN_INTERVAL_MS = 60_000;
+const MOLIP_TASK_DRAFT_KEY_PATTERN =
+  /^molip:([^:]+):task-draft:(.*)$/;
+
+function snapshotStorageKeys(
+  storage: TaskDraftSafetyStorage,
+  includes: (key: string) => boolean,
+): string[] | null {
+  const keys: string[] = [];
+  try {
+    if (
+      typeof storage.key !== "function"
+      || typeof storage.length !== "number"
+    ) {
+      return null;
+    }
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key !== null && includes(key)) keys.push(key);
+    }
+    return keys;
+  } catch {
+    return null;
+  }
+}
+
+function removeObservedStorageValue(
+  storage: TaskDraftSafetyStorage,
+  key: string,
+  observedValue: string,
+): boolean {
+  try {
+    // Do not erase a fresh record written by another tab after this sweep read
+    // the old value. Web Storage has no compare-and-delete primitive, so this
+    // second read is the narrowest safe best-effort boundary available here.
+    if (storage.getItem(key) !== observedValue) return false;
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes only invalid or retention-expired records belonging to this store's
+ * account prefix. Keys are snapshotted before deletion because Web Storage
+ * indices shift when an item is removed.
+ */
+export function sweepTaskDraftSafetyStore(
+  safetyStore: TaskDraftSafetyStore,
+  nowMs = Date.now(),
+): TaskDraftSafetySweepResult {
+  const { storage } = safetyStore;
+  let prefix: string;
+  try {
+    prefix = safetyStore.keyPrefix ?? safetyStore.keyForTask("");
+  } catch {
+    return { inspected: 0, removed: 0 };
+  }
+  if (!prefix) return { inspected: 0, removed: 0 };
+  const accountKeys = snapshotStorageKeys(
+    storage,
+    (key) => key.startsWith(prefix),
+  );
+  if (!accountKeys) {
+    return { inspected: 0, removed: 0 };
+  }
+
+  let removed = 0;
+  for (const key of accountKeys) {
+    try {
+      const rawRecord = storage.getItem(key);
+      if (rawRecord === null) continue;
+      const record = parseTaskDraftSafetyRecord(
+        rawRecord,
+        nowMs,
+      );
+      if (record && safetyStore.keyForTask(record.taskId) === key) continue;
+      if (removeObservedStorageValue(storage, key, rawRecord)) removed += 1;
+    } catch {
+      // A blocked or concurrently changed storage entry is best-effort only.
+    }
+  }
+  return { inspected: accountKeys.length, removed };
+}
+
+/**
+ * Applies retention to every Molip account draft present in this browser.
+ * Valid drafts for signed-out accounts remain untouched; only malformed,
+ * key-mismatched, future-dated, or expired values are removed.
+ */
+export function sweepAllTaskDraftSafetyStores(
+  storage: TaskDraftSafetyStorage,
+  nowMs = Date.now(),
+): TaskDraftSafetySweepResult {
+  const draftKeys = snapshotStorageKeys(
+    storage,
+    (key) => MOLIP_TASK_DRAFT_KEY_PATTERN.test(key),
+  );
+  if (!draftKeys) return { inspected: 0, removed: 0 };
+
+  let removed = 0;
+  for (const key of draftKeys) {
+    try {
+      const rawRecord = storage.getItem(key);
+      if (rawRecord === null) continue;
+      const taskId = MOLIP_TASK_DRAFT_KEY_PATTERN.exec(key)?.[2] ?? null;
+      const record = parseTaskDraftSafetyRecord(rawRecord, nowMs);
+      if (record && taskId !== null && record.taskId === taskId) continue;
+      if (removeObservedStorageValue(storage, key, rawRecord)) removed += 1;
+    } catch {
+      // Browser cleanup is best-effort and must not block another account.
+    }
+  }
+  return { inspected: draftKeys.length, removed };
+}
+
+interface TaskDraftRetentionClock {
+  now: () => number;
+  setInterval: (
+    callback: () => void,
+    delayMs: number,
+  ) => ReturnType<typeof setInterval>;
+  clearInterval: (handle: ReturnType<typeof setInterval>) => void;
+}
+
+export interface TaskDraftRetentionLifecycleOptions
+  extends DraftFlushEventOptions {
+  clock?: TaskDraftRetentionClock;
+  periodicMs?: number;
+  visibilityMinIntervalMs?: number;
+}
+
+/**
+ * Sweeps once on startup, periodically while the app remains open, and when a
+ * long-backgrounded tab becomes visible. This bounds retention without
+ * repeatedly scanning storage during normal editing.
+ */
+export function bindTaskDraftSafetyRetentionLifecycle(
+  sweep: () => void,
+  options: TaskDraftRetentionLifecycleOptions = {},
+): () => void {
+  const documentTarget =
+    options.documentTarget
+    ?? (typeof document === "undefined" ? undefined : document);
+  const clock = options.clock ?? {
+    now: Date.now,
+    setInterval: (callback: () => void, delayMs: number) =>
+      setInterval(callback, delayMs),
+    clearInterval: (handle: ReturnType<typeof setInterval>) =>
+      clearInterval(handle),
+  };
+  const periodicMs = Math.max(
+    1,
+    options.periodicMs ?? TASK_DRAFT_RETENTION_SWEEP_INTERVAL_MS,
+  );
+  const visibilityMinIntervalMs = Math.max(
+    0,
+    options.visibilityMinIntervalMs
+      ?? TASK_DRAFT_RETENTION_VISIBILITY_MIN_INTERVAL_MS,
+  );
+  let lastSweepAt = Number.NEGATIVE_INFINITY;
+
+  const runSweep = (force = false) => {
+    const nowMs = clock.now();
+    if (
+      !force
+      && Number.isFinite(nowMs)
+      && nowMs >= lastSweepAt
+      && nowMs - lastSweepAt < visibilityMinIntervalMs
+    ) {
+      return;
+    }
+    try {
+      sweep();
+    } catch {
+      // Browser storage cleanup must never prevent the editor from mounting.
+    } finally {
+      lastSweepAt = nowMs;
+    }
+  };
+  const onVisibilityChange = () => {
+    if (documentTarget?.visibilityState === "visible") runSweep();
+  };
+
+  runSweep(true);
+  const interval = clock.setInterval(() => runSweep(true), periodicMs);
+  documentTarget?.addEventListener("visibilitychange", onVisibilityChange);
+
+  return () => {
+    documentTarget?.removeEventListener(
+      "visibilitychange",
+      onVisibilityChange,
+    );
+    clock.clearInterval(interval);
+  };
 }
 
 export interface UseTaskDraftSyncOptions {
@@ -404,6 +617,8 @@ export function useTaskDraftSync(
             const rawRecord = safetyStore.storage.getItem(key);
             const record = parseTaskDraftSafetyRecord(rawRecord);
             if (record) draft = recoverTaskDraft(task, record);
+            // Malformed and retention-expired drafts must not survive another
+            // mount after the parser rejects them.
             else if (rawRecord !== null) safetyStore.storage.removeItem(key);
           } catch {
             // Continue with the canonical server entity.
@@ -536,6 +751,32 @@ export function useTaskDraftSync(
   useEffect(() => {
     if (!autoSaveEnabled) schedulerRef.current?.cancel();
   }, [autoSaveEnabled]);
+
+  useEffect(() => {
+    let storage: TaskDraftSafetyStorage | undefined;
+    try {
+      storage =
+        typeof window === "undefined"
+          ? options.safetyStore?.storage
+          : window.localStorage;
+    } catch {
+      // Hardened browser policies can deny access to localStorage entirely.
+      storage = options.safetyStore?.storage;
+    }
+    if (!storage) return;
+
+    return bindTaskDraftSafetyRetentionLifecycle(() => {
+      // Retention belongs to the browser store, not the currently authenticated
+      // account. This also removes expired records left behind by signed-out or
+      // deleted accounts without exposing or deleting their still-valid drafts.
+      sweepAllTaskDraftSafetyStores(storage);
+
+      // Preserve retention support for injected/custom stores that do not use
+      // Molip's production key namespace.
+      const scopedStore = safetyStoreRef.current;
+      if (scopedStore) sweepTaskDraftSafetyStore(scopedStore);
+    });
+  }, [options.safetyStore?.storage]);
 
   useEffect(() => {
     mountedRef.current = true;

@@ -31,6 +31,18 @@
   text-rendering: optimizeLegibility;
 }
 
+:root:lang(en) {
+  font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root:lang(ja) {
+  font-family: "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
+}
+
+:root:lang(zh-CN) {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -104,7 +116,19 @@ h1,
 h2,
 h3,
 strong {
+  word-break: normal;
+}
+
+:root:lang(ko) h1,
+:root:lang(ko) h2,
+:root:lang(ko) h3,
+:root:lang(ko) strong {
   word-break: keep-all;
+}
+
+:root:lang(ja),
+:root:lang(zh-CN) {
+  line-break: strict;
 }
 
 p,
@@ -316,4 +340,3 @@ textarea:focus {
 .app-error-actions .secondary-button {
   background: var(--surface-soft);
 }
-

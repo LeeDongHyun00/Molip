@@ -1,4 +1,5 @@
 import type { Task, TaskInput } from "./api";
+import { translate as t } from "./i18n";
 
 export const TASK_INPUT_FIELDS = [
   "project_id",
@@ -53,6 +54,12 @@ export interface TaskDraft {
   dirtyFields: ReadonlySet<TaskInputField>;
   status: TaskDraftStatus;
   error: unknown | null;
+  /**
+   * Timestamp of the latest actual user value change. Persistence, recovery,
+   * server rebases, and status-only transitions must preserve this value so
+   * they cannot extend browser-storage retention.
+   */
+  lastEditedAt: number | null;
   /** True when the current unsaved intent came from the crash-safety store. */
   recoveredFromSafetyStore: boolean;
 }
@@ -67,7 +74,7 @@ export class TaskDraftConflictError extends Error {
   readonly fields: readonly TaskInputField[];
 
   constructor(taskId: string, fields: readonly TaskInputField[]) {
-    super("다른 곳에서 같은 일정 필드가 변경되었습니다.");
+    super(t("다른 곳에서 같은 일정 필드가 변경되었습니다."));
     this.name = "TaskDraftConflictError";
     this.taskId = taskId;
     this.fields = fields;
@@ -81,6 +88,10 @@ export interface DraftSafetyRecord {
   changes: TaskPatch;
   savedAt: number;
 }
+
+export const TASK_DRAFT_SAFETY_TTL_MS = 30 * 24 * 60 * 60_000;
+/** Tolerates ordinary device clock drift without retaining arbitrary futures. */
+export const TASK_DRAFT_SAFETY_FUTURE_SKEW_MS = 5 * 60_000;
 
 interface VersionedTask {
   version?: string | number | null;
@@ -235,6 +246,7 @@ export function createTaskDraft(
     dirtyFields: new Set(),
     status: "clean",
     error: null,
+    lastEditedAt: null,
     recoveredFromSafetyStore: false,
   };
 }
@@ -246,6 +258,7 @@ export function createTaskDraft(
 export function editTaskDraft(
   draft: TaskDraft,
   changes: TaskPatch,
+  editedAt = Date.now(),
 ): TaskDraft {
   const values = { ...draft.values };
   const dirtyFields = new Set(draft.dirtyFields);
@@ -274,6 +287,11 @@ export function editTaskDraft(
         : "dirty"
       : "clean",
     error: null,
+    lastEditedAt: hasChanges
+      ? touched && Number.isFinite(editedAt)
+        ? editedAt
+        : draft.lastEditedAt
+      : null,
   };
 }
 
@@ -394,10 +412,17 @@ export function discardTaskDraft(draft: TaskDraft): TaskDraft {
 
 export function taskDraftSafetyRecord(
   draft: TaskDraft,
-  savedAt = Date.now(),
+  savedAt = draft.lastEditedAt,
 ): DraftSafetyRecord | null {
   const changes = taskDraftPatch(draft);
-  if (taskPatchIsEmpty(changes)) return null;
+  if (
+    taskPatchIsEmpty(changes)
+    || savedAt === null
+    || !Number.isFinite(savedAt)
+    || savedAt < 0
+  ) {
+    return null;
+  }
   return {
     schema: 1,
     taskId: draft.taskId,
@@ -465,6 +490,7 @@ function validSafetyDraftValue(
 
 export function parseTaskDraftSafetyRecord(
   raw: string | null,
+  nowMs = Date.now(),
 ): DraftSafetyRecord | null {
   if (!raw) return null;
   try {
@@ -480,6 +506,9 @@ export function parseTaskDraftSafetyRecord(
       || typeof parsed.savedAt !== "number"
       || !Number.isFinite(parsed.savedAt)
       || parsed.savedAt < 0
+      || !Number.isFinite(nowMs)
+      || parsed.savedAt - nowMs > TASK_DRAFT_SAFETY_FUTURE_SKEW_MS
+      || nowMs - parsed.savedAt >= TASK_DRAFT_SAFETY_TTL_MS
     ) {
       return null;
     }
@@ -542,6 +571,7 @@ export function recoverTaskDraft(
   const recovered = editTaskDraft(
     createTaskDraft(serverTask, currentVersion),
     record.changes,
+    record.savedAt,
   );
   const versionMismatch =
     record.baseVersion !== null
@@ -556,7 +586,7 @@ export function recoverTaskDraft(
     ? setTaskDraftStatus(
       visibleRecovery,
       "conflict",
-      new Error("저장되지 않은 변경이 이전 서버 버전을 기준으로 합니다."),
+      new Error(t("저장되지 않은 변경이 이전 서버 버전을 기준으로 합니다.")),
     )
     : visibleRecovery;
 }

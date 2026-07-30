@@ -3,6 +3,7 @@ import {
   type Session,
   type SupabaseClient,
 } from "@supabase/supabase-js";
+import { translate as t } from "./i18n";
 
 export const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? "")
   .trim()
@@ -622,7 +623,9 @@ function scheduleLegacySessionRevocation(
 export function getSupabaseClient(): SupabaseClient {
   if (!supabaseUrl || !supabasePublishableKey) {
     throw new Error(
-      "Supabase 연결 정보가 없습니다. VITE_SUPABASE_URL과 VITE_SUPABASE_PUBLISHABLE_KEY를 설정하세요.",
+      t(
+        "Supabase 연결 정보가 없습니다. VITE_SUPABASE_URL과 VITE_SUPABASE_PUBLISHABLE_KEY를 설정하세요.",
+      ),
     );
   }
 

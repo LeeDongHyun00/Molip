@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+
+import ts from "typescript";
+import { createServer } from "vite";
+
+const projectRoot = path.resolve(
+  path.dirname(new URL(import.meta.url).pathname),
+  "..",
+);
+
+function placeholders(value) {
+  return [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)]
+    .map((match) => match[1])
+    .sort();
+}
+
+async function sourceFiles(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "locales") files.push(...await sourceFiles(target));
+    } else if (/\.(?:js|ts|tsx)$/.test(entry.name)) {
+      files.push(target);
+    }
+  }
+  return files;
+}
+
+function translatedKoreanLiterals(source, fileName) {
+  const scriptKind = fileName.endsWith(".tsx")
+    ? ts.ScriptKind.TSX
+    : fileName.endsWith(".ts")
+      ? ts.ScriptKind.TS
+      : ts.ScriptKind.JS;
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
+  const literals = [];
+
+  function visit(node) {
+    if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && ["t", "translate", "translateMessage"].includes(node.expression.text)
+      && node.arguments.length > 0
+      && (
+        ts.isStringLiteral(node.arguments[0])
+        || ts.isNoSubstitutionTemplateLiteral(node.arguments[0])
+      )
+      && /[가-힣]/.test(node.arguments[0].text)
+    ) {
+      literals.push(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sourceFile);
+  return literals;
+}
+
+test("all locale catalogs have identical keys and placeholders", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const locales = ["en", "ja", "zh-CN"];
+    const expectedKeys = Object.keys(messages.en).sort();
+    assert.ok(expectedKeys.length > 500);
+
+    for (const locale of locales) {
+      assert.deepEqual(Object.keys(messages[locale]).sort(), expectedKeys);
+      for (const key of expectedKeys) {
+        assert.equal(typeof messages[locale][key], "string");
+        assert.notEqual(messages[locale][key].trim(), "");
+        assert.deepEqual(
+          placeholders(messages[locale][key]),
+          placeholders(key),
+          `${locale} placeholders differ for: ${key}`,
+        );
+      }
+    }
+  } finally {
+    await vite.close();
+  }
+});
+
+test("catalog merging rejects divergent duplicates instead of silently overwriting", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { mergeMessageSegments, messages } =
+      await vite.ssrLoadModule("/src/locales/index.ts");
+    const first = {
+      name: "first",
+      messages: {
+        en: { shared: "Same" },
+        ja: { shared: "同じ" },
+        "zh-CN": { shared: "相同" },
+      },
+    };
+    const identical = {
+      name: "identical",
+      messages: {
+        en: { shared: "Same" },
+        ja: { shared: "同じ" },
+        "zh-CN": { shared: "相同" },
+      },
+    };
+    assert.deepEqual(mergeMessageSegments([first, identical]), {
+      en: { shared: "Same" },
+      ja: { shared: "同じ" },
+      "zh-CN": { shared: "相同" },
+    });
+    assert.throws(
+      () => mergeMessageSegments([
+        first,
+        {
+          name: "conflicting",
+          messages: {
+            en: { shared: "Different" },
+            ja: { shared: "同じ" },
+            "zh-CN": { shared: "相同" },
+          },
+        },
+      ]),
+      /Conflicting en translation.*shared.*first and conflicting/,
+    );
+
+    assert.equal(messages.en["전체"], "All");
+    assert.equal(messages.en["전체 합계"], "total");
+    const reportSource = await readFile(
+      path.join(projectRoot, "src/components/ReportSurfaces.tsx"),
+      "utf8",
+    );
+    const taskSource = await readFile(
+      path.join(projectRoot, "src/components/TaskSurfaces.tsx"),
+      "utf8",
+    );
+    assert.match(reportSource, /t\("전체 합계"\)/);
+    assert.match(taskSource, /t\("전체"\)/);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("every static Korean translation call is present in every catalog", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const files = await sourceFiles(path.join(projectRoot, "src"));
+    const missing = [];
+    for (const file of files) {
+      const source = await readFile(file, "utf8");
+      for (const key of translatedKoreanLiterals(source, file)) {
+        for (const locale of ["en", "ja", "zh-CN"]) {
+          if (!(key in messages[locale])) {
+            missing.push(`${locale}: ${path.relative(projectRoot, file)}: ${key}`);
+          }
+        }
+      }
+    }
+    assert.deepEqual(missing, []);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("locale normalization supports common English, Japanese, Korean, and Simplified Chinese tags", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { normalizeLocale } = await vite.ssrLoadModule("/src/i18n.tsx");
+    assert.equal(normalizeLocale("ko-KR"), "ko");
+    assert.equal(normalizeLocale("en_GB"), "en");
+    assert.equal(normalizeLocale("ja-JP"), "ja");
+    assert.equal(normalizeLocale("zh"), "zh-CN");
+    assert.equal(normalizeLocale("zh_Hans_CN"), "zh-CN");
+    assert.equal(normalizeLocale("zh-SG"), "zh-CN");
+    assert.equal(normalizeLocale("zh-Hant-TW", "en"), "en");
+  } finally {
+    await vite.close();
+  }
+});

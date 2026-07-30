@@ -8,6 +8,11 @@ import {
   formatDuration,
 } from "../domain.js";
 import {
+  intlLocale,
+  translate as t,
+  useI18n,
+} from "../i18n";
+import {
   canonicalReportAnchor,
   reportNavigationLabel,
 } from "../reportCache.js";
@@ -24,10 +29,19 @@ function formatCivilDate(
 ): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
-  return new Intl.DateTimeFormat("ko-KR", {
+  return new Intl.DateTimeFormat(intlLocale(), {
     timeZone: "UTC",
     ...options,
   }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function calendarWeekdays(): string[] {
+  return Array.from({ length: 7 }, (_, index) =>
+    new Intl.DateTimeFormat(intlLocale(), {
+      weekday: "short",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(2024, 0, 1 + index)))
+  );
 }
 
 function reportRangeTitle(
@@ -94,6 +108,7 @@ export function TaskActivityCalendar({
   onToday(): void;
   onSelectDay(date: string): void;
 }) {
+  useI18n();
   const summary = report?.summary ?? {
     total_tasks: 0,
     completed_tasks: 0,
@@ -116,7 +131,11 @@ export function TaskActivityCalendar({
           <h2 id="activity-title">{reportRangeTitle(report, period, anchor)}</h2>
         </div>
         <div className="activity-toolbar-actions">
-          <div className="period-switch" role="group" aria-label="기록 기간 선택">
+          <div
+            className="period-switch"
+            role="group"
+            aria-label={t("기록 기간 선택")}
+          >
             {(["day", "week", "month"] as ReportPeriod[]).map((value) => (
               <button
                 key={value}
@@ -124,7 +143,7 @@ export function TaskActivityCalendar({
                 aria-pressed={period === value}
                 onClick={() => onPeriodChange(value)}
               >
-                {reportPeriodNames[value]}
+                {t(reportPeriodNames[value])}
               </button>
             ))}
           </div>
@@ -132,7 +151,9 @@ export function TaskActivityCalendar({
             <button
               type="button"
               onClick={() => onMove(-1)}
-              aria-label={`이전 ${reportPeriodNames[period]}`}
+              aria-label={t("이전 {period}", {
+                period: t(reportPeriodNames[period]),
+              })}
             >
               ←
             </button>
@@ -140,14 +161,16 @@ export function TaskActivityCalendar({
               type="button"
               className="calendar-navigation-current"
               onClick={onToday}
-              title="현재 기간으로 이동"
+              title={t("현재 기간으로 이동")}
             >
               {navigationLabel}
             </button>
             <button
               type="button"
               onClick={() => onMove(1)}
-              aria-label={`다음 ${reportPeriodNames[period]}`}
+              aria-label={t("다음 {period}", {
+                period: t(reportPeriodNames[period]),
+              })}
             >
               →
             </button>
@@ -162,17 +185,17 @@ export function TaskActivityCalendar({
           <dl className="activity-summary">
             <div className="is-total">
               <span className="activity-summary-icon" aria-hidden="true">◇</span>
-              <dt>전체 업무</dt>
+              <dt>{t("전체 업무")}</dt>
               <dd>{summary.total_tasks}</dd>
             </div>
             <div className="is-completed">
               <span className="activity-summary-icon" aria-hidden="true">✓</span>
-              <dt>완료</dt>
+              <dt>{t("완료")}</dt>
               <dd>{summary.completed_tasks}</dd>
             </div>
             <div className="is-incomplete">
               <span className="activity-summary-icon" aria-hidden="true">○</span>
-              <dt>미완료</dt>
+              <dt>{t("미완료")}</dt>
               <dd>{summary.incomplete_tasks}</dd>
             </div>
           </dl>
@@ -184,13 +207,19 @@ export function TaskActivityCalendar({
             >
               <div className="focus-report-total">
                 <small id="focus-report-title">
-                  {period === "day" ? "일간 집중 시간" : "주간 집중 시간"}
+                  {period === "day"
+                    ? t("일간 집중 시간")
+                    : t("주간 집중 시간")}
                 </small>
                 <strong>{formatDuration(focusReport.total_seconds)}</strong>
-                <span>완료한 업무 {focusReport.completed_tasks}개</span>
+                <span>
+                  {t("완료한 업무 {count}개", {
+                    count: focusReport.completed_tasks,
+                  })}
+                </span>
               </div>
               <div className="focus-report-tasks">
-                <span>할 일별 누적</span>
+                <span>{t("할 일별 누적")}</span>
                 {focusReport.tasks.length ? (
                   <ul>
                     {focusReport.tasks.map((task) => (
@@ -201,7 +230,7 @@ export function TaskActivityCalendar({
                     ))}
                   </ul>
                 ) : (
-                  <p>이 기간의 집중 기록이 없습니다.</p>
+                  <p>{t("이 기간의 집중 기록이 없습니다.")}</p>
                 )}
               </div>
             </section>
@@ -211,10 +240,10 @@ export function TaskActivityCalendar({
             <div
               className="month-calendar"
               role="group"
-              aria-label="월간 업무 달력"
+              aria-label={t("월간 업무 달력")}
             >
               <div className="calendar-weekdays" aria-hidden="true">
-                {["월", "화", "수", "목", "금", "토", "일"].map((day) => (
+                {calendarWeekdays().map((day) => (
                   <span key={day}>{day}</span>
                 ))}
               </div>
@@ -238,25 +267,36 @@ export function TaskActivityCalendar({
                           : "",
                       ].filter(Boolean).join(" ")}
                       onClick={() => onSelectDay(day.date)}
-                      aria-label={`${
-                        formatCivilDate(day.date, {
-                          month: "long",
-                          day: "numeric",
-                          weekday: "long",
-                        })
-                      }: 전체 ${day.total_tasks}개, 완료 ${
-                        day.completed_tasks
-                      }개, 미완료 ${day.incomplete_tasks}개`}
+                      aria-label={t(
+                        "{date}: 전체 {total}개, 완료 {completed}개, 미완료 {incomplete}개",
+                        {
+                          date: formatCivilDate(day.date, {
+                            month: "long",
+                            day: "numeric",
+                            weekday: "long",
+                          }),
+                          total: day.total_tasks,
+                          completed: day.completed_tasks,
+                          incomplete: day.incomplete_tasks,
+                        },
+                      )}
                     >
                       <time dateTime={day.date}>
                         {Number(day.date.slice(-2))}
                       </time>
-                      <strong>{day.total_tasks ? `${day.total_tasks}개` : "–"}</strong>
+                      <strong>
+                        {day.total_tasks
+                          ? t("{count}개", { count: day.total_tasks })
+                          : "–"}
+                      </strong>
                       <span><i style={{ width: `${ratio}%` }} /></span>
                       <small>
                         {day.total_tasks
-                          ? `${day.completed_tasks}/${day.total_tasks} 완료`
-                          : "계획 없음"}
+                          ? t("{completed}/{total} 완료", {
+                              completed: day.completed_tasks,
+                              total: day.total_tasks,
+                            })
+                          : t("계획 없음")}
                       </small>
                     </button>
                   );
@@ -288,13 +328,13 @@ export function TaskActivityCalendar({
                       </strong>
                     </span>
                     <span className="day-count">
-                      <b>{day.total_tasks}</b> 전체
+                      <b>{day.total_tasks}</b> {t("전체 합계")}
                     </span>
                     <span className="day-count is-completed">
-                      <b>{day.completed_tasks}</b> 완료
+                      <b>{day.completed_tasks}</b> {t("완료")}
                     </span>
                     <span className="day-count is-incomplete">
-                      <b>{day.incomplete_tasks}</b> 미완료
+                      <b>{day.incomplete_tasks}</b> {t("미완료")}
                     </span>
                     <span className="day-progress">
                       <i style={{ width: `${ratio}%` }} />
@@ -309,7 +349,7 @@ export function TaskActivityCalendar({
       {loading && !initialLoading ? (
         <span className="activity-loading" role="status">
           <i aria-hidden="true" />
-          <span className="visually-hidden">기록 갱신 중</span>
+          <span className="visually-hidden">{t("기록 갱신 중")}</span>
         </span>
       ) : null}
     </section>

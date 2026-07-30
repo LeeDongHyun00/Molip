@@ -27,13 +27,17 @@ import {
   taskScheduleEndMs,
 } from "../focus.js";
 import {
+  formatNumber,
+  intlLocale,
+  translate as t,
+} from "../i18n";
+import {
   ScheduleDateControl,
   ScheduleOptionsFields,
   type ScheduleOptionsFieldErrors,
   type ScheduleOptionsValue,
 } from "../ScheduleFields";
 import {
-  parseIsoDate,
   plannedMinutesBetween,
   plannedTaskMinutes,
   resolveScheduleTiming,
@@ -94,7 +98,13 @@ function scheduleOptionsPatchForModeTransition(
 }
 
 function priorityName(priority: number): string {
-  return ["없음", "낮음", "보통", "높음", "긴급"][priority] ?? String(priority);
+  return [
+    t("없음"),
+    t("낮음"),
+    t("보통"),
+    t("높음"),
+    t("긴급"),
+  ][priority] ?? formatNumber(priority);
 }
 
 function taskToInput(task: Task): TaskInput {
@@ -127,7 +137,7 @@ function formatCivilDate(
 ): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
-  return new Intl.DateTimeFormat("ko-KR", {
+  return new Intl.DateTimeFormat(intlLocale(), {
     timeZone: "UTC",
     ...options,
   }).format(new Date(Date.UTC(year, month - 1, day)));
@@ -237,7 +247,7 @@ function TaskFormFields({
   return (
     <div className="form-grid">
       <label className="wide" htmlFor={`${idPrefix}-title`}>
-        제목
+        {t("제목")}
         <input
           id={`${idPrefix}-title`}
           required
@@ -247,7 +257,7 @@ function TaskFormFields({
         />
       </label>
       <label htmlFor={`${idPrefix}-project`}>
-        프로젝트
+        {t("프로젝트")}
         <select
           id={`${idPrefix}-project`}
           value={values.project_id ?? ""}
@@ -255,29 +265,29 @@ function TaskFormFields({
             onChange({ ...values, project_id: event.target.value || null })
           }
         >
-          <option value="">없음</option>
+          <option value="">{t("없음")}</option>
           {projects.map((project) => (
             <option key={project.id} value={project.id}>{project.name}</option>
           ))}
         </select>
       </label>
       <label htmlFor={`${idPrefix}-priority`}>
-        우선순위
+        {t("우선순위")}
         <select
           id={`${idPrefix}-priority`}
           value={values.priority ?? 0}
           onChange={(event) => onChange({ ...values, priority: Number(event.target.value) })}
         >
-          <option value="0">없음</option>
-          <option value="1">낮음</option>
-          <option value="2">보통</option>
-          <option value="3">높음</option>
-          <option value="4">긴급</option>
+          <option value="0">{t("없음")}</option>
+          <option value="1">{t("낮음")}</option>
+          <option value="2">{t("보통")}</option>
+          <option value="3">{t("높음")}</option>
+          <option value="4">{t("긴급")}</option>
         </select>
       </label>
       {showDateControl && !values.scheduled_date ? (
         <div className="form-schedule-date wide">
-          <span>일정</span>
+          <span>{t("일정")}</span>
           <button
             type="button"
             className="text-button"
@@ -291,7 +301,7 @@ function TaskFormFields({
               duration_minutes: values.duration_minutes ?? 30,
             })}
           >
-            일정 추가
+            {t("일정 추가")}
           </button>
         </div>
       ) : null}
@@ -299,7 +309,7 @@ function TaskFormFields({
         <>
           {showDateControl ? (
             <div className="form-schedule-date wide">
-              <span>날짜</span>
+              <span>{t("날짜")}</span>
               <ScheduleDateControl
                 compact
                 value={values.scheduled_date}
@@ -327,7 +337,7 @@ function TaskFormFields({
                   repeat_end_count: null,
                 })}
               >
-                일정 없음
+                {t("일정 없음")}
               </button>
             </div>
           ) : null}
@@ -344,7 +354,7 @@ function TaskFormFields({
                   className="schedule-options-field"
                   htmlFor={`${idPrefix}-schedule-start`}
                 >
-                  <span>시작 시각</span>
+                  <span>{t("시작 시각")}</span>
                   <input
                     id={`${idPrefix}-schedule-start`}
                     className="schedule-options-input"
@@ -362,9 +372,11 @@ function TaskFormFields({
                   htmlFor={`${idPrefix}-schedule-end`}
                 >
                   <span>
-                    종료 시각
+                    {t("종료 시각")}
                     {scheduleOptions.end_day_offset === 1 ? (
-                      <small className="schedule-next-day-hint">다음 날</small>
+                      <small className="schedule-next-day-hint">
+                        {t("다음 날")}
+                      </small>
                     ) : null}
                   </span>
                   <input
@@ -392,7 +404,7 @@ function TaskFormFields({
         </>
       ) : null}
       <label className="wide" htmlFor={`${idPrefix}-notes`}>
-        메모
+        {t("메모")}
         <textarea
           id={`${idPrefix}-notes`}
           rows={2}
@@ -486,7 +498,12 @@ export function NewTaskForm({
     setCreateKey(newIdempotencyKey());
   }, [emptyTask]);
 
-  const dateParts = parseIsoDate(values.scheduled_date);
+  const headingDate = values.scheduled_date
+    ? formatCivilDate(values.scheduled_date, {
+        month: "long",
+        day: "numeric",
+      })
+    : null;
   const plannedMinutes = values.schedule_input_mode === "duration"
     ? values.duration_minutes ?? null
     : plannedMinutesBetween(
@@ -499,7 +516,9 @@ export function NewTaskForm({
   return (
     <section className="task-composer" aria-labelledby="new-task-heading">
       <h2 id="new-task-heading">
-        새 할 일을 {dateParts ? `${dateParts.month}월 ${dateParts.day}일에` : ""} 추가
+        {headingDate
+          ? t("새 할 일을 {date}에 추가", { date: headingDate })
+          : t("새 할 일 추가")}
       </h2>
       <ScheduleDateControl
         value={values.scheduled_date ?? today}
@@ -544,7 +563,7 @@ export function NewTaskForm({
         />
         {!scheduleValidation.valid ? (
           <p className="error" role="alert">
-            {Object.values(scheduleValidation.errors)[0]}
+            {t(Object.values(scheduleValidation.errors)[0] ?? "")}
           </p>
         ) : null}
         <button
@@ -556,7 +575,7 @@ export function NewTaskForm({
             || !scheduleValidation.valid
           }
         >
-          할 일 추가
+          {t("할 일 추가")}
         </button>
       </form>
     </section>
@@ -581,7 +600,7 @@ export function TaskFiltersForm({
   return (
     <form
       className="filter-form"
-      aria-label="할 일 검색 및 필터"
+      aria-label={t("할 일 검색 및 필터")}
       onSubmit={(event) => {
         event.preventDefault();
         void onApply(draft);
@@ -589,11 +608,13 @@ export function TaskFiltersForm({
     >
       <div className="find-search-control">
         <img src="/assets/figma/nav-search.svg" alt="" />
-        <label className="visually-hidden" htmlFor="find-query">할 일 검색</label>
+        <label className="visually-hidden" htmlFor="find-query">
+          {t("할 일 검색")}
+        </label>
         <input
           id="find-query"
           type="search"
-          placeholder="제목이나 메모로 검색"
+          placeholder={t("제목이나 메모로 검색")}
           autoComplete="off"
           value={draft.q}
           onChange={(event) => setDraft({ ...draft, q: event.target.value })}
@@ -602,7 +623,7 @@ export function TaskFiltersForm({
           <button
             type="button"
             className="find-search-clear"
-            aria-label="검색어 지우기"
+            aria-label={t("검색어 지우기")}
             onClick={() => setDraft({ ...draft, q: "" })}
           >
             ×
@@ -611,55 +632,55 @@ export function TaskFiltersForm({
       </div>
       <div className="find-filter-row">
         <label>
-          <span>프로젝트</span>
+          <span>{t("프로젝트")}</span>
           <select
             value={draft.projectId}
             onChange={(event) => setDraft({ ...draft, projectId: event.target.value })}
           >
-            <option value="">전체</option>
+            <option value="">{t("전체")}</option>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>{project.name}</option>
             ))}
           </select>
         </label>
         <label>
-          <span>상태</span>
+          <span>{t("상태")}</span>
           <select
             value={draft.completion}
             onChange={(event) =>
               setDraft({ ...draft, completion: event.target.value as CompletionFilter })
             }
           >
-            <option value="all">전체</option>
-            <option value="open">미완료</option>
-            <option value="done">완료</option>
+            <option value="all">{t("전체")}</option>
+            <option value="open">{t("미완료")}</option>
+            <option value="done">{t("완료")}</option>
           </select>
         </label>
         <label>
-          <span>우선순위</span>
+          <span>{t("우선순위")}</span>
           <select
             value={draft.priority}
             onChange={(event) => setDraft({ ...draft, priority: event.target.value })}
           >
-            <option value="">전체</option>
-            <option value="0">없음</option>
-            <option value="1">낮음</option>
-            <option value="2">보통</option>
-            <option value="3">높음</option>
-            <option value="4">긴급</option>
+            <option value="">{t("전체")}</option>
+            <option value="0">{t("없음")}</option>
+            <option value="1">{t("낮음")}</option>
+            <option value="2">{t("보통")}</option>
+            <option value="3">{t("높음")}</option>
+            <option value="4">{t("긴급")}</option>
           </select>
         </label>
         <div className="find-today-field">
-          <span>날짜</span>
+          <span>{t("날짜")}</span>
           <button
             type="button"
             className="find-today-toggle"
-            aria-label="오늘 일정만"
+            aria-label={t("오늘 일정만")}
             aria-pressed={draft.today}
             onClick={() => setDraft({ ...draft, today: !draft.today })}
           >
             <span className="find-today-calendar" aria-hidden="true" />
-            <strong>오늘</strong>
+            <strong>{t("오늘")}</strong>
             <span className="find-today-switch" aria-hidden="true">
               <i />
             </span>
@@ -667,7 +688,7 @@ export function TaskFiltersForm({
         </div>
         <div className="button-row">
           <button className="find-submit" disabled={busy}>
-            {busy ? "검색 중…" : "검색"}
+            {busy ? t("검색 중…") : t("검색")}
           </button>
           <button
             type="button"
@@ -678,7 +699,7 @@ export function TaskFiltersForm({
               void onApply(cleared);
             }}
           >
-            초기화
+            {t("초기화")}
           </button>
         </div>
       </div>
@@ -794,8 +815,13 @@ export function TaskList(props: TaskListProps) {
     <section className="today-list" aria-labelledby="tasks-title">
       <div className="list-heading">
         <div>
-          <h2 id="tasks-title">{props.title ?? "할 일"}</h2>
-          <p>{openCount}개 남음 · 예상 {estimatedMinutes}분</p>
+          <h2 id="tasks-title">{props.title ?? t("할 일")}</h2>
+          <p>
+            {t("{count}개 남음 · 예상 {minutes}분", {
+              count: formatNumber(openCount),
+              minutes: formatNumber(estimatedMinutes),
+            })}
+          </p>
         </div>
         <div
           className={[
@@ -815,13 +841,19 @@ export function TaskList(props: TaskListProps) {
             aria-label={
               props.compact && props.selectedTaskIds.size > 0
                 ? undefined
-                : `전체 ${props.tasks.length}개 중 ${completedCount}개 완료`
+                : t("전체 {total}개 중 {completed}개 완료", {
+                    total: formatNumber(props.tasks.length),
+                    completed: formatNumber(completedCount),
+                  })
             }
           >
             <span>
               {props.tasks.length
-                ? `${completedCount}/${props.tasks.length} 완료`
-                : "계획 없음"}
+                ? t("{completed}/{total} 완료", {
+                    completed: formatNumber(completedCount),
+                    total: formatNumber(props.tasks.length),
+                  })
+                : t("계획 없음")}
             </span>
             <span className="list-progress-track" aria-hidden="true">
               <span style={{ width: `${completionRatio}%` }} />
@@ -831,13 +863,17 @@ export function TaskList(props: TaskListProps) {
             <button
               type="button"
               className="list-selection-delete"
-              aria-label={`선택한 할 일 ${props.selectedTaskIds.size}개 삭제`}
+              aria-label={t("선택한 할 일 {count}개 삭제", {
+                count: formatNumber(props.selectedTaskIds.size),
+              })}
               disabled={props.busy}
               onClick={() => void props.onDeleteSelected()}
             >
               <TrashIcon />
-              <span>삭제</span>
-              <small aria-hidden="true">{props.selectedTaskIds.size}</small>
+              <span>{t("삭제")}</span>
+              <small aria-hidden="true">
+                {formatNumber(props.selectedTaskIds.size)}
+              </small>
             </button>
           ) : null}
         </div>
@@ -845,7 +881,7 @@ export function TaskList(props: TaskListProps) {
       {props.tasks.length === 0 ? (
         <div className="empty-state">
           <span aria-hidden="true">✓</span>
-          <h3>할 일이 없습니다</h3>
+          <h3>{t("할 일이 없습니다")}</h3>
         </div>
       ) : null}
       {props.tasks.length ? (
@@ -862,8 +898,12 @@ export function TaskList(props: TaskListProps) {
                   key="overdue-heading"
                   className="task-list-group-heading"
                 >
-                  <span>지난 할 일</span>
-                  <small>{overdueTasks.length}개</small>
+                  <span>{t("지난 할 일")}</span>
+                  <small>
+                    {t("{count}개", {
+                      count: formatNumber(overdueTasks.length),
+                    })}
+                  </small>
                 </li>
               );
             }
@@ -895,10 +935,10 @@ export type DayOffset = -1 | 0 | 1;
 
 export function relativeDayName(
   offset: DayOffset,
-): "어제" | "오늘" | "내일" {
-  if (offset < 0) return "어제";
-  if (offset > 0) return "내일";
-  return "오늘";
+): string {
+  if (offset < 0) return t("어제");
+  if (offset > 0) return t("내일");
+  return t("오늘");
 }
 
 function DaySwitchButton({
@@ -920,7 +960,7 @@ function DaySwitchButton({
       type="button"
       className={`day-switch-button day-switch-${direction}`}
       onClick={() => onSelect(offset)}
-      aria-label={`${name} 계획 보기`}
+      aria-label={t("{day} 계획 보기", { day: name })}
     >
       <span className="day-switch-chevron" aria-hidden="true" />
       <span className="day-switch-copy">
@@ -933,7 +973,7 @@ function DaySwitchButton({
           })}
         </strong>
       </span>
-      <span className="day-switch-count">{tasks.length}</span>
+      <span className="day-switch-count">{formatNumber(tasks.length)}</span>
     </button>
   );
 }
@@ -985,8 +1025,8 @@ export function DayPlanner({
   return (
     <section
       className={`day-planner ${dragging ? "is-dragging" : ""}`}
-      aria-label={`${relativeDayName(dayOffset)} 계획`}
-      aria-roledescription="날짜 계획 캐러셀"
+      aria-label={t("{day} 계획", { day: relativeDayName(dayOffset) })}
+      aria-roledescription={t("날짜 계획 캐러셀")}
       aria-describedby="day-planner-help"
       tabIndex={0}
       style={{ "--day-drag-x": `${dragX}px` } as CSSProperties}
@@ -1050,14 +1090,17 @@ export function DayPlanner({
       }}
     >
       <span className="visually-hidden" id="day-planner-help">
-        좌우로 드래그하거나, 캐러셀 자체에 초점을 맞춘 뒤 왼쪽·오른쪽
-        방향키로 어제와 내일 계획을 볼 수 있습니다. Home 키는 오늘로
-        돌아옵니다.
+        {t(
+          "좌우로 드래그하거나, 캐러셀 자체에 초점을 맞춘 뒤 왼쪽·오른쪽 방향키로 어제와 내일 계획을 볼 수 있습니다. Home 키는 오늘로 돌아옵니다.",
+        )}
       </span>
       <span className="visually-hidden" aria-live="polite">
-        {relativeDayName(dayOffset)} 계획, 업무 {currentTasks.length}개
+        {t("{day} 계획, 업무 {count}개", {
+          day: relativeDayName(dayOffset),
+          count: formatNumber(currentTasks.length),
+        })}
       </span>
-      <nav className="day-switcher" aria-label="날짜 계획 이동">
+      <nav className="day-switcher" aria-label={t("날짜 계획 이동")}>
         {previousOffset !== null ? (
           <DaySwitchButton
             direction="previous"
@@ -1091,7 +1134,7 @@ export function DayPlanner({
       <div className="day-current-panel">
         <TaskList
           {...taskListProps}
-          title={`${relativeDayName(dayOffset)}의 할 일`}
+          title={t("{day}의 할 일", { day: relativeDayName(dayOffset) })}
           tasks={currentTasks}
         />
       </div>
@@ -1145,7 +1188,7 @@ function TaskRow({
   const swipeActionsId = `task-${task.id}-swipe-actions`;
   const timeRange = task.start_time && task.end_time
     ? `${task.start_time.slice(0, 5)}–${
-        task.end_day_offset === 1 ? "다음 날 " : ""
+        task.end_day_offset === 1 ? `${t("다음 날")} ` : ""
       }${task.end_time.slice(0, 5)}`
     : "";
   const schedule = task.scheduled_date
@@ -1154,22 +1197,24 @@ function TaskRow({
         timeRange,
       ].filter(Boolean).join(" · ")
     : task.due_at
-      ? formatDateTimeInTimeZone(task.due_at, timezone)
+      ? formatDateTimeInTimeZone(task.due_at, timezone, intlLocale())
       : "";
   const stoppedCountdown = taskCountdownState(task, {
     elapsedSeconds: task.tracked_seconds,
     timeZone: timezone,
   });
   const remainingDuration = formatDuration(stoppedCountdown.remainingSeconds);
-  const remainingLabel = `${
-    remainingDuration.startsWith("00:")
+  const remainingLabel = t("{duration} 남음", {
+    duration: remainingDuration.startsWith("00:")
       ? remainingDuration.slice(3)
-      : remainingDuration
-  } 남음`;
+      : remainingDuration,
+  });
   const durationLabel =
     !isTimed && task.tracked_seconds > 0 && stoppedCountdown.available
       ? remainingLabel
-      : `${plannedTaskMinutes(task)}분`;
+      : t("{minutes}분", {
+          minutes: formatNumber(plannedTaskMinutes(task)),
+        });
 
   function clampSwipeOffset(value: number) {
     return Math.max(-TASK_SWIPE_REVEAL_PX, Math.min(8, value));
@@ -1228,35 +1273,38 @@ function TaskRow({
             className="task-swipe-action task-swipe-edit"
             tabIndex={swipeOpen ? 0 : -1}
             disabled={taskBusy}
-            aria-label={`${task.title} 편집`}
+            aria-label={t("{title} 편집", { title: task.title })}
             onClick={() => {
               onSwipeClose();
               onEdit(task);
             }}
           >
             <PencilIcon />
-            <span>편집</span>
+            <span>{t("편집")}</span>
           </button>
           <button
             type="button"
             className="task-swipe-action task-swipe-delete"
             tabIndex={swipeOpen ? 0 : -1}
             disabled={taskBusy || isTimed}
-            aria-label={`${task.title} 삭제`}
+            aria-label={t("{title} 삭제", { title: task.title })}
             onClick={() => {
               onSwipeClose();
               void onDelete(task);
             }}
           >
             <TrashIcon />
-            <span>삭제</span>
+            <span>{t("삭제")}</span>
           </button>
         </div>
       ) : null}
       <div className="task-swipe-surface">
         <label className="task-check">
           <span className="visually-hidden">
-            {task.title} {task.completed_at ? "완료 취소" : "완료"}
+            {t(
+              task.completed_at ? "{title} 완료 취소" : "{title} 완료",
+              { title: task.title },
+            )}
           </span>
           <input
             type="checkbox"
@@ -1274,10 +1322,14 @@ function TaskRow({
           aria-controls={swipeActionsVisible ? swipeActionsId : undefined}
           aria-label={[
             task.title,
-            task.priority > 0 ? `중요도 ${priorityName(task.priority)}` : "",
-            overdue ? "종료 시간 지남" : "",
-            isSelected ? "선택 해제" : "선택",
-            compact ? "왼쪽으로 밀면 편집과 삭제 작업 표시" : "",
+            task.priority > 0
+              ? t("중요도 {priority}", {
+                  priority: priorityName(task.priority),
+                })
+              : "",
+            overdue ? t("종료 시간 지남") : "",
+            isSelected ? t("선택 해제") : t("선택"),
+            compact ? t("왼쪽으로 밀면 편집과 삭제 작업 표시") : "",
           ].filter(Boolean).join(", ")}
           onPointerDown={(event) => {
             if (!compact || event.button !== 0 || taskBusy) return;
@@ -1338,17 +1390,21 @@ function TaskRow({
               {isTimed ? (
                 <span className="active-task-indicator">
                   <i aria-hidden="true" />
-                  집중 중
+                  {t("집중 중")}
                 </span>
               ) : null}
             </span>
             <span className="task-subline">
-              <span>{project?.name ?? "개인"}</span>
+              <span>{project?.name ?? t("개인")}</span>
               {task.priority > 0 ? (
                 <span
                   className={`task-priority priority-${task.priority}`}
-                  aria-label={`중요도 ${priorityName(task.priority)}`}
-                  title={`중요도 ${priorityName(task.priority)}`}
+                  aria-label={t("중요도 {priority}", {
+                    priority: priorityName(task.priority),
+                  })}
+                  title={t("중요도 {priority}", {
+                    priority: priorityName(task.priority),
+                  })}
                 >
                   <span className="task-priority-meter" aria-hidden="true">
                     <i />
@@ -1371,19 +1427,23 @@ function TaskRow({
           <span className="task-duration">
             <span>{durationLabel}</span>
             {task.tracked_seconds > 0 ? (
-              <small>{formatDuration(task.tracked_seconds)} 기록</small>
+              <small>
+                {t("{duration} 기록", {
+                  duration: formatDuration(task.tracked_seconds),
+                })}
+              </small>
             ) : null}
           </span>
         </button>
         <button
           type="button"
           className="task-focus-action"
-          aria-label={`${task.title} 집중 시작`}
+          aria-label={t("{title} 집중 시작", { title: task.title })}
           disabled={taskBusy || Boolean(currentTimer) || Boolean(task.completed_at)}
           onClick={() => void onStart(task)}
         >
           <span className="task-focus-icon" aria-hidden="true" />
-          <span>{isTimed ? "진행 중" : "집중"}</span>
+          <span>{isTimed ? t("진행 중") : t("집중")}</span>
         </button>
       </div>
     </li>
@@ -1455,25 +1515,29 @@ export function TaskSelectionBar({
     <div
       className="task-selection-bar"
       role="region"
-      aria-label={`선택한 할 일 ${count}개 작업`}
+      aria-label={t("선택한 할 일 {count}개 작업", {
+        count: formatNumber(count),
+      })}
     >
       <span className="task-selection-summary">
-        <span aria-hidden="true">{count}</span>
-        <strong>할 일</strong>
+        <span aria-hidden="true">{formatNumber(count)}</span>
+        <strong>{t("할 일")}</strong>
       </span>
       <div>
         <button type="button" className="text-button" onClick={onClear}>
-          닫기
+          {t("닫기")}
         </button>
         <button
           type="button"
           className="selection-delete-button"
           disabled={busy}
-          aria-label={`선택한 할 일 ${count}개 삭제`}
+          aria-label={t("선택한 할 일 {count}개 삭제", {
+            count: formatNumber(count),
+          })}
           onClick={() => void onDelete()}
         >
           <TrashIcon />
-          삭제
+          {t("삭제")}
         </button>
       </div>
     </div>
@@ -1786,16 +1850,24 @@ export function QuickEditPanel({
       >
         <div className="quick-panel-heading">
           <div>
-            <h2 id="quick-panel-title">빠른 편집</h2>
-            {selectedCount > 0 ? <p>할 일 {selectedCount}개</p> : null}
+            <h2 id="quick-panel-title">{t("빠른 편집")}</h2>
+            {selectedCount > 0 ? (
+              <p>
+                {t("할 일 {count}개", {
+                  count: formatNumber(selectedCount),
+                })}
+              </p>
+            ) : null}
           </div>
           <div className="quick-panel-heading-actions">
             <button
               type="button"
               className="icon-button quick-delete-button"
               disabled={busy || selectedCount === 0}
-              aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
-              title="선택한 할 일 삭제"
+              aria-label={t("선택한 할 일 {count}개 삭제", {
+                count: formatNumber(selectedCount),
+              })}
+              title={t("선택한 할 일 삭제")}
               onClick={() => void onDeleteSelected()}
             >
               <TrashIcon />
@@ -1805,7 +1877,7 @@ export function QuickEditPanel({
                 type="button"
                 className="icon-button"
                 onClick={finishClose}
-                aria-label="빠른 편집 닫기"
+                aria-label={t("빠른 편집 닫기")}
               >
                 ×
               </button>
@@ -1815,13 +1887,17 @@ export function QuickEditPanel({
         <div className="quick-panel-placeholder">
           {selectedCount > 1 ? (
             <>
-              <strong>할 일 {selectedCount}개</strong>
-              <p>편집하려면 할 일을 하나만 남겨 주세요.</p>
+              <strong>
+                {t("할 일 {count}개", {
+                  count: formatNumber(selectedCount),
+                })}
+              </strong>
+              <p>{t("편집하려면 할 일을 하나만 남겨 주세요.")}</p>
             </>
           ) : (
             <>
               <div className="panel-empty-orbit" aria-hidden="true"><span>●</span></div>
-              <strong>할 일을 선택하세요</strong>
+              <strong>{t("할 일을 선택하세요")}</strong>
             </>
           )}
         </div>
@@ -1864,20 +1940,29 @@ export function QuickEditPanel({
   );
   const scheduleSummary = currentEditing.scheduled_date
     ? currentEditing.schedule_input_mode === "duration"
-      ? `${currentEditing.start_time?.slice(0, 5) ?? "시작"} · ${currentEditing.duration_minutes ?? 0}분`
-      : `${currentEditing.start_time?.slice(0, 5) ?? "시작"}–${
-          currentEditing.end_day_offset === 1 ? "다음 날 " : ""
-        }${currentEditing.end_time?.slice(0, 5) ?? "종료"}`
-    : "일정 없음";
+      ? t("{start} · {minutes}분", {
+          start: currentEditing.start_time?.slice(0, 5) ?? t("시작"),
+          minutes: formatNumber(currentEditing.duration_minutes ?? 0),
+        })
+      : t("{start}–{nextDay}{end}", {
+          start: currentEditing.start_time?.slice(0, 5) ?? t("시작"),
+          nextDay:
+            currentEditing.end_day_offset === 1 ? `${t("다음 날")} ` : "",
+          end: currentEditing.end_time?.slice(0, 5)
+            ?? t("종료{context}", { context: "" }),
+        })
+    : t("일정 없음");
   const reminderSummary = currentEditing.reminder_enabled
-    ? `${currentEditing.reminder_offset_minutes ?? 0}분 전`
-    : "알림 없음";
+    ? t("{minutes}분 전", {
+        minutes: formatNumber(currentEditing.reminder_offset_minutes ?? 0),
+      })
+    : t("알림 없음");
   const repeatSummary = {
-    none: "반복 안 함",
-    daily: "매일",
-    weekly: "매주",
-    monthly: "매월",
-    yearly: "매년",
+    none: t("반복 안 함"),
+    daily: t("매일"),
+    weekly: t("매주"),
+    monthly: t("매월"),
+    yearly: t("매년"),
   }[currentEditing.repeat_frequency ?? "none"];
 
   function updateEditing(changes: Partial<TaskInput>) {
@@ -1985,17 +2070,19 @@ export function QuickEditPanel({
             id="quick-panel-title"
             tabIndex={compact ? -1 : undefined}
           >
-            빠른 편집
+            {t("빠른 편집")}
           </h2>
-          <p>저장 버튼을 눌러야 서버에 반영됩니다.</p>
+          <p>{t("저장 버튼을 눌러야 서버에 반영됩니다.")}</p>
         </div>
         <div className="quick-panel-heading-actions">
           <button
             type="button"
             className="icon-button quick-delete-button"
             disabled={busy || saving || isTimed || selectedCount === 0}
-            aria-label={`선택한 할 일 ${selectedCount}개 삭제`}
-            title="선택한 할 일 삭제"
+            aria-label={t("선택한 할 일 {count}개 삭제", {
+              count: formatNumber(selectedCount),
+            })}
+            title={t("선택한 할 일 삭제")}
             onClick={() => void onDeleteSelected()}
           >
             <TrashIcon />
@@ -2004,7 +2091,7 @@ export function QuickEditPanel({
             type="button"
             className="icon-button"
             onClick={finishClose}
-            aria-label="빠른 편집 닫기"
+            aria-label={t("빠른 편집 닫기")}
           >
             ×
           </button>
@@ -2019,16 +2106,16 @@ export function QuickEditPanel({
       >
         <span className="visually-hidden" role="status">
           {conflict
-            ? "다른 곳의 변경과 충돌했습니다."
+            ? t("다른 곳의 변경과 충돌했습니다.")
             : saving
-              ? "변경 사항을 저장하는 중입니다."
+              ? t("변경 사항을 저장하는 중입니다.")
               : dirty
-                ? "저장 버튼을 눌러야 반영되는 변경이 있습니다."
-                : "저장된 내용과 같습니다."}
+                ? t("저장 버튼을 눌러야 반영되는 변경이 있습니다.")
+                : t("저장된 내용과 같습니다.")}
         </span>
         {conflict ? (
           <div className="notice" role="alert">
-            <p>다른 기기나 탭에서 같은 할 일이 변경되었습니다.</p>
+            <p>{t("다른 기기나 탭에서 같은 할 일이 변경되었습니다.")}</p>
             <div className="button-row">
               <button
                 type="button"
@@ -2036,7 +2123,7 @@ export function QuickEditPanel({
                   draftSync.resolveConflict(task.id, "keep-local")
                 }
               >
-                내 변경 유지
+                {t("내 변경 유지")}
               </button>
               <button
                 type="button"
@@ -2044,20 +2131,22 @@ export function QuickEditPanel({
                   draftSync.resolveConflict(task.id, "accept-server")
                 }
               >
-                서버 변경 사용
+                {t("서버 변경 사용")}
               </button>
             </div>
           </div>
         ) : null}
         {draft?.recoveredFromSafetyStore && !conflict ? (
           <div className="notice recovery-notice" role="status">
-            <p>이 브라우저에 남아 있던 저장 전 변경을 복구했습니다.</p>
+            <p>
+              {t("이 브라우저에 남아 있던 저장 전 변경을 복구했습니다.")}
+            </p>
             <button
               type="button"
               className="text-button"
               onClick={() => draftSync.discardDraft(task.id)}
             >
-              복구본 버리기
+              {t("복구본 버리기")}
             </button>
           </div>
         ) : null}
@@ -2065,40 +2154,52 @@ export function QuickEditPanel({
           className="quick-edit-fieldset"
           disabled={saving}
           aria-busy={saving}
-          aria-label="빠른 편집 입력"
+          aria-label={t("빠른 편집 입력")}
         >
-          <legend className="visually-hidden">빠른 편집 입력</legend>
+          <legend className="visually-hidden">{t("빠른 편집 입력")}</legend>
           <div className="quick-edit-fieldset-body">
           <div className="quick-edit-content">
           <label className="quick-title-field" htmlFor={`quick-${task.id}-title`}>
-            <span className="visually-hidden">제목</span>
+            <span className="visually-hidden">{t("제목")}</span>
             <input
               id={`quick-${task.id}-title`}
               required
               maxLength={300}
               value={editing.title}
-              placeholder="할 일 제목"
+              placeholder={t("할 일 제목")}
               onChange={(event) => updateEditing({ title: event.currentTarget.value })}
             />
           </label>
-          <div className="quick-property-tabs" role="group" aria-label="편집할 속성">
+          <div
+            className="quick-property-tabs"
+            role="group"
+            aria-label={t("편집할 속성")}
+          >
             <button
               type="button"
               aria-pressed={activeSection === "schedule"}
-              title={`시간 · ${scheduleSummary}`}
+              title={t("시간 · {summary}", { summary: scheduleSummary })}
               onClick={() => setActiveSection("schedule")}
             >
               <QuickPropertyIcon kind="schedule" />
-              <span><strong>시간</strong><small>{scheduleSummary}</small></span>
+              <span>
+                <strong>{t("시간")}</strong>
+                <small>{scheduleSummary}</small>
+              </span>
             </button>
             <button
               type="button"
               aria-pressed={activeSection === "classification"}
-              title={`분류 · ${project?.name ?? "개인"}`}
+              title={t("분류 · {summary}", {
+                summary: project?.name ?? t("개인"),
+              })}
               onClick={() => setActiveSection("classification")}
             >
               <QuickPropertyIcon kind="classification" />
-              <span><strong>분류</strong><small>{project?.name ?? "개인"}</small></span>
+              <span>
+                <strong>{t("분류")}</strong>
+                <small>{project?.name ?? t("개인")}</small>
+              </span>
             </button>
             <button
               type="button"
@@ -2106,13 +2207,16 @@ export function QuickEditPanel({
               disabled={!editing.scheduled_date}
               title={
                 !editing.scheduled_date
-                  ? "일정을 먼저 추가하세요"
-                  : `알림 · ${reminderSummary}`
+                  ? t("일정을 먼저 추가하세요")
+                  : t("알림 · {summary}", { summary: reminderSummary })
               }
               onClick={() => setActiveSection("reminder")}
             >
               <QuickPropertyIcon kind="reminder" />
-              <span><strong>알림</strong><small>{reminderSummary}</small></span>
+              <span>
+                <strong>{t("알림")}</strong>
+                <small>{reminderSummary}</small>
+              </span>
             </button>
             <button
               type="button"
@@ -2120,13 +2224,16 @@ export function QuickEditPanel({
               disabled={!editing.scheduled_date}
               title={
                 !editing.scheduled_date
-                  ? "일정을 먼저 추가하세요"
-                  : `반복 · ${repeatSummary}`
+                  ? t("일정을 먼저 추가하세요")
+                  : t("반복 · {summary}", { summary: repeatSummary })
               }
               onClick={() => setActiveSection("repeat")}
             >
               <QuickPropertyIcon kind="repeat" />
-              <span><strong>반복</strong><small>{repeatSummary}</small></span>
+              <span>
+                <strong>{t("반복")}</strong>
+                <small>{repeatSummary}</small>
+              </span>
             </button>
           </div>
           <div
@@ -2138,7 +2245,7 @@ export function QuickEditPanel({
                 <>
                   <div className="quick-schedule-date-row">
                     <label htmlFor={`quick-${task.id}-date`}>
-                      날짜
+                      {t("날짜")}
                       <input
                         id={`quick-${task.id}-date`}
                         type="date"
@@ -2167,7 +2274,7 @@ export function QuickEditPanel({
                         repeat_end_count: null,
                       })}
                     >
-                      일정 없음
+                      {t("일정 없음")}
                     </button>
                   </div>
                   <ScheduleOptionsFields
@@ -2189,7 +2296,7 @@ export function QuickEditPanel({
                         className="schedule-options-field"
                         htmlFor={`quick-${task.id}-start-time`}
                       >
-                        <span>시작 시각</span>
+                        <span>{t("시작 시각")}</span>
                         <input
                           id={`quick-${task.id}-start-time`}
                           className="schedule-options-input"
@@ -2207,10 +2314,10 @@ export function QuickEditPanel({
                         htmlFor={`quick-${task.id}-end-time`}
                       >
                         <span>
-                          종료 시각
+                          {t("종료 시각")}
                           {scheduleOptions.end_day_offset === 1 ? (
                             <small className="schedule-next-day-hint">
-                              다음 날
+                              {t("다음 날")}
                             </small>
                           ) : null}
                         </span>
@@ -2249,7 +2356,7 @@ export function QuickEditPanel({
                   })}
                 >
                   <QuickPropertyIcon kind="schedule" />
-                  날짜와 시간을 추가
+                  {t("날짜와 시간을 추가")}
                 </button>
               )
             ) : null}
@@ -2259,20 +2366,20 @@ export function QuickEditPanel({
                   className="quick-classification-notes"
                   htmlFor={`quick-${task.id}-notes`}
                 >
-                  메모
+                  {t("메모")}
                   <textarea
                     id={`quick-${task.id}-notes`}
                     rows={1}
                     maxLength={5000}
                     value={editing.notes ?? ""}
-                    placeholder="메모 추가"
+                    placeholder={t("메모 추가")}
                     onChange={(event) =>
                       updateEditing({ notes: event.currentTarget.value })
                     }
                   />
                 </label>
                 <label htmlFor={`quick-${task.id}-project`}>
-                  프로젝트
+                  {t("프로젝트")}
                   <select
                     id={`quick-${task.id}-project`}
                     value={editing.project_id ?? ""}
@@ -2280,14 +2387,14 @@ export function QuickEditPanel({
                       updateEditing({ project_id: event.currentTarget.value || null })
                     }
                   >
-                    <option value="">개인</option>
+                    <option value="">{t("개인")}</option>
                     {projects.map((item) => (
                       <option key={item.id} value={item.id}>{item.name}</option>
                     ))}
                   </select>
                 </label>
                 <label htmlFor={`quick-${task.id}-priority`}>
-                  우선순위
+                  {t("우선순위")}
                   <select
                     id={`quick-${task.id}-priority`}
                     value={editing.priority ?? 0}
@@ -2295,11 +2402,11 @@ export function QuickEditPanel({
                       updateEditing({ priority: Number(event.currentTarget.value) })
                     }
                   >
-                    <option value="0">없음</option>
-                    <option value="1">낮음</option>
-                    <option value="2">보통</option>
-                    <option value="3">높음</option>
-                    <option value="4">긴급</option>
+                    <option value="0">{t("없음")}</option>
+                    <option value="1">{t("낮음")}</option>
+                    <option value="2">{t("보통")}</option>
+                    <option value="3">{t("높음")}</option>
+                    <option value="4">{t("긴급")}</option>
                   </select>
                 </label>
               </div>
@@ -2345,7 +2452,7 @@ export function QuickEditPanel({
           </div>
           {!scheduleValidation.valid ? (
             <p className="error" role="alert">
-              {Object.values(scheduleValidation.errors)[0]}
+              {t(Object.values(scheduleValidation.errors)[0] ?? "")}
             </p>
           ) : null}
           </div>
@@ -2361,7 +2468,7 @@ export function QuickEditPanel({
                 || !scheduleIsValid
               }
             >
-              {saving ? "저장 중…" : dirty ? "변경 저장" : "저장됨"}
+              {saving ? t("저장 중…") : dirty ? t("변경 저장") : t("저장됨")}
             </button>
           </div>
           </div>
@@ -2388,7 +2495,7 @@ export function QuickEditPanel({
         <button
           type="button"
           className="quick-edit-backdrop"
-          aria-label="빠른 편집 닫기"
+          aria-label={t("빠른 편집 닫기")}
           tabIndex={-1}
           onClick={requestMobileClose}
         />

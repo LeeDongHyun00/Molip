@@ -1517,6 +1517,11 @@ test("App brackets mutations and immediately reconciles known conflicts", async 
   );
   assert.match(
     source,
+    /response = await api\.me\(\{ expectedOwnerId: ownerId \}\)[\s\S]*?!response\.user\.preferences_initialized[\s\S]*?api\.claimInitialPreferences\([\s\S]*?timezone: browserTimeZone\(\)[\s\S]*?locale: localeRef\.current[\s\S]*?\{ expectedOwnerId: ownerId \}/,
+    "redirect OAuth bootstrap must atomically initialize only claimable preferences",
+  );
+  assert.match(
+    source,
     /response\.user\.id !== ownerId[\s\S]*?auth-bootstrap-owner-mismatch[\s\S]*?resetAccountState\("anonymous"\)[\s\S]*?setSessionError\(/,
     "a current auth bootstrap owner mismatch must fail closed instead of hanging",
   );

@@ -11,6 +11,7 @@ import type {
   User,
 } from "../api";
 import { newIdempotencyKey } from "../api";
+import { useI18n } from "../i18n";
 import { NewTaskForm } from "./TaskSurfaces";
 
 export type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
@@ -26,6 +27,7 @@ export function GlobalErrorNotice({
   retrying: boolean;
   onRetry(): void;
 }) {
+  const { t } = useI18n();
   if (!message) return null;
   return (
     <div className="error global-error" role="alert">
@@ -36,7 +38,7 @@ export function GlobalErrorNotice({
           disabled={retrying}
           onClick={onRetry}
         >
-          {retrying ? "다시 불러오는 중…" : "다시 시도"}
+          {retrying ? t("다시 불러오는 중…") : t("다시 시도")}
         </button>
       ) : null}
     </div>
@@ -60,12 +62,13 @@ export function AppSidebar({
   onNavigate(view: AppView): void;
   onProject(projectId: string): void;
 }) {
+  const { t } = useI18n();
   const openCount = tasks.filter((task) => !task.completed_at).length;
   const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
     { id: "today", label: dayName, icon: "nav-today.svg", count: openCount },
-    { id: "inbox", label: "검색", icon: "nav-search.svg" },
-    { id: "calendar", label: "기록", icon: "nav-calendar.svg" },
-    { id: "focus", label: "집중", icon: "nav-focus.svg" },
+    { id: "inbox", label: t("검색"), icon: "nav-search.svg" },
+    { id: "calendar", label: t("기록"), icon: "nav-calendar.svg" },
+    { id: "focus", label: t("집중"), icon: "nav-focus.svg" },
   ];
 
   return (
@@ -78,9 +81,9 @@ export function AppSidebar({
         <span className="brand-mark">
           <img src="/assets/figma/brand-mark.svg" alt="" />
         </span>
-        <strong>몰입</strong>
+        <strong>{t("몰입")}</strong>
       </div>
-      <nav aria-label="주요 메뉴">
+      <nav aria-label={t("주요 메뉴")}>
         <ul className="sidebar-nav">
           {items.map((item) => (
             <li key={item.id}>
@@ -99,7 +102,7 @@ export function AppSidebar({
       </nav>
       <div className="sidebar-projects">
         <div className="sidebar-section-title">
-          <span>프로젝트</span>
+          <span>{t("프로젝트")}</span>
           <small>{projects.length}</small>
         </div>
         {projects.length ? (
@@ -113,16 +116,16 @@ export function AppSidebar({
               </li>
             ))}
           </ul>
-        ) : <p>프로젝트 없음</p>}
+        ) : <p>{t("프로젝트 없음")}</p>}
       </div>
-      <nav className="sidebar-footer" aria-label="설정 메뉴">
+      <nav className="sidebar-footer" aria-label={t("설정 메뉴")}>
         <button
           type="button"
           aria-current={activeView === "settings" ? "page" : undefined}
           onClick={() => onNavigate("settings")}
         >
           <img src="/assets/figma/nav-settings.svg" alt="" />
-          <span>설정</span>
+          <span>{t("설정")}</span>
         </button>
       </nav>
     </aside>
@@ -144,11 +147,12 @@ export function PageHeader({
   onAdd(): void;
   onAddProject(): void;
 }) {
+  const { t } = useI18n();
   const titles: Record<Exclude<AppView, "focus">, { eyebrow?: string; title: string }> = {
     today: { eyebrow: date, title: dayName },
-    inbox: { title: "검색" },
-    calendar: { title: "기록" },
-    settings: { title: "설정" },
+    inbox: { title: t("검색") },
+    calendar: { title: t("기록") },
+    settings: { title: t("설정") },
   };
   const copy = titles[view === "focus" ? "today" : view];
 
@@ -164,8 +168,8 @@ export function PageHeader({
             <button
               type="button"
               className="add-project-button"
-              aria-label="프로젝트 추가"
-              title="프로젝트 추가"
+              aria-label={t("프로젝트 추가")}
+              title={t("프로젝트 추가")}
               onClick={onAddProject}
             >
               <svg
@@ -176,13 +180,13 @@ export function PageHeader({
                 <path d="M3.5 7.25h6l2 2h9v9.25h-17z" />
                 <path d="M16.5 11.5v4.5M14.25 13.75h4.5" />
               </svg>
-              <span>프로젝트 추가</span>
+              <span>{t("프로젝트 추가")}</span>
             </button>
             <button
               type="button"
               className="add-task-button"
-              aria-label="할 일 추가"
-              title="할 일 추가"
+              aria-label={t("할 일 추가")}
+              title={t("할 일 추가")}
               onClick={onAdd}
             >
               <svg
@@ -192,11 +196,14 @@ export function PageHeader({
               >
                 <path d="M12 5v14M5 12h14" />
               </svg>
-              <span>할 일 추가</span>
+              <span>{t("할 일 추가")}</span>
             </button>
           </div>
         ) : null}
-        <span className="avatar" aria-label={`${user.email} 계정`}>
+        <span
+          className="avatar"
+          aria-label={t("{email} 계정", { email: user.email })}
+        >
           {user.email.slice(0, 1).toUpperCase()}
         </span>
       </div>
@@ -223,6 +230,7 @@ export function TaskComposerDialog({
   onClose(): void;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -242,7 +250,12 @@ export function TaskComposerDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <button type="button" className="dialog-close icon-button" onClick={onClose} aria-label="할 일 추가 창 닫기">
+      <button
+        type="button"
+        className="dialog-close icon-button"
+        onClick={onClose}
+        aria-label={t("할 일 추가 창 닫기")}
+      >
         ×
       </button>
       <NewTaskForm
@@ -270,6 +283,7 @@ export function ProjectComposerDialog({
   onClose(): void;
   onCreate(name: string, idempotencyKey: string): Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
@@ -341,7 +355,7 @@ export function ProjectComposerDialog({
         className="project-dialog-close"
         onClick={closeDialog}
         disabled={busy}
-        aria-label="프로젝트 추가 창 닫기"
+        aria-label={t("프로젝트 추가 창 닫기")}
       >
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path d="m5.5 5.5 9 9m0-9-9 9" />
@@ -356,10 +370,10 @@ export function ProjectComposerDialog({
             </svg>
           </span>
           <div>
-            <p className="eyebrow">PROJECT</p>
-            <h2 id="new-project-heading">새 프로젝트</h2>
+            <p className="eyebrow">{t("프로젝트")}</p>
+            <h2 id="new-project-heading">{t("새 프로젝트")}</h2>
             <p id="new-project-description">
-              관련된 할 일을 한곳에 모아보세요.
+              {t("관련된 할 일을 한곳에 모아보세요.")}
             </p>
           </div>
         </div>
@@ -367,8 +381,8 @@ export function ProjectComposerDialog({
         <div className="project-composer-body">
           <label className="project-name-label" htmlFor="new-project-name">
             <span>
-              프로젝트 이름
-              <small>필수</small>
+              {t("프로젝트 이름")}
+              <small>{t("필수")}</small>
             </span>
           </label>
           <div className="project-name-field">
@@ -384,7 +398,7 @@ export function ProjectComposerDialog({
               enterKeyHint="done"
               aria-describedby="new-project-name-help"
               value={name}
-              placeholder="예: 웹 출시"
+              placeholder={t("예: 웹 출시")}
               onChange={(event) => {
                 setName(event.currentTarget.value);
                 setCreateKey(newIdempotencyKey());
@@ -392,17 +406,25 @@ export function ProjectComposerDialog({
             />
           </div>
           <div className="project-name-help" id="new-project-name-help">
-            <span>목적이 바로 보이는 짧은 이름이 좋아요.</span>
-            <span aria-label={`${name.length}자, 최대 100자`}>
+            <span>{t("목적이 바로 보이는 짧은 이름이 좋아요.")}</span>
+            <span
+              aria-label={t("{count}자, 최대 {maximum}자", {
+                count: name.length,
+                maximum: 100,
+              })}
+            >
               {name.length}/100
             </span>
           </div>
 
-          <div className="project-composer-preview" aria-label="프로젝트 목록 미리보기">
+          <div
+            className="project-composer-preview"
+            aria-label={t("프로젝트 목록 미리보기")}
+          >
             <span className="project-preview-dot" aria-hidden="true" />
             <span>
-              <small>프로젝트 목록</small>
-              <strong>{name.trim() || "프로젝트 이름"}</strong>
+              <small>{t("프로젝트 목록")}</small>
+              <strong>{name.trim() || t("프로젝트 이름")}</strong>
             </span>
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="m7.5 4.75 5.25 5.25-5.25 5.25" />
@@ -417,7 +439,7 @@ export function ProjectComposerDialog({
             onClick={closeDialog}
             disabled={busy}
           >
-            취소
+            {t("취소")}
           </button>
           <button
             type="submit"
@@ -425,7 +447,7 @@ export function ProjectComposerDialog({
             disabled={busy || !name.trim()}
           >
             <span aria-live="polite" aria-atomic="true">
-              {busy ? "만드는 중…" : "프로젝트 만들기"}
+              {busy ? t("만드는 중…") : t("프로젝트 만들기")}
             </span>
           </button>
         </div>
