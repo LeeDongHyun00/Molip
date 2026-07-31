@@ -1,3 +1,5 @@
+import { translate as t } from "./i18n";
+
 export interface ClientErrorContext {
   source: string;
   componentStack?: string;
@@ -22,7 +24,7 @@ function toError(reason: unknown): Error {
   try {
     return new Error(JSON.stringify(reason));
   } catch {
-    return new Error("알 수 없는 클라이언트 오류");
+    return new Error(t("알 수 없는 클라이언트 오류"));
   }
 }
 

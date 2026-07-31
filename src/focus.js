@@ -3,6 +3,7 @@ import {
   localDateTimeToIso,
   todayInTimeZone,
 } from "./domain.js";
+import { translate as t } from "./i18nRuntime.js";
 import { parseIsoDate, plannedTaskMinutes } from "./schedule.js";
 
 /**
@@ -437,10 +438,10 @@ function formatCountdown(seconds) {
 export function timerDocumentTitle(
   timerStatus,
   remainingSeconds,
-  idleTitle = "몰입",
+  idleTitle = t("몰입"),
 ) {
   if (timerStatus === "running") return formatCountdown(remainingSeconds);
-  if (timerStatus === "paused") return "일시정지";
-  if (timerStatus === "stopped") return "종료";
+  if (timerStatus === "paused") return t("일시정지");
+  if (timerStatus === "stopped") return t("종료");
   return idleTitle;
 }

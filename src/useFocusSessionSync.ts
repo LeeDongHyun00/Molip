@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import { api, type TimerSnapshot } from "./api";
+import { translate as t } from "./i18n";
 import { getSupabaseClient } from "./supabase";
 
 export type FocusSyncReason =
@@ -676,10 +677,10 @@ export function useFocusSessionSync(
           return;
         }
         if (error) throw error;
-        if (!data.session) throw new Error("Realtime 인증 세션이 없습니다.");
+        if (!data.session) throw new Error(t("Realtime 인증 세션이 없습니다."));
         if (data.session.user.id !== options.userId) {
           throw new Error(
-            "Realtime 인증 사용자와 현재 사용자가 일치하지 않습니다.",
+            t("Realtime 인증 사용자와 현재 사용자가 일치하지 않습니다."),
           );
         }
         const authenticated = await authGeneration.apply(() =>
@@ -803,7 +804,10 @@ export function useFocusSessionSync(
                     if (!initialSettled) {
                       rejectInitial(
                         new Error(
-                          `Realtime 구독 설정에 실패했습니다. (${status})`,
+                          t(
+                            "Realtime 구독 설정에 실패했습니다. ({status})",
+                            { status },
+                          ),
                         ),
                       );
                       return;

@@ -29,9 +29,13 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
 
   const {
     ScheduleOptionsFields,
+    TimeRangeField,
     mergeScheduleOptionsValue,
     repeatEndSelectionPatch,
   } = await vite.ssrLoadModule("/src/ScheduleFields.tsx");
+  const { setI18nRuntimeLocale } = await vite.ssrLoadModule(
+    "/src/i18nRuntime.js",
+  );
 
   await t.test("patches one option without clearing hidden values", () => {
     const durationMode = mergeScheduleOptionsValue(baseValue, {
@@ -128,6 +132,29 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
     );
     assert.match(markup, /schedule-options-touch-target/);
     assert.match(markup, /09:00–10:00 · 1시간/);
+  });
+
+  await t.test("localizes visible day-period labels without changing clock values", () => {
+    for (const [locale, morning, afternoon] of [
+      ["ko", "오전", "오후"],
+      ["en", "AM", "PM"],
+      ["ja", "午前", "午後"],
+      ["zh-CN", "上午", "下午"],
+    ]) {
+      setI18nRuntimeLocale(locale);
+      const markup = renderToStaticMarkup(
+        React.createElement(TimeRangeField, {
+          idPrefix: `clock-${locale}`,
+          startTime: "09:00",
+          endTime: "13:30",
+          onChange() {},
+        }),
+      );
+
+      assert.match(markup, new RegExp(`>${morning}<\\/button>`));
+      assert.match(markup, new RegExp(`>${afternoon}<\\/button>`));
+    }
+    setI18nRuntimeLocale("ko");
   });
 
   await t.test("connects stable errors and expanded option fields", () => {

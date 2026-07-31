@@ -89,6 +89,23 @@ function deferred() {
   return { promise, resolve };
 }
 
+function memoryLocalStorage(entries = []) {
+  const values = new Map(entries);
+  return {
+    values,
+    storage: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, String(value)),
+      removeItem: (key) => values.delete(key),
+      clear: () => values.clear(),
+      key: (index) => [...values.keys()][index] ?? null,
+      get length() {
+        return values.size;
+      },
+    },
+  };
+}
+
 test("product requests use the Edge Function URL and Supabase bearer headers", async () => {
   const { vite, client, api } = await apiHarness();
   const originalFetch = globalThis.fetch;
@@ -118,6 +135,44 @@ test("product requests use the Edge Function URL and Supabase bearer headers", a
     assert.equal(headers.get("apikey"), "test-publishable-key");
     assert.equal(headers.has("x-csrf-token"), false);
     assert.equal(calls[0].init.credentials, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("public API capabilities gate a rolling Roadmap backend release", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+
+  try {
+    client.auth.getSession = async () => {
+      throw new Error("capabilities must not need a user session");
+    };
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify(calls.length === 1
+        ? { status: "ok", server_now: "2026-07-31T00:00:00.000Z" }
+        : {
+          status: "ok",
+          server_now: "2026-07-31T00:00:00.000Z",
+          capabilities: { roadmap: true },
+        }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    assert.deepEqual(await api.capabilities(), { roadmap: false });
+    assert.deepEqual(await api.capabilities(), { roadmap: true });
+    assert.equal(
+      calls[0].url,
+      "https://molip-test.supabase.co/functions/v1/api/api/v1/health",
+    );
+    const headers = new Headers(calls[0].init.headers);
+    assert.equal(headers.get("authorization"), null);
+    assert.equal(headers.get("apikey"), "test-publishable-key");
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
@@ -174,6 +229,310 @@ test("expected owner rejects a switched account before fetch", async () => {
     assert.equal(requests, 0);
   } finally {
     globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("account deletion reconciles one lost success through an idempotent retry", async () => {
+  const { vite, client, api, supabaseModule } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const accountA = sessionWithLineage("delete-token", "user-a", "session-a");
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(accountA)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: {
+        session: values.has(supabaseModule.supabaseAuthStorageKey)
+          ? JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey))
+          : null,
+      },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      if (requests === 1) {
+        throw new TypeError("response was lost after commit");
+      }
+      return new Response(null, { status: 204 });
+    };
+
+    await api.deleteMe({ expectedOwnerId: "user-a" });
+
+    assert.equal(requests, 2);
+    assert.equal(
+      values.has(supabaseModule.supabaseAuthStorageKey),
+      false,
+      "only the uncertain deletion's session is cleared after confirmed replay",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
+    await vite.close();
+  }
+});
+
+test("account deletion keeps the session when both outcomes remain unknown", async () => {
+  const {
+    vite,
+    client,
+    api,
+    ApiConnectionError,
+    supabaseModule,
+  } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const accountA = sessionWithLineage("delete-token", "user-a", "session-a");
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(accountA)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: { session: JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)) },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      throw new TypeError("network unavailable");
+    };
+
+    await assert.rejects(
+      api.deleteMe({ expectedOwnerId: "user-a" }),
+      (error) => error instanceof ApiConnectionError,
+    );
+
+    assert.equal(requests, 2);
+    assert.deepEqual(
+      JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      accountA,
+      "an unresolved deletion must not falsely clear the local session",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
+    await vite.close();
+  }
+});
+
+test("account deletion never retries an uncertain request on a replacement account", async () => {
+  const {
+    vite,
+    client,
+    api,
+    ApiAccountChangedError,
+    supabaseModule,
+  } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const accountA = sessionWithLineage("delete-a-token", "user-a", "session-a");
+  const accountB = sessionWithLineage("delete-b-token", "user-b", "session-b");
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(accountA)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: {
+        session: JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      values.set(
+        supabaseModule.supabaseAuthStorageKey,
+        JSON.stringify(accountB),
+      );
+      throw new TypeError("first outcome unknown");
+    };
+
+    await assert.rejects(
+      api.deleteMe({ expectedOwnerId: "user-a" }),
+      (error) =>
+        error instanceof ApiAccountChangedError
+        && error.expectedOwnerId === "user-a"
+        && error.actualOwnerId === "user-b",
+    );
+
+    assert.equal(requests, 1);
+    assert.deepEqual(
+      JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      accountB,
+      "the replacement account must remain signed in",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
+    await vite.close();
+  }
+});
+
+test("account deletion never retries on a newer session for the same owner", async () => {
+  const {
+    vite,
+    client,
+    api,
+    ApiAccountChangedError,
+    supabaseModule,
+  } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const oldLogin = sessionWithLineage(
+    "delete-old-token",
+    "user-a",
+    "session-old",
+  );
+  const newLogin = sessionWithLineage(
+    "delete-new-token",
+    "user-a",
+    "session-new",
+  );
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(oldLogin)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: {
+        session: JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      values.set(
+        supabaseModule.supabaseAuthStorageKey,
+        JSON.stringify(newLogin),
+      );
+      throw new TypeError("first outcome unknown");
+    };
+
+    await assert.rejects(
+      api.deleteMe({ expectedOwnerId: "user-a" }),
+      (error) =>
+        error instanceof ApiAccountChangedError
+        && error.expectedOwnerId === "user-a"
+        && error.actualOwnerId === "user-a",
+    );
+
+    assert.equal(requests, 1);
+    assert.deepEqual(
+      JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      newLogin,
+      "a newer login for the same user must not inherit the destructive retry",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
+    await vite.close();
+  }
+});
+
+test("a reauthentication error after an unknown outcome is never treated as deletion", async () => {
+  const { vite, client, api, ApiError, supabaseModule } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const accountA = sessionWithLineage("delete-token", "user-a", "session-a");
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(accountA)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: { session: JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)) },
+      error: null,
+    });
+    client.auth.refreshSession = async () => ({
+      data: { session: null, user: null },
+      error: { message: "session is valid but too old" },
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      if (requests === 1) {
+        throw new TypeError("first outcome unknown");
+      }
+      return new Response(JSON.stringify({
+        error: {
+          code: "reauth_required",
+          message: "Sign in again before deleting your account",
+        },
+      }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      api.deleteMe({ expectedOwnerId: "user-a" }),
+      (error) =>
+        error instanceof ApiError
+        && error.status === 401
+        && error.code === "reauth_required"
+        && error.retryable === false,
+    );
+
+    assert.equal(requests, 2);
+    assert.deepEqual(
+      JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      accountA,
+      "reauth_required is not a revoked session and must not sign the user out",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
     await vite.close();
   }
 });
@@ -716,11 +1075,17 @@ test("sign up stores timezone metadata and explains email confirmation", async (
     };
 
     await assert.rejects(
-      api.register("me@example.com", "long-enough-password", "Asia/Seoul"),
+      api.register(
+        "me@example.com",
+        "long-enough-password",
+        "Asia/Seoul",
+        "ja",
+      ),
       /확인 링크를 누른 뒤 로그인/,
     );
     assert.equal(credentials.email, "me@example.com");
     assert.equal(credentials.options.data.timezone, "Asia/Seoul");
+    assert.equal(credentials.options.data.locale, "ja");
   } finally {
     await vite.close();
   }
@@ -776,6 +1141,102 @@ test("login and logout use Supabase Auth before profile loading", async () => {
       ["revoke", "login-token", "local"],
     ]);
   } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("profile responses use rolling-deploy defaults and reject malformed users", async () => {
+  const {
+    vite,
+    client,
+    api,
+    ApiInvalidResponseError,
+  } = await apiHarness();
+  const i18nRuntime = await vite.ssrLoadModule("/src/i18nRuntime.js");
+  const originalFetch = globalThis.fetch;
+  const originalLocale = i18nRuntime.getI18nRuntimeLocale();
+  const responses = [
+    {
+      user: {
+        id: "user-a",
+        email: "me@example.com",
+        timezone: "Asia/Seoul",
+      },
+    },
+    {
+      user: {
+        id: "user-a",
+        email: "me@example.com",
+        timezone: "Europe/London",
+        locale: "en",
+        preferences_initialized: false,
+      },
+    },
+    {
+      user: {
+        id: "user-a",
+        email: "me@example.com",
+        timezone: "Mars/Olympus",
+        locale: "ko",
+        preferences_initialized: true,
+      },
+    },
+    {
+      user: {
+        id: "user-a",
+        email: "me@example.com",
+        timezone: "UTC",
+        locale: "fr",
+        preferences_initialized: true,
+      },
+    },
+    {
+      user: {
+        id: "user-a",
+        timezone: "UTC",
+        locale: "ko",
+        preferences_initialized: true,
+      },
+    },
+  ];
+
+  try {
+    i18nRuntime.setI18nRuntimeLocale("ja");
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(responses.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    const legacyProfile = await api.me();
+    assert.equal(legacyProfile.user.locale, "ja");
+    assert.equal(legacyProfile.user.preferences_initialized, true);
+
+    const updated = await api.updateLocale("en");
+    assert.equal(updated.user.locale, "en");
+    assert.equal(updated.user.preferences_initialized, false);
+
+    await assert.rejects(
+      api.updateMe("UTC"),
+      (error) =>
+        error instanceof ApiInvalidResponseError
+        && error.kind === "invalid_response",
+    );
+    await assert.rejects(
+      api.claimInitialPreferences({ timezone: "UTC", locale: "ko" }),
+      (error) => error instanceof ApiInvalidResponseError,
+    );
+    await assert.rejects(
+      api.me(),
+      (error) => error instanceof ApiInvalidResponseError,
+    );
+  } finally {
+    i18nRuntime.setI18nRuntimeLocale(originalLocale);
     globalThis.fetch = originalFetch;
     await vite.close();
   }
@@ -1430,6 +1891,7 @@ test("Google ID token login keeps the nonce and loads the product profile", asyn
   const originalFetch = globalThis.fetch;
   const activeSession = session("google-login-token");
   let idTokenInput;
+  const profileRequests = [];
 
   try {
     client.auth.signInWithIdToken = async (input) => {
@@ -1443,21 +1905,31 @@ test("Google ID token login keeps the nonce and loads the product profile", asyn
       data: { session: activeSession },
       error: null,
     });
-    globalThis.fetch = async () =>
-      new Response(
+    globalThis.fetch = async (url, init = {}) => {
+      profileRequests.push({
+        url: String(url),
+        method: init.method ?? "GET",
+        body: init.body ? JSON.parse(init.body) : null,
+      });
+      const initialized = profileRequests.length > 1;
+      return new Response(
         JSON.stringify({
           user: {
             id: "user-id",
             email: "google@example.com",
-            timezone: "Asia/Seoul",
+            timezone: initialized ? "Asia/Tokyo" : "UTC",
+            locale: initialized ? "ja" : "ko",
+            preferences_initialized: initialized,
           },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
+    };
 
     const response = await api.loginWithGoogleIdToken(
       "google-id-token",
       "raw-nonce",
+      { timezone: "Asia/Tokyo", locale: "ja" },
     );
 
     assert.deepEqual(idTokenInput, {
@@ -1466,15 +1938,35 @@ test("Google ID token login keeps the nonce and loads the product profile", asyn
       nonce: "raw-nonce",
     });
     assert.equal(response.user.email, "google@example.com");
+    assert.equal(response.user.timezone, "Asia/Tokyo");
+    assert.equal(response.user.locale, "ja");
+    assert.deepEqual(profileRequests.map((request) => ({
+      path: new URL(request.url).pathname,
+      method: request.method,
+      body: request.body,
+    })), [
+      {
+        path: "/functions/v1/api/api/v1/auth/me",
+        method: "GET",
+        body: null,
+      },
+      {
+        path: "/functions/v1/api/api/v1/auth/me/preferences/claim",
+        method: "POST",
+        body: { timezone: "Asia/Tokyo", locale: "ja" },
+      },
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
   }
 });
 
-test("Google login surfaces the Supabase OAuth error", async () => {
+test("Auth failures use stable localized messages without provider error text", async () => {
   const { vite, client, api } = await apiHarness();
   const originalWindow = globalThis.window;
+  const i18nRuntime = await vite.ssrLoadModule("/src/i18nRuntime.js");
+  const providerMessage = "provider-secret-diagnostic";
 
   try {
     globalThis.window = {
@@ -1482,15 +1974,118 @@ test("Google login surfaces the Supabase OAuth error", async () => {
     };
     client.auth.signInWithOAuth = async () => ({
       data: { provider: "google", url: null },
-      error: { message: "provider is not enabled" },
+      error: {
+        code: "provider_disabled",
+        message: providerMessage,
+        status: 400,
+      },
     });
 
+    const localizedCases = [
+      {
+        locale: "ko",
+        message:
+          "Google로 로그인하지 못했습니다: 로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+      },
+      {
+        locale: "en",
+        message:
+          "Could not sign in with Google: The sign-in service is unavailable. Try again shortly.",
+      },
+      {
+        locale: "ja",
+        message:
+          "Googleでログインできませんでした: ログインサービスを利用できません。しばらくしてからお試しください。",
+      },
+      {
+        locale: "zh-CN",
+        message:
+          "无法使用 Google 登录: 登录服务暂时不可用，请稍后重试。",
+      },
+    ];
+
+    for (const item of localizedCases) {
+      i18nRuntime.setI18nRuntimeLocale(item.locale);
+      await assert.rejects(
+        api.loginWithGoogle(),
+        (error) =>
+          error instanceof Error
+          && error.message === item.message
+          && !error.message.includes(providerMessage),
+      );
+    }
+  } finally {
+    i18nRuntime.setI18nRuntimeLocale("ko");
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
+test("Auth error codes and statuses map to bounded public categories", async () => {
+  const { vite, client, api } = await apiHarness();
+  const providerMessage = "raw-provider-message-must-not-be-public";
+
+  try {
+    client.auth.signInWithPassword = async () => ({
+      data: { user: null, session: null },
+      error: {
+        code: "invalid_credentials",
+        message: providerMessage,
+        status: 400,
+      },
+    });
     await assert.rejects(
-      api.loginWithGoogle(),
-      /Google로 로그인하지 못했습니다: provider is not enabled/,
+      api.login("me@example.com", "password"),
+      (error) =>
+        error instanceof Error
+        && error.message
+          === "로그인하지 못했습니다: 입력한 내용을 확인해 주세요."
+        && !error.message.includes(providerMessage),
+    );
+
+    client.auth.signUp = async () => ({
+      data: { user: null, session: null },
+      error: {
+        code: "over_email_send_rate_limit",
+        message: providerMessage,
+        status: 400,
+      },
+    });
+    await assert.rejects(
+      api.register(
+        "me@example.com",
+        "long-enough-password",
+        "Asia/Seoul",
+        "ko",
+      ),
+      (error) =>
+        error instanceof Error
+        && error.message
+          === "계정을 만들지 못했습니다: 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+        && !error.message.includes(providerMessage),
+    );
+
+    client.auth.signInWithIdToken = async () => ({
+      data: { user: null, session: null },
+      error: {
+        code: "future_server_code",
+        message: providerMessage,
+        status: 503,
+      },
+    });
+    await assert.rejects(
+      api.loginWithGoogleIdToken(
+        "google-id-token",
+        "raw-nonce",
+        { timezone: "Asia/Seoul", locale: "ko" },
+      ),
+      (error) =>
+        error instanceof Error
+        && error.message
+          === "Google로 로그인하지 못했습니다: 로그인 서비스를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+        && !error.message.includes(providerMessage),
     );
   } finally {
-    globalThis.window = originalWindow;
     await vite.close();
   }
 });
@@ -2000,7 +2595,10 @@ test("429 and 5xx responses have retry-aware error taxonomy", async () => {
         && error.status === 429
         && error.kind === "rate_limit"
         && error.retryable === true
-        && error.retryAfterMs === 2_000,
+        && error.retryAfterMs === 2_000
+        && error.message === "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+        && !error.message.includes("slow down")
+        && !("serverMessage" in error),
     );
     await assert.rejects(
       api.projects(),
@@ -2008,10 +2606,58 @@ test("429 and 5xx responses have retry-aware error taxonomy", async () => {
         error instanceof ApiServerError
         && error.status === 503
         && error.kind === "server"
-        && error.retryable === true,
+        && error.retryable === true
+        && error.message
+          === "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."
+        && !error.message.includes("try later")
+        && !("serverMessage" in error),
     );
   } finally {
     globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("API error messages are localized by stable codes without exposing server text", async () => {
+  const { vite, ApiError } = await apiHarness();
+  const i18nRuntime = await vite.ssrLoadModule("/src/i18nRuntime.js");
+  const originalLocale = i18nRuntime.getI18nRuntimeLocale();
+  const expected = new Map([
+    ["ko", "입력한 내용을 확인해 주세요."],
+    ["en", "Check the information you entered."],
+    ["ja", "入力内容を確認してください。"],
+    ["zh-CN", "请检查输入内容。"],
+  ]);
+
+  try {
+    for (const [locale, message] of expected) {
+      i18nRuntime.setI18nRuntimeLocale(locale);
+      const error = new ApiError(422, {
+        error: {
+          code: "validation_error",
+          message: "Sensitive English database detail",
+        },
+      });
+      assert.equal(error.message, message);
+      assert.doesNotMatch(error.message, /Sensitive|database/i);
+      assert.equal("serverMessage" in error, false);
+    }
+
+    i18nRuntime.setI18nRuntimeLocale("en");
+    const malformed = new ApiError(500, {
+      error: {
+        code: 123,
+        message: { private: "do not expose" },
+      },
+    });
+    assert.equal(
+      malformed.message,
+      "The server could not process the request. Try again shortly.",
+    );
+    assert.equal(malformed.code, undefined);
+    assert.equal("serverMessage" in malformed, false);
+  } finally {
+    i18nRuntime.setI18nRuntimeLocale(originalLocale);
     await vite.close();
   }
 });
@@ -2391,6 +3037,106 @@ test("canonical tasks accept zero estimates and expose recurrence identity", asy
     assert.equal(task.recurrence_sequence, 2);
     assert.equal(task.recurrence_anchor_date, "2026-07-27");
     assert.equal(task.next_occurrence_id, nextId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("roadmap views and inline creates keep one canonical task identity", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const projectId = "00000000-0000-4000-8000-000000000020";
+  const stageId = "00000000-0000-4000-8000-000000000021";
+  const taskId = "00000000-0000-4000-8000-000000000022";
+  const calls = [];
+  const stage = {
+    id: stageId,
+    project_id: projectId,
+    title: "Build",
+    description: "",
+    start_date: null,
+    target_date: null,
+    position: 1024,
+    version: 1,
+    created_at: "2026-07-30T00:00:00Z",
+    updated_at: "2026-07-30T00:00:00Z",
+  };
+  const task = taskResponse({
+    id: taskId,
+    project_id: projectId,
+    roadmap_stage_id: stageId,
+    roadmap_position: 1024,
+    title: "Implement navigation",
+  });
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url: String(url), init });
+      if (String(url).endsWith(`/projects/${projectId}/roadmap`)) {
+        return new Response(JSON.stringify({
+          project: { id: projectId, name: "Web launch", color: "#2563EB" },
+          stages: [stage],
+          tasks: [task],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (String(url).endsWith(`/projects/${projectId}/roadmap/stages`)) {
+        return new Response(JSON.stringify(stage), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(task), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const snapshot = await api.roadmap(projectId);
+    const createdStage = await api.createRoadmapStage(
+      projectId,
+      { title: "Build", after_stage_id: null },
+      "roadmap-stage-key",
+    );
+    const createdTask = await api.createRoadmapTask(
+      stageId,
+      { title: "Implement navigation" },
+      "roadmap-task-key",
+    );
+
+    assert.equal(snapshot.stages[0].id, stageId);
+    assert.equal(snapshot.tasks[0].id, taskId);
+    assert.equal(snapshot.tasks[0].roadmap_stage_id, stageId);
+    assert.equal(createdStage.id, stageId);
+    assert.equal(createdTask.id, snapshot.tasks[0].id);
+
+    assert.equal(new URL(calls[0].url).pathname.endsWith(
+      `/projects/${projectId}/roadmap`,
+    ), true);
+    assert.equal(calls[1].init.method, "POST");
+    assert.equal(
+      new Headers(calls[1].init.headers).get("idempotency-key"),
+      "roadmap-stage-key",
+    );
+    assert.deepEqual(JSON.parse(calls[1].init.body), {
+      title: "Build",
+      after_stage_id: null,
+    });
+    assert.equal(calls[2].init.method, "POST");
+    assert.equal(
+      new Headers(calls[2].init.headers).get("idempotency-key"),
+      "roadmap-task-key",
+    );
+    assert.deepEqual(JSON.parse(calls[2].init.body), {
+      title: "Implement navigation",
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();

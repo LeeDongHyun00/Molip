@@ -272,14 +272,37 @@ async function observeFocusUpdate(
   }
 }
 
-async function signUp(label, timezone) {
+async function signUp(label, timezone, locale = "ko") {
   const suffix = `${Date.now()}-${crypto.randomUUID()}`;
   const email = `molip-e2e-${label}-${suffix}@example.com`;
   const supabase = client();
   const { data, error } = await supabase.auth.signUp({
     email,
     password: PASSWORD,
-    options: { data: { timezone } },
+    options: { data: { timezone, locale } },
+  });
+  assert.ifError(error);
+  assert.ok(
+    data.session?.access_token,
+    "Local Auth must have email confirmation disabled for this E2E test",
+  );
+  assert.ok(data.user?.id);
+  createdUserIds.push(data.user.id);
+  return {
+    id: data.user.id,
+    email,
+    accessToken: data.session.access_token,
+    db: client(env.publishableKey, data.session.access_token),
+  };
+}
+
+async function signUpWithoutPreferences(label) {
+  const suffix = `${Date.now()}-${crypto.randomUUID()}`;
+  const email = `molip-e2e-${label}-${suffix}@example.com`;
+  const supabase = client();
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password: PASSWORD,
   });
   assert.ifError(error);
   assert.ok(
@@ -530,22 +553,102 @@ async function main() {
     id: alice.id,
     email: alice.email,
     timezone: "Asia/Seoul",
+    locale: "ko",
+    preferences_initialized: true,
   });
 
-  const timezoneUpdate = await request(alice, "/auth/me", {
+  const profileUpdate = await request(alice, "/auth/me", {
     method: "PATCH",
-    body: { timezone: "America/New_York" },
+    body: { timezone: "America/New_York", locale: "ja" },
   });
-  assert.equal(timezoneUpdate.data.user.timezone, "America/New_York");
+  assert.deepEqual(profileUpdate.data.user, {
+    id: alice.id,
+    email: alice.email,
+    timezone: "America/New_York",
+    locale: "ja",
+    preferences_initialized: true,
+  });
+  const localeOnlyUpdate = await request(alice, "/auth/me", {
+    method: "PATCH",
+    body: { locale: "zh-CN" },
+  });
+  assert.equal(localeOnlyUpdate.data.user.timezone, "America/New_York");
+  assert.equal(localeOnlyUpdate.data.user.locale, "zh-CN");
   await request(alice, "/auth/me", {
     method: "PATCH",
-    body: { timezone: "Asia/Seoul" },
+    body: { timezone: "Asia/Seoul", locale: "ko" },
   });
   const badTimezone = await rawRequest(alice, "/auth/me", {
     method: "PATCH",
     body: { timezone: "Mars/Olympus_Mons" },
   });
   expectError(badTimezone, 422, "validation_error");
+  const badLocale = await rawRequest(alice, "/auth/me", {
+    method: "PATCH",
+    body: { locale: "fr" },
+  });
+  expectError(badLocale, 422, "validation_error");
+  const emptyProfilePatch = await rawRequest(alice, "/auth/me", {
+    method: "PATCH",
+    body: {},
+  });
+  expectError(emptyProfilePatch, 422, "validation_error");
+  const unsupportedProfileField = await rawRequest(alice, "/auth/me", {
+    method: "PATCH",
+    body: { locale: "en", role: "admin" },
+  });
+  expectError(unsupportedProfileField, 422, "validation_error");
+  const profileAfterRejectedPatches = await request(alice, "/auth/me");
+  assert.equal(profileAfterRejectedPatches.data.user.timezone, "Asia/Seoul");
+  assert.equal(profileAfterRejectedPatches.data.user.locale, "ko");
+  assert.equal(
+    profileAfterRejectedPatches.data.user.preferences_initialized,
+    true,
+  );
+
+  const googleLike = await signUpWithoutPreferences("google-preferences");
+  const uninitializedProfile = await request(googleLike, "/auth/me");
+  assert.deepEqual(uninitializedProfile.data.user, {
+    id: googleLike.id,
+    email: googleLike.email,
+    timezone: "UTC",
+    locale: "ko",
+    preferences_initialized: false,
+  });
+  const claimedProfile = await request(
+    googleLike,
+    "/auth/me/preferences/claim",
+    {
+      method: "POST",
+      body: { timezone: "Asia/Tokyo", locale: "ja" },
+    },
+  );
+  assert.deepEqual(claimedProfile.data.user, {
+    id: googleLike.id,
+    email: googleLike.email,
+    timezone: "Asia/Tokyo",
+    locale: "ja",
+    preferences_initialized: true,
+  });
+  const replayedClaim = await request(
+    googleLike,
+    "/auth/me/preferences/claim",
+    {
+      method: "POST",
+      body: { timezone: "America/New_York", locale: "en" },
+    },
+  );
+  assert.equal(replayedClaim.data.user.timezone, "Asia/Tokyo");
+  assert.equal(replayedClaim.data.user.locale, "ja");
+  const incompleteClaim = await rawRequest(
+    googleLike,
+    "/auth/me/preferences/claim",
+    {
+      method: "POST",
+      body: { locale: "ko" },
+    },
+  );
+  expectError(incompleteClaim, 422, "validation_error");
 
   const malformed = await rawRequest(alice, "/projects", {
     method: "POST",
@@ -2047,8 +2150,88 @@ async function main() {
   );
   assert.equal(projectDeleteReplay.response.status, 204);
 
+  const deletionActor = await signUp("account-delete", "UTC", "en");
+  const deletionProject = (
+    await request(deletionActor, "/projects", {
+      method: "POST",
+      body: { name: "Delete with account" },
+      idempotencyKey: `account-delete-project-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const deletionTask = (
+    await request(deletionActor, "/tasks", {
+      method: "POST",
+      body: {
+        title: "Delete active focus data with account",
+        project_id: deletionProject.id,
+      },
+      idempotencyKey: `account-delete-task-${crypto.randomUUID()}`,
+    })
+  ).data;
+  const deletionFocus = await request(deletionActor, "/timers/start", {
+    method: "POST",
+    body: {
+      task_id: deletionTask.id,
+      expected_timer_id: null,
+      base_revision: 0,
+    },
+    idempotencyKey: `account-delete-focus-${crypto.randomUUID()}`,
+  });
+  assert.equal(deletionFocus.data.timer.task_id, deletionTask.id);
+
+  const accountDeletion = await request(deletionActor, "/auth/me", {
+    method: "DELETE",
+  });
+  assert.equal(accountDeletion.response.status, 204);
+  createdUserIds.splice(createdUserIds.indexOf(deletionActor.id), 1);
+
+  assert.ok(
+    env.secretKey,
+    "account deletion verification requires the local secret/service-role key",
+  );
+  const admin = client(env.secretKey);
+  const deletedAuthUser = await admin.auth.admin.getUserById(deletionActor.id);
+  assert.ok(
+    deletedAuthUser.error || !deletedAuthUser.data.user,
+    "self-service deletion must remove the Auth identity",
+  );
+  for (const table of [
+    "projects",
+    "tasks",
+    "timers",
+    "timer_segments",
+    "focus_states",
+  ]) {
+    const { count, error } = await deletionActor.db
+      .from(table)
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", deletionActor.id);
+    assert.ifError(error);
+    assert.equal(
+      count,
+      0,
+      `account deletion must cascade ${table}`,
+    );
+  }
+  const deletedProfile = await deletionActor.db
+    .from("profiles")
+    .select("id", { count: "exact", head: true })
+    .eq("id", deletionActor.id);
+  assert.ifError(deletedProfile.error);
+  assert.equal(
+    deletedProfile.count,
+    0,
+    "account deletion must remove the product profile",
+  );
+  const survivingAlice = await request(alice, "/auth/me");
+  assert.equal(
+    survivingAlice.data.user.id,
+    alice.id,
+    "self-service deletion must not affect another account",
+  );
+
   console.log(
-    "Edge E2E passed: auth, RLS, Realtime, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
+    "Edge E2E passed: auth, profile locale, account deletion, RLS, Realtime, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
   );
 }
 

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import App from "./App";
 import ErrorBoundary from "./ErrorBoundary";
+import { I18nProvider } from "./i18n";
 import LegalPage, { resolveLegalPage } from "./LegalPage";
 import { installGlobalErrorReporting } from "./observability";
 import "./styles.css";
@@ -19,8 +20,10 @@ installGlobalErrorReporting();
 
 createRoot(rootElement).render(
   <StrictMode>
-    <ErrorBoundary>
-      {legalPage ? <LegalPage kind={legalPage} /> : <App />}
-    </ErrorBoundary>
+    <I18nProvider>
+      <ErrorBoundary>
+        {legalPage ? <LegalPage kind={legalPage} /> : <App />}
+      </ErrorBoundary>
+    </I18nProvider>
   </StrictMode>,
 );

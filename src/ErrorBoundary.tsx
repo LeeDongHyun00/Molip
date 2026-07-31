@@ -4,6 +4,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { translate as t } from "./i18n";
 import { reportClientError } from "./observability";
 
 interface ErrorBoundaryProps {
@@ -48,17 +49,18 @@ export default class ErrorBoundary extends Component<
       <main className="app-error-boundary" aria-labelledby="app-error-title">
         <section className="app-error-card" role="alert">
           <p className="eyebrow">Quiet Focus</p>
-          <h1 id="app-error-title">화면을 불러오지 못했습니다</h1>
+          <h1 id="app-error-title">{t("화면을 불러오지 못했습니다")}</h1>
           <p>
-            입력 중이던 내용은 가능한 한 브라우저에 남겨 두었습니다. 먼저
-            화면을 다시 시도하고, 계속 문제가 생기면 앱을 새로고침해 주세요.
+            {t(
+              "입력 중이던 내용은 가능한 한 브라우저에 남겨 두었습니다. 먼저 화면을 다시 시도하고, 계속 문제가 생기면 앱을 새로고침해 주세요.",
+            )}
           </p>
           <div className="app-error-actions">
             <button type="button" className="primary-button" onClick={this.retry}>
-              다시 시도
+              {t("다시 시도")}
             </button>
             <button type="button" className="secondary-button" onClick={this.reload}>
-              새로고침
+              {t("새로고침")}
             </button>
           </div>
         </section>

@@ -264,7 +264,7 @@ test("browser safety records store only uncommitted intent and flag stale recove
   });
   assert.equal("persisted" in record, false);
 
-  const parsed = state.parseTaskDraftSafetyRecord(JSON.stringify(record));
+  const parsed = state.parseTaskDraftSafetyRecord(JSON.stringify(record), 1234);
   const recovered = state.recoverTaskDraft(
     task({ title: "New server title", version: 2 }),
     parsed,
@@ -273,6 +273,93 @@ test("browser safety records store only uncommitted intent and flag stale recove
   assert.equal(recovered.values.notes, "Crash-safe note");
   assert.equal(recovered.status, "conflict");
   assert.equal(recovered.recoveredFromSafetyStore, true);
+});
+
+test("draft retention age changes only for actual user value edits", () => {
+  const firstEdit = state.editTaskDraft(
+    state.createTaskDraft(task()),
+    { notes: "First local edit" },
+    1_000,
+  );
+  assert.equal(firstEdit.lastEditedAt, 1_000);
+  assert.equal(state.taskDraftSafetyRecord(firstEdit).savedAt, 1_000);
+
+  const noOpEdit = state.editTaskDraft(
+    firstEdit,
+    { notes: "First local edit" },
+    2_000,
+  );
+  assert.equal(noOpEdit, firstEdit);
+  assert.equal(noOpEdit.lastEditedAt, 1_000);
+
+  const saving = state.setTaskDraftStatus(firstEdit, "saving");
+  const rebased = state.mergeServerTaskIntoDraft(
+    saving,
+    task({ title: "Server-only update", version: 2 }),
+  );
+  assert.equal(rebased.lastEditedAt, 1_000);
+  assert.equal(state.taskDraftSafetyRecord(rebased).savedAt, 1_000);
+
+  const recovered = state.recoverTaskDraft(
+    task({ title: "Current server value", version: 2 }),
+    state.taskDraftSafetyRecord(firstEdit),
+  );
+  assert.equal(recovered.lastEditedAt, 1_000);
+  assert.equal(state.taskDraftSafetyRecord(recovered).savedAt, 1_000);
+
+  const secondEdit = state.editTaskDraft(
+    recovered,
+    { notes: "Second local edit" },
+    4_000,
+  );
+  assert.equal(secondEdit.lastEditedAt, 4_000);
+  assert.equal(state.taskDraftSafetyRecord(secondEdit).savedAt, 4_000);
+});
+
+test("expires browser safety drafts after 30 days", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const record = {
+    schema: 1,
+    taskId: "task-1",
+    baseVersion: 1,
+    changes: { notes: "Recover me briefly" },
+    savedAt: now - state.TASK_DRAFT_SAFETY_TTL_MS,
+  };
+
+  assert.equal(
+    state.parseTaskDraftSafetyRecord(JSON.stringify(record), now),
+    null,
+  );
+  assert.deepEqual(
+    state.parseTaskDraftSafetyRecord(
+      JSON.stringify({ ...record, savedAt: record.savedAt + 1 }),
+      now,
+    ),
+    { ...record, savedAt: record.savedAt + 1 },
+  );
+});
+
+test("rejects future-dated browser drafts beyond small clock skew", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const record = {
+    schema: 1,
+    taskId: "task-1",
+    baseVersion: 1,
+    changes: { notes: "Clock-safe note" },
+    savedAt: now + state.TASK_DRAFT_SAFETY_FUTURE_SKEW_MS,
+  };
+
+  assert.deepEqual(
+    state.parseTaskDraftSafetyRecord(JSON.stringify(record), now),
+    record,
+  );
+  assert.equal(
+    state.parseTaskDraftSafetyRecord(
+      JSON.stringify({ ...record, savedAt: record.savedAt + 1 }),
+      now,
+    ),
+    null,
+  );
 });
 
 test("rejects malformed browser safety values before they reach the editor", () => {
@@ -438,6 +525,230 @@ class FakeEventTarget {
     }
   }
 }
+
+function enumerableStorage(initialEntries = []) {
+  const records = new Map(initialEntries);
+  return {
+    records,
+    storage: {
+      get length() {
+        return records.size;
+      },
+      key(index) {
+        return [...records.keys()][index] ?? null;
+      },
+      getItem(key) {
+        return records.get(key) ?? null;
+      },
+      setItem(key, value) {
+        records.set(key, value);
+      },
+      removeItem(key) {
+        records.delete(key);
+      },
+    },
+  };
+}
+
+test("account draft sweep removes expired orphan, future, and malformed records only for its owner", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const ownerPrefix = "molip:owner-a:task-draft:";
+  const otherPrefix = "molip:owner-b:task-draft:";
+  const validRecord = (taskId, savedAt) => JSON.stringify({
+    schema: 1,
+    taskId,
+    baseVersion: 1,
+    changes: { notes: `${taskId} note` },
+    savedAt,
+  });
+  const { storage, records } = enumerableStorage([
+    [
+      `${ownerPrefix}orphan`,
+      validRecord("orphan", now - state.TASK_DRAFT_SAFETY_TTL_MS),
+    ],
+    [
+      `${ownerPrefix}future`,
+      validRecord(
+        "future",
+        now + state.TASK_DRAFT_SAFETY_FUTURE_SKEW_MS + 1,
+      ),
+    ],
+    [`${ownerPrefix}malformed`, "{\"changes\":{\"notes\":\"broken\"}}"],
+    [
+      `${ownerPrefix}mismatched-key`,
+      validRecord("different-task", now - 1_000),
+    ],
+    [`${ownerPrefix}current`, validRecord("current", now - 1_000)],
+    [
+      `${otherPrefix}expired`,
+      validRecord("expired", now - state.TASK_DRAFT_SAFETY_TTL_MS),
+    ],
+  ]);
+
+  const result = draftSync.sweepTaskDraftSafetyStore({
+    storage,
+    keyPrefix: ownerPrefix,
+    keyForTask: (taskId) => `${ownerPrefix}${taskId}`,
+  }, now);
+
+  assert.deepEqual(result, { inspected: 5, removed: 4 });
+  assert.deepEqual([...records.keys()].sort(), [
+    `${otherPrefix}expired`,
+    `${ownerPrefix}current`,
+  ].sort());
+});
+
+test("browser-wide draft sweep enforces retention across every account", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const keyFor = (owner, taskId) =>
+    `molip:${owner}:task-draft:${taskId}`;
+  const validRecord = (taskId, savedAt) => JSON.stringify({
+    schema: 1,
+    taskId,
+    baseVersion: 1,
+    changes: { notes: `${taskId} note` },
+    savedAt,
+  });
+  const { storage, records } = enumerableStorage([
+    [
+      keyFor("owner-a", "expired"),
+      validRecord("expired", now - state.TASK_DRAFT_SAFETY_TTL_MS),
+    ],
+    [
+      keyFor("owner-a", "current-a"),
+      validRecord("current-a", now - 1_000),
+    ],
+    [keyFor("owner-b", "malformed"), "{\"schema\":1"],
+    [
+      keyFor("owner-b", "current-b"),
+      validRecord("current-b", now - 2_000),
+    ],
+    [
+      keyFor("owner-c", "future"),
+      validRecord(
+        "future",
+        now + state.TASK_DRAFT_SAFETY_FUTURE_SKEW_MS + 1,
+      ),
+    ],
+    [
+      keyFor("owner-c", "mismatched"),
+      validRecord("different-task", now - 1_000),
+    ],
+    ["molip.locale", "ja"],
+    ["molip:owner-a:report:cached", "{\"report\":true}"],
+  ]);
+
+  const result = draftSync.sweepAllTaskDraftSafetyStores(storage, now);
+
+  assert.deepEqual(result, { inspected: 6, removed: 4 });
+  assert.deepEqual([...records.keys()].sort(), [
+    keyFor("owner-a", "current-a"),
+    keyFor("owner-b", "current-b"),
+    "molip.locale",
+    "molip:owner-a:report:cached",
+  ].sort());
+});
+
+test("draft sweep does not erase a fresh value written by another tab", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const key = "molip:owner-a:task-draft:shared-task";
+  const record = (savedAt) => JSON.stringify({
+    schema: 1,
+    taskId: "shared-task",
+    baseVersion: 1,
+    changes: { notes: "Concurrent edit" },
+    savedAt,
+  });
+  const expiredValue = record(now - state.TASK_DRAFT_SAFETY_TTL_MS);
+  const freshValue = record(now - 1_000);
+  const records = new Map([[key, expiredValue]]);
+  let reads = 0;
+  const storage = {
+    get length() {
+      return records.size;
+    },
+    key(index) {
+      return [...records.keys()][index] ?? null;
+    },
+    getItem(storageKey) {
+      reads += 1;
+      if (storageKey === key && reads === 2) {
+        records.set(key, freshValue);
+      }
+      return records.get(storageKey) ?? null;
+    },
+    setItem(storageKey, value) {
+      records.set(storageKey, value);
+    },
+    removeItem(storageKey) {
+      records.delete(storageKey);
+    },
+  };
+
+  const result = draftSync.sweepAllTaskDraftSafetyStores(storage, now);
+
+  assert.deepEqual(result, { inspected: 1, removed: 0 });
+  assert.equal(records.get(key), freshValue);
+});
+
+test("draft retention lifecycle sweeps on startup, bounded visibility, and periodic boundaries", () => {
+  const documentTarget = new FakeEventTarget();
+  documentTarget.visibilityState = "visible";
+  let now = 10_000;
+  let intervalCallback = null;
+  let intervalDelay = null;
+  let intervalCleared = false;
+  let sweeps = 0;
+  const intervalHandle = {};
+
+  const dispose = draftSync.bindTaskDraftSafetyRetentionLifecycle(
+    () => {
+      sweeps += 1;
+    },
+    {
+      documentTarget,
+      periodicMs: 5_000,
+      visibilityMinIntervalMs: 1_000,
+      clock: {
+        now: () => now,
+        setInterval: (callback, delay) => {
+          intervalCallback = callback;
+          intervalDelay = delay;
+          return intervalHandle;
+        },
+        clearInterval: (handle) => {
+          assert.equal(handle, intervalHandle);
+          intervalCleared = true;
+        },
+      },
+    },
+  );
+
+  assert.equal(sweeps, 1);
+  assert.equal(intervalDelay, 5_000);
+
+  documentTarget.dispatch("visibilitychange");
+  assert.equal(sweeps, 1, "immediate visibility churn is throttled");
+
+  now += 1_000;
+  documentTarget.dispatch("visibilitychange");
+  assert.equal(sweeps, 2);
+
+  documentTarget.visibilityState = "hidden";
+  now += 1_000;
+  documentTarget.dispatch("visibilitychange");
+  assert.equal(sweeps, 2);
+
+  intervalCallback();
+  assert.equal(sweeps, 3);
+
+  dispose();
+  assert.equal(intervalCleared, true);
+  documentTarget.visibilityState = "visible";
+  now += 1_000;
+  documentTarget.dispatch("visibilitychange");
+  assert.equal(sweeps, 3);
+});
 
 test("uses trailing debounce, maxWait, and explicit flush for dirty IDs only", async () => {
   const clock = new FakeClock();

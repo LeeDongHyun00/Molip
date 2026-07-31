@@ -14,6 +14,10 @@ import {
   taskCountdownState,
   timerDocumentTitle,
 } from "../focus.js";
+import {
+  translate as t,
+  useI18n,
+} from "../i18n";
 import type {
   DurationTimerAccounting,
   TaskCountdownState,
@@ -26,16 +30,22 @@ export type TimerObservation = {
 };
 
 type TimerAction = "pause" | "resume" | "stop";
-type TimerSurfaceView = "today" | "inbox" | "calendar" | "focus" | "settings";
+type TimerSurfaceView =
+  | "today"
+  | "inbox"
+  | "roadmap"
+  | "calendar"
+  | "focus"
+  | "settings";
 type TimerDockContext = "workspace" | "focus";
 
 function timerLifecycleLabel(
   timer: Timer | null,
   timerEnded: boolean,
 ): string {
-  if (timer?.status === "running") return "집중 중";
-  if (timer?.status === "paused") return "일시정지";
-  return timerEnded ? "집중 종료" : "집중 준비";
+  if (timer?.status === "running") return t("집중 중");
+  if (timer?.status === "paused") return t("일시정지");
+  return timerEnded ? t("집중 종료") : t("집중 준비");
 }
 
 function timerLifecycleAnnouncement(
@@ -44,7 +54,9 @@ function timerLifecycleAnnouncement(
   timerPending: boolean,
 ): string {
   const lifecycle = timerLifecycleLabel(timer, timerEnded);
-  return timerPending ? `${lifecycle}, 서버 저장 중` : lifecycle;
+  return timerPending
+    ? t("{lifecycle}, 서버 저장 중", { lifecycle })
+    : lifecycle;
 }
 
 /**
@@ -129,6 +141,7 @@ export function TimerRuntime({
   durationSessionBaselineSeconds: number | null;
   onElapsed(): Promise<boolean>;
 }) {
+  const { locale } = useI18n();
   const countdown = useTaskCountdown(
     task,
     timer,
@@ -146,9 +159,9 @@ export function TimerRuntime({
     document.title = timerDocumentTitle(
       timer?.status ?? (timerEnded ? "stopped" : "idle"),
       remainingSeconds,
-      "몰입",
+      t("몰입"),
     );
-  }, [remainingSeconds, timer?.status, timerEnded]);
+  }, [locale, remainingSeconds, timer?.status, timerEnded]);
   useEffect(() => () => {
     autoStopGenerationRef.current += 1;
     elapsedTimerIdRef.current = null;
@@ -249,6 +262,7 @@ export function TimerDock({
   mobileOnly?: boolean;
   context?: TimerDockContext;
 }) {
+  useI18n();
   const dockTask = task ?? fallbackTask;
   const countdown = useTaskCountdown(
     dockTask,
@@ -269,7 +283,7 @@ export function TimerDock({
         timer ? "has-timer" : "",
         mobileOnly ? "is-mobile-only" : "",
       ].filter(Boolean).join(" ")}
-      aria-label="집중 타이머"
+      aria-label={t("집중 타이머")}
     >
       <button
         type="button"
@@ -279,9 +293,9 @@ export function TimerDock({
       >
         <span>
           {timerLifecycleLabel(timer, timerEnded)}
-          {timerPending ? " · 저장 중" : ""}
+          {timerPending ? t(" · 저장 중") : ""}
         </span>
-        <strong>{dockTask?.title ?? "할 일을 선택하세요"}</strong>
+        <strong>{dockTask?.title ?? t("할 일을 선택하세요")}</strong>
       </button>
       <p className="timer-display" role="timer" aria-live="off">
         {dockTask ? formatDuration(visibleRemainingSeconds) : "00:00:00"}
@@ -297,8 +311,8 @@ export function TimerDock({
               }
               aria-label={
                 timer.status === "running"
-                  ? "타이머 일시정지"
-                  : "타이머 재개"
+                  ? t("타이머 일시정지")
+                  : t("타이머 재개")
               }
             >
               <span className="timer-primary-symbol" aria-hidden="true">
@@ -308,7 +322,9 @@ export function TimerDock({
               </span>
               {labeledPrimaryAction ? (
                 <span className="timer-primary-label">
-                  {timer.status === "running" ? "일시정지" : "집중 재개"}
+                  {timer.status === "running"
+                    ? t("일시정지")
+                    : t("집중 재개")}
                 </span>
               ) : null}
             </button>
@@ -317,7 +333,7 @@ export function TimerDock({
               className="timer-stop"
               onClick={() => void onAction("stop")}
             >
-              종료
+              {t("종료")}
             </button>
           </>
         ) : (
@@ -335,8 +351,8 @@ export function TimerDock({
             onClick={() => fallbackTask && void onStart(fallbackTask)}
             aria-label={
               fallbackTask
-                ? `${fallbackTask.title} 집중 시작`
-                : "집중할 할 일을 선택하세요"
+                ? t("{title} 집중 시작", { title: fallbackTask.title })
+                : t("집중할 할 일을 선택하세요")
             }
           >
             <span className="timer-primary-symbol" aria-hidden="true">
@@ -344,7 +360,7 @@ export function TimerDock({
             </span>
             {labeledPrimaryAction ? (
               <span className="timer-primary-label">
-                {timerEnded ? "다시 집중" : "집중 시작"}
+                {timerEnded ? t("다시 집중") : t("집중 시작")}
               </span>
             ) : null}
           </button>
@@ -355,14 +371,14 @@ export function TimerDock({
           onClick={onClose}
           aria-label={
             context === "focus"
-              ? "집중 화면 닫기"
-              : "타이머 닫기"
+              ? t("집중 화면 닫기")
+              : t("타이머 닫기")
           }
         >
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M6 6l12 12M18 6 6 18" />
           </svg>
-          <span>닫기</span>
+          <span>{t("닫기")}</span>
         </button>
       </div>
       <span className="visually-hidden" aria-live="polite">
@@ -405,6 +421,7 @@ export function FocusView({
   onAction(action: TimerAction): Promise<void>;
   onExit(): void;
 }) {
+  useI18n();
   const displayTask = activeTask
     ?? selectedTask
     ?? tasks.find((task) => !task.completed_at);
@@ -449,7 +466,7 @@ export function FocusView({
           className="focus-desktop-close"
           onClick={onExit}
         >
-          집중 화면 닫기 <kbd>Esc</kbd>
+          {t("집중 화면 닫기")} <kbd>Esc</kbd>
         </button>
       </header>
       <section className="focus-content" aria-labelledby="focus-task-title">
@@ -466,23 +483,26 @@ export function FocusView({
             <i />
             <i />
           </span>
-          <span className="focus-session-name">몰입 타이머</span>
+          <span className="focus-session-name">{t("몰입 타이머")}</span>
           <span className="focus-session-separator" aria-hidden="true">·</span>
           {timerLifecycleLabel(timer, timerEnded)}
-          {timerPending ? " · 저장 중" : ""}
+          {timerPending ? t(" · 저장 중") : ""}
         </p>
         <p className="visually-hidden" aria-live="polite">
           {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
         </p>
         <h1 id="focus-task-title">
-          {displayTask?.title ?? "집중할 일을 선택하세요"}
+          {displayTask?.title ?? t("집중할 일을 선택하세요")}
         </h1>
         <p className="focus-task-meta">
-          {project?.name ?? "개인"} · {plannedMinutes}분
+          {project?.name ?? t("개인")} ·{" "}
+          {t("{minutes}분", { minutes: plannedMinutes })}
         </p>
         {timerEnded && !timer ? (
           <p className="focus-ended-message" role="status">
-            집중 기록을 저장했습니다. 다시 시작하거나 집중할 일을 선택하세요.
+            {t(
+              "집중 기록을 저장했습니다. 다시 시작하거나 집중할 일을 선택하세요.",
+            )}
           </p>
         ) : null}
         <div
@@ -491,11 +511,13 @@ export function FocusView({
             timer?.status !== "running" ? "is-static" : "",
           ].filter(Boolean).join(" ")}
           role="progressbar"
-          aria-label="남은 집중 시간"
+          aria-label={t("남은 집중 시간")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(progress.percent)}
-          aria-valuetext={`${formatDuration(remainingSeconds)} 남음`}
+          aria-valuetext={t("{duration} 남음", {
+            duration: formatDuration(remainingSeconds),
+          })}
         >
           <svg viewBox="0 0 280 280" aria-hidden="true">
             <circle
@@ -516,7 +538,7 @@ export function FocusView({
             />
           </svg>
           <div>
-            <span>남은 시간</span>
+            <span>{t("남은 시간")}</span>
             <strong className="focus-time" role="timer" aria-live="off">
               {formatDuration(remainingSeconds)}
             </strong>
@@ -534,14 +556,16 @@ export function FocusView({
                   )
                 }
               >
-                {timer.status === "running" ? "일시정지" : "집중 재개"}
+                {timer.status === "running"
+                  ? t("일시정지")
+                  : t("집중 재개")}
               </button>
               <button
                 className="focus-action-secondary"
                 type="button"
                 onClick={() => void onAction("stop")}
               >
-                종료
+                {t("종료")}
               </button>
             </>
           ) : (
@@ -558,15 +582,15 @@ export function FocusView({
               }
               onClick={() => displayTask && void onStart(displayTask)}
             >
-              {timerEnded ? "다시 집중" : "집중 시작"}
+              {timerEnded ? t("다시 집중") : t("집중 시작")}
             </button>
           )}
         </div>
       </section>
-      <aside className="focus-controls" aria-label="집중 할 일">
+      <aside className="focus-controls" aria-label={t("집중 할 일")}>
         <div className="focus-task-picker">
           <span className="focus-task-picker-label" id="focus-task-picker-label">
-            집중 할 일
+            {t("집중 할 일")}
           </span>
           {!timer ? (
             <select
@@ -580,14 +604,14 @@ export function FocusView({
                 if (task) onSelect(task);
               }}
             >
-              <option value="">할 일을 선택하세요</option>
+              <option value="">{t("할 일을 선택하세요")}</option>
               {tasks.filter((task) => !task.completed_at).map((task) => (
                 <option key={task.id} value={task.id}>{task.title}</option>
               ))}
             </select>
           ) : (
             <strong className="focus-task-current">
-              {displayTask?.title ?? "선택한 할 일이 없습니다"}
+              {displayTask?.title ?? t("선택한 할 일이 없습니다")}
             </strong>
           )}
         </div>

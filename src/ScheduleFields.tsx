@@ -30,6 +30,10 @@ import {
   type ClockTimeParts,
   type IsoDatePart,
 } from "./schedule.js";
+import {
+  translate as t,
+  useI18n,
+} from "./i18n";
 
 interface NumericSpinInputProps {
   id: string;
@@ -158,7 +162,7 @@ function NumericSpinInput({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        aria-valuetext={`${value}${unit}`}
+        aria-valuetext={t("{value}{unit}", { value, unit })}
         value={draft}
         onBlur={commitDraft}
         onChange={handleChange}
@@ -172,7 +176,7 @@ function NumericSpinInput({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`${label} 늘리기`}
+          aria-label={t("{label} 늘리기", { label })}
           onClick={() => step(1)}
           onMouseDown={preserveInputFocus}
         >
@@ -181,7 +185,7 @@ function NumericSpinInput({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`${label} 줄이기`}
+          aria-label={t("{label} 줄이기", { label })}
           onClick={() => step(-1)}
           onMouseDown={preserveInputFocus}
         >
@@ -221,13 +225,14 @@ export function ScheduleDateControl({
   onChange,
   compact = false,
 }: ScheduleDateControlProps) {
+  const { locale } = useI18n();
   const generatedId = useId();
   const parts = parseIsoDate(value);
 
   if (!parts) {
     return (
       <div className="schedule-date schedule-date--invalid" role="alert">
-        날짜를 확인해 주세요
+        {t("날짜를 확인해 주세요")}
       </div>
     );
   }
@@ -259,12 +264,16 @@ export function ScheduleDateControl({
   return (
     <div
       className={`schedule-date${compact ? " schedule-date--compact" : ""}`}
-      aria-label={`${parts.year}년 ${parts.month}월 ${parts.day}일`}
+      aria-label={t("{year}년 {month}월 {day}일", {
+        year: parts.year,
+        month: parts.month,
+        day: parts.day,
+      })}
     >
       <button
         className="schedule-date-nav"
         type="button"
-        aria-label="이전 날짜"
+        aria-label={t("이전 날짜")}
         onClick={() => stepDay(-1)}
       >
         <HorizontalChevron direction="left" />
@@ -280,11 +289,11 @@ export function ScheduleDateControl({
         <span className="schedule-date-parts">
           <NumericSpinInput
             id={`${generatedId}-month`}
-            label="월"
+            label={t("월")}
             value={parts.month}
             min={1}
             max={12}
-            unit="월"
+            unit={locale === "ko" ? t("월") : t("개월")}
             onCommit={(nextValue) => changePart("month", nextValue)}
             onStep={(amount, fromValue) =>
               stepPart("month", amount, fromValue)
@@ -292,11 +301,11 @@ export function ScheduleDateControl({
           />
           <NumericSpinInput
             id={`${generatedId}-day`}
-            label="일"
+            label={t("일")}
             value={parts.day}
             min={1}
             max={daysInCurrentMonth}
-            unit="일"
+            unit={locale === "ko" ? t("일") : t("일 단위")}
             onCommit={(nextValue) => changePart("day", nextValue)}
             onStep={(amount, fromValue) =>
               stepPart("day", amount, fromValue)
@@ -308,7 +317,7 @@ export function ScheduleDateControl({
       <button
         className="schedule-date-nav"
         type="button"
-        aria-label="다음 날짜"
+        aria-label={t("다음 날짜")}
         onClick={() => stepDay(1)}
       >
         <HorizontalChevron direction="right" />
@@ -334,6 +343,7 @@ function ClockField({
   onChange,
   describedBy,
 }: ClockFieldProps) {
+  useI18n();
   const parsed =
     parseClockTime(value) ??
     parseClockTime(fallback) ??
@@ -396,11 +406,11 @@ function ClockField({
       <div className="schedule-clock-value">
         <NumericSpinInput
           id={`${idPrefix}-hour`}
-          label={`${label} 시`}
+          label={t("{label} 시", { label })}
           value={parsed.hour12}
           min={1}
           max={12}
-          unit="시"
+          unit={t("시")}
           onCommit={(nextValue) => updatePart("hour", nextValue)}
           onStep={(amount, fromValue) =>
             stepPart("hour", amount, fromValue)
@@ -411,11 +421,11 @@ function ClockField({
         </span>
         <NumericSpinInput
           id={`${idPrefix}-minute`}
-          label={`${label} 분`}
+          label={t("{label} 분", { label })}
           value={parsed.minute}
           min={0}
           max={59}
-          unit="분"
+          unit={t("분")}
           onCommit={(nextValue) => updatePart("minute", nextValue)}
           onStep={(amount, fromValue) =>
             stepPart("minute", amount, fromValue)
@@ -424,7 +434,7 @@ function ClockField({
         <div
           className="schedule-period"
           role="group"
-          aria-label={`${label} 오전 또는 오후`}
+          aria-label={t("{label} 오전 또는 오후", { label })}
         >
           {(["AM", "PM"] as const).map((period) => (
             <button
@@ -435,7 +445,7 @@ function ClockField({
               onClick={() => updatePart("period", period)}
               onKeyDown={handlePeriodKeyDown}
             >
-              {period}
+              {t(period === "AM" ? "오전" : "오후")}
             </button>
           ))}
         </div>
@@ -447,9 +457,16 @@ function ClockField({
 function formatPlannedMinutes(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = minutes % 60;
-  if (hours === 0) return `예상 ${remainingMinutes}분`;
-  if (remainingMinutes === 0) return `예상 ${hours}시간`;
-  return `예상 ${hours}시간 ${remainingMinutes}분`;
+  if (hours === 0) {
+    return t("예상 {minutes}분", { minutes: remainingMinutes });
+  }
+  if (remainingMinutes === 0) {
+    return t("예상 {hours}시간", { hours });
+  }
+  return t("예상 {hours}시간 {minutes}분", {
+    hours,
+    minutes: remainingMinutes,
+  });
 }
 
 function canonicalClockTime(
@@ -475,6 +492,7 @@ export function TimeRangeField({
   onChange,
   idPrefix,
 }: TimeRangeFieldProps) {
+  const { locale } = useI18n();
   const durationId = `${idPrefix}-duration`;
   const canonicalStart = canonicalClockTime(startTime, "09:00");
   const canonicalEnd = canonicalClockTime(endTime, "09:30");
@@ -490,7 +508,7 @@ export function TimeRangeField({
       <div className="schedule-time-fields">
         <ClockField
           idPrefix={`${idPrefix}-start`}
-          label="시작"
+          label={t("시작")}
           value={canonicalStart}
           fallback="09:00"
           describedBy={durationId}
@@ -512,7 +530,7 @@ export function TimeRangeField({
         </span>
         <ClockField
           idPrefix={`${idPrefix}-end`}
-          label="종료"
+          label={locale === "ko" ? t("종료") : t("종료 시각")}
           value={canonicalEnd}
           fallback="09:30"
           describedBy={durationId}
@@ -525,9 +543,9 @@ export function TimeRangeField({
         aria-live="polite"
       >
         {plannedMinutes === null
-          ? "종료 시각 확인"
+          ? t("종료 시각 확인")
           : `${
-              endDayOffset === 1 ? "다음 날 · " : ""
+              endDayOffset === 1 ? t("다음 날 · ") : ""
             }${formatPlannedMinutes(plannedMinutes)}`}
       </output>
     </div>
@@ -663,16 +681,18 @@ function formatReminderSummary(
   enabled: boolean,
   offsetMinutes: number | null,
 ): string {
-  if (!enabled) return "알림 없음";
+  if (!enabled) return t("알림 없음");
   if (offsetMinutes === null || !Number.isFinite(offsetMinutes)) {
-    return "알림 시간 확인 필요";
+    return t("알림 시간 확인 필요");
   }
-  if (offsetMinutes === 0) return "시작 시간";
+  if (offsetMinutes === 0) return t("시작 시간");
   if (offsetMinutes % (24 * 60) === 0) {
-    return `${offsetMinutes / (24 * 60)}일 전`;
+    return t("{days}일 전", { days: offsetMinutes / (24 * 60) });
   }
-  if (offsetMinutes % 60 === 0) return `${offsetMinutes / 60}시간 전`;
-  return `${offsetMinutes}분 전`;
+  if (offsetMinutes % 60 === 0) {
+    return t("{hours}시간 전", { hours: offsetMinutes / 60 });
+  }
+  return t("{minutes}분 전", { minutes: offsetMinutes });
 }
 
 function weekdayForIsoDate(value: string | null | undefined): number | null {
@@ -686,20 +706,20 @@ function weekdayForIsoDate(value: string | null | undefined): number | null {
 function formatFallbackRecurrenceSummary(
   value: Readonly<ScheduleOptionsValue>,
 ): string {
-  if (value.repeat_frequency === "none") return "반복 안 함";
+  if (value.repeat_frequency === "none") return t("반복 안 함");
   if (value.repeat_frequency === "weekly") {
     return value.repeat_interval === 1
-      ? "매주"
-      : `${value.repeat_interval}주마다`;
+      ? t("매주")
+      : t("{interval}주마다", { interval: value.repeat_interval });
   }
-  return "반복 설정 확인 필요";
+  return t("반복 설정 확인 필요");
 }
 
 function formatScheduleOptionsRecurrenceSummary(
   value: Readonly<ScheduleOptionsValue>,
   scheduledDate: string | null | undefined,
 ): string {
-  if (value.repeat_frequency === "none") return "반복 안 함";
+  if (value.repeat_frequency === "none") return t("반복 안 함");
 
   const weekday = weekdayForIsoDate(scheduledDate);
   if (value.repeat_frequency === "weekly" && weekday === null) {
@@ -731,10 +751,11 @@ function ErrorMessage({
   id: string;
   children: string | undefined;
 }) {
+  useI18n();
   if (!children) return null;
   return (
     <p id={id} className="schedule-options-error">
-      {children}
+      {t(children)}
     </p>
   );
 }
@@ -779,6 +800,7 @@ export function ScheduleOptionsFields({
   defaultReminderExpanded = value.reminder_enabled,
   defaultRecurrenceExpanded = value.repeat_frequency !== "none",
 }: ScheduleOptionsFieldsProps) {
+  const { locale } = useI18n();
   const generatedId = useId().replace(/:/g, "");
   const baseId = idPrefix ?? `schedule-options-${generatedId}`;
   const [reminderExpanded, setReminderExpanded] = useState(
@@ -835,9 +857,11 @@ export function ScheduleOptionsFields({
       ? formatScheduleTimingSummary(resolvedTiming.value)
       : value.schedule_input_mode === "duration"
         ? validateDurationMinutes(value.duration_minutes).valid
-          ? `${value.duration_minutes}분 소요`
-          : "소요 시간을 확인해 주세요"
-        : "종료 시각을 직접 입력합니다";
+          ? t("{minutes}분 소요", {
+              minutes: value.duration_minutes ?? 0,
+            })
+          : t("소요 시간을 확인해 주세요")
+        : t("종료 시각을 직접 입력합니다");
   const reminderSummary = formatReminderSummary(
     value.reminder_enabled,
     value.reminder_offset_minutes,
@@ -864,17 +888,17 @@ export function ScheduleOptionsFields({
               timingSummaryId,
             )}
           >
-            <legend>시간 입력 방식</legend>
+            <legend>{t("시간 입력 방식")}</legend>
             <p id={timeModeHelpId} className="schedule-options-help">
-              시작 시각은 유지하고, 끝을 정하는 방식만 바꿉니다.
+              {t("시작 시각은 유지하고, 끝을 정하는 방식만 바꿉니다.")}
             </p>
             <div
               className="schedule-options-radio-group schedule-mode-segmented"
               data-mode={value.schedule_input_mode}
             >
               {([
-                ["end_time", "종료 시각"],
-                ["duration", "소요 시간"],
+                ["end_time", t("종료 시각")],
+                ["duration", t("소요 시간")],
               ] as const).map(([mode, label]) => (
                 <label
                   key={mode}
@@ -909,7 +933,7 @@ export function ScheduleOptionsFields({
               {value.schedule_input_mode === "end_time" ? (
                 endTimeControl ?? (
                   <p className="schedule-options-help">
-                    종료 시각 입력 컨트롤을 이 위치에 연결해 주세요.
+                    {t("종료 시각 입력 컨트롤을 이 위치에 연결해 주세요.")}
                   </p>
                 )
               ) : (
@@ -921,7 +945,7 @@ export function ScheduleOptionsFields({
                     timingSummaryId,
                   )}
                 >
-                  <legend>소요 시간</legend>
+                  <legend>{t("소요 시간")}</legend>
                   <label htmlFor={`${baseId}-duration-hours`}>
                     <input
                       id={`${baseId}-duration-hours`}
@@ -947,7 +971,9 @@ export function ScheduleOptionsFields({
                         });
                       }}
                     />
-                    <span>시간</span>
+                    <span>
+                      {locale === "ko" ? t("시간") : t("시간 단위")}
+                    </span>
                   </label>
                   <label htmlFor={`${baseId}-duration-minutes`}>
                     <input
@@ -975,10 +1001,12 @@ export function ScheduleOptionsFields({
                         });
                       }}
                     />
-                    <span>분</span>
+                    <span>{t("분")}</span>
                   </label>
                   <span id={durationHelpId} className="schedule-options-help">
-                    {MIN_SCHEDULE_DURATION_MINUTES}분 이상 23시간 59분 이하
+                    {t("{minimum}분 이상 23시간 59분 이하", {
+                      minimum: MIN_SCHEDULE_DURATION_MINUTES,
+                    })}
                   </span>
                   <ErrorMessage
                     id={errorId("duration_minutes")}
@@ -999,7 +1027,7 @@ export function ScheduleOptionsFields({
         className="schedule-options-section"
         aria-labelledby={`${baseId}-reminder-heading`}
       >
-        <h3 id={`${baseId}-reminder-heading`}>알림 설정</h3>
+        <h3 id={`${baseId}-reminder-heading`}>{t("알림 설정")}</h3>
         <button
           type="button"
           className="schedule-options-disclosure schedule-options-touch-target"
@@ -1008,7 +1036,7 @@ export function ScheduleOptionsFields({
           disabled={disabled}
           onClick={() => setReminderExpanded((expanded) => !expanded)}
         >
-          <span>알림 시간 저장</span>
+          <span>{t("알림 시간 저장")}</span>
           <span id={reminderSummaryId}>{reminderSummary}</span>
         </button>
         <div id={reminderPanelId} hidden={!reminderExpanded}>
@@ -1037,8 +1065,10 @@ export function ScheduleOptionsFields({
             <span className="schedule-reminder-toggle-copy">
               <ReminderBellIcon />
               <span>
-                <strong>알림</strong>
-                <small>{value.reminder_enabled ? "켜짐" : "꺼짐"}</small>
+                <strong>{t("알림")}</strong>
+                <small>
+                  {value.reminder_enabled ? t("켜짐") : t("꺼짐")}
+                </small>
               </span>
             </span>
             <span className="schedule-switch-track" aria-hidden="true">
@@ -1052,7 +1082,7 @@ export function ScheduleOptionsFields({
           {value.reminder_enabled ? (
             <div className="schedule-options-field">
               <label htmlFor={`${baseId}-reminder-offset-minutes`}>
-                시작 전
+                {t("시작 전")}
               </label>
               <span className="schedule-options-inline-field">
                 <input
@@ -1079,14 +1109,15 @@ export function ScheduleOptionsFields({
                     })
                   }
                 />
-                <span aria-hidden="true">분</span>
+                <span aria-hidden="true">{t("분")}</span>
               </span>
               <span
                 id={reminderOffsetHelpId}
                 className="schedule-options-help"
               >
-                0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을
-                전송하지 않습니다.
+                {t(
+                  "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.",
+                )}
               </span>
               <ErrorMessage
                 id={errorId("reminder_offset_minutes")}
@@ -1103,7 +1134,7 @@ export function ScheduleOptionsFields({
         className="schedule-options-section"
         aria-labelledby={`${baseId}-recurrence-heading`}
       >
-        <h3 id={`${baseId}-recurrence-heading`}>반복</h3>
+        <h3 id={`${baseId}-recurrence-heading`}>{t("반복")}</h3>
         <button
           type="button"
           className="schedule-options-disclosure schedule-options-touch-target"
@@ -1112,12 +1143,14 @@ export function ScheduleOptionsFields({
           disabled={disabled}
           onClick={() => setRecurrenceExpanded((expanded) => !expanded)}
         >
-          <span>반복 설정</span>
+          <span>{t("반복 설정")}</span>
           <span id={recurrenceSummaryId}>{recurrenceSummary}</span>
         </button>
         <div id={recurrencePanelId} hidden={!recurrenceExpanded}>
           <div className="schedule-options-field">
-            <label htmlFor={`${baseId}-repeat-frequency`}>반복 주기</label>
+            <label htmlFor={`${baseId}-repeat-frequency`}>
+              {t("반복 주기")}
+            </label>
             <select
               id={`${baseId}-repeat-frequency`}
               className="schedule-options-select schedule-options-touch-target"
@@ -1136,11 +1169,11 @@ export function ScheduleOptionsFields({
                 })
               }
             >
-              <option value="none">반복 안 함</option>
-              <option value="daily">매일</option>
-              <option value="weekly">매주</option>
-              <option value="monthly">매월</option>
-              <option value="yearly">매년</option>
+              <option value="none">{t("반복 안 함")}</option>
+              <option value="daily">{t("매일")}</option>
+              <option value="weekly">{t("매주")}</option>
+              <option value="monthly">{t("매월")}</option>
+              <option value="yearly">{t("매년")}</option>
             </select>
             <ErrorMessage
               id={errorId("repeat_frequency")}
@@ -1151,7 +1184,9 @@ export function ScheduleOptionsFields({
           {value.repeat_frequency !== "none" ? (
             <>
               <div className="schedule-options-field">
-                <label htmlFor={`${baseId}-repeat-interval`}>반복 간격</label>
+                <label htmlFor={`${baseId}-repeat-interval`}>
+                  {t("반복 간격")}
+                </label>
                 <input
                   id={`${baseId}-repeat-interval`}
                   className="schedule-options-input schedule-options-touch-target"
@@ -1187,15 +1222,15 @@ export function ScheduleOptionsFields({
                   recurrenceSummaryId,
                 )}
               >
-                <legend>반복 종료</legend>
+                <legend>{t("반복 종료")}</legend>
                 <div
                   className="schedule-repeat-end-segmented"
                   data-end-type={value.repeat_end_type}
                 >
                   {([
-                    ["never", "계속"],
-                    ["date", "날짜"],
-                    ["count", "횟수"],
+                    ["never", t("계속")],
+                    ["date", t("날짜")],
+                    ["count", t("횟수")],
                   ] as const).map(([endType, label]) => (
                     <label
                       key={endType}
@@ -1243,7 +1278,7 @@ export function ScheduleOptionsFields({
                 >
                   <div className="schedule-options-field">
                     <label htmlFor={`${baseId}-repeat-end-date`}>
-                      마지막 반복 날짜
+                      {t("마지막 반복 날짜")}
                     </label>
                     <input
                       id={`${baseId}-repeat-end-date`}
@@ -1269,7 +1304,7 @@ export function ScheduleOptionsFields({
                     id={recurrenceEndHelpId}
                     className="schedule-options-help"
                   >
-                    선택한 날짜의 반복 일정까지 포함합니다.
+                    {t("선택한 날짜의 반복 일정까지 포함합니다.")}
                   </p>
                   <ErrorMessage
                     id={errorId("repeat_end_date")}
@@ -1287,7 +1322,7 @@ export function ScheduleOptionsFields({
                 >
                   <div className="schedule-options-field">
                     <label htmlFor={`${baseId}-repeat-end-count`}>
-                      전체 반복 횟수
+                      {t("전체 반복 횟수")}
                     </label>
                     <span className="schedule-repeat-end-count">
                       <input
@@ -1314,14 +1349,14 @@ export function ScheduleOptionsFields({
                           })
                         }
                       />
-                      <span aria-hidden="true">회</span>
+                      <span aria-hidden="true">{t("회")}</span>
                     </span>
                   </div>
                   <p
                     id={recurrenceEndHelpId}
                     className="schedule-options-help"
                   >
-                    처음 일정을 포함한 전체 반복 횟수입니다.
+                    {t("처음 일정을 포함한 전체 반복 횟수입니다.")}
                   </p>
                   <ErrorMessage
                     id={errorId("repeat_end_count")}

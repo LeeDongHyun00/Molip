@@ -359,6 +359,21 @@ select ok(
         'authenticated',
         'public.api_tasks_for_date(date)',
         'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_update_profile(jsonb)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_claim_profile_preferences(text,text)',
+        'EXECUTE'
+    )
+    and has_function_privilege(
+        'authenticated',
+        'public.api_delete_account()',
+        'EXECUTE'
     ),
     'authenticated clients can execute the public API RPCs'
 );
@@ -413,6 +428,21 @@ select ok(
         'anon',
         'public.api_tasks_for_date(date)',
         'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_update_profile(jsonb)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_claim_profile_preferences(text,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'anon',
+        'public.api_delete_account()',
+        'EXECUTE'
     ),
     'anonymous clients cannot execute protected RPCs'
 );
@@ -451,6 +481,11 @@ select ok(
     and not has_function_privilege(
         'authenticated',
         'public._molip_api_set_task_completion(uuid,boolean,bigint,text)',
+        'EXECUTE'
+    )
+    and not has_function_privilege(
+        'authenticated',
+        'public._molip_purge_expired_data()',
         'EXECUTE'
     ),
     'internal helpers are not directly executable'
@@ -495,7 +530,7 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    19,
+    25,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
 );
 
@@ -516,13 +551,13 @@ select ok(
     (
         strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+                'public._molip_api_update_project_before_retention_guard(uuid,jsonb,text)'::regprocedure
             ),
             'from public.profiles'
         )
         < strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+                'public._molip_api_update_project_before_retention_guard(uuid,jsonb,text)'::regprocedure
             ),
             'from public.idempotency_keys'
         )
@@ -530,13 +565,13 @@ select ok(
     and (
         strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+                'public._molip_api_update_project_before_retention_guard(uuid,jsonb,text)'::regprocedure
             ),
             'from public.idempotency_keys'
         )
         < strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_update_project(uuid,jsonb,text)'::regprocedure
+                'public._molip_api_update_project_before_retention_guard(uuid,jsonb,text)'::regprocedure
             ),
             'from public.projects as project'
         )
@@ -544,13 +579,13 @@ select ok(
     and (
         strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_delete_project(uuid,text)'::regprocedure
+                'public._molip_api_delete_project_before_retention_guard(uuid,text)'::regprocedure
             ),
             'from public.profiles'
         )
         < strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_delete_project(uuid,text)'::regprocedure
+                'public._molip_api_delete_project_before_retention_guard(uuid,text)'::regprocedure
             ),
             'from public.idempotency_keys'
         )
@@ -558,17 +593,26 @@ select ok(
     and (
         strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_delete_project(uuid,text)'::regprocedure
+                'public._molip_api_delete_project_before_retention_guard(uuid,text)'::regprocedure
             ),
             'from public.idempotency_keys'
         )
         < strpos(
             pg_catalog.pg_get_functiondef(
-                'public.api_delete_project(uuid,text)'::regprocedure
+                'public._molip_api_delete_project_before_retention_guard(uuid,text)'::regprocedure
             ),
             'from public.projects as project'
         )
-    ),
+    )
+    and pg_catalog.pg_get_functiondef(
+        'public.api_update_project(uuid,jsonb,text)'::regprocedure
+    ) like
+        '%_molip_api_update_project_before_retention_guard%_molip_finish_idempotent_project_response%'
+    and pg_catalog.pg_get_functiondef(
+        'public.api_delete_project(uuid,text)'::regprocedure
+    ) like
+        '%_molip_api_delete_project_before_retention_guard%_molip_finish_idempotent_project_response%'
+    ,
     'project mutations lock profile, idempotency state, then project rows'
 );
 
@@ -2049,21 +2093,33 @@ select lives_ok(
     'a disposable task is created'
 );
 
+select set_config(
+    'molip.test_delete_task_id',
+    (
+        select id::text
+          from public.tasks
+         where title = 'Delete through RPC'
+           and deleted_at is null
+    ),
+    true
+);
+select set_config(
+    'molip.test_delete_task_version',
+    (
+        select version::text
+          from public.tasks
+         where id = current_setting(
+             'molip.test_delete_task_id'
+         )::uuid
+    ),
+    true
+);
+
 select lives_ok(
     $$
         select public.api_delete_task(
-            (
-                select id
-                  from public.tasks
-                 where title = 'Delete through RPC'
-                   and deleted_at is null
-            ),
-            (
-                select version
-                  from public.tasks
-                 where title = 'Delete through RPC'
-                   and deleted_at is null
-            ),
+            current_setting('molip.test_delete_task_id')::uuid,
+            current_setting('molip.test_delete_task_version')::bigint,
             'delete-task-mutation-key'
         )
     $$,
@@ -2073,16 +2129,8 @@ select lives_ok(
 select lives_ok(
     $$
         select public.api_delete_task(
-            (
-                select id
-                  from public.tasks
-                 where title = 'Delete through RPC'
-            ),
-            (
-                select version - 1
-                  from public.tasks
-                 where title = 'Delete through RPC'
-            ),
+            current_setting('molip.test_delete_task_id')::uuid,
+            current_setting('molip.test_delete_task_version')::bigint,
             'delete-task-mutation-key'
         )
     $$,

@@ -1,3 +1,5 @@
+import { translate as t, type SupportedLocale } from "./i18n";
+
 interface GoogleCredentialResponse {
   credential?: string;
 }
@@ -40,6 +42,12 @@ type CredentialHandler = (credential: string, nonce: string) => void;
 
 const googleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "").trim();
 const scriptId = "google-identity-services";
+const googleLocales: Record<SupportedLocale, string> = {
+  ko: "ko",
+  en: "en",
+  ja: "ja",
+  "zh-CN": "zh_CN",
+};
 
 let scriptPromise: Promise<GoogleIdentityApi> | undefined;
 let identityPromise:
@@ -72,7 +80,9 @@ function googleIdentityApi(): GoogleIdentityApi | undefined {
   return (window as GoogleWindow).google?.accounts?.id;
 }
 
-function loadGoogleIdentity(): Promise<GoogleIdentityApi> {
+function loadGoogleIdentity(
+  locale: SupportedLocale,
+): Promise<GoogleIdentityApi> {
   const available = googleIdentityApi();
   if (available) return Promise.resolve(available);
   if (scriptPromise) return scriptPromise;
@@ -81,10 +91,10 @@ function loadGoogleIdentity(): Promise<GoogleIdentityApi> {
     const complete = () => {
       const api = googleIdentityApi();
       if (api) resolve(api);
-      else reject(new Error("Google 로그인 모듈을 불러오지 못했습니다."));
+      else reject(new Error(t("Google 로그인 모듈을 불러오지 못했습니다.")));
     };
     const fail = () =>
-      reject(new Error("Google 로그인 모듈에 연결하지 못했습니다."));
+      reject(new Error(t("Google 로그인 모듈에 연결하지 못했습니다.")));
 
     const existing = document.getElementById(scriptId);
     if (existing instanceof HTMLScriptElement) {
@@ -95,7 +105,8 @@ function loadGoogleIdentity(): Promise<GoogleIdentityApi> {
 
     const script = document.createElement("script");
     script.id = scriptId;
-    script.src = "https://accounts.google.com/gsi/client?hl=ko";
+    script.src =
+      `https://accounts.google.com/gsi/client?hl=${encodeURIComponent(googleLocales[locale])}`;
     script.async = true;
     script.defer = true;
     script.addEventListener("load", complete, { once: true });
@@ -106,23 +117,25 @@ function loadGoogleIdentity(): Promise<GoogleIdentityApi> {
   return scriptPromise;
 }
 
-async function initializedIdentity(): Promise<{
+async function initializedIdentity(
+  locale: SupportedLocale,
+): Promise<{
   api: GoogleIdentityApi;
   nonce: NoncePair;
 }> {
   if (!googleClientId) {
-    throw new Error("Google Client ID가 설정되지 않았습니다.");
+    throw new Error(t("Google Client ID가 설정되지 않았습니다."));
   }
   if (identityPromise) return identityPromise;
 
-  identityPromise = Promise.all([loadGoogleIdentity(), createGoogleNonce()])
+  identityPromise = Promise.all([loadGoogleIdentity(locale), createGoogleNonce()])
     .then(([api, nonce]) => {
       api.initialize({
         client_id: googleClientId,
         nonce: nonce.hashed,
         callback(response) {
           if (!response.credential) {
-            throw new Error("Google 로그인 응답에 ID 토큰이 없습니다.");
+            throw new Error(t("Google 로그인 응답에 ID 토큰이 없습니다."));
           }
           activeHandler?.(response.credential, nonce.raw);
         },
@@ -136,9 +149,10 @@ async function initializedIdentity(): Promise<{
 export async function renderGoogleIdentityButton(
   parent: HTMLElement,
   onCredential: CredentialHandler,
+  locale: SupportedLocale = "ko",
 ): Promise<() => void> {
   activeHandler = onCredential;
-  const { api } = await initializedIdentity();
+  const { api } = await initializedIdentity(locale);
   parent.replaceChildren();
   api.renderButton(parent, {
     type: "standard",
@@ -148,7 +162,7 @@ export async function renderGoogleIdentityButton(
     shape: "rectangular",
     logo_alignment: "left",
     width: Math.min(400, Math.max(240, Math.round(parent.clientWidth))),
-    locale: "ko",
+    locale: googleLocales[locale],
   });
 
   return () => {
