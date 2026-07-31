@@ -530,7 +530,7 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    22,
+    25,
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
 );
 

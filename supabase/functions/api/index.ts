@@ -1280,8 +1280,8 @@ async function route(
   if (path === "/projects") {
     return handleProjects(request, context, auth);
   }
-  const projectRoadmapStagesMatch =
-    /^\/projects\/([^/]+)\/roadmap\/stages$/.exec(path);
+  const projectRoadmapStagesMatch = /^\/projects\/([^/]+)\/roadmap\/stages$/
+    .exec(path);
   if (projectRoadmapStagesMatch) {
     return handleRoadmapStages(
       request,
@@ -1290,8 +1290,7 @@ async function route(
       projectRoadmapStagesMatch[1],
     );
   }
-  const projectRoadmapMatch =
-    /^\/projects\/([^/]+)\/roadmap$/.exec(path);
+  const projectRoadmapMatch = /^\/projects\/([^/]+)\/roadmap$/.exec(path);
   if (projectRoadmapMatch) {
     return handleProjectRoadmap(
       request,
@@ -1300,8 +1299,9 @@ async function route(
       projectRoadmapMatch[1],
     );
   }
-  const roadmapStageTasksMatch =
-    /^\/roadmap\/stages\/([^/]+)\/tasks$/.exec(path);
+  const roadmapStageTasksMatch = /^\/roadmap\/stages\/([^/]+)\/tasks$/.exec(
+    path,
+  );
   if (roadmapStageTasksMatch) {
     return handleRoadmapStageTasks(
       request,
