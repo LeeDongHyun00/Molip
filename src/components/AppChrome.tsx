@@ -14,7 +14,13 @@ import { newIdempotencyKey } from "../api";
 import { useI18n } from "../i18n";
 import { NewTaskForm } from "./TaskSurfaces";
 
-export type AppView = "today" | "inbox" | "calendar" | "focus" | "settings";
+export type AppView =
+  | "today"
+  | "inbox"
+  | "roadmap"
+  | "calendar"
+  | "focus"
+  | "settings";
 
 export function GlobalErrorNotice({
   message,
@@ -64,11 +70,17 @@ export function AppSidebar({
 }) {
   const { t } = useI18n();
   const openCount = tasks.filter((task) => !task.completed_at).length;
-  const items: Array<{ id: AppView; label: string; icon: string; count?: number }> = [
+  const items: Array<{
+    id: AppView;
+    label: string;
+    icon?: string;
+    roadmapIcon?: boolean;
+    count?: number;
+  }> = [
     { id: "today", label: dayName, icon: "nav-today.svg", count: openCount },
     { id: "inbox", label: t("검색"), icon: "nav-search.svg" },
+    { id: "roadmap", label: t("로드맵"), roadmapIcon: true },
     { id: "calendar", label: t("기록"), icon: "nav-calendar.svg" },
-    { id: "focus", label: t("집중"), icon: "nav-focus.svg" },
   ];
 
   return (
@@ -92,7 +104,15 @@ export function AppSidebar({
                 aria-current={activeView === item.id ? "page" : undefined}
                 onClick={() => onNavigate(item.id)}
               >
-                <img src={`/assets/figma/${item.icon}`} alt="" />
+                {item.roadmapIcon ? (
+                  <span className="roadmap-nav-icon" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                ) : (
+                  <img src={`/assets/figma/${item.icon}`} alt="" />
+                )}
                 <span>{item.label}</span>
                 {item.count !== undefined ? <small>{item.count}</small> : null}
               </button>
@@ -151,6 +171,7 @@ export function PageHeader({
   const titles: Record<Exclude<AppView, "focus">, { eyebrow?: string; title: string }> = {
     today: { eyebrow: date, title: dayName },
     inbox: { title: t("검색") },
+    roadmap: { title: t("로드맵") },
     calendar: { title: t("기록") },
     settings: { title: t("설정") },
   };
@@ -182,22 +203,24 @@ export function PageHeader({
               </svg>
               <span>{t("프로젝트 추가")}</span>
             </button>
-            <button
-              type="button"
-              className="add-task-button"
-              aria-label={t("할 일 추가")}
-              title={t("할 일 추가")}
-              onClick={onAdd}
-            >
-              <svg
-                className="create-action-icon task-create-icon"
-                aria-hidden="true"
-                viewBox="0 0 24 24"
+            {view !== "roadmap" ? (
+              <button
+                type="button"
+                className="add-task-button"
+                aria-label={t("할 일 추가")}
+                title={t("할 일 추가")}
+                onClick={onAdd}
               >
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              <span>{t("할 일 추가")}</span>
-            </button>
+                <svg
+                  className="create-action-icon task-create-icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                <span>{t("할 일 추가")}</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
         <span

@@ -141,6 +141,44 @@ test("product requests use the Edge Function URL and Supabase bearer headers", a
   }
 });
 
+test("public API capabilities gate a rolling Roadmap backend release", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+
+  try {
+    client.auth.getSession = async () => {
+      throw new Error("capabilities must not need a user session");
+    };
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify(calls.length === 1
+        ? { status: "ok", server_now: "2026-07-31T00:00:00.000Z" }
+        : {
+          status: "ok",
+          server_now: "2026-07-31T00:00:00.000Z",
+          capabilities: { roadmap: true },
+        }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    assert.deepEqual(await api.capabilities(), { roadmap: false });
+    assert.deepEqual(await api.capabilities(), { roadmap: true });
+    assert.equal(
+      calls[0].url,
+      "https://molip-test.supabase.co/functions/v1/api/api/v1/health",
+    );
+    const headers = new Headers(calls[0].init.headers);
+    assert.equal(headers.get("authorization"), null);
+    assert.equal(headers.get("apikey"), "test-publishable-key");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("browser development uses a same-origin API proxy without weakening production CORS", async () => {
   const [apiSource, viteConfig] = await Promise.all([
     readFile(new URL("../src/api.ts", import.meta.url), "utf8"),
@@ -2999,6 +3037,106 @@ test("canonical tasks accept zero estimates and expose recurrence identity", asy
     assert.equal(task.recurrence_sequence, 2);
     assert.equal(task.recurrence_anchor_date, "2026-07-27");
     assert.equal(task.next_occurrence_id, nextId);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("roadmap views and inline creates keep one canonical task identity", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const projectId = "00000000-0000-4000-8000-000000000020";
+  const stageId = "00000000-0000-4000-8000-000000000021";
+  const taskId = "00000000-0000-4000-8000-000000000022";
+  const calls = [];
+  const stage = {
+    id: stageId,
+    project_id: projectId,
+    title: "Build",
+    description: "",
+    start_date: null,
+    target_date: null,
+    position: 1024,
+    version: 1,
+    created_at: "2026-07-30T00:00:00Z",
+    updated_at: "2026-07-30T00:00:00Z",
+  };
+  const task = taskResponse({
+    id: taskId,
+    project_id: projectId,
+    roadmap_stage_id: stageId,
+    roadmap_position: 1024,
+    title: "Implement navigation",
+  });
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url: String(url), init });
+      if (String(url).endsWith(`/projects/${projectId}/roadmap`)) {
+        return new Response(JSON.stringify({
+          project: { id: projectId, name: "Web launch", color: "#2563EB" },
+          stages: [stage],
+          tasks: [task],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (String(url).endsWith(`/projects/${projectId}/roadmap/stages`)) {
+        return new Response(JSON.stringify(stage), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(task), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const snapshot = await api.roadmap(projectId);
+    const createdStage = await api.createRoadmapStage(
+      projectId,
+      { title: "Build", after_stage_id: null },
+      "roadmap-stage-key",
+    );
+    const createdTask = await api.createRoadmapTask(
+      stageId,
+      { title: "Implement navigation" },
+      "roadmap-task-key",
+    );
+
+    assert.equal(snapshot.stages[0].id, stageId);
+    assert.equal(snapshot.tasks[0].id, taskId);
+    assert.equal(snapshot.tasks[0].roadmap_stage_id, stageId);
+    assert.equal(createdStage.id, stageId);
+    assert.equal(createdTask.id, snapshot.tasks[0].id);
+
+    assert.equal(new URL(calls[0].url).pathname.endsWith(
+      `/projects/${projectId}/roadmap`,
+    ), true);
+    assert.equal(calls[1].init.method, "POST");
+    assert.equal(
+      new Headers(calls[1].init.headers).get("idempotency-key"),
+      "roadmap-stage-key",
+    );
+    assert.deepEqual(JSON.parse(calls[1].init.body), {
+      title: "Build",
+      after_stage_id: null,
+    });
+    assert.equal(calls[2].init.method, "POST");
+    assert.equal(
+      new Headers(calls[2].init.headers).get("idempotency-key"),
+      "roadmap-task-key",
+    );
+    assert.deepEqual(JSON.parse(calls[2].init.body), {
+      title: "Implement navigation",
+    });
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();

@@ -82,6 +82,13 @@ const TASK_FILTER_FIELDS = [
   "cursor",
   "offset",
 ] as const;
+const ROADMAP_STAGE_FIELDS = [
+  "title",
+  "description",
+  "start_date",
+  "target_date",
+  "after_stage_id",
+] as const;
 
 function fallbackContext(request: Request): RequestContext {
   return {
@@ -422,6 +429,111 @@ async function handleProject(
     "Project",
   );
   return emptyResponse(context);
+}
+
+function parseRoadmapStageCreate(
+  input: JsonObject,
+): Record<string, unknown> {
+  assertAllowedKeys(input, ROADMAP_STAGE_FIELDS);
+  if (!hasOwn(input, "title")) {
+    throw validationError("title is required");
+  }
+  const payload: Record<string, unknown> = {
+    title: stringValue(input.title, "title", {
+      trim: true,
+      min: 1,
+      max: 120,
+    }),
+  };
+  if (hasOwn(input, "description")) {
+    payload.description = stringValue(input.description, "description", {
+      max: 1000,
+    });
+  }
+  for (const field of ["start_date", "target_date"] as const) {
+    if (hasOwn(input, field)) {
+      payload[field] = input[field] === null
+        ? null
+        : dateValue(input[field], field);
+    }
+  }
+  if (hasOwn(input, "after_stage_id")) {
+    payload.after_stage_id = uuidValue(
+      input.after_stage_id,
+      "after_stage_id",
+      true,
+    );
+  }
+  return payload;
+}
+
+async function handleProjectRoadmap(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  id: string,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const projectId = uuidValue(id, "project id") as string;
+  return jsonResponse(
+    context,
+    ensureObject(
+      await rpc(
+        auth.client,
+        "api_roadmap_snapshot",
+        { project_id: projectId },
+        "Roadmap",
+      ),
+    ),
+  );
+}
+
+async function handleRoadmapStages(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  projectIdValue: string,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  const projectId = uuidValue(projectIdValue, "project id") as string;
+  const key = idempotencyKey(request);
+  const payload = parseRoadmapStageCreate(await readJsonObject(request));
+  return jsonResponse(
+    context,
+    ensureObject(
+      await rpc(
+        auth.client,
+        "api_create_roadmap_stage",
+        { project_id: projectId, payload, key },
+        "Roadmap stage",
+      ),
+    ),
+    201,
+  );
+}
+
+async function handleRoadmapStageTasks(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  stageIdValue: string,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  const stageId = uuidValue(stageIdValue, "stage id") as string;
+  const key = idempotencyKey(request);
+  const payload = parseTaskFields(await readJsonObject(request), true);
+  return jsonResponse(
+    context,
+    ensureObject(
+      await rpc(
+        auth.client,
+        "api_create_roadmap_task",
+        { stage_id: stageId, payload, key },
+        "Task",
+      ),
+    ),
+    201,
+  );
 }
 
 function parseTaskFields(
@@ -1148,6 +1260,12 @@ async function route(
     return jsonResponse(context, {
       status: "ok",
       server_now: new Date().toISOString(),
+      capabilities: {
+        // This flag is a deployment contract: the matching database migration
+        // and this Edge version must be released before web clients enable the
+        // roadmap surface.
+        roadmap: true,
+      },
     });
   }
 
@@ -1161,6 +1279,36 @@ async function route(
   }
   if (path === "/projects") {
     return handleProjects(request, context, auth);
+  }
+  const projectRoadmapStagesMatch =
+    /^\/projects\/([^/]+)\/roadmap\/stages$/.exec(path);
+  if (projectRoadmapStagesMatch) {
+    return handleRoadmapStages(
+      request,
+      context,
+      auth,
+      projectRoadmapStagesMatch[1],
+    );
+  }
+  const projectRoadmapMatch =
+    /^\/projects\/([^/]+)\/roadmap$/.exec(path);
+  if (projectRoadmapMatch) {
+    return handleProjectRoadmap(
+      request,
+      context,
+      auth,
+      projectRoadmapMatch[1],
+    );
+  }
+  const roadmapStageTasksMatch =
+    /^\/roadmap\/stages\/([^/]+)\/tasks$/.exec(path);
+  if (roadmapStageTasksMatch) {
+    return handleRoadmapStageTasks(
+      request,
+      context,
+      auth,
+      roadmapStageTasksMatch[1],
+    );
   }
   const projectMatch = /^\/projects\/([^/]+)$/.exec(path);
   if (projectMatch) {

@@ -123,6 +123,21 @@ jobs:
           --project-ref "$SUPABASE_PROJECT_ID"
           --use-api
 
+      # A web release must not discover a backend rollout mismatch through a
+      # user-facing 404. The database push above and this Edge contract check
+      # together establish Roadmap as available before Sites is handed off.
+      - name: Verify deployed roadmap capability contract
+        shell: bash
+        run: |
+          health="$(curl --fail --silent --show-error --retry 3 \
+            "https://${SUPABASE_PROJECT_ID}.supabase.co/functions/v1/api/api/v1/health")"
+          node -e '
+            const value = JSON.parse(process.argv[1]);
+            if (value.status !== "ok" || value.capabilities?.roadmap !== true) {
+              throw new Error("deployed API does not advertise the Roadmap contract");
+            }
+          ' "$health"
+
   sites-handoff:
     name: Open Sites deployment gate
     needs:

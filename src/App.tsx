@@ -121,6 +121,10 @@ import {
   TaskActivityCalendar,
 } from "./components/ReportSurfaces";
 import {
+  RoadmapView,
+  TodayRoadmapFocus,
+} from "./components/RoadmapSurfaces";
+import {
   DayPlanner,
   QuickEditPanel,
   TaskFiltersForm,
@@ -400,6 +404,7 @@ export default function App() {
   const [reportLoadingKey, setReportLoadingKey] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [activeView, setActiveView] = useState<AppView>("today");
+  const [roadmapProjectId, setRoadmapProjectId] = useState<string | null>(null);
   const [taskSelection, setTaskSelection] = useState<{
     ids: ReadonlySet<string>;
     primaryId: string | null;
@@ -3590,21 +3595,16 @@ export default function App() {
       const nextFilters = { ...initialFilters, today: false, completion: "all" as const };
       setFilters(nextFilters);
       void performRead(() => loadTasks(nextFilters));
+    } else if (nextView === "roadmap" && !roadmapProjectId && projects[0]) {
+      setRoadmapProjectId(projects[0].id);
     }
   }
 
   function openProject(projectId: string) {
-    const nextFilters = {
-      ...initialFilters,
-      today: false,
-      completion: "all" as const,
-      projectId,
-    };
     clearTaskSelection();
-    lastWorkspaceView.current = "inbox";
-    setActiveView("inbox");
-    setFilters(nextFilters);
-    void performRead(() => loadTasks(nextFilters));
+    setRoadmapProjectId(projectId);
+    lastWorkspaceView.current = "roadmap";
+    setActiveView("roadmap");
   }
 
   if (session === "checking") {
@@ -3798,31 +3798,43 @@ export default function App() {
           />
           {activeView === "today" ? (
             <div className="task-workspace">
-              <DayPlanner
-                dayOffset={dayOffset}
-                dates={dayDates}
-                plans={plannerPlans}
-                taskListProps={{
-                  projects,
-                  timezone: user.timezone,
-                  compact: compactLayout,
-                  currentTimer: timer,
-                  selectedTaskIds,
-                  busy: busy || timerPending,
-                  pendingTaskIds,
-                  onSelect: toggleTaskSelection,
-                  onEdit: openCompactTaskEditor,
-                  onDelete: deleteSingleTask,
-                  onDeleteSelected: deleteSelectedTasks,
-                  onComplete: completeTask,
-                  onStart: openOrStartFocusForTask,
-                }}
-                onDayChange={(offset) => {
-                  setDayOffset(offset);
-                  setTasks(plannerPlans[dayDates[offset]] ?? []);
-                  clearTaskSelection();
-                }}
-              />
+              <div className="today-plan-stack">
+                <TodayRoadmapFocus
+                  userId={user.id}
+                  projects={projects}
+                  today={dayDates[dayOffset]}
+                  onOpenRoadmap={(projectId) => {
+                    clearTaskSelection();
+                    setRoadmapProjectId(projectId);
+                    setActiveView("roadmap");
+                  }}
+                />
+                <DayPlanner
+                  dayOffset={dayOffset}
+                  dates={dayDates}
+                  plans={plannerPlans}
+                  taskListProps={{
+                    projects,
+                    timezone: user.timezone,
+                    compact: compactLayout,
+                    currentTimer: timer,
+                    selectedTaskIds,
+                    busy: busy || timerPending,
+                    pendingTaskIds,
+                    onSelect: toggleTaskSelection,
+                    onEdit: openCompactTaskEditor,
+                    onDelete: deleteSingleTask,
+                    onDeleteSelected: deleteSelectedTasks,
+                    onComplete: completeTask,
+                    onStart: openOrStartFocusForTask,
+                  }}
+                  onDayChange={(offset) => {
+                    setDayOffset(offset);
+                    setTasks(plannerPlans[dayDates[offset]] ?? []);
+                    clearTaskSelection();
+                  }}
+                />
+              </div>
               {!compactLayout || compactEditingTask ? (
                 <QuickEditPanel
                   task={compactLayout ? compactEditingTask : editableTask}
@@ -3914,6 +3926,21 @@ export default function App() {
                 />
               </div>
             </div>
+          ) : null}
+
+          {activeView === "roadmap" ? (
+            <RoadmapView
+              userId={user.id}
+              projects={projects}
+              selectedProjectId={roadmapProjectId ?? projects[0]?.id ?? null}
+              today={localToday || todayInTimeZone(user.timezone)}
+              onProjectChange={setRoadmapProjectId}
+              onTaskCreated={(task) => {
+                setTaskEntityState((current) =>
+                  upsertTaskEntities(current, [task])
+                );
+              }}
+            />
           ) : null}
 
           {activeView === "calendar" ? (

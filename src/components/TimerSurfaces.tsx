@@ -30,7 +30,13 @@ export type TimerObservation = {
 };
 
 type TimerAction = "pause" | "resume" | "stop";
-type TimerSurfaceView = "today" | "inbox" | "calendar" | "focus" | "settings";
+type TimerSurfaceView =
+  | "today"
+  | "inbox"
+  | "roadmap"
+  | "calendar"
+  | "focus"
+  | "settings";
 type TimerDockContext = "workspace" | "focus";
 
 function timerLifecycleLabel(

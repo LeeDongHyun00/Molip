@@ -31,6 +31,43 @@ export interface Project {
   color: string | null;
 }
 
+export type RoadmapViewMode = "board" | "path" | "table";
+
+export interface RoadmapStage {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  start_date: string | null;
+  target_date: string | null;
+  position: number;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RoadmapStageInput {
+  title: string;
+  description?: string;
+  start_date?: string | null;
+  target_date?: string | null;
+  after_stage_id?: string | null;
+}
+
+export interface RoadmapSnapshot {
+  project: Project;
+  stages: RoadmapStage[];
+  tasks: Task[];
+}
+
+/**
+ * Public feature contract advertised by the Edge API. New client features
+ * must check this before they call a versioned backend capability.
+ */
+export interface ApiCapabilities {
+  roadmap: boolean;
+}
+
 export type ScheduleInputMode = "end_time" | "duration";
 export type EndDayOffset = 0 | 1;
 export type RepeatFrequency =
@@ -44,6 +81,8 @@ export type RepeatEndType = "never" | "date" | "count";
 export interface Task {
   id: string;
   project_id: string | null;
+  roadmap_stage_id: string | null;
+  roadmap_position: number | null;
   title: string;
   notes: string;
   estimate_minutes: number;
@@ -713,6 +752,36 @@ function decodeTask(value: unknown, status: number): Task {
   ) {
     invalidTaskResponse(status, "task.project_id must be a UUID or null");
   }
+  const roadmapStageId = value.roadmap_stage_id === undefined
+    ? null
+    : value.roadmap_stage_id;
+  if (
+    roadmapStageId !== null
+    && (
+      typeof roadmapStageId !== "string"
+      || !uuidPattern.test(roadmapStageId)
+    )
+  ) {
+    invalidTaskResponse(
+      status,
+      "task.roadmap_stage_id must be a UUID or null",
+    );
+  }
+  const roadmapPosition = value.roadmap_position === undefined
+    ? null
+    : value.roadmap_position;
+  if (
+    roadmapPosition !== null
+    && (
+      typeof roadmapPosition !== "number"
+      || !Number.isFinite(roadmapPosition)
+    )
+  ) {
+    invalidTaskResponse(
+      status,
+      "task.roadmap_position must be a finite number or null",
+    );
+  }
   if (typeof value.title !== "string") {
     invalidTaskResponse(status, "task.title must be a string");
   }
@@ -865,8 +934,99 @@ function decodeTask(value: unknown, status: number): Task {
   }
   return {
     ...value,
+    roadmap_stage_id: roadmapStageId,
+    roadmap_position: roadmapPosition,
     end_day_offset: endDayOffset,
   } as unknown as Task;
+}
+
+function decodeRoadmapStage(value: unknown, status: number): RoadmapStage {
+  if (!isObject(value)) {
+    invalidTaskResponse(status, "roadmap stage must be an object");
+  }
+  for (const field of ["id", "project_id"] as const) {
+    if (typeof value[field] !== "string" || !uuidPattern.test(value[field])) {
+      invalidTaskResponse(status, `roadmap stage ${field} must be a UUID`);
+    }
+  }
+  if (typeof value.title !== "string" || typeof value.description !== "string") {
+    invalidTaskResponse(status, "roadmap stage copy must be strings");
+  }
+  for (const field of ["start_date", "target_date"] as const) {
+    if (
+      value[field] !== null
+      && (
+        typeof value[field] !== "string"
+        || !isoDatePattern.test(value[field])
+      )
+    ) {
+      invalidTaskResponse(status, `roadmap stage ${field} must be an ISO date`);
+    }
+  }
+  if (typeof value.position !== "number" || !Number.isFinite(value.position)) {
+    invalidTaskResponse(status, "roadmap stage position must be finite");
+  }
+  if (!isIntegerAtLeast(value.version, 1)) {
+    invalidTaskResponse(status, "roadmap stage version must be positive");
+  }
+  for (const field of ["created_at", "updated_at"] as const) {
+    if (
+      typeof value[field] !== "string"
+      || !Number.isFinite(Date.parse(value[field]))
+    ) {
+      invalidTaskResponse(status, `roadmap stage ${field} must be a timestamp`);
+    }
+  }
+  return value as unknown as RoadmapStage;
+}
+
+function decodeRoadmapSnapshot(
+  value: unknown,
+  status: number,
+): RoadmapSnapshot {
+  if (!isObject(value) || !isObject(value.project)) {
+    invalidTaskResponse(status, "roadmap snapshot must contain a project");
+  }
+  const project = value.project;
+  if (
+    typeof project.id !== "string"
+    || !uuidPattern.test(project.id)
+    || typeof project.name !== "string"
+    || (
+      project.color !== null
+      && typeof project.color !== "string"
+    )
+  ) {
+    invalidTaskResponse(status, "roadmap project is invalid");
+  }
+  if (!Array.isArray(value.stages) || !Array.isArray(value.tasks)) {
+    invalidTaskResponse(status, "roadmap snapshot arrays are invalid");
+  }
+  return {
+    project: project as unknown as Project,
+    stages: value.stages.map((stage) => decodeRoadmapStage(stage, status)),
+    tasks: value.tasks.map((task) => decodeTask(task, status)),
+  };
+}
+
+function decodeApiCapabilities(
+  value: unknown,
+  status: number,
+): ApiCapabilities {
+  if (!isObject(value) || value.status !== "ok") {
+    invalidTaskResponse(status, "health response must have status ok");
+  }
+  // Older deployments returned only { status, server_now }. An absent
+  // capability is deliberately unsupported: do not probe a new route and
+  // turn a rollout mismatch into a misleading missing-resource error.
+  if (value.capabilities === undefined) return { roadmap: false };
+  if (!isObject(value.capabilities)) {
+    invalidTaskResponse(status, "health capabilities must be an object");
+  }
+  if (typeof value.capabilities.roadmap !== "boolean") {
+    invalidTaskResponse(status, "health roadmap capability must be boolean");
+  }
+  return { roadmap: value.capabilities.roadmap };
 }
 
 function decodeTimer(value: unknown, status: number): Timer {
@@ -1203,6 +1363,23 @@ async function send(
   });
 }
 
+async function sendPublic(
+  path: string,
+  init: RequestInit,
+  scope: RequestScope,
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("accept", "application/json");
+  if (supabasePublishableKey) headers.set("apikey", supabasePublishableKey);
+
+  ensureRequestActive(scope);
+  return fetch(`${apiBase}${path}`, {
+    ...init,
+    headers,
+    signal: scope.signal,
+  });
+}
+
 interface SessionBoundary {
   ownerId: string;
   sessionId: string | null;
@@ -1495,6 +1672,24 @@ async function request<T>(
       await clearTerminalProfileSession(session, scope);
     }
 
+    return await parseResponse<T>(response, decoder);
+  } catch (error) {
+    throw requestFailure(error, scope);
+  } finally {
+    scope.dispose();
+  }
+}
+
+async function publicRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  options: ApiRequestOptions = {},
+  decoder?: ResponseDecoder<T>,
+): Promise<T> {
+  const scope = createRequestScope(init.signal, options);
+  const requestInit = { ...init, signal: undefined };
+  try {
+    const response = await sendPublic(path, requestInit, scope);
     return await parseResponse<T>(response, decoder);
   } catch (error) {
     throw requestFailure(error, scope);
@@ -1884,6 +2079,58 @@ export const api = {
       method: "DELETE",
       headers: mutationHeaders(options),
     }, options),
+
+  capabilities: (options: ApiRequestOptions = {}) =>
+    publicRequest<ApiCapabilities>(
+      "/health",
+      {},
+      options,
+      decodeApiCapabilities,
+    ),
+
+  roadmap: (projectId: string, options: ApiRequestOptions = {}) =>
+    request<RoadmapSnapshot>(
+      `/projects/${encodeURIComponent(projectId)}/roadmap`,
+      {},
+      options,
+      decodeRoadmapSnapshot,
+    ),
+  createRoadmapStage: (
+    projectId: string,
+    data: RoadmapStageInput,
+    keyOrOptions: string | IdempotentRequestOptions = newIdempotencyKey(),
+    requestOptions: ApiRequestOptions = {},
+  ) => {
+    const write = idempotentRequest(keyOrOptions, requestOptions);
+    return request<RoadmapStage>(
+      `/projects/${encodeURIComponent(projectId)}/roadmap/stages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": write.key },
+        body: JSON.stringify(data),
+      },
+      write.options,
+      decodeRoadmapStage,
+    );
+  },
+  createRoadmapTask: (
+    stageId: string,
+    data: TaskInput,
+    keyOrOptions: string | IdempotentRequestOptions = newIdempotencyKey(),
+    requestOptions: ApiRequestOptions = {},
+  ) => {
+    const write = idempotentRequest(keyOrOptions, requestOptions);
+    return request<Task>(
+      `/roadmap/stages/${encodeURIComponent(stageId)}/tasks`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": write.key },
+        body: JSON.stringify(data),
+      },
+      write.options,
+      decodeTask,
+    );
+  },
 
   tasks: (
     filters: TaskFilters | string = {},
