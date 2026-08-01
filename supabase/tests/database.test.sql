@@ -530,7 +530,14 @@ select is(
                 where setting like 'search_path=%'
            )
     ),
-    25,
+    (
+        select count(*)::integer
+          from pg_catalog.pg_proc as procedure
+          join pg_catalog.pg_namespace as namespace
+            on namespace.oid = procedure.pronamespace
+         where namespace.nspname = 'public'
+           and procedure.proname like 'api\_%' escape '\'
+    ),
     'every public API RPC is SECURITY DEFINER with an explicit search_path'
 );
 

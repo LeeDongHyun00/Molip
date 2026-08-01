@@ -10,6 +10,10 @@ export const roadmapMessages: MessageSegment = {
     "Enter로 추가 · ⌘ Enter로 계속 추가":
       "Enter to add · ⌘ Enter to keep adding",
     "“{title}” 단계를 추가했습니다.": "Added the “{title}” stage.",
+    "“{title}” 단계를 저장했습니다.": "Saved the “{title}” stage.",
+    "“{title}” 단계 편집": "Edit the “{title}” stage",
+    "“{title}” 완료": "Complete “{title}”",
+    "“{title}” 완료 취소": "Mark “{title}” incomplete",
     "“{title}” 뒤에 단계 추가": "Add a stage after “{title}”",
     "“{title}” 단계에 할 일 추가": "Add a task to the “{title}” stage",
     "“{title}” 할 일을 추가했습니다.": "Added the task “{title}”.",
@@ -20,9 +24,14 @@ export const roadmapMessages: MessageSegment = {
     "다음 단계 추가": "Add next stage",
     "단계": "Stage",
     "단계 이름": "Stage name",
+    "단계 편집": "Edit stage",
+    "단계 편집 기능을 사용하려면 서버 업데이트가 필요합니다.":
+      "The server must be updated before stage editing is available.",
     "단계 추가": "Add stage",
     "시작일": "Start date",
     "목표일": "Target date",
+    "목표일은 시작일보다 빠를 수 없습니다.":
+      "The target date cannot be earlier than the start date.",
     "단계를 저장하지 못했어요. 다시 시도해 주세요.":
       "The stage could not be saved. Please try again.",
     "단계를 추가해 주세요": "Add a stage",
@@ -34,12 +43,18 @@ export const roadmapMessages: MessageSegment = {
     "로드맵 기능을 사용하려면 서버 업데이트가 필요합니다. 잠시 후 다시 시도해 주세요.":
       "The server needs an update before Roadmap can be used. Please try again shortly.",
     "로드맵 열기": "Open roadmap",
+    "진행 중인 로드맵": "Roadmaps in progress",
     "미분류": "Unassigned",
+    "계획일": "Plan date",
+    "계획일 없음": "No plan date",
+    "일부 로드맵을 불러오지 못했습니다.":
+      "Some roadmaps could not be loaded.",
     "보드": "Board",
     "새 단계": "New stage",
     "선택 속성": "Optional properties",
     "예: 베타 준비": "e.g. Beta readiness",
     "예상 시간": "Estimate",
+    "예상 소요": "Estimated duration",
     "예정": "Planned",
     "이 단계에 할 일 추가": "Add a task to this stage",
     "이 단계의 할 일을 모두 완료했어요.": "All tasks in this stage are complete.",
@@ -47,12 +62,16 @@ export const roadmapMessages: MessageSegment = {
     "이름 하나로 시작하고 기간은 나중에 정해도 괜찮아요.":
       "Start with a name. You can set the dates later.",
     "작성 중": "Draft",
+    "다른 곳의 변경을 불러왔습니다. 입력 내용을 확인하고 다시 저장해 주세요.":
+      "Changes from elsewhere were loaded. Review your input and save again.",
     "저장하지 못했어요. 입력 내용은 그대로 두었어요.":
       "Could not save. Your input is still here.",
     "저장 결과를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.":
       "Could not confirm the save. Retry with the same content.",
     "전체 진행률": "Overall progress",
     "오늘의 로드맵": "Today’s roadmap",
+    "오늘 목록 {count}개": "{count} in today’s list",
+    "오늘 계획": "Planned today",
     "기간 중인 로드맵 단계": "Roadmap stages in progress",
     "기간 중인 단계의 미완료 할 일을 함께 봅니다.":
       "See unfinished tasks from stages that are active today.",
@@ -68,6 +87,7 @@ export const roadmapMessages: MessageSegment = {
     "프로젝트를 만든 뒤 단계를 작은 구간으로 나눌 수 있어요.":
       "Create a project, then divide it into manageable stages.",
     "할 일 이름": "Task name",
+    "할 일을 삭제하지 못했습니다.": "The task could not be deleted.",
     "현재 단계": "Current stage",
     "현재 선택한 단계": "Selected stage",
   },
@@ -80,6 +100,10 @@ export const roadmapMessages: MessageSegment = {
     "Enter로 추가 · ⌘ Enter로 계속 추가":
       "Enterで追加 · ⌘ Enterで続けて追加",
     "“{title}” 단계를 추가했습니다.": "ステージ「{title}」を追加しました。",
+    "“{title}” 단계를 저장했습니다.": "ステージ「{title}」を保存しました。",
+    "“{title}” 단계 편집": "ステージ「{title}」を編集",
+    "“{title}” 완료": "「{title}」を完了にする",
+    "“{title}” 완료 취소": "「{title}」を未完了に戻す",
     "“{title}” 뒤에 단계 추가": "「{title}」の後にステージを追加",
     "“{title}” 단계에 할 일 추가": "ステージ「{title}」にタスクを追加",
     "“{title}” 할 일을 추가했습니다.": "タスク「{title}」を追加しました。",
@@ -90,9 +114,14 @@ export const roadmapMessages: MessageSegment = {
     "다음 단계 추가": "次のステージを追加",
     "단계": "ステージ",
     "단계 이름": "ステージ名",
+    "단계 편집": "ステージを編集",
+    "단계 편집 기능을 사용하려면 서버 업데이트가 필요합니다.":
+      "ステージ編集を使用するにはサーバーの更新が必要です。",
     "단계 추가": "ステージを追加",
     "시작일": "開始日",
     "목표일": "目標日",
+    "목표일은 시작일보다 빠를 수 없습니다.":
+      "目標日は開始日より前に設定できません。",
     "단계를 저장하지 못했어요. 다시 시도해 주세요.":
       "ステージを保存できませんでした。もう一度お試しください。",
     "단계를 추가해 주세요": "ステージを追加してください",
@@ -104,12 +133,18 @@ export const roadmapMessages: MessageSegment = {
     "로드맵 기능을 사용하려면 서버 업데이트가 필요합니다. 잠시 후 다시 시도해 주세요.":
       "ロードマップを使うにはサーバーの更新が必要です。しばらくしてからもう一度お試しください。",
     "로드맵 열기": "ロードマップを開く",
+    "진행 중인 로드맵": "進行中のロードマップ",
     "미분류": "未分類",
+    "계획일": "予定日",
+    "계획일 없음": "予定日なし",
+    "일부 로드맵을 불러오지 못했습니다.":
+      "一部のロードマップを読み込めませんでした。",
     "보드": "ボード",
     "새 단계": "新しいステージ",
     "선택 속성": "任意の項目",
     "예: 베타 준비": "例：ベータ準備",
     "예상 시간": "見積時間",
+    "예상 소요": "予想所要時間",
     "예정": "予定",
     "이 단계에 할 일 추가": "このステージにタスクを追加",
     "이 단계의 할 일을 모두 완료했어요.": "このステージのタスクはすべて完了しました。",
@@ -117,12 +152,16 @@ export const roadmapMessages: MessageSegment = {
     "이름 하나로 시작하고 기간은 나중에 정해도 괜찮아요.":
       "まず名前だけで始め、期間は後から設定できます。",
     "작성 중": "下書き",
+    "다른 곳의 변경을 불러왔습니다. 입력 내용을 확인하고 다시 저장해 주세요.":
+      "別の場所での変更を読み込みました。入力内容を確認して、もう一度保存してください。",
     "저장하지 못했어요. 입력 내용은 그대로 두었어요.":
       "保存できませんでした。入力内容はそのまま残っています。",
     "저장 결과를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.":
       "保存結果を確認できませんでした。同じ内容でもう一度お試しください。",
     "전체 진행률": "全体の進捗",
     "오늘의 로드맵": "今日のロードマップ",
+    "오늘 목록 {count}개": "今日のリストに{count}件",
+    "오늘 계획": "今日の予定",
     "기간 중인 로드맵 단계": "進行中のロードマップステージ",
     "기간 중인 단계의 미완료 할 일을 함께 봅니다.":
       "今日進行中のステージにある未完了タスクを確認します。",
@@ -138,6 +177,7 @@ export const roadmapMessages: MessageSegment = {
     "프로젝트를 만든 뒤 단계를 작은 구간으로 나눌 수 있어요.":
       "プロジェクトを作成し、進行を小さなステージに分けられます。",
     "할 일 이름": "タスク名",
+    "할 일을 삭제하지 못했습니다.": "タスクを削除できませんでした。",
     "현재 단계": "現在のステージ",
     "현재 선택한 단계": "選択中のステージ",
   },
@@ -150,6 +190,10 @@ export const roadmapMessages: MessageSegment = {
     "Enter로 추가 · ⌘ Enter로 계속 추가":
       "按 Enter 添加 · 按 ⌘ Enter 继续添加",
     "“{title}” 단계를 추가했습니다.": "已添加“{title}”阶段。",
+    "“{title}” 단계를 저장했습니다.": "已保存“{title}”阶段。",
+    "“{title}” 단계 편집": "编辑“{title}”阶段",
+    "“{title}” 완료": "将“{title}”标记为完成",
+    "“{title}” 완료 취소": "将“{title}”标记为未完成",
     "“{title}” 뒤에 단계 추가": "在“{title}”之后添加阶段",
     "“{title}” 단계에 할 일 추가": "向“{title}”阶段添加任务",
     "“{title}” 할 일을 추가했습니다.": "已添加任务“{title}”。",
@@ -159,9 +203,14 @@ export const roadmapMessages: MessageSegment = {
     "다음 단계 추가": "添加下一阶段",
     "단계": "阶段",
     "단계 이름": "阶段名称",
+    "단계 편집": "编辑阶段",
+    "단계 편집 기능을 사용하려면 서버 업데이트가 필요합니다.":
+      "需要更新服务器后才能编辑阶段。",
     "단계 추가": "添加阶段",
     "시작일": "开始日期",
     "목표일": "目标日期",
+    "목표일은 시작일보다 빠를 수 없습니다.":
+      "目标日期不能早于开始日期。",
     "단계를 저장하지 못했어요. 다시 시도해 주세요.":
       "无法保存阶段，请重试。",
     "단계를 추가해 주세요": "请添加阶段",
@@ -173,12 +222,18 @@ export const roadmapMessages: MessageSegment = {
     "로드맵 기능을 사용하려면 서버 업데이트가 필요합니다. 잠시 후 다시 시도해 주세요.":
       "要使用路线图，需要先更新服务器。请稍后重试。",
     "로드맵 열기": "打开路线图",
+    "진행 중인 로드맵": "进行中的路线图",
     "미분류": "未分类",
+    "계획일": "计划日期",
+    "계획일 없음": "无计划日期",
+    "일부 로드맵을 불러오지 못했습니다.":
+      "部分路线图无法加载。",
     "보드": "看板",
     "새 단계": "新阶段",
     "선택 속성": "可选属性",
     "예: 베타 준비": "例如：Beta 准备",
     "예상 시간": "预计时间",
+    "예상 소요": "预计用时",
     "예정": "计划中",
     "이 단계에 할 일 추가": "向此阶段添加任务",
     "이 단계의 할 일을 모두 완료했어요.": "此阶段的所有任务均已完成。",
@@ -186,12 +241,16 @@ export const roadmapMessages: MessageSegment = {
     "이름 하나로 시작하고 기간은 나중에 정해도 괜찮아요.":
       "先填写名称即可，日期可以稍后设置。",
     "작성 중": "草稿",
+    "다른 곳의 변경을 불러왔습니다. 입력 내용을 확인하고 다시 저장해 주세요.":
+      "已加载其他位置的更改。请检查输入内容后再次保存。",
     "저장하지 못했어요. 입력 내용은 그대로 두었어요.":
       "无法保存，输入内容已为你保留。",
     "저장 결과를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.":
       "无法确认保存结果，请使用相同内容重试。",
     "전체 진행률": "整体进度",
     "오늘의 로드맵": "今日路线图",
+    "오늘 목록 {count}개": "今日列表中有 {count} 项",
+    "오늘 계획": "今天计划",
     "기간 중인 로드맵 단계": "进行中的路线图阶段",
     "기간 중인 단계의 미완료 할 일을 함께 봅니다.":
       "查看今天仍在进行的阶段中的未完成任务。",
@@ -207,6 +266,7 @@ export const roadmapMessages: MessageSegment = {
     "프로젝트를 만든 뒤 단계를 작은 구간으로 나눌 수 있어요.":
       "创建项目后，可以把进程拆分为易于推进的阶段。",
     "할 일 이름": "任务名称",
+    "할 일을 삭제하지 못했습니다.": "无法删除任务。",
     "현재 단계": "当前阶段",
     "현재 선택한 단계": "当前所选阶段",
   },

@@ -117,7 +117,12 @@ export const taskMessages = {
     "시간": "Time",
     "분류 · {summary}": "Details · {summary}",
     "분류": "Details",
+    "로드맵에서 관리": "Managed in roadmap",
+    "로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다.":
+      "This task is linked to a roadmap stage, so its project cannot be changed here.",
     "일정을 먼저 추가하세요": "Add a schedule first",
+    "할 일 일정은 로드맵 단계 기간 안에 있어야 합니다.":
+      "The task schedule must stay within the roadmap stage dates.",
     "알림 · {summary}": "Reminder · {summary}",
     "알림": "Reminder",
     "반복 · {summary}": "Repeat · {summary}",
@@ -272,7 +277,12 @@ export const taskMessages = {
     "시간": "時間",
     "분류 · {summary}": "詳細 · {summary}",
     "분류": "詳細",
+    "로드맵에서 관리": "ロードマップで管理",
+    "로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다.":
+      "このタスクはロードマップのステージに紐づいているため、ここではプロジェクトを変更できません。",
     "일정을 먼저 추가하세요": "先に予定を追加してください",
+    "할 일 일정은 로드맵 단계 기간 안에 있어야 합니다.":
+      "タスクの予定はロードマップ段階の期間内に設定してください。",
     "알림 · {summary}": "リマインダー · {summary}",
     "알림": "リマインダー",
     "반복 · {summary}": "繰り返し · {summary}",
@@ -424,7 +434,12 @@ export const taskMessages = {
     "시간": "时间",
     "분류 · {summary}": "详情 · {summary}",
     "분류": "详情",
+    "로드맵에서 관리": "在路线图中管理",
+    "로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다.":
+      "此任务已关联到路线图阶段，因此无法在此处更改项目。",
     "일정을 먼저 추가하세요": "请先添加日程",
+    "할 일 일정은 로드맵 단계 기간 안에 있어야 합니다.":
+      "任务日程必须安排在路线图阶段的日期范围内。",
     "알림 · {summary}": "提醒 · {summary}",
     "알림": "提醒",
     "반복 · {summary}": "重复 · {summary}",

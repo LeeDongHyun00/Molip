@@ -218,12 +218,16 @@ export interface ScheduleDateControlProps {
   value: string;
   onChange: (value: string) => void;
   compact?: boolean;
+  min?: string;
+  max?: string;
 }
 
 export function ScheduleDateControl({
   value,
   onChange,
   compact = false,
+  min,
+  max,
 }: ScheduleDateControlProps) {
   const { locale } = useI18n();
   const generatedId = useId();
@@ -241,9 +245,22 @@ export function ScheduleDateControl({
     Date.UTC(parts.year, parts.month, 0),
   ).getUTCDate();
 
+  const commitBoundedDate = (nextDate: string | null) => {
+    if (!nextDate) return;
+    if (min && nextDate < min) {
+      onChange(min);
+      return;
+    }
+    if (max && nextDate > max) {
+      onChange(max);
+      return;
+    }
+    onChange(nextDate);
+  };
+
   const changePart = (part: IsoDatePart, nextValue: number) => {
     const nextDate = changeIsoDatePart(value, part, nextValue);
-    if (nextDate) onChange(nextDate);
+    commitBoundedDate(nextDate);
   };
 
   const stepPart = (
@@ -253,12 +270,12 @@ export function ScheduleDateControl({
   ) => {
     const editedDate = changeIsoDatePart(value, part, fromValue) ?? value;
     const nextDate = stepIsoDatePart(editedDate, part, amount);
-    if (nextDate) onChange(nextDate);
+    commitBoundedDate(nextDate);
   };
 
   const stepDay = (amount: number) => {
     const nextDate = stepIsoDatePart(value, "day", amount);
-    if (nextDate) onChange(nextDate);
+    commitBoundedDate(nextDate);
   };
 
   return (
@@ -274,6 +291,7 @@ export function ScheduleDateControl({
         className="schedule-date-nav"
         type="button"
         aria-label={t("이전 날짜")}
+        disabled={Boolean(min && value <= min)}
         onClick={() => stepDay(-1)}
       >
         <HorizontalChevron direction="left" />
@@ -318,6 +336,7 @@ export function ScheduleDateControl({
         className="schedule-date-nav"
         type="button"
         aria-label={t("다음 날짜")}
+        disabled={Boolean(max && value >= max)}
         onClick={() => stepDay(1)}
       >
         <HorizontalChevron direction="right" />

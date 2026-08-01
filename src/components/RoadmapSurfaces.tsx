@@ -5,22 +5,32 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type FormEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import {
   ApiConnectionError,
+  ApiError,
+  ApiRequestAbortedError,
   ApiTimeoutError,
   api,
+  compareRoadmapStages,
   newIdempotencyKey,
   type Project,
   type RoadmapStage,
+  type RoadmapStagePatch,
   type RoadmapSnapshot,
   type RoadmapViewMode,
   type Task,
+  type Timer,
 } from "../api";
 import { formatNumber, useI18n } from "../i18n";
+import { addIsoDate } from "../domain.js";
+import {
+  todayRoadmapLoader,
+  type TodayRoadmapLoadProgress,
+} from "../todayRoadmapLoader";
 
 type StageDraft = {
   projectId: string;
@@ -33,12 +43,12 @@ type StageDraft = {
   saving: boolean;
 };
 
-type TaskDraft = {
-  projectId: string;
+type StageEditDraft = {
   stageId: string;
   title: string;
-  scheduledToday: boolean;
-  estimateMinutes: number;
+  startDate: string;
+  targetDate: string;
+  baseVersion: number;
   idempotencyKey: string;
   error: string;
   saving: boolean;
@@ -77,16 +87,32 @@ function safeWrite(key: string, value: unknown | null) {
   }
 }
 
+function useInlineRoadmapPath() {
+  const query = "(max-width: 760px)";
+  const [inline, setInline] = useState(() =>
+    typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia(query).matches
+  );
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const update = () => setInline(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  return inline;
+}
+
 function viewStorageKey(userId: string, projectId: string) {
   return `molip:${userId}:roadmap:view:${projectId}`;
 }
 
 function stageDraftStorageKey(userId: string, projectId: string) {
   return `molip:${userId}:roadmap:draft:${projectId}:stage`;
-}
-
-function taskDraftStorageKey(userId: string, projectId: string) {
-  return `molip:${userId}:roadmap:draft:${projectId}:task`;
 }
 
 export function roadmapProgress(tasks: readonly Pick<Task, "completed_at">[]) {
@@ -96,6 +122,19 @@ export function roadmapProgress(tasks: readonly Pick<Task, "completed_at">[]) {
     total: tasks.length,
     percent: tasks.length ? Math.round(completed / tasks.length * 100) : 0,
   };
+}
+
+export function roadmapOverallProgress(
+  tasks: readonly Pick<Task, "completed_at" | "roadmap_stage_id">[],
+) {
+  return roadmapProgress(
+    tasks.filter((task) => task.roadmap_stage_id !== null),
+  );
+}
+
+export function isRoadmapLoadAbort(error: unknown) {
+  return error instanceof ApiRequestAbortedError
+    || (error instanceof DOMException && error.name === "AbortError");
 }
 
 export function roadmapStageIsActiveOnDate(
@@ -127,83 +166,199 @@ function currentStageId(snapshot: RoadmapSnapshot): string | null {
   return snapshot.stages.at(-1)?.id ?? null;
 }
 
-function optimisticTask(
-  projectId: string,
-  draft: TaskDraft,
-  today: string,
-): Task {
+function scheduledTaskBounds(tasks: readonly Task[]) {
+  const starts = tasks.flatMap((task) => task.scheduled_date ? [task.scheduled_date] : []);
+  const ends = tasks.flatMap((task) => {
+    if (!task.scheduled_date) return [];
+    const end = addIsoDate(task.scheduled_date, task.end_day_offset);
+    return end ? [end] : [];
+  });
   return {
-    id: `optimistic-${crypto.randomUUID()}`,
-    project_id: projectId,
-    roadmap_stage_id: draft.stageId,
-    roadmap_position: Number.MAX_SAFE_INTEGER,
-    title: draft.title.trim(),
-    notes: "",
-    estimate_minutes: draft.estimateMinutes,
-    priority: 2,
-    due_at: null,
-    scheduled_date: draft.scheduledToday ? today : null,
-    start_time: null,
-    end_time: null,
-    end_day_offset: 0,
-    schedule_input_mode: "end_time",
-    duration_minutes: null,
-    reminder_enabled: false,
-    reminder_offset_minutes: null,
-    repeat_frequency: "none",
-    repeat_interval: 1,
-    repeat_end_type: "never",
-    repeat_end_date: null,
-    repeat_end_count: null,
-    recurrence_series_id: null,
-    recurrence_sequence: 1,
-    recurrence_anchor_date: null,
-    next_occurrence_id: null,
-    completed_at: null,
-    tracked_seconds: 0,
-    version: 1,
-    updated_at: new Date().toISOString(),
+    earliest: starts.length ? starts.sort()[0] : undefined,
+    latest: ends.length ? ends.sort().at(-1) : undefined,
   };
 }
 
 function RoadmapTaskCard({
   task,
   today,
-  fresh,
+  focusDisabled,
+  onEdit,
+  onComplete,
+  onStart,
 }: {
   task: Task;
   today: string;
-  fresh: boolean;
+  focusDisabled: boolean;
+  onEdit(task: Task): void;
+  onComplete(task: Task, completed: boolean): void;
+  onStart(task: Task): void;
 }) {
   const { t } = useI18n();
   const pending = task.id.startsWith("optimistic-");
   const schedule = task.scheduled_date === today
-    ? t("오늘")
-    : task.scheduled_date ?? t("일정 없음");
+    ? t("오늘 계획")
+    : task.scheduled_date;
   return (
     <article
       className={[
         "roadmap-task-card",
         task.completed_at ? "is-complete" : "",
         pending ? "is-pending" : "",
-        fresh ? "is-fresh" : "",
       ].filter(Boolean).join(" ")}
       aria-busy={pending || undefined}
+      data-task-id={task.id}
     >
-      <span className="roadmap-task-check" aria-hidden="true">
+      <button
+        type="button"
+        className="roadmap-task-check"
+        aria-label={task.completed_at
+          ? t("“{title}” 완료 취소", { title: task.title })
+          : t("“{title}” 완료", { title: task.title })}
+        aria-pressed={Boolean(task.completed_at)}
+        disabled={pending}
+        onClick={() => onComplete(task, !task.completed_at)}
+      >
         {task.completed_at ? "✓" : ""}
-      </span>
-      <div>
+      </button>
+      <button
+        type="button"
+        className="roadmap-task-main"
+        data-task-edit-trigger
+        disabled={pending}
+        onClick={() => onEdit(task)}
+      >
         <strong>{task.title}</strong>
-        <small>
-          {schedule}
-          {task.estimate_minutes
-            ? ` · ${formatNumber(task.estimate_minutes)}${t("분")}`
-            : ""}
-        </small>
-      </div>
-      {pending ? <span className="roadmap-saving-dot" aria-hidden="true" /> : null}
+        {schedule || task.estimate_minutes ? (
+          <small>
+            {schedule ?? t("계획일 없음")}
+            {task.estimate_minutes
+              ? ` · ${t("예상 {minutes}분", {
+                  minutes: formatNumber(task.estimate_minutes),
+                })}`
+              : ""}
+          </small>
+        ) : null}
+      </button>
+      {pending ? (
+        <span className="roadmap-saving-dot" aria-hidden="true" />
+      ) : (
+        <button
+          type="button"
+          className="roadmap-task-focus"
+          aria-label={t("{title} 집중 시작", { title: task.title })}
+          disabled={focusDisabled || Boolean(task.completed_at)}
+          onClick={() => onStart(task)}
+        >
+          <svg aria-hidden="true" viewBox="0 0 20 20">
+            <path d="m8 5 6 5-6 5z" />
+          </svg>
+        </button>
+      )}
     </article>
+  );
+}
+
+function StageEditor({
+  draft,
+  available,
+  scheduledBounds,
+  onChange,
+  onCancel,
+  onSubmit,
+}: {
+  draft: StageEditDraft;
+  available: boolean;
+  scheduledBounds?: { earliest?: string; latest?: string };
+  onChange(draft: StageEditDraft): void;
+  onCancel(): void;
+  onSubmit(): void;
+}) {
+  const { t } = useI18n();
+  const titleId = `roadmap-stage-edit-${draft.stageId}`;
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    focusComposerInput(inputRef.current);
+  }, []);
+
+  const change = (patch: Partial<StageEditDraft>) => onChange({
+    ...draft,
+    ...patch,
+    idempotencyKey: draft.error ? newIdempotencyKey() : draft.idempotencyKey,
+    error: "",
+  });
+
+  return (
+    <form
+      className="roadmap-stage-editor"
+      aria-busy={draft.saving}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="roadmap-stage-editor-head">
+        <strong>{t("단계 편집")}</strong>
+        <button type="button" disabled={draft.saving} onClick={onCancel}>
+          {t("닫기")}
+        </button>
+      </div>
+      <label htmlFor={titleId}>{t("단계 이름")}</label>
+      <input
+        ref={inputRef}
+        id={titleId}
+        value={draft.title}
+        maxLength={120}
+        disabled={draft.saving || !available}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !draft.saving) onCancel();
+        }}
+        onChange={(event) => change({ title: event.target.value })}
+      />
+      <div className="roadmap-stage-dates">
+        <label>
+          <span>{t("시작일")}</span>
+          <input
+            type="date"
+            max={[
+              draft.targetDate || undefined,
+              scheduledBounds?.earliest,
+            ].filter((value): value is string => Boolean(value)).sort()[0]}
+            value={draft.startDate}
+            disabled={draft.saving || !available}
+            onChange={(event) => change({ startDate: event.target.value })}
+          />
+        </label>
+        <label>
+          <span>{t("목표일")}</span>
+          <input
+            type="date"
+            min={[
+              draft.startDate || undefined,
+              scheduledBounds?.latest,
+            ].filter((value): value is string => Boolean(value)).sort().at(-1)}
+            value={draft.targetDate}
+            disabled={draft.saving || !available}
+            onChange={(event) => change({ targetDate: event.target.value })}
+          />
+        </label>
+      </div>
+      {draft.error ? (
+        <p className="roadmap-inline-error" role="alert">{draft.error}</p>
+      ) : null}
+      <div className="roadmap-composer-actions">
+        <button type="button" disabled={draft.saving} onClick={onCancel}>
+          {t("취소")}
+        </button>
+        <button
+          type="submit"
+          disabled={draft.saving || !available || !draft.title.trim()}
+        >
+          {draft.saving ? t("저장 중…") : t("저장")}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -324,252 +479,444 @@ function StageComposer({
   );
 }
 
-function TaskComposer({
-  draft,
-  stageTitle,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  draft: TaskDraft;
-  stageTitle: string;
-  onChange(draft: TaskDraft): void;
-  onCancel(): void;
-  onSubmit(closeAfterCreate: boolean): void;
-}) {
-  const { t } = useI18n();
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    focusComposerInput(inputRef.current);
-  }, []);
-
-  return (
-    <form
-      className="roadmap-task-composer"
-      aria-busy={draft.saving}
-      onSubmit={(event: FormEvent) => {
-        event.preventDefault();
-        onSubmit(false);
-      }}
-    >
-      <small>{t("현재 단계")} / {stageTitle}</small>
-      <input
-        ref={inputRef}
-        aria-label={t("할 일 제목")}
-        value={draft.title}
-        maxLength={300}
-        disabled={draft.saving}
-        placeholder={t("할 일 이름")}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !draft.saving) {
-            event.preventDefault();
-            onCancel();
-          } else if (
-            event.key === "Enter"
-            && (event.metaKey || event.ctrlKey)
-          ) {
-            event.preventDefault();
-            onSubmit(true);
-          }
-        }}
-        onChange={(event) =>
-          onChange({
-            ...draft,
-            title: event.target.value,
-            idempotencyKey: draft.error
-              ? newIdempotencyKey()
-              : draft.idempotencyKey,
-            error: "",
-          })
-        }
-      />
-      <div className="roadmap-composer-chips">
-        <button
-          type="button"
-          aria-pressed={draft.scheduledToday}
-          onClick={() => onChange({
-            ...draft,
-            scheduledToday: !draft.scheduledToday,
-            idempotencyKey: draft.error
-              ? newIdempotencyKey()
-              : draft.idempotencyKey,
-            error: "",
-          })}
-        >
-          {t("오늘")}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const choices = [0, 25, 45, 60];
-            const index = choices.indexOf(draft.estimateMinutes);
-            onChange({
-              ...draft,
-              estimateMinutes: choices[(index + 1) % choices.length],
-              idempotencyKey: draft.error
-                ? newIdempotencyKey()
-                : draft.idempotencyKey,
-              error: "",
-            });
-          }}
-        >
-          {draft.estimateMinutes
-            ? `${formatNumber(draft.estimateMinutes)}${t("분")}`
-            : t("+ 예상 시간")}
-        </button>
-      </div>
-      {draft.error ? (
-        <p className="roadmap-inline-error" role="alert">
-          <span>{draft.error}</span>
-          <button type="submit">{t("다시 시도")}</button>
-        </p>
-      ) : (
-        <p className="roadmap-composer-hint">
-          {t("Enter로 계속 추가 · ⌘ Enter로 추가하고 닫기")}
-        </p>
-      )}
-      {!draft.error ? (
-        <div className="roadmap-composer-actions">
-          <button type="button" disabled={draft.saving} onClick={onCancel}>
-            {t("취소")}
-          </button>
-          <button type="submit" disabled={draft.saving || !draft.title.trim()}>
-            {draft.saving ? t("추가하는 중…") : t("추가")}
-          </button>
-        </div>
-      ) : null}
-    </form>
-  );
-}
-
-type TodayRoadmapStage = {
+export type TodayRoadmapStage = {
   project: Project;
   stage: RoadmapStage;
   tasks: Task[];
   openTasks: Task[];
 };
 
+export type TodayRoadmapProject = {
+  project: Project;
+  stages: TodayRoadmapStage[];
+  tasks: Task[];
+};
+
 function roadmapStagePeriod(stage: RoadmapStage) {
-  return `${stage.start_date?.replaceAll("-", ".")}–${stage.target_date?.replaceAll("-", ".")}`;
+  if (stage.start_date && stage.target_date) {
+    return `${stage.start_date.replaceAll("-", ".")}–${stage.target_date.replaceAll("-", ".")}`;
+  }
+  return stage.start_date?.replaceAll("-", ".")
+    ?? stage.target_date?.replaceAll("-", ".")
+    ?? "";
 }
 
-export function TodayRoadmapFocus({
+export function activeRoadmapProjects(
+  snapshots: readonly RoadmapSnapshot[],
+  today: string,
+): TodayRoadmapProject[] {
+  return snapshots.flatMap((snapshot) => {
+    const tasksByStage = new Map<string, Task[]>();
+    snapshot.tasks.forEach((task) => {
+      if (!task.roadmap_stage_id) return;
+      const tasks = tasksByStage.get(task.roadmap_stage_id) ?? [];
+      tasks.push(task);
+      tasksByStage.set(task.roadmap_stage_id, tasks);
+    });
+    tasksByStage.forEach((tasks) => tasks.sort((left, right) =>
+      (left.roadmap_position ?? Number.MAX_SAFE_INTEGER)
+      - (right.roadmap_position ?? Number.MAX_SAFE_INTEGER)
+    ));
+    const stages = snapshot.stages
+      .filter((stage) => roadmapStageIsActiveOnDate(stage, today))
+      .sort(compareRoadmapStages)
+      .map((stage) => {
+        const tasks = tasksByStage.get(stage.id) ?? [];
+        return {
+          project: snapshot.project,
+          stage,
+          tasks,
+          openTasks: tasks.filter((task) => !task.completed_at),
+        };
+      });
+    if (!stages.length) return [];
+    return [{
+      project: snapshot.project,
+      stages,
+      tasks: stages.flatMap((item) => item.tasks),
+    }];
+  }).sort((left, right) => {
+    const leftTarget = left.stages[0]?.stage.target_date ?? "9999-12-31";
+    const rightTarget = right.stages[0]?.stage.target_date ?? "9999-12-31";
+    return leftTarget.localeCompare(rightTarget)
+      || left.project.name.localeCompare(right.project.name);
+  });
+}
+
+export type TodayRoadmapData = {
+  activeProjects: TodayRoadmapProject[];
+  loading: boolean;
+  warning: "partial" | "failed" | null;
+  completedProjects: number;
+  totalProjects: number;
+  retry(): void;
+};
+
+export function resolveTodayRoadmapTask(
+  task: Task,
+  taskOverrides: Readonly<Record<string, Task>>,
+) {
+  const override = taskOverrides[task.id];
+  return override && override.version >= task.version ? override : task;
+}
+
+type TodayRoadmapDataState = Omit<TodayRoadmapData, "retry"> & {
+  identityKey: string;
+};
+
+function roadmapDataIdentity(
+  userId: string,
+  today: string,
+  projects: readonly Project[],
+) {
+  return `${userId}::${today}::${projects.map((project) => [
+    project.id,
+    project.name,
+    project.color ?? "",
+  ].join(":")).join("|")}`;
+}
+
+function roadmapDataState(
+  identityKey: string,
+  progress: TodayRoadmapLoadProgress,
+  today: string,
+): TodayRoadmapDataState {
+  return {
+    identityKey,
+    activeProjects: activeRoadmapProjects(progress.snapshots, today),
+    loading: !progress.complete,
+    warning: progress.failedProjects ? "partial" : null,
+    completedProjects: progress.completedProjects,
+    totalProjects: progress.totalProjects,
+  };
+}
+
+export function useTodayRoadmapData({
+  enabled,
   userId,
   projects,
   today,
-  onOpenRoadmap,
+  refreshRevision = 0,
+  priorityProjectIds = [],
 }: {
+  enabled: boolean;
   userId: string;
   projects: Project[];
   today: string;
-  onOpenRoadmap(projectId: string): void;
-}) {
-  const { t } = useI18n();
-  const [activeStages, setActiveStages] = useState<TodayRoadmapStage[]>([]);
+  refreshRevision?: number;
+  priorityProjectIds?: readonly string[];
+}): TodayRoadmapData {
+  const identityKey = roadmapDataIdentity(userId, today, projects);
+  const [retryRevision, setRetryRevision] = useState(0);
+  const forceNextLoad = useRef(false);
+  const [state, setState] = useState<TodayRoadmapDataState>(() => ({
+    identityKey,
+    activeProjects: [],
+    loading: false,
+    warning: null,
+    completedProjects: 0,
+    totalProjects: projects.length,
+  }));
 
   useEffect(() => {
+    if (!enabled || !userId || !today) return;
     const controller = new AbortController();
-    if (!projects.length) {
-      setActiveStages([]);
-      return () => controller.abort();
-    }
-
-    void (async () => {
-      const capabilities = await api.capabilities({ signal: controller.signal });
-      if (!capabilities.roadmap) {
-        if (!controller.signal.aborted) setActiveStages([]);
-        return;
+    const request = {
+      userId,
+      date: today,
+      projects,
+      revision: refreshRevision,
+      priorityProjectIds,
+      signal: controller.signal,
+      force: forceNextLoad.current,
+    };
+    forceNextLoad.current = false;
+    const cached = todayRoadmapLoader.peek(request);
+    setState((current) => {
+      if (cached) return roadmapDataState(identityKey, cached, today);
+      if (current.identityKey === identityKey) {
+        return {
+          ...current,
+          loading: projects.length > 0,
+          warning: null,
+          totalProjects: projects.length,
+        };
       }
-      const results = await Promise.allSettled(
-        projects.map((project) =>
-          api.roadmap(project.id, {
-            signal: controller.signal,
-            expectedOwnerId: userId,
-          }),
-        ),
-      );
-      if (controller.signal.aborted) return;
-      const snapshots = results.flatMap((result) =>
-        result.status === "fulfilled" ? [result.value] : [],
-      );
-      setActiveStages(snapshots.flatMap((snapshot) =>
-        snapshot.stages
-          .filter((stage) => roadmapStageIsActiveOnDate(stage, today))
-          .map((stage) => ({
-            project: snapshot.project,
-            stage,
-            tasks: stageTasks(snapshot, stage.id),
-            openTasks: stageTasks(snapshot, stage.id).filter((task) => !task.completed_at),
-          })),
-      ).sort((left, right) =>
-        (left.stage.target_date ?? "").localeCompare(right.stage.target_date ?? "")
-      ));
-    })().catch(() => {
-      if (!controller.signal.aborted) setActiveStages([]);
+      return {
+        identityKey,
+        activeProjects: [],
+        loading: projects.length > 0,
+        warning: null,
+        completedProjects: 0,
+        totalProjects: projects.length,
+      };
+    });
+
+    void todayRoadmapLoader.load({
+      ...request,
+      onProgress: (progress) => {
+        setState(roadmapDataState(identityKey, progress, today));
+      },
+    }).then((result) => {
+      if (!controller.signal.aborted) {
+        setState(roadmapDataState(identityKey, result, today));
+      }
+    }).catch((error) => {
+      if (isRoadmapLoadAbort(error) || controller.signal.aborted) return;
+      setState((current) => current.identityKey === identityKey
+        ? { ...current, loading: false, warning: "failed" }
+        : current);
     });
 
     return () => controller.abort();
-  }, [projects, today, userId]);
+  }, [
+    enabled,
+    identityKey,
+    priorityProjectIds,
+    projects,
+    refreshRevision,
+    retryRevision,
+    today,
+    userId,
+  ]);
 
-  if (!activeStages.length) return null;
+  const visibleState = state.identityKey === identityKey
+    ? state
+    : {
+        identityKey,
+        activeProjects: [],
+        loading: enabled && projects.length > 0,
+        warning: null,
+        completedProjects: 0,
+        totalProjects: projects.length,
+      };
+
+  return {
+    activeProjects: visibleState.activeProjects,
+    loading: visibleState.loading,
+    warning: visibleState.warning,
+    completedProjects: visibleState.completedProjects,
+    totalProjects: visibleState.totalProjects,
+    retry: () => {
+      forceNextLoad.current = true;
+      setRetryRevision((current) => current + 1);
+    },
+  };
+}
+
+export function TodayRoadmapFocus({
+  data,
+  listedTasks,
+  taskOverrides,
+  busy = false,
+  pendingTaskIds,
+  onOpenRoadmap,
+  onEditTask,
+  onCompleteTask,
+}: {
+  data: TodayRoadmapData;
+  listedTasks: readonly Task[];
+  taskOverrides: Readonly<Record<string, Task>>;
+  busy?: boolean;
+  pendingTaskIds: ReadonlySet<string>;
+  onOpenRoadmap(projectId: string): void;
+  onEditTask?(task: Task, stage: RoadmapStage): void;
+  onCompleteTask(task: Task, completed: boolean): Promise<void> | void;
+}) {
+  const { t } = useI18n();
+  const listedTaskIds = new Set(listedTasks.map((task) => task.id));
+  const visible = data.loading || data.warning || data.activeProjects.length;
+  if (!visible) return null;
 
   return (
-    <section className="today-roadmap-focus" aria-labelledby="today-roadmap-title">
-      <header>
-        <div>
-          <p>{t("기간 중인 로드맵 단계")}</p>
-          <h2 id="today-roadmap-title">{t("오늘의 로드맵")}</h2>
-          <small>{t("기간 중인 단계의 미완료 할 일을 함께 봅니다.")}</small>
-        </div>
-        <span>{formatNumber(activeStages.length)}</span>
-      </header>
-      <div className="today-roadmap-grid">
-        {activeStages.map((item) => {
-          const progress = roadmapProgress(item.tasks);
-          const visibleTasks = item.openTasks.slice(0, 3);
+    <>
+      <li className="task-list-group-heading today-roadmap-heading">
+        <h3 id="today-roadmap-title">
+          {t("진행 중인 로드맵")}
+        </h3>
+        <small>
+          {data.loading
+            ? `${formatNumber(data.completedProjects)}/${formatNumber(data.totalProjects)}`
+            : t("{count}개", {
+                count: formatNumber(data.activeProjects.length),
+              })}
+        </small>
+      </li>
+      {data.activeProjects.map((group) => {
           return (
-            <article key={item.stage.id}>
-              <div className="today-roadmap-card-head">
-                <div>
-                  <small>{item.project.name} · {roadmapStagePeriod(item.stage)}</small>
-                  <h3>{item.stage.title}</h3>
-                </div>
-                <strong>{formatNumber(progress.percent)}%</strong>
-              </div>
-              <div
-                className="today-roadmap-progress"
-                aria-label={t("완료 {completed}/{total}", {
-                  completed: formatNumber(progress.completed),
-                  total: formatNumber(progress.total),
+            <li
+              className="today-roadmap-project"
+              key={group.project.id}
+              style={{
+                "--today-roadmap-color": group.project.color ?? "var(--focus)",
+              } as CSSProperties}
+            >
+              <article aria-labelledby={`today-roadmap-${group.project.id}`}>
+                <button
+                  type="button"
+                  className="today-roadmap-project-link"
+                  onClick={() => onOpenRoadmap(group.project.id)}
+                  aria-label={t("{project} 로드맵 열기", {
+                    project: group.project.name,
+                  })}
+                >
+                  <span className="today-roadmap-project-mark" aria-hidden="true" />
+                  <strong id={`today-roadmap-${group.project.id}`}>
+                    {group.project.name}
+                  </strong>
+                  <span className="today-roadmap-project-action">
+                    {t("로드맵 열기")}
+                  </span>
+                  <span className="today-roadmap-project-chevron" aria-hidden="true">›</span>
+                </button>
+              <div className="today-roadmap-stages">
+                {group.stages.map((item) => {
+                  const resolvedTasks = item.tasks.map((task) =>
+                    resolveTodayRoadmapTask(task, taskOverrides)
+                  );
+                  const openTasks = resolvedTasks.filter((task) =>
+                    !task.completed_at
+                  );
+                  const progress = roadmapProgress(resolvedTasks);
+                  const listedCount = openTasks.filter((task) =>
+                    listedTaskIds.has(task.id)
+                  ).length;
+                  const unlistedTasks = openTasks.filter((task) =>
+                    !listedTaskIds.has(task.id)
+                  );
+                  const visibleTasks = unlistedTasks.slice(0, 2);
+                  return (
+                    <section
+                      className="today-roadmap-stage"
+                      key={item.stage.id}
+                    >
+                      <span
+                        className="today-roadmap-stage-node"
+                        aria-hidden="true"
+                      />
+                      <div className="today-roadmap-stage-head">
+                        <div>
+                          <small>
+                            <span>{t("현재 단계")}</span>
+                            {roadmapStagePeriod(item.stage) ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <time>{roadmapStagePeriod(item.stage)}</time>
+                              </>
+                            ) : null}
+                          </small>
+                          <strong>{item.stage.title}</strong>
+                        </div>
+                        {progress.total ? (
+                          <span className="today-roadmap-stage-metric">
+                            {t("{completed}/{total} 완료", {
+                              completed: formatNumber(progress.completed),
+                              total: formatNumber(progress.total),
+                            })}
+                          </span>
+                        ) : null}
+                      </div>
+                      {progress.total ? (
+                        <div
+                          className="today-roadmap-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={progress.percent}
+                          aria-label={`${group.project.name} · ${item.stage.title} · ${t("{completed}/{total} 완료", {
+                            completed: formatNumber(progress.completed),
+                            total: formatNumber(progress.total),
+                          })}`}
+                        >
+                          <span style={{ width: `${progress.percent}%` }} />
+                        </div>
+                      ) : null}
+                      {listedCount ? (
+                        <p className="today-roadmap-linked-tasks">
+                          <span aria-hidden="true">✓</span>
+                          {t("오늘 목록 {count}개", {
+                            count: formatNumber(listedCount),
+                          })}
+                        </p>
+                      ) : null}
+                      {visibleTasks.length ? (
+                        <ul>
+                          {visibleTasks.map((task) => (
+                            <li
+                              className="today-roadmap-task"
+                              key={task.id}
+                              data-task-id={task.id}
+                              aria-busy={pendingTaskIds.has(task.id) || undefined}
+                            >
+                              <label className="task-check today-roadmap-task-check">
+                                <span className="visually-hidden">
+                                  {t(
+                                    task.completed_at
+                                      ? "{title} 완료 취소"
+                                      : "{title} 완료",
+                                    { title: task.title },
+                                  )}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(task.completed_at)}
+                                  disabled={busy || pendingTaskIds.has(task.id)}
+                                  onChange={(event) =>
+                                    void onCompleteTask(
+                                      task,
+                                      event.target.checked,
+                                    )}
+                                />
+                                <span aria-hidden="true" />
+                              </label>
+                              <button
+                                type="button"
+                                className="today-roadmap-task-edit"
+                                data-task-edit-trigger
+                                onClick={() => onEditTask?.(task, item.stage)}
+                                disabled={!onEditTask || pendingTaskIds.has(task.id)}
+                              >
+                                <strong>{task.title}</strong>
+                              </button>
+                              <small>{t("일정 없음")}</small>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : !listedCount ? (
+                        <p className="today-roadmap-empty-stage">{item.tasks.length
+                          ? t("이 단계의 할 일을 모두 완료했어요.")
+                          : t("이 단계에는 아직 할 일이 없습니다.")}</p>
+                      ) : null}
+                      {unlistedTasks.length > visibleTasks.length ? (
+                        <small className="today-roadmap-more-tasks">{t("할 일 {count}개 더 보기", {
+                          count: formatNumber(unlistedTasks.length - visibleTasks.length),
+                        })}</small>
+                      ) : null}
+                    </section>
+                  );
                 })}
-              >
-                <span style={{ width: `${progress.percent}%` }} />
               </div>
-              {visibleTasks.length ? (
-                <ul>
-                  {visibleTasks.map((task) => <li key={task.id}>{task.title}</li>)}
-                </ul>
-              ) : <p>{item.tasks.length
-                ? t("이 단계의 할 일을 모두 완료했어요.")
-                : t("이 단계에는 아직 할 일이 없습니다.")}</p>}
-              {item.openTasks.length > visibleTasks.length ? (
-                <small>{t("할 일 {count}개 더 보기", {
-                  count: formatNumber(item.openTasks.length - visibleTasks.length),
-                })}</small>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => onOpenRoadmap(item.project.id)}
-                aria-label={t("{project} 로드맵 열기", { project: item.project.name })}
-              >
-                {t("로드맵 열기")}
-              </button>
-            </article>
+              </article>
+            </li>
           );
         })}
-      </div>
-    </section>
+      {data.loading && !data.activeProjects.length ? (
+        <li className="today-roadmap-loading" role="status">
+          <span className="visually-hidden">{t("로드맵을 불러오는 중…")}</span>
+          <i aria-hidden="true" />
+          <i aria-hidden="true" />
+          <i aria-hidden="true" />
+        </li>
+      ) : null}
+      {data.warning ? (
+        <li className="today-roadmap-warning" role="status">
+          <span>{data.warning === "partial"
+            ? t("일부 로드맵을 불러오지 못했습니다.")
+            : t("로드맵을 불러오지 못했습니다.")}</span>
+          <button type="button" onClick={data.retry}>{t("다시 시도")}</button>
+        </li>
+      ) : null}
+    </>
   );
 }
 
@@ -578,74 +925,116 @@ export function RoadmapView({
   projects,
   selectedProjectId,
   today,
+  refreshRevision = 0,
   onProjectChange,
-  onTaskCreated,
+  onTasksLoaded,
+  onRequestCreateTask,
+  onEditTask,
+  onCompleteTask,
+  onStartTask,
+  currentTimer,
 }: {
   userId: string;
   projects: Project[];
   selectedProjectId: string | null;
   today: string;
+  refreshRevision?: number;
   onProjectChange(projectId: string): void;
-  onTaskCreated(task: Task): void;
+  onTasksLoaded?(tasks: Task[]): void;
+  onRequestCreateTask(stage: RoadmapStage): void;
+  onEditTask(task: Task, stage: RoadmapStage): void;
+  onCompleteTask(task: Task, completed: boolean): Promise<void> | void;
+  onStartTask(task: Task): Promise<void> | void;
+  currentTimer: Timer | null;
 }) {
   const { t } = useI18n();
+  const inlineRoadmapPath = useInlineRoadmapPath();
   const [snapshot, setSnapshot] = useState<RoadmapSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [roadmapAvailable, setRoadmapAvailable] = useState<boolean | null>(
     null,
   );
+  const [stageUpdateAvailable, setStageUpdateAvailable] = useState(false);
   const [mode, setMode] = useState<RoadmapViewMode>("path");
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [stageDraft, setStageDraft] = useState<StageDraft | null>(null);
-  const [taskDraft, setTaskDraft] = useState<TaskDraft | null>(null);
+  const [stageEditDraft, setStageEditDraft] = useState<StageEditDraft | null>(null);
   const [freshStageId, setFreshStageId] = useState<string | null>(null);
-  const [freshTaskId, setFreshTaskId] = useState<string | null>(null);
+  const [boardDragging, setBoardDragging] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const loadRequestId = useRef(0);
+  const observedRefreshRevision = useRef(refreshRevision);
+  const selectedProjectIdRef = useRef(selectedProjectId);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const boardDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    active: boolean;
+  } | null>(null);
+  const suppressBoardClickRef = useRef(false);
+  selectedProjectIdRef.current = selectedProjectId;
 
   const load = useCallback(async (projectId: string, signal?: AbortSignal) => {
+    if (selectedProjectIdRef.current !== projectId) return;
+    const requestId = loadRequestId.current + 1;
+    loadRequestId.current = requestId;
+    const isLatestRequest = () =>
+      loadRequestId.current === requestId
+      && selectedProjectIdRef.current === projectId
+      && !signal?.aborted;
+
     setLoading(true);
     setLoadError("");
     try {
       const capabilities = await api.capabilities({ signal });
+      if (!isLatestRequest()) return;
       if (!capabilities.roadmap) {
         setSnapshot(null);
         setRoadmapAvailable(false);
+        setStageUpdateAvailable(false);
         setLoadError(
           t("로드맵 기능을 사용하려면 서버 업데이트가 필요합니다. 잠시 후 다시 시도해 주세요."),
         );
         return;
       }
       setRoadmapAvailable(true);
+      setStageUpdateAvailable(capabilities.roadmap_stage_update);
       const next = await api.roadmap(projectId, {
         signal,
         expectedOwnerId: userId,
       });
+      if (!isLatestRequest()) return;
       setSnapshot(next);
+      onTasksLoaded?.(next.tasks);
       setSelectedStageId((current) =>
         current && next.stages.some((stage) => stage.id === current)
           ? current
           : currentStageId(next)
       );
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (isRoadmapLoadAbort(error) || !isLatestRequest()) return;
       setLoadError(error instanceof Error ? error.message : t("로드맵을 불러오지 못했습니다."));
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (isLatestRequest()) setLoading(false);
     }
-  }, [t, userId]);
+  }, [onTasksLoaded, t, userId]);
 
   useEffect(() => {
     if (!selectedProjectId) {
       setSnapshot(null);
       setRoadmapAvailable(null);
+      setStageUpdateAvailable(false);
       return;
     }
     setSnapshot(null);
     setRoadmapAvailable(null);
+    setStageUpdateAvailable(false);
     setSelectedStageId(null);
     setFreshStageId(null);
-    setFreshTaskId(null);
+    setStageEditDraft(null);
     const controller = new AbortController();
     const storedMode = safeRead<RoadmapViewMode>(
       viewStorageKey(userId, selectedProjectId),
@@ -672,24 +1061,18 @@ export function RoadmapView({
           saving: false,
         }
       : null);
-    const storedTaskDraft = safeRead<
-      Omit<TaskDraft, "projectId" | "saving" | "error">
-    >(
-      taskDraftStorageKey(userId, selectedProjectId),
-    );
-    setTaskDraft(storedTaskDraft
-      ? {
-          ...storedTaskDraft,
-          projectId: selectedProjectId,
-          idempotencyKey: storedTaskDraft.idempotencyKey
-            || newIdempotencyKey(),
-          error: "",
-          saving: false,
-        }
-      : null);
     void load(selectedProjectId, controller.signal);
     return () => controller.abort();
   }, [load, selectedProjectId, userId]);
+
+  useEffect(() => {
+    if (observedRefreshRevision.current === refreshRevision) return;
+    observedRefreshRevision.current = refreshRevision;
+    if (!selectedProjectId) return;
+    const controller = new AbortController();
+    void load(selectedProjectId, controller.signal);
+    return () => controller.abort();
+  }, [load, refreshRevision, selectedProjectId]);
 
   useEffect(() => {
     if (!selectedProjectId) return;
@@ -709,24 +1092,6 @@ export function RoadmapView({
     );
   }, [selectedProjectId, stageDraft, userId]);
 
-  useEffect(() => {
-    if (!selectedProjectId) return;
-    safeWrite(
-      taskDraftStorageKey(userId, selectedProjectId),
-      taskDraft
-        && taskDraft.projectId === selectedProjectId
-        && !taskDraft.saving
-        ? {
-            stageId: taskDraft.stageId,
-            title: taskDraft.title,
-            scheduledToday: taskDraft.scheduledToday,
-            estimateMinutes: taskDraft.estimateMinutes,
-            idempotencyKey: taskDraft.idempotencyKey,
-          }
-        : null,
-    );
-  }, [selectedProjectId, taskDraft, userId]);
-
   function changeMode(nextMode: RoadmapViewMode) {
     setMode(nextMode);
     if (selectedProjectId) {
@@ -736,7 +1101,7 @@ export function RoadmapView({
 
   function openStageComposer(afterStageId: string | null) {
     if (!selectedProjectId) return;
-    setTaskDraft(null);
+    setStageEditDraft(null);
     setStageDraft({
       projectId: selectedProjectId,
       afterStageId,
@@ -770,11 +1135,10 @@ export function RoadmapView({
         submitted.idempotencyKey,
         { expectedOwnerId: userId },
       );
-      setSnapshot((current) => current ? {
+      if (selectedProjectIdRef.current !== selectedProjectId) return;
+      setSnapshot((current) => current?.project.id === selectedProjectId ? {
         ...current,
-        stages: [...current.stages, created].sort(
-          (left, right) => left.position - right.position,
-        ),
+        stages: [...current.stages, created].sort(compareRoadmapStages),
       } : current);
       setSelectedStageId(created.id);
       setFreshStageId(created.id);
@@ -795,6 +1159,7 @@ export function RoadmapView({
         saving: false,
       } : null);
     } catch (error) {
+      if (selectedProjectIdRef.current !== selectedProjectId) return;
       setStageDraft({
         ...submitted,
         saving: false,
@@ -809,78 +1174,108 @@ export function RoadmapView({
   }
 
   function openTaskComposer(stageId: string) {
-    if (!selectedProjectId) return;
+    const stage = snapshot?.stages.find((item) => item.id === stageId);
+    if (!selectedProjectId || !stage) return;
     setStageDraft(null);
+    setStageEditDraft(null);
     setSelectedStageId(stageId);
-    setTaskDraft({
-      projectId: selectedProjectId,
-      stageId,
-      title: "",
-      scheduledToday: false,
-      estimateMinutes: 0,
+    onRequestCreateTask(stage);
+  }
+
+  function openStageEditor(stage: RoadmapStage) {
+    setStageDraft(null);
+    setSelectedStageId(stage.id);
+    setStageEditDraft({
+      stageId: stage.id,
+      title: stage.title,
+      startDate: stage.start_date ?? "",
+      targetDate: stage.target_date ?? "",
+      baseVersion: stage.version,
       idempotencyKey: newIdempotencyKey(),
-      error: "",
+      error: stageUpdateAvailable
+        ? ""
+        : t("단계 편집 기능을 사용하려면 서버 업데이트가 필요합니다."),
       saving: false,
     });
   }
 
-  async function createTask(closeAfterCreate: boolean) {
+  async function updateStage() {
     if (
       !snapshot
       || !selectedProjectId
-      || taskDraft?.projectId !== selectedProjectId
-      || !taskDraft.title.trim()
+      || !stageEditDraft
+      || !stageEditDraft.title.trim()
     ) return;
-    const submitted = { ...taskDraft, saving: true, error: "" };
-    const optimistic = optimisticTask(selectedProjectId, submitted, today);
-    setTaskDraft(null);
-    setSnapshot((current) => current ? {
-      ...current,
-      tasks: [...current.tasks, optimistic],
-    } : current);
+    if (!stageUpdateAvailable) {
+      setStageEditDraft({
+        ...stageEditDraft,
+        error: t("단계 편집 기능을 사용하려면 서버 업데이트가 필요합니다."),
+      });
+      return;
+    }
+    if (
+      stageEditDraft.startDate
+      && stageEditDraft.targetDate
+      && stageEditDraft.startDate > stageEditDraft.targetDate
+    ) {
+      setStageEditDraft({
+        ...stageEditDraft,
+        error: t("목표일은 시작일보다 빠를 수 없습니다."),
+      });
+      return;
+    }
+    const submitted = { ...stageEditDraft, saving: true, error: "" };
+    setStageEditDraft(submitted);
+    const patch: RoadmapStagePatch = {
+      title: submitted.title.trim(),
+      start_date: submitted.startDate || null,
+      target_date: submitted.targetDate || null,
+    };
     try {
-      const created = await api.createRoadmapTask(
-        submitted.stageId,
-        {
-          title: submitted.title.trim(),
-          estimate_minutes: submitted.estimateMinutes,
-          scheduled_date: submitted.scheduledToday ? today : null,
-        },
-        submitted.idempotencyKey,
-        { expectedOwnerId: userId },
-      );
-      setSnapshot((current) => current ? {
+      const updated = await api.updateRoadmapStage(submitted.stageId, patch, {
+        baseVersion: submitted.baseVersion,
+        idempotencyKey: submitted.idempotencyKey,
+        expectedOwnerId: userId,
+      });
+      if (selectedProjectIdRef.current !== selectedProjectId) return;
+      setSnapshot((current) => current?.project.id === selectedProjectId ? {
         ...current,
-        tasks: current.tasks.map((task) =>
-          task.id === optimistic.id ? created : task
-        ),
+        stages: current.stages.map((stage) =>
+          stage.id === updated.id ? updated : stage
+        ).sort(compareRoadmapStages),
       } : current);
-      onTaskCreated(created);
-      setFreshTaskId(created.id);
-      window.setTimeout(() => {
-        setFreshTaskId((current) => current === created.id ? null : current);
-      }, 950);
-      setAnnouncement(t("“{title}” 할 일을 추가했습니다.", {
-        title: created.title,
+      setStageEditDraft(null);
+      setAnnouncement(t("“{title}” 단계를 저장했습니다.", {
+        title: updated.title,
       }));
-      if (!closeAfterCreate) {
-        setTaskDraft({
-          projectId: selectedProjectId,
-          stageId: submitted.stageId,
-          title: "",
-          scheduledToday: submitted.scheduledToday,
-          estimateMinutes: submitted.estimateMinutes,
-          idempotencyKey: newIdempotencyKey(),
-          error: "",
-          saving: false,
-        });
-      }
     } catch (error) {
-      setSnapshot((current) => current ? {
-        ...current,
-        tasks: current.tasks.filter((task) => task.id !== optimistic.id),
-      } : current);
-      setTaskDraft({
+      if (error instanceof ApiError && error.status === 409) {
+        try {
+          const latest = await api.roadmap(selectedProjectId, {
+            expectedOwnerId: userId,
+          });
+          if (selectedProjectIdRef.current !== selectedProjectId) return;
+          const latestStage = latest.stages.find((stage) =>
+            stage.id === submitted.stageId
+          );
+          setSnapshot((current) => current?.project.id === selectedProjectId
+            ? latest
+            : current);
+          onTasksLoaded?.(latest.tasks);
+          setStageEditDraft(latestStage ? {
+            ...submitted,
+            baseVersion: latestStage.version,
+            idempotencyKey: newIdempotencyKey(),
+            saving: false,
+            error: t("다른 곳의 변경을 불러왔습니다. 입력 내용을 확인하고 다시 저장해 주세요."),
+          } : null);
+          return;
+        } catch {
+          // Keep the user's draft below when the conflict refresh also fails.
+        }
+      }
+      if (selectedProjectIdRef.current !== selectedProjectId) return;
+      setStageEditDraft({
         ...submitted,
         saving: false,
         error: error instanceof ApiTimeoutError
@@ -888,39 +1283,198 @@ export function RoadmapView({
           ? t("저장 결과를 확인하지 못했어요. 같은 내용으로 다시 시도해 주세요.")
           : error instanceof Error
             ? error.message
-            : t("저장하지 못했어요. 입력 내용은 그대로 두었어요."),
+            : t("단계를 저장하지 못했어요. 다시 시도해 주세요."),
       });
     }
+  }
+
+  function completeRoadmapTask(task: Task, completed: boolean) {
+    const projectIdAtAction = selectedProjectId;
+    setSnapshot((current) => current?.project.id === projectIdAtAction ? {
+      ...current,
+      tasks: current.tasks.map((candidate) =>
+        candidate.id === task.id
+          ? {
+              ...candidate,
+              completed_at: completed ? new Date().toISOString() : null,
+            }
+          : candidate
+      ),
+    } : current);
+    void Promise.resolve(onCompleteTask(task, completed)).finally(() => {
+      if (
+        projectIdAtAction
+        && selectedProjectIdRef.current === projectIdAtAction
+      ) void load(projectIdAtAction);
+    });
+  }
+
+  function beginBoardDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const board = boardRef.current;
+    if (!board) return;
+    boardDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startScrollLeft: board.scrollLeft,
+      active: false,
+    };
+  }
+
+  function moveBoardDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = boardDragRef.current;
+    const board = boardRef.current;
+    if (!drag || !board || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.abs(deltaY) > Math.abs(deltaX) || Math.abs(deltaX) < 7) return;
+      drag.active = true;
+      board.setPointerCapture(event.pointerId);
+      setBoardDragging(true);
+    }
+    event.preventDefault();
+    board.scrollLeft = drag.startScrollLeft - deltaX;
+  }
+
+  function finishBoardDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = boardDragRef.current;
+    const board = boardRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.active) {
+      suppressBoardClickRef.current = true;
+      window.setTimeout(() => {
+        suppressBoardClickRef.current = false;
+      }, 0);
+      if (board?.hasPointerCapture(event.pointerId)) {
+        board.releasePointerCapture(event.pointerId);
+      }
+    }
+    boardDragRef.current = null;
+    setBoardDragging(false);
   }
 
   if (!projects.length) {
     return (
       <section className="roadmap-empty panel">
-        <span aria-hidden="true">⌁</span>
+        <span aria-hidden="true">
+          <img src="/assets/figma/nav-roadmap.svg" alt="" />
+        </span>
         <h2>{t("첫 로드맵을 시작해 보세요.")}</h2>
-        <p>{t("프로젝트를 만든 뒤 단계를 작은 구간으로 나눌 수 있어요.")}</p>
       </section>
     );
   }
 
   const projectId = selectedProjectId ?? projects[0].id;
-  const stages = snapshot?.stages ?? [];
+  const stages = [...(snapshot?.stages ?? [])].sort(compareRoadmapStages);
   const selectedStage = stages.find((stage) => stage.id === selectedStageId)
     ?? stages[0]
     ?? null;
-  const allProgress = snapshot ? roadmapProgress(snapshot.tasks) : {
+  const allProgress = snapshot ? roadmapOverallProgress(snapshot.tasks) : {
     completed: 0,
     total: 0,
     percent: 0,
   };
   const unassigned = snapshot?.tasks.filter((task) => !task.roadmap_stage_id) ?? [];
+  const activeStageId = snapshot ? currentStageId(snapshot) : null;
+  const activeStage = stages.find((stage) => stage.id === activeStageId) ?? null;
+  const completedStageCount = snapshot
+    ? stages.findIndex((stage) => {
+        const progress = roadmapProgress(stageTasks(snapshot, stage.id));
+        return !progress.total || progress.percent < 100;
+      })
+    : 0;
+  const completedStagePrefix = completedStageCount < 0
+    ? stages.length
+    : completedStageCount;
+  const activeStageIndex = activeStage
+    ? Math.max(0, stages.findIndex((stage) => stage.id === activeStage.id))
+    : 0;
+  const pathStyle = {
+    "--roadmap-path-done": `${stages.length > 1
+      ? Math.max(0, completedStagePrefix - 1) / (stages.length - 1) * 100
+      : completedStagePrefix ? 100 : 0}%`,
+    "--roadmap-path-current": `${stages.length > 1
+      ? activeStageIndex / (stages.length - 1) * 100
+      : 0}%`,
+  } as CSSProperties;
+  const selectedPathTasks = snapshot && selectedStage
+    ? stageTasks(snapshot, selectedStage.id)
+    : [];
+  const selectedPathProgress = roadmapProgress(selectedPathTasks);
+  const selectedPathDetailId = selectedStage
+    ? `roadmap-path-stage-${selectedStage.id}`
+    : undefined;
+  const selectedPathDetail = selectedStage ? (
+    <section
+      className="roadmap-path-detail"
+      id={selectedPathDetailId}
+      aria-label={t("현재 선택한 단계")}
+    >
+      {stageEditDraft?.stageId === selectedStage.id ? (
+        <StageEditor
+          draft={stageEditDraft}
+          available={stageUpdateAvailable}
+          scheduledBounds={scheduledTaskBounds(selectedPathTasks)}
+          onChange={setStageEditDraft}
+          onCancel={() => setStageEditDraft(null)}
+          onSubmit={() => void updateStage()}
+        />
+      ) : (
+        <>
+          <header>
+            <div>
+              <h2>{selectedStage.title}</h2>
+              {roadmapStagePeriod(selectedStage) ? (
+                <small>{roadmapStagePeriod(selectedStage)}</small>
+              ) : null}
+            </div>
+            <div className="roadmap-path-detail-actions">
+              <span>{formatNumber(selectedPathProgress.percent)}%</span>
+              <button
+                type="button"
+                onClick={() => openStageEditor(selectedStage)}
+              >
+                {t("단계 편집")}
+              </button>
+            </div>
+          </header>
+          <div className="roadmap-path-tasks">
+            {selectedPathTasks.map((task) => (
+              <RoadmapTaskCard
+                key={task.id}
+                task={task}
+                today={today}
+                focusDisabled={Boolean(
+                  currentTimer && currentTimer.task_id !== task.id,
+                )}
+                onEdit={(item) => onEditTask(item, selectedStage)}
+                onComplete={completeRoadmapTask}
+                onStart={(item) => void onStartTask(item)}
+              />
+            ))}
+            <button
+              type="button"
+              className="roadmap-add-task-button"
+              onClick={() => openTaskComposer(selectedStage.id)}
+            >
+              + {t("할 일 추가")}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  ) : null;
 
   return (
     <section className={`roadmap-workspace roadmap-mode-${mode}`}>
       <p className="visually-hidden" aria-live="polite">{announcement}</p>
       <header className="roadmap-local-header">
         <div>
-          <label htmlFor="roadmap-project">{t("프로젝트 로드맵")}</label>
+          <label className="visually-hidden" htmlFor="roadmap-project">
+            {t("프로젝트 로드맵")}
+          </label>
           <select
             id="roadmap-project"
             value={projectId}
@@ -932,7 +1486,11 @@ export function RoadmapView({
           </select>
         </div>
         <div className="roadmap-local-actions">
-          <div className="roadmap-view-switcher" aria-label={t("로드맵 보기")}>
+          <div
+            className="roadmap-view-switcher"
+            role="group"
+            aria-label={t("로드맵 보기")}
+          >
             {(["board", "path", "table"] as const).map((item) => (
               <button
                 key={item}
@@ -940,9 +1498,6 @@ export function RoadmapView({
                 aria-pressed={mode === item}
                 onClick={() => changeMode(item)}
               >
-                <span aria-hidden="true">
-                  {item === "board" ? "▥" : item === "path" ? "⌁" : "▦"}
-                </span>
                 {item === "board"
                   ? t("보드")
                   : item === "path" ? t("길") : t("테이블")}
@@ -971,22 +1526,28 @@ export function RoadmapView({
       ) : null}
 
       <div className="roadmap-summary-strip" aria-busy={loading}>
-        <div className="roadmap-progress-ring" style={{
-          "--roadmap-progress": `${allProgress.percent * 3.6}deg`,
-        } as CSSProperties}>
+        <div className="roadmap-summary-progress-copy">
           <strong>{formatNumber(allProgress.percent)}%</strong>
+          <span>{t("완료 {completed}/{total}", {
+            completed: formatNumber(allProgress.completed),
+            total: formatNumber(allProgress.total),
+          })}</span>
         </div>
-        <div>
-          <small>{t("전체 진행률")}</small>
-          <strong>{formatNumber(allProgress.completed)} / {formatNumber(allProgress.total)}</strong>
+        <div
+          className="roadmap-summary-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={allProgress.percent}
+        >
+          <span style={{ width: `${allProgress.percent}%` }} />
         </div>
-        <div>
-          <small>{t("현재 단계")}</small>
-          <strong>{selectedStage?.title ?? t("단계를 추가해 주세요")}</strong>
-        </div>
-        <div>
-          <small>{t("미분류")}</small>
-          <strong>{formatNumber(unassigned.length)}</strong>
+        <div className="roadmap-summary-current">
+          <span>{t("현재 단계")}</span>
+          <strong>{activeStage?.title ?? t("단계를 추가해 주세요")}</strong>
+          {unassigned.length ? (
+            <small>{t("미분류")} {formatNumber(unassigned.length)}</small>
+          ) : null}
         </div>
       </div>
 
@@ -1012,14 +1573,27 @@ export function RoadmapView({
             <button type="button" onClick={() => openStageComposer(null)}>
               <span aria-hidden="true">+</span>
               <strong>{t("첫 단계 추가")}</strong>
-              <small>{t("이름 하나로 시작하고 기간은 나중에 정해도 괜찮아요.")}</small>
             </button>
           )}
         </div>
       ) : null}
 
       {snapshot && stages.length && mode === "board" ? (
-        <div className="roadmap-board" aria-label={t("로드맵 보드")}>
+        <div
+          ref={boardRef}
+          className="roadmap-board"
+          aria-label={t("로드맵 보드")}
+          data-dragging={boardDragging || undefined}
+          onPointerDown={beginBoardDrag}
+          onPointerMove={moveBoardDrag}
+          onPointerUp={finishBoardDrag}
+          onPointerCancel={finishBoardDrag}
+          onClickCapture={(event) => {
+            if (!suppressBoardClickRef.current) return;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
           {stages.map((stage) => {
             const tasks = stageTasks(snapshot, stage.id);
             const progress = roadmapProgress(tasks);
@@ -1042,13 +1616,23 @@ export function RoadmapView({
                         onClick={() => setSelectedStageId(stage.id)}
                       >
                         <span>{String(stages.indexOf(stage) + 1).padStart(2, "0")}</span>
-                        <strong>{stage.title}</strong>
-                        <small>
-                          {stage.start_date && stage.target_date
-                            ? `${roadmapStagePeriod(stage)} · `
-                            : ""}
-                          {formatNumber(progress.percent)}%
-                        </small>
+                        <span className="roadmap-stage-heading-copy">
+                          <strong>{stage.title}</strong>
+                          {roadmapStagePeriod(stage) ? (
+                            <small>{roadmapStagePeriod(stage)}</small>
+                          ) : null}
+                        </span>
+                      </button>
+                      <span className="roadmap-stage-count">
+                        {formatNumber(progress.completed)}/{formatNumber(progress.total)}
+                      </span>
+                      <button
+                        type="button"
+                        className="roadmap-stage-edit-button"
+                        aria-label={t("“{title}” 단계 편집", { title: stage.title })}
+                        onClick={() => openStageEditor(stage)}
+                      >
+                        {t("편집")}
                       </button>
                       <button
                         type="button"
@@ -1061,34 +1645,52 @@ export function RoadmapView({
                         +
                       </button>
                     </div>
-                    <div className="roadmap-stage-progress" aria-hidden="true">
+                    <div
+                      className="roadmap-stage-progress"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={progress.percent}
+                      aria-label={t("완료 {completed}/{total}", {
+                        completed: formatNumber(progress.completed),
+                        total: formatNumber(progress.total),
+                      })}
+                    >
                       <span style={{ width: `${progress.percent}%` }} />
                     </div>
                     <div className="roadmap-board-tasks">
-                      {tasks.map((task) => (
-                        <RoadmapTaskCard
-                          key={task.id}
-                          task={task}
-                          today={today}
-                          fresh={freshTaskId === task.id}
-                        />
-                      ))}
-                      {taskDraft?.stageId === stage.id ? (
-                        <TaskComposer
-                          draft={taskDraft}
-                          stageTitle={stage.title}
-                          onChange={setTaskDraft}
-                          onCancel={() => setTaskDraft(null)}
-                          onSubmit={(close) => void createTask(close)}
+                      {stageEditDraft?.stageId === stage.id ? (
+                        <StageEditor
+                          draft={stageEditDraft}
+                          available={stageUpdateAvailable}
+                          scheduledBounds={scheduledTaskBounds(tasks)}
+                          onChange={setStageEditDraft}
+                          onCancel={() => setStageEditDraft(null)}
+                          onSubmit={() => void updateStage()}
                         />
                       ) : (
-                        <button
-                          type="button"
-                          className="roadmap-add-task-button"
-                          onClick={() => openTaskComposer(stage.id)}
-                        >
-                          + {t("할 일 추가")}
-                        </button>
+                        <>
+                          {tasks.map((task) => (
+                            <RoadmapTaskCard
+                              key={task.id}
+                              task={task}
+                              today={today}
+                              focusDisabled={Boolean(
+                                currentTimer && currentTimer.task_id !== task.id,
+                              )}
+                              onEdit={(item) => onEditTask(item, stage)}
+                              onComplete={completeRoadmapTask}
+                              onStart={(item) => void onStartTask(item)}
+                            />
+                          ))}
+                          <button
+                            type="button"
+                            className="roadmap-add-task-button"
+                            onClick={() => openTaskComposer(stage.id)}
+                          >
+                            + {t("할 일 추가")}
+                          </button>
+                        </>
                       )}
                     </div>
                   </article>
@@ -1121,8 +1723,7 @@ export function RoadmapView({
               onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
             >
               <span aria-hidden="true">+</span>
-              <strong>{t("다음 단계 추가")}</strong>
-              <small>{t("계획의 다음 구간을 이 자리에서 만들어요.")}</small>
+              <strong>{t("단계 추가")}</strong>
             </button>
           ) : null}
         </div>
@@ -1130,20 +1731,29 @@ export function RoadmapView({
 
       {snapshot && stages.length && mode === "path" ? (
         <div className="roadmap-path">
-          <ol className="roadmap-path-rail">
+          <ol className="roadmap-path-rail" style={pathStyle}>
             {stages.map((stage, index) => {
               const progress = roadmapProgress(stageTasks(snapshot, stage.id));
-              const active = stage.id === selectedStage?.id;
+              const selected = stage.id === selectedStage?.id;
+              const current = stage.id === activeStageId;
+              const done = Boolean(progress.total && progress.percent === 100);
               return (
                 <li
                   key={stage.id}
                   className={[
-                    active ? "is-active" : "",
-                    progress.total && progress.percent === 100 ? "is-done" : "",
+                    selected ? "is-selected" : "",
+                    current ? "is-current" : "",
+                    done ? "is-done" : "",
                     freshStageId === stage.id ? "is-fresh" : "",
                   ].filter(Boolean).join(" ")}
                 >
-                  <button type="button" onClick={() => setSelectedStageId(stage.id)}>
+                  <button
+                    type="button"
+                    aria-current={current ? "step" : undefined}
+                    aria-expanded={selected}
+                    aria-controls={selected ? selectedPathDetailId : undefined}
+                    onClick={() => setSelectedStageId(stage.id)}
+                  >
                     <span>{progress.percent === 100 ? "✓" : index + 1}</span>
                     <strong>{stage.title}</strong>
                     <small>
@@ -1152,20 +1762,24 @@ export function RoadmapView({
                         : ""}
                       {formatNumber(progress.completed)} / {formatNumber(progress.total)}
                     </small>
+                    <em>{done
+                      ? t("완료")
+                      : current ? t("현재 단계") : t("예정")}</em>
                   </button>
+                  {inlineRoadmapPath && selected ? selectedPathDetail : null}
                 </li>
               );
             })}
-            <li className="roadmap-path-add">
-              <button
-                type="button"
-                onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
-              >
-                <span>+</span>
-                <strong>{t("다음 단계")}</strong>
-              </button>
-            </li>
           </ol>
+          {!stageDraft ? (
+            <button
+              type="button"
+              className="roadmap-path-add"
+              onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
+            >
+              + {t("단계 추가")}
+            </button>
+          ) : null}
           {stageDraft ? (
             <div className="roadmap-path-composer">
               <StageComposer
@@ -1176,48 +1790,7 @@ export function RoadmapView({
               />
             </div>
           ) : null}
-          {selectedStage ? (
-            <section className="roadmap-path-detail">
-              <header>
-                <div>
-                  <small>{t("현재 선택한 단계")}</small>
-                  <h2>{selectedStage.title}</h2>
-                </div>
-                <span>
-                  {formatNumber(
-                    roadmapProgress(stageTasks(snapshot, selectedStage.id)).percent,
-                  )}%
-                </span>
-              </header>
-              <div className="roadmap-path-tasks">
-                {stageTasks(snapshot, selectedStage.id).map((task) => (
-                  <RoadmapTaskCard
-                    key={task.id}
-                    task={task}
-                    today={today}
-                    fresh={freshTaskId === task.id}
-                  />
-                ))}
-                {taskDraft?.stageId === selectedStage.id ? (
-                  <TaskComposer
-                    draft={taskDraft}
-                    stageTitle={selectedStage.title}
-                    onChange={setTaskDraft}
-                    onCancel={() => setTaskDraft(null)}
-                    onSubmit={(close) => void createTask(close)}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="roadmap-add-task-button"
-                    onClick={() => openTaskComposer(selectedStage.id)}
-                  >
-                    + {t("이 단계에 할 일 추가")}
-                  </button>
-                )}
-              </div>
-            </section>
-          ) : null}
+          {!inlineRoadmapPath ? selectedPathDetail : null}
         </div>
       ) : null}
 
@@ -1226,72 +1799,128 @@ export function RoadmapView({
           <table className="roadmap-table">
             <thead>
               <tr>
-                <th>{t("단계")}</th>
-                <th>{t("할 일")}</th>
-                <th>{t("일정")}</th>
-                <th>{t("예상 시간")}</th>
-                <th>{t("상태")}</th>
+                <th scope="col">{t("할 일")}</th>
+                <th scope="col">{t("계획일")}</th>
+                <th scope="col">{t("예상 소요")}</th>
+                <th scope="col">{t("상태")}</th>
               </tr>
             </thead>
-            <tbody>
-              {stages.flatMap((stage) => {
+            {stages.map((stage, stageIndex) => {
                 const tasks = stageTasks(snapshot, stage.id);
-                const rows = tasks.map((task, index) => (
-                  <tr
-                    key={task.id}
-                    className={[
-                      freshTaskId === task.id ? "is-fresh" : "",
+                const progress = roadmapProgress(tasks);
+                const editing = stageEditDraft?.stageId === stage.id;
+                return (
+                  <tbody key={stage.id}>
+                    <tr className={[
+                      "roadmap-table-stage-row",
                       freshStageId === stage.id ? "is-fresh-stage" : "",
-                    ].filter(Boolean).join(" ")}
-                  >
-                    <td>{index === 0 ? <>
-                      <strong>{stage.title}</strong>
-                      {stage.start_date && stage.target_date ? (
-                        <small>{roadmapStagePeriod(stage)}</small>
-                      ) : null}
-                    </> : ""}</td>
-                    <td><strong>{task.title}</strong></td>
-                    <td>{task.scheduled_date === today
-                      ? t("오늘")
-                      : task.scheduled_date ?? "—"}</td>
-                    <td>{task.estimate_minutes
-                      ? `${formatNumber(task.estimate_minutes)}${t("분")}`
-                      : "—"}</td>
-                    <td>{task.completed_at ? t("완료") : t("예정")}</td>
-                  </tr>
-                ));
-                rows.push(
-                  <tr
-                    className={[
-                      "roadmap-table-add-row",
-                      freshStageId === stage.id ? "is-fresh-stage" : "",
-                    ].filter(Boolean).join(" ")}
-                    key={`${stage.id}-add`}
-                  >
-                    <td>{tasks.length ? "" : stage.title}</td>
-                    <td colSpan={4}>
-                      {taskDraft?.stageId === stage.id ? (
-                        <TaskComposer
-                          draft={taskDraft}
-                          stageTitle={stage.title}
-                          onChange={setTaskDraft}
-                          onCancel={() => setTaskDraft(null)}
-                          onSubmit={(close) => void createTask(close)}
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openTaskComposer(stage.id)}
-                        >
-                          + {t("할 일 추가")}
-                        </button>
-                      )}
-                    </td>
-                  </tr>,
+                    ].filter(Boolean).join(" ")}>
+                      <th scope="rowgroup" colSpan={4}>
+                        <div className="roadmap-table-stage-head">
+                          <span>{String(stageIndex + 1).padStart(2, "0")}</span>
+                          <div>
+                            <strong>{stage.title}</strong>
+                            {roadmapStagePeriod(stage) ? (
+                              <small>{roadmapStagePeriod(stage)}</small>
+                            ) : null}
+                          </div>
+                          <span>{formatNumber(progress.completed)}/{formatNumber(progress.total)}</span>
+                          <button
+                            type="button"
+                            aria-label={t("“{title}” 단계 편집", { title: stage.title })}
+                            onClick={() => openStageEditor(stage)}
+                          >
+                            {t("편집")}
+                          </button>
+                        </div>
+                      </th>
+                    </tr>
+                    {editing ? (
+                      <tr className="roadmap-table-stage-edit-row">
+                        <td colSpan={4}>
+                          <StageEditor
+                            draft={stageEditDraft}
+                            available={stageUpdateAvailable}
+                            scheduledBounds={scheduledTaskBounds(tasks)}
+                            onChange={setStageEditDraft}
+                            onCancel={() => setStageEditDraft(null)}
+                            onSubmit={() => void updateStage()}
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        {tasks.map((task) => (
+                          <tr
+                            key={task.id}
+                          >
+                            <th scope="row" data-task-id={task.id}>
+                              <div className="roadmap-table-task-title">
+                                <button
+                                  type="button"
+                                  className="roadmap-table-task-check"
+                                  aria-label={task.completed_at
+                                    ? t("“{title}” 완료 취소", { title: task.title })
+                                    : t("“{title}” 완료", { title: task.title })}
+                                  aria-pressed={Boolean(task.completed_at)}
+                                  onClick={() => completeRoadmapTask(task, !task.completed_at)}
+                                >
+                                  {task.completed_at ? "✓" : ""}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="roadmap-table-task-edit"
+                                  data-task-edit-trigger
+                                  onClick={() => onEditTask(task, stage)}
+                                >
+                                  {task.title}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="roadmap-task-focus roadmap-table-task-focus"
+                                  aria-label={t("{title} 집중 시작", { title: task.title })}
+                                  disabled={
+                                    Boolean(task.completed_at)
+                                    || Boolean(currentTimer && currentTimer.task_id !== task.id)
+                                  }
+                                  onClick={() => void onStartTask(task)}
+                                >
+                                  <svg aria-hidden="true" viewBox="0 0 20 20">
+                                    <path d="m8 5 6 5-6 5z" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </th>
+                            <td data-label={t("계획일")}>{task.scheduled_date === today
+                              ? t("오늘 계획")
+                              : task.scheduled_date ?? "—"}</td>
+                            <td data-label={t("예상 소요")}>{task.estimate_minutes
+                              ? `${formatNumber(task.estimate_minutes)}${t("분")}`
+                              : "—"}</td>
+                            <td data-label={t("상태")}>
+                              <span className={task.completed_at
+                                ? "roadmap-status is-complete"
+                                : "roadmap-status"}>
+                                {task.completed_at ? t("완료") : t("예정")}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="roadmap-table-add-row">
+                          <td colSpan={4}>
+                            <button
+                              type="button"
+                              onClick={() => openTaskComposer(stage.id)}
+                            >
+                              + {t("할 일 추가")}
+                            </button>
+                          </td>
+                        </tr>
+                      </>
+                    )}
+                  </tbody>
                 );
-                return rows;
               })}
-            </tbody>
           </table>
           {stageDraft ? (
             <div className="roadmap-table-stage-composer">

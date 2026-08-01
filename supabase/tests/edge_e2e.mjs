@@ -272,7 +272,7 @@ async function observeFocusUpdate(
   }
 }
 
-async function signUp(label, timezone, locale = "ko") {
+async function signUp(label, timezone, locale = "ko", acceptLegal = true) {
   const suffix = `${Date.now()}-${crypto.randomUUID()}`;
   const email = `molip-e2e-${label}-${suffix}@example.com`;
   const supabase = client();
@@ -288,12 +288,25 @@ async function signUp(label, timezone, locale = "ko") {
   );
   assert.ok(data.user?.id);
   createdUserIds.push(data.user.id);
-  return {
+  const actor = {
     id: data.user.id,
     email,
     accessToken: data.session.access_token,
     db: client(env.publishableKey, data.session.access_token),
   };
+  if (acceptLegal) {
+    await request(actor, "/auth/me/consent", {
+      method: "POST",
+      body: {
+        document_version: "2026-07-30",
+        locale,
+        age_confirmed_14_plus: true,
+        terms_accepted: true,
+        privacy_acknowledged: true,
+      },
+    });
+  }
+  return actor;
 }
 
 async function signUpWithoutPreferences(label) {
@@ -311,12 +324,23 @@ async function signUpWithoutPreferences(label) {
   );
   assert.ok(data.user?.id);
   createdUserIds.push(data.user.id);
-  return {
+  const actor = {
     id: data.user.id,
     email,
     accessToken: data.session.access_token,
     db: client(env.publishableKey, data.session.access_token),
   };
+  await request(actor, "/auth/me/consent", {
+    method: "POST",
+    body: {
+      document_version: "2026-07-30",
+      locale: "ko",
+      age_confirmed_14_plus: true,
+      terms_accepted: true,
+      privacy_acknowledged: true,
+    },
+  });
+  return actor;
 }
 
 async function rawRequest(
@@ -478,6 +502,9 @@ async function main() {
   });
   assert.equal(health.data.status, "ok");
   assert.ok(!Number.isNaN(Date.parse(health.data.server_now)));
+  assert.equal(health.data.capabilities?.roadmap, true);
+  assert.equal(health.data.capabilities?.roadmap_today, true);
+  assert.equal(health.data.capabilities?.roadmap_stage_update, true);
 
   const corsHealth = await request(null, "/health", {
     authorization: null,
@@ -544,24 +571,75 @@ async function main() {
   });
   expectError(unauthorized, 401, "unauthorized");
 
+  const consentActor = await signUp(
+    "consent-gate",
+    "Asia/Seoul",
+    "ko",
+    false,
+  );
+  const gatedProjects = await rawRequest(consentActor, "/projects");
+  expectError(gatedProjects, 403, "consent_required");
+  const pendingConsentProfile = await request(consentActor, "/auth/me");
+  assert.equal(pendingConsentProfile.data.user.consent_required, true);
+  assert.equal(pendingConsentProfile.data.user.consent_version, null);
+  const staleConsent = await rawRequest(consentActor, "/auth/me/consent", {
+    method: "POST",
+    body: {
+      document_version: "2026-07-29",
+      locale: "ko",
+      age_confirmed_14_plus: true,
+      terms_accepted: true,
+      privacy_acknowledged: true,
+    },
+  });
+  expectError(staleConsent, 422, "validation_error");
+  const acceptedConsent = await request(consentActor, "/auth/me/consent", {
+    method: "POST",
+    body: {
+      document_version: "2026-07-30",
+      locale: "ko",
+      age_confirmed_14_plus: true,
+      terms_accepted: true,
+      privacy_acknowledged: true,
+    },
+  });
+  assert.equal(acceptedConsent.data.user.consent_required, false);
+  assert.equal(acceptedConsent.data.user.consent_version, "2026-07-30");
+  await request(consentActor, "/projects");
+
   const alice = await signUp("alice", "Asia/Seoul");
   const bob = await signUp("bob", "UTC");
   const effectiveTimerActor = await signUp("timer-effective", "UTC");
 
   const me = await request(alice, "/auth/me");
-  assert.deepEqual(me.data.user, {
+  assert.deepEqual({
+    id: me.data.user.id,
+    email: me.data.user.email,
+    timezone: me.data.user.timezone,
+    locale: me.data.user.locale,
+    preferences_initialized: me.data.user.preferences_initialized,
+  }, {
     id: alice.id,
     email: alice.email,
     timezone: "Asia/Seoul",
     locale: "ko",
     preferences_initialized: true,
   });
+  assert.equal(me.data.user.consent_required, false);
+  assert.equal(me.data.user.consent_version, "2026-07-30");
 
   const profileUpdate = await request(alice, "/auth/me", {
     method: "PATCH",
     body: { timezone: "America/New_York", locale: "ja" },
   });
-  assert.deepEqual(profileUpdate.data.user, {
+  assert.deepEqual({
+    id: profileUpdate.data.user.id,
+    email: profileUpdate.data.user.email,
+    timezone: profileUpdate.data.user.timezone,
+    locale: profileUpdate.data.user.locale,
+    preferences_initialized:
+      profileUpdate.data.user.preferences_initialized,
+  }, {
     id: alice.id,
     email: alice.email,
     timezone: "America/New_York",
@@ -608,7 +686,14 @@ async function main() {
 
   const googleLike = await signUpWithoutPreferences("google-preferences");
   const uninitializedProfile = await request(googleLike, "/auth/me");
-  assert.deepEqual(uninitializedProfile.data.user, {
+  assert.deepEqual({
+    id: uninitializedProfile.data.user.id,
+    email: uninitializedProfile.data.user.email,
+    timezone: uninitializedProfile.data.user.timezone,
+    locale: uninitializedProfile.data.user.locale,
+    preferences_initialized:
+      uninitializedProfile.data.user.preferences_initialized,
+  }, {
     id: googleLike.id,
     email: googleLike.email,
     timezone: "UTC",
@@ -623,7 +708,14 @@ async function main() {
       body: { timezone: "Asia/Tokyo", locale: "ja" },
     },
   );
-  assert.deepEqual(claimedProfile.data.user, {
+  assert.deepEqual({
+    id: claimedProfile.data.user.id,
+    email: claimedProfile.data.user.email,
+    timezone: claimedProfile.data.user.timezone,
+    locale: claimedProfile.data.user.locale,
+    preferences_initialized:
+      claimedProfile.data.user.preferences_initialized,
+  }, {
     id: googleLike.id,
     email: googleLike.email,
     timezone: "Asia/Tokyo",

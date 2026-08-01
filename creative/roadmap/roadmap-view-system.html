@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Molip Today & Roadmap View System</title>
+  <link rel="stylesheet" href="./roadmap-view-system.css" />
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
+    <defs>
+      <symbol id="brand-mark-v2" viewBox="0 0 20 20">
+        <path d="M4.16667 2.5H7.08333C8.23333 2.5 9.16667 3.43333 9.16667 4.58333V6.83333C9.16667 8.05 9.725 9.2 10.6833 9.95L11 10.2L10.6833 10.45C9.725 11.2 9.16667 12.35 9.16667 13.5667V15.4167C9.16667 16.5667 8.23333 17.5 7.08333 17.5H4.16667C3.25 17.5 2.5 16.75 2.5 15.8333V4.16667C2.5 3.25 3.25 2.5 4.16667 2.5Z" fill="#18181A"/>
+        <path d="M16.25 2.5H13.9167C12.675 2.5 11.6667 3.50833 11.6667 4.75V6.75C11.6667 8.01667 11.0833 9.20833 10.0833 9.98333L9.8 10.2L10.0833 10.4167C11.0833 11.1917 11.6667 12.3833 11.6667 13.65V15.25C11.6667 16.4917 12.675 17.5 13.9167 17.5H16.25C16.9417 17.5 17.5 16.9417 17.5 16.25V3.75C17.5 3.05833 16.9417 2.5 16.25 2.5Z" fill="#18181A"/>
+      </symbol>
+      <symbol id="v2-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.7l8.5 6.8v9H14v-5h-4v5H3.5z"/></symbol>
+      <symbol id="v2-search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="6.2"/><path d="m15.2 15.2 5 5"/></symbol>
+      <symbol id="v2-road" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="19" cy="16" r="2"/><path d="M6.8 16.9 10.5 7.8M13.7 7.3l3.8 7"/></symbol>
+      <symbol id="v2-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17"/></symbol>
+      <symbol id="v2-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.5 1a7 7 0 0 0-2-1.2L14 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.5-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.5-1a7 7 0 0 0 2 1.2L10 21h4l.4-2.7a7 7 0 0 0 2-1.2l2.5 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/></symbol>
+      <symbol id="v2-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="v2-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+      <symbol id="v2-pause" viewBox="0 0 24 24"><path d="M8 6v12M16 6v12"/></symbol>
+      <symbol id="v2-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+      <symbol id="v2-arrow" viewBox="0 0 24 24"><path d="M5 12h14M14 7l5 5-5 5"/></symbol>
+      <symbol id="v2-board" viewBox="0 0 24 24"><rect x="3.5" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="11" rx="1.5"/><rect x="15.5" y="4" width="5" height="14" rx="1.5"/></symbol>
+      <symbol id="v2-table" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M3.5 9h17M3.5 14h17M9 4v16"/></symbol>
+      <symbol id="v2-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+      <symbol id="v2-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Today -->
+  <section class="screen desktop-screen" data-view="today">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-tile"><svg class="brand-symbol"><use href="#brand-mark-v2"/></svg></span><span>몰입</span></div>
+      <nav class="nav">
+        <div class="nav-item active"><svg class="icon"><use href="#v2-home"/></svg><span>오늘</span><span class="nav-count">3</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-search"/></svg><span>찾기</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-road"/></svg><span>로드맵</span><span class="nav-count">2</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-calendar"/></svg><span>기록</span></div>
+      </nav>
+      <div class="sidebar-projects">
+        <div class="sidebar-label"><span>프로젝트</span><span>3</span></div>
+        <div class="project-item"><span class="project-dot"></span><span>Molip 1.0 출시</span></div>
+        <div class="project-item"><span class="project-dot amber"></span><span>포트폴리오 완성</span></div>
+        <div class="project-item"><span class="project-dot green"></span><span>운동 루틴</span></div>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-quote"><strong>오늘의 기준</strong><p>전부 끝내지 않아도 괜찮아요.<br/>중요한 한 가지부터 시작해요.</p></div>
+        <div class="sidebar-settings"><svg class="icon"><use href="#v2-settings"/></svg><span>설정</span></div>
+        <div class="profile"><span class="avatar">DL</span><span><strong>동현</strong><small>Quiet Focus</small></span></div>
+      </div>
+    </aside>
+    <main class="main today-main">
+      <header class="page-header today-header">
+        <div><p class="date-line">2026년 7월 30일 · 목요일</p><h1>오늘은 한 가지씩.<br/><span class="underline">이미 2개를 마쳤어요.</span></h1></div>
+        <div class="header-actions"><button class="button">프로젝트 추가</button><button class="button dark"><svg class="icon"><use href="#v2-plus"/></svg>할 일 추가</button><span class="avatar">DL</span></div>
+      </header>
+      <div class="today-grid">
+        <section>
+          <div class="card day-strip">
+            <span class="day-side">‹ 수요일 · 1개</span>
+            <span class="day-center"><span>30</span>오늘 · 목요일</span>
+            <span class="day-side right">금요일 · 4개 ›</span>
+          </div>
+          <div class="card today-list">
+            <div class="section-head"><h2>오늘 할 일</h2><small>2 / 5 완료 · 약 3시간 10분</small></div>
+            <div class="task-row">
+              <span class="check done">✓</span>
+              <div class="task-title"><strong>로드맵 정보 구조 정리</strong><small>Molip 1.0 출시 · 기획</small></div>
+              <div class="task-meta"><span>09:30–10:15</span><span class="pill green">완료</span></div>
+              <span></span>
+            </div>
+            <div class="task-row">
+              <span class="check done">✓</span>
+              <div class="task-title"><strong>진행 단계 데이터 모델 검토</strong><small>Molip 1.0 출시 · 개발</small></div>
+              <div class="task-meta"><span>10:30–11:10</span><span class="pill green">완료</span></div>
+              <span></span>
+            </div>
+            <div class="task-row">
+              <span class="check"></span>
+              <div class="task-title"><strong>로드맵 상세 화면의 모바일 흐름 점검</strong><small>Molip 1.0 출시 · 디자인 · 다음 행동</small></div>
+              <div class="task-meta"><span>13:30–14:05</span><span class="pill blue">35분</span></div>
+              <span class="play"><svg class="icon"><use href="#v2-play"/></svg></span>
+            </div>
+            <div class="task-row">
+              <span class="check"></span>
+              <div class="task-title"><strong>포트폴리오 소개 문장 다듬기</strong><small>포트폴리오 완성 · 콘텐츠</small></div>
+              <div class="task-meta"><span>15:00–15:40</span><span class="pill">40분</span></div>
+              <span class="play"><svg class="icon"><use href="#v2-play"/></svg></span>
+            </div>
+            <div class="task-row">
+              <span class="check"></span>
+              <div class="task-title"><strong>저녁 러닝 30분</strong><small>운동 루틴 · 반복</small></div>
+              <div class="task-meta"><span>19:30–20:00</span><span class="pill">30분</span></div>
+              <span class="play"><svg class="icon"><use href="#v2-play"/></svg></span>
+            </div>
+          </div>
+        </section>
+        <aside class="today-side">
+          <section class="card next-card">
+            <p class="eyebrow">오늘의 다음 행동</p>
+            <h3>모바일 흐름을<br/>35분만 점검하기</h3>
+            <p>Molip 1.0 출시 · 디자인 단계</p>
+            <button class="button yellow">집중 시작 <svg class="icon"><use href="#v2-arrow"/></svg></button>
+          </section>
+          <section class="card today-roadmap-card">
+            <div class="section-head"><h3>오늘의 방향</h3><span class="pill blue">로드맵</span></div>
+            <div class="route-label"><span class="project-dot"></span><strong>Molip 1.0 출시</strong><span>· 62%</span></div>
+            <div class="mini-route"><span class="done">✓</span><span class="done">✓</span><span class="current">3</span><span>4</span><span>5</span></div>
+            <p>현재 디자인 단계에 있어요.<br/>오늘의 1개를 끝내면 다음 단계가 가까워집니다.</p>
+          </section>
+        </aside>
+      </div>
+      <div class="focus-dock">
+        <div><small>집중 중 · Molip 1.0 출시</small><strong>로드맵 상세 화면의 모바일 흐름 점검</strong></div>
+        <span class="focus-time">18:42</span>
+        <span class="play"><svg class="icon"><use href="#v2-pause"/></svg></span>
+      </div>
+    </main>
+  </section>
+
+  <!-- Board -->
+  <section class="screen desktop-screen" data-view="board">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-tile"><svg class="brand-symbol"><use href="#brand-mark-v2"/></svg></span><span>몰입</span></div>
+      <nav class="nav">
+        <div class="nav-item"><svg class="icon"><use href="#v2-home"/></svg><span>오늘</span><span class="nav-count">3</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-search"/></svg><span>찾기</span></div>
+        <div class="nav-item active"><svg class="icon"><use href="#v2-road"/></svg><span>로드맵</span><span class="nav-count">2</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-calendar"/></svg><span>기록</span></div>
+      </nav>
+      <div class="sidebar-projects">
+        <div class="sidebar-label"><span>로드맵</span><span>2</span></div>
+        <div class="project-item selected"><span class="project-dot"></span><span>Molip 1.0 출시</span></div>
+        <div class="project-item"><span class="project-dot amber"></span><span>포트폴리오 완성</span></div>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-quote"><strong>보드 보기</strong><p>단계 사이에서 할 일을 옮기고<br/>계획의 구조를 정리해요.</p></div>
+        <div class="sidebar-settings"><svg class="icon"><use href="#v2-settings"/></svg><span>설정</span></div>
+        <div class="profile"><span class="avatar">DL</span><span><strong>동현</strong><small>Quiet Focus</small></span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="page-header roadmap-header">
+        <div><p class="eyebrow">Project Roadmap · D-29</p><h1>Molip 1.0 출시</h1></div>
+        <div class="header-actions"><button class="button">프로젝트 선택</button><button class="button dark"><svg class="icon"><use href="#v2-plus"/></svg>단계 추가</button><span class="avatar">DL</span></div>
+      </header>
+      <div class="roadmap-toolbar">
+        <div class="roadmap-toolbar-left"><span class="pill blue">진행 중</span><span class="pill">9월 18일까지</span><span class="pill">미분류 2</span></div>
+        <div class="view-switcher">
+          <span class="view-option active"><svg class="icon"><use href="#v2-board"/></svg>보드</span>
+          <span class="view-option"><svg class="icon"><use href="#v2-road"/></svg>길</span>
+          <span class="view-option"><svg class="icon"><use href="#v2-table"/></svg>테이블</span>
+        </div>
+      </div>
+      <section class="card roadmap-summary">
+        <div class="summary-cell"><div class="ring">62%</div><div><strong>전체 진행률</strong><p>31 / 50 완료 · 이번 주 +8%</p></div></div>
+        <div class="summary-cell"><small>현재 단계</small><strong>디자인</strong></div>
+        <div class="summary-cell"><small>완료한 단계</small><strong>2 / 5</strong></div>
+        <div class="summary-cell"><small>남은 기간</small><strong>D-29</strong></div>
+      </section>
+      <section class="board">
+        <article class="lane done">
+          <div class="lane-head"><span class="lane-index">01</span><strong>기획</strong><span class="pill green">완료</span></div>
+          <div class="lane-meta"><span>7.10–7.16</span><strong>7 / 7</strong></div><div class="progress"><span style="width:100%"></span></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check done">✓</span><span class="tiny-avatar">DL</span></div><p>사용자 흐름과 핵심 문제 정의</p><footer><span>7월 12일</span><span>완료</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check done">✓</span><span class="tiny-avatar">DL</span></div><p>제품 범위와 성공 기준 정리</p><footer><span>7월 15일</span><span>완료</span></footer></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        </article>
+        <article class="lane current">
+          <div class="lane-head"><span class="lane-index">02</span><strong>디자인</strong><span class="pill blue">현재</span></div>
+          <div class="lane-meta"><span>7.17–8.04</span><strong>9 / 12</strong></div><div class="progress"><span style="width:75%"></span></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check done">✓</span><span class="tiny-avatar">DL</span></div><p>Quiet Focus 토큰 정리</p><footer><span>7월 24일</span><span>완료</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>로드맵 상세 화면의 모바일 흐름 점검</p><footer><span>오늘</span><span>35분</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>세 가지 보기 전환 검증</p><footer><span>내일</span><span>45분</span></footer></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        </article>
+        <article class="lane">
+          <div class="lane-head"><span class="lane-index">03</span><strong>개발</strong><span class="pill">40%</span></div>
+          <div class="lane-meta"><span>8.05–8.21</span><strong>6 / 15</strong></div><div class="progress"><span style="width:40%"></span></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check done">✓</span><span class="tiny-avatar">DL</span></div><p>단계 데이터 모델 초안</p><footer><span>완료</span><span>60분</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>로드맵 snapshot API</p><footer><span>예정</span><span>120분</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>보기별 반응형 구현</p><footer><span>예정</span><span>90분</span></footer></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        </article>
+        <article class="lane">
+          <div class="lane-head"><span class="lane-index">04</span><strong>검증</strong><span class="pill">예정</span></div>
+          <div class="lane-meta"><span>8.22–9.07</span><strong>0 / 9</strong></div><div class="progress"><span style="width:0%"></span></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>핵심 사용자 흐름 테스트</p><footer><span>예정</span><span>3회</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>접근성과 키보드 점검</p><footer><span>예정</span><span>90분</span></footer></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        </article>
+        <article class="lane">
+          <div class="lane-head"><span class="lane-index">05</span><strong>출시</strong><span class="pill">예정</span></div>
+          <div class="lane-meta"><span>9.08–9.18</span><strong>0 / 7</strong></div><div class="progress"><span style="width:0%"></span></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>릴리스 체크리스트</p><footer><span>예정</span><span>7개</span></footer></div>
+          <div class="lane-task"><div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div><p>배포와 모니터링</p><footer><span>9월 18일</span><span>출시</span></footer></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        </article>
+      </section>
+    </main>
+  </section>
+
+  <!-- Path -->
+  <section class="screen desktop-screen" data-view="path">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-tile"><svg class="brand-symbol"><use href="#brand-mark-v2"/></svg></span><span>몰입</span></div>
+      <nav class="nav">
+        <div class="nav-item"><svg class="icon"><use href="#v2-home"/></svg><span>오늘</span><span class="nav-count">3</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-search"/></svg><span>찾기</span></div>
+        <div class="nav-item active"><svg class="icon"><use href="#v2-road"/></svg><span>로드맵</span><span class="nav-count">2</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-calendar"/></svg><span>기록</span></div>
+      </nav>
+      <div class="sidebar-projects">
+        <div class="sidebar-label"><span>로드맵</span><span>2</span></div>
+        <div class="project-item selected"><span class="project-dot"></span><span>Molip 1.0 출시</span></div>
+        <div class="project-item"><span class="project-dot amber"></span><span>포트폴리오 완성</span></div>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-quote"><strong>길 보기</strong><p>지금 어디에 있는지 보고<br/>다음 한 걸음만 선택해요.</p></div>
+        <div class="sidebar-settings"><svg class="icon"><use href="#v2-settings"/></svg><span>설정</span></div>
+        <div class="profile"><span class="avatar">DL</span><span><strong>동현</strong><small>Quiet Focus</small></span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="page-header roadmap-header">
+        <div><p class="eyebrow">Project Roadmap · D-29</p><h1>Molip 1.0 출시</h1></div>
+        <div class="header-actions"><button class="button">프로젝트 선택</button><button class="button dark"><svg class="icon"><use href="#v2-plus"/></svg>단계 추가</button><span class="avatar">DL</span></div>
+      </header>
+      <div class="roadmap-toolbar">
+        <div class="roadmap-toolbar-left"><span class="pill blue">지금 디자인 단계</span><span class="pill">31 / 50 완료</span><span class="pill">9월 18일까지</span></div>
+        <div class="view-switcher">
+          <span class="view-option"><svg class="icon"><use href="#v2-board"/></svg>보드</span>
+          <span class="view-option active"><svg class="icon"><use href="#v2-road"/></svg>길</span>
+          <span class="view-option"><svg class="icon"><use href="#v2-table"/></svg>테이블</span>
+        </div>
+      </div>
+      <section class="path-stage">
+        <svg class="path-svg" viewBox="0 0 1120 380" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M28 243C199 298 274 132 431 174C575 213 650 277 785 196C923 114 1005 143 1093 207" fill="none" stroke="rgba(22,23,19,.08)" stroke-width="29" stroke-linecap="round"/>
+          <path d="M28 243C199 298 274 132 431 174C575 213 650 277 785 196C923 114 1005 143 1093 207" fill="none" stroke="#fffefa" stroke-width="23" stroke-linecap="round"/>
+          <path d="M28 243C199 298 274 132 431 174C575 213 650 277 785 196" fill="none" stroke="#2f6bff" stroke-width="4" stroke-linecap="round"/>
+          <path d="M785 196C923 114 1005 143 1093 207" fill="none" stroke="rgba(47,107,255,.2)" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 10"/>
+        </svg>
+        <div class="path-node done n1"><span class="path-node-circle">✓</span><strong>기획</strong><small>7 / 7 · 완료</small></div>
+        <div class="path-node done n2"><span class="path-node-circle">✓</span><strong>설계</strong><small>8 / 8 · 완료</small></div>
+        <div class="path-node current n3"><span class="path-node-circle">03</span><strong>디자인</strong><small>9 / 12 · 지금</small></div>
+        <div class="path-node n4"><span class="path-node-circle">04</span><strong>개발</strong><small>6 / 15</small></div>
+        <div class="path-node n5"><span class="path-node-circle">05</span><strong>출시</strong><small>9월 18일</small></div>
+      </section>
+      <div class="path-bottom">
+        <section class="card stage-detail">
+          <div class="stage-detail-head"><h3>03 · 디자인 <span class="pill blue">75%</span></h3><span class="pill">7월 17일–8월 4일</span></div>
+          <div class="stage-task-grid">
+            <div class="stage-task-row"><span class="check done">✓</span><span>Quiet Focus 토큰 정리</span></div>
+            <div class="stage-task-row"><span class="check done">✓</span><span>핵심 화면 구조 확정</span></div>
+            <div class="stage-task-row"><span class="check"></span><span>로드맵 상세 화면 모바일 흐름</span></div>
+            <div class="stage-task-row"><span class="check"></span><span>세 가지 보기 전환 검증</span></div>
+          </div>
+        </section>
+        <section class="card path-next">
+          <p class="eyebrow">다음 한 걸음</p>
+          <h3>모바일 흐름을<br/>35분만 점검하기</h3>
+          <p>지금 여기에 있어요. 이 한 가지만 이어가면 됩니다.</p>
+        </section>
+      </div>
+    </main>
+  </section>
+
+  <!-- Table -->
+  <section class="screen desktop-screen" data-view="table">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-tile"><svg class="brand-symbol"><use href="#brand-mark-v2"/></svg></span><span>몰입</span></div>
+      <nav class="nav">
+        <div class="nav-item"><svg class="icon"><use href="#v2-home"/></svg><span>오늘</span><span class="nav-count">3</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-search"/></svg><span>찾기</span></div>
+        <div class="nav-item active"><svg class="icon"><use href="#v2-road"/></svg><span>로드맵</span><span class="nav-count">2</span></div>
+        <div class="nav-item"><svg class="icon"><use href="#v2-calendar"/></svg><span>기록</span></div>
+      </nav>
+      <div class="sidebar-projects">
+        <div class="sidebar-label"><span>로드맵</span><span>2</span></div>
+        <div class="project-item selected"><span class="project-dot"></span><span>Molip 1.0 출시</span></div>
+        <div class="project-item"><span class="project-dot amber"></span><span>포트폴리오 완성</span></div>
+      </div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-quote"><strong>테이블 보기</strong><p>일정과 상태를 빠르게 점검하고<br/>빠진 일을 찾아 정리해요.</p></div>
+        <div class="sidebar-settings"><svg class="icon"><use href="#v2-settings"/></svg><span>설정</span></div>
+        <div class="profile"><span class="avatar">DL</span><span><strong>동현</strong><small>Quiet Focus</small></span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="page-header roadmap-header">
+        <div><p class="eyebrow">Project Roadmap · D-29</p><h1>Molip 1.0 출시</h1></div>
+        <div class="header-actions"><button class="button">프로젝트 선택</button><button class="button dark"><svg class="icon"><use href="#v2-plus"/></svg>할 일 추가</button><span class="avatar">DL</span></div>
+      </header>
+      <div class="roadmap-toolbar">
+        <div class="roadmap-toolbar-left"><span class="pill blue">31 / 50 완료</span><span class="pill">미분류 2</span><span class="pill">9월 18일까지</span></div>
+        <div class="view-switcher">
+          <span class="view-option"><svg class="icon"><use href="#v2-board"/></svg>보드</span>
+          <span class="view-option"><svg class="icon"><use href="#v2-road"/></svg>길</span>
+          <span class="view-option active"><svg class="icon"><use href="#v2-table"/></svg>테이블</span>
+        </div>
+      </div>
+      <section class="card roadmap-summary">
+        <div class="summary-cell"><div class="ring">62%</div><div><strong>전체 진행률</strong><p>현재 디자인 단계 · 이번 주 +8%</p></div></div>
+        <div class="summary-cell"><small>완료한 할 일</small><strong>31</strong></div>
+        <div class="summary-cell"><small>예정된 할 일</small><strong>17</strong></div>
+        <div class="summary-cell"><small>미분류</small><strong>2</strong></div>
+      </section>
+      <section class="card table-wrap">
+        <div class="table-tools">
+          <div class="table-tools-left"><div class="search-field"><svg class="icon"><use href="#v2-search"/></svg><span>로드맵의 할 일 검색</span></div><span class="pill">모든 단계</span><span class="pill">모든 상태</span></div>
+          <div class="table-tools-right"><button class="button"><svg class="icon"><use href="#v2-filter"/></svg>열 설정</button><button class="button"><svg class="icon"><use href="#v2-more"/></svg></button></div>
+        </div>
+        <table class="roadmap-table">
+          <thead>
+            <tr><th style="width:44px"></th><th style="width:150px">단계</th><th>할 일</th><th style="width:132px">일정</th><th style="width:95px">예상 시간</th><th style="width:115px">진행</th><th style="width:100px">상태</th></tr>
+          </thead>
+          <tbody>
+            <tr class="group-start"><td><span class="check done">✓</span></td><td><span class="table-stage"><span class="table-stage-number">01</span>기획</span></td><td><span class="table-task"><strong>사용자 흐름과 핵심 문제 정의</strong><small>Molip 1.0 출시</small></span></td><td>7월 12일</td><td>45분</td><td><span class="table-progress"><span class="progress"><span style="width:100%"></span></span><span>100%</span></span></td><td><span class="pill green">완료</span></td></tr>
+            <tr><td><span class="check done">✓</span></td><td><span class="table-stage"><span class="table-stage-number">01</span>기획</span></td><td><span class="table-task"><strong>제품 범위와 성공 기준 정리</strong><small>Molip 1.0 출시</small></span></td><td>7월 15일</td><td>60분</td><td><span class="table-progress"><span class="progress"><span style="width:100%"></span></span><span>100%</span></span></td><td><span class="pill green">완료</span></td></tr>
+            <tr class="group-start current"><td><span class="check done">✓</span></td><td><span class="table-stage"><span class="table-stage-number current">02</span>디자인</span></td><td><span class="table-task"><strong>Quiet Focus 토큰 정리</strong><small>Molip 1.0 출시</small></span></td><td>7월 24일</td><td>70분</td><td><span class="table-progress"><span class="progress"><span style="width:100%"></span></span><span>100%</span></span></td><td><span class="pill green">완료</span></td></tr>
+            <tr class="current"><td><span class="check"></span></td><td><span class="table-stage"><span class="table-stage-number current">02</span>디자인</span></td><td><span class="table-task"><strong>로드맵 상세 화면의 모바일 흐름 점검</strong><small>오늘의 다음 행동</small></span></td><td>오늘 13:30</td><td>35분</td><td><span class="table-progress"><span class="progress"><span style="width:0%"></span></span><span>0%</span></span></td><td><span class="pill blue">진행 중</span></td></tr>
+            <tr class="current"><td><span class="check"></span></td><td><span class="table-stage"><span class="table-stage-number current">02</span>디자인</span></td><td><span class="table-task"><strong>세 가지 보기 전환 검증</strong><small>Board · Path · Table</small></span></td><td>7월 31일</td><td>45분</td><td><span class="table-progress"><span class="progress"><span style="width:0%"></span></span><span>0%</span></span></td><td><span class="pill">예정</span></td></tr>
+            <tr class="group-start"><td><span class="check done">✓</span></td><td><span class="table-stage"><span class="table-stage-number">03</span>개발</span></td><td><span class="table-task"><strong>단계 데이터 모델 초안</strong><small>Molip 1.0 출시</small></span></td><td>7월 29일</td><td>60분</td><td><span class="table-progress"><span class="progress"><span style="width:100%"></span></span><span>100%</span></span></td><td><span class="pill green">완료</span></td></tr>
+            <tr><td><span class="check"></span></td><td><span class="table-stage"><span class="table-stage-number">03</span>개발</span></td><td><span class="table-task"><strong>로드맵 snapshot API</strong><small>Molip 1.0 출시</small></span></td><td>8월 7일</td><td>120분</td><td><span class="table-progress"><span class="progress"><span style="width:0%"></span></span><span>0%</span></span></td><td><span class="pill">예정</span></td></tr>
+            <tr><td><span class="check"></span></td><td><span class="table-stage"><span class="table-stage-number">—</span>미분류</span></td><td><span class="table-task"><strong>로드맵 도움말 문구 작성</strong><small>단계가 아직 지정되지 않음</small></span></td><td>미정</td><td>30분</td><td><span class="table-progress"><span class="progress"><span style="width:0%"></span></span><span>0%</span></span></td><td><span class="pill yellow">미분류</span></td></tr>
+          </tbody>
+        </table>
+        <div class="table-footer"><span>8개 표시 · 전체 50개</span><span>선택한 할 일은 공통 상세 패널에서 편집됩니다.</span></div>
+      </section>
+    </main>
+  </section>
+
+  <!-- Mobile Roadmap -->
+  <section class="screen mobile-screen mobile-roadmap" data-view="mobile">
+    <div class="mobile-status"><span>9:41</span><span>▮▮▮ ))) ▰</span></div>
+    <header class="mobile-top">
+      <div class="brand"><span class="brand-tile"><svg class="brand-symbol"><use href="#brand-mark-v2"/></svg></span><span>몰입</span></div>
+      <svg class="icon"><use href="#v2-more"/></svg>
+    </header>
+    <main class="mobile-content">
+      <div class="mobile-title"><div><p class="eyebrow">Roadmap · D-29</p><h1>Molip 1.0 출시</h1></div><span class="avatar">DL</span></div>
+      <p class="mobile-sub">같은 계획을 보드, 길, 테이블 중<br/>지금 편한 방식으로 바라보세요.</p>
+      <div class="mobile-view-switcher">
+        <span><svg class="icon"><use href="#v2-board"/></svg>보드</span>
+        <span class="active"><svg class="icon"><use href="#v2-road"/></svg>길</span>
+        <span><svg class="icon"><use href="#v2-table"/></svg>테이블</span>
+      </div>
+      <section class="card mobile-project">
+        <div class="ring">62%</div>
+        <div><strong>현재 디자인 단계</strong><small>31 / 50 완료 · 9월 18일까지</small></div>
+        <span class="pill blue">3 / 5</span>
+      </section>
+      <section class="mobile-timeline">
+        <article class="mobile-stage done">
+          <span class="mobile-stage-index">✓</span>
+          <div class="mobile-stage-head"><strong>기획 · 문제를 선명하게</strong><span class="pill green">완료</span></div>
+          <div class="mobile-stage-meta">7월 10일–7월 16일 · 7 / 7 완료</div>
+        </article>
+        <article class="mobile-stage current">
+          <span class="mobile-stage-index">03</span>
+          <div class="mobile-stage-head"><strong>디자인 · 조용한 경험 설계</strong><span class="pill blue">현재</span></div>
+          <div class="mobile-stage-meta">7월 17일–8월 4일 · 9 / 12 완료</div>
+          <div class="progress"><span style="width:75%"></span></div>
+          <div class="mobile-task-grid">
+            <div class="mobile-task"><span class="check done">✓</span><span>화면 구조</span></div>
+            <div class="mobile-task"><span class="check done">✓</span><span>디자인 토큰</span></div>
+            <div class="mobile-task"><span class="check"></span><span>모바일 흐름</span></div>
+            <div class="mobile-task"><span class="check"></span><span>보기 전환</span></div>
+          </div>
+        </article>
+        <article class="mobile-stage">
+          <span class="mobile-stage-index">04</span>
+          <div class="mobile-stage-head"><strong>개발 · 작동하는 제품으로</strong><span class="pill">40%</span></div>
+          <div class="mobile-stage-meta">8월 5일–8월 21일 · 6 / 15 완료</div>
+        </article>
+        <article class="mobile-stage">
+          <span class="mobile-stage-index">05</span>
+          <div class="mobile-stage-head"><strong>검증과 출시</strong><span class="pill">예정</span></div>
+          <div class="mobile-stage-meta">8월 22일–9월 18일 · 0 / 16 완료</div>
+        </article>
+      </section>
+    </main>
+    <div class="mobile-focus">
+      <div><small>다음 한 걸음 · 디자인</small><strong>로드맵 상세 화면의 모바일 흐름 점검</strong></div>
+      <button>35분 집중</button>
+    </div>
+    <nav class="mobile-nav">
+      <div class="mobile-nav-item"><span class="mobile-nav-icon"><svg class="icon"><use href="#v2-home"/></svg></span><span>오늘</span></div>
+      <div class="mobile-nav-item"><span class="mobile-nav-icon"><svg class="icon"><use href="#v2-search"/></svg></span><span>찾기</span></div>
+      <div class="mobile-nav-item active"><span class="mobile-nav-icon"><svg class="icon"><use href="#v2-road"/></svg></span><span>로드맵</span></div>
+      <div class="mobile-nav-item"><span class="mobile-nav-icon"><svg class="icon"><use href="#v2-calendar"/></svg></span><span>기록</span></div>
+      <div class="mobile-nav-item"><span class="mobile-nav-icon"><svg class="icon"><use href="#v2-settings"/></svg></span><span>설정</span></div>
+    </nav>
+  </section>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get("view") || "today";
+    const state = params.get("state") || "";
+    const selected = document.querySelector(`[data-view="${view}"]`)
+      || document.querySelector('[data-view="today"]');
+    selected.classList.add("active");
+    document.body.dataset.view = view;
+    document.body.dataset.state = state;
+
+    const board = selected.querySelector(".board");
+    const lanes = board ? [...board.querySelectorAll(".lane")] : [];
+    const stageButton = selected.querySelector(".roadmap-header .button.dark");
+
+    function showStageEntry() {
+      if (!board || lanes.length < 5) return;
+      board.classList.add("is-interaction-study");
+      board.querySelectorAll(".stage-insert-marker").forEach((node) => node.remove());
+      for (let index = 0; index < 4; index += 1) {
+        const marker = document.createElement("button");
+        marker.type = "button";
+        marker.className = "stage-insert-marker";
+        marker.setAttribute("aria-label", `${index + 1}번째 단계 뒤에 단계 추가`);
+        marker.textContent = "+";
+        marker.addEventListener("click", () => {
+          window.location.search = `?view=board&state=stage-compose`;
+        });
+        board.append(marker);
+      }
+      lanes[4].className = "lane stage-ghost";
+      lanes[4].innerHTML = `
+        <button class="stage-ghost-button" type="button">
+          <span>+</span>
+          <strong>다음 단계 추가</strong>
+          <small>계획의 다음 구간을 이 자리에서 바로 만들어요.</small>
+        </button>
+      `;
+      lanes[4].querySelector("button").addEventListener("click", showStageComposer);
+    }
+
+    function showStageComposer() {
+      if (lanes.length < 5) return;
+      board?.querySelectorAll(".stage-insert-marker").forEach((node) => node.remove());
+      const lane = lanes[4];
+      lane.className = "lane stage-composer-lane";
+      lane.innerHTML = `
+        <form class="stage-composer">
+          <div class="lane-head">
+            <span class="lane-index">05</span>
+            <strong>새 단계</strong>
+            <span class="pill blue">작성 중</span>
+          </div>
+          <label class="stage-composer-label" for="stage-name">단계 이름</label>
+          <input class="stage-composer-input" id="stage-name" value="베타 준비" autocomplete="off" />
+          <div class="stage-composer-preview">
+            <small>Molip 1.0 출시 · 5번째 단계</small>
+            <div class="composer-chip-row">
+              <button class="composer-chip" type="button">+ 기간 추가</button>
+              <button class="composer-chip" type="button">+ 설명</button>
+            </div>
+          </div>
+          <p class="composer-hint">Enter로 추가 · ⌘ Enter로 다음 단계 계속 추가</p>
+          <div class="composer-actions">
+            <button type="button">취소</button>
+            <button class="primary" type="submit">단계 추가</button>
+          </div>
+        </form>
+      `;
+      const input = lane.querySelector("input");
+      input?.focus({ preventScroll: true });
+      lane.querySelector("form")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        lane.className = "lane";
+        lane.innerHTML = `
+          <div class="lane-head"><span class="lane-index">05</span><strong>베타 준비</strong><span class="pill">예정</span></div>
+          <div class="lane-meta"><span>기간 미정</span><strong>0 / 0</strong></div>
+          <div class="progress"><span style="width:0%"></span></div>
+          <div class="creation-note"><span>새 단계가 추가됐어요.</span><strong>지금 할 일을 더해보세요</strong></div>
+          <div class="lane-add">+ 할 일 추가</div>
+        `;
+      });
+    }
+
+    function showTaskComposer(failed = false) {
+      const lane = lanes[1];
+      const add = lane?.querySelector(".lane-add");
+      if (!lane || !add) return;
+      const composer = document.createElement("form");
+      composer.className = "task-composer-inline";
+      composer.innerHTML = `
+        <div class="task-composer-breadcrumb">Molip 1.0 출시 / 디자인</div>
+        <input class="task-composer-input" value="단계 추가 인터랙션 검증" aria-label="할 일 제목" />
+        <div class="composer-chip-row">
+          <button class="composer-chip" type="button">오늘</button>
+          <button class="composer-chip" type="button">+ 시간</button>
+          <button class="composer-chip" type="button">+ 예상 시간</button>
+        </div>
+        ${failed ? `
+          <div class="inline-error">
+            <span>저장하지 못했어요. 입력 내용은 그대로 두었어요.</span>
+            <button type="button">다시 시도</button>
+          </div>
+        ` : `
+          <p class="composer-hint">Enter로 계속 추가 · ⌘ Enter로 추가하고 닫기</p>
+          <div class="composer-actions">
+            <button type="button">취소</button>
+            <button class="primary" type="submit">추가</button>
+          </div>
+        `}
+      `;
+      add.replaceWith(composer);
+      composer.querySelector("input")?.focus({ preventScroll: true });
+      composer.addEventListener("submit", (event) => {
+        event.preventDefault();
+        showTaskSuccess();
+      });
+    }
+
+    function showTaskSuccess() {
+      const lane = lanes[1];
+      if (!lane) return;
+      lane.querySelector(".task-composer-inline")?.remove();
+      lane.querySelector(".lane-task.is-new")?.remove();
+      const task = document.createElement("div");
+      task.className = "lane-task is-new";
+      task.innerHTML = `
+        <div class="lane-task-top"><span class="check"></span><span class="tiny-avatar">DL</span></div>
+        <p>단계 추가 인터랙션 검증</p>
+        <footer><span>오늘</span><span>새 할 일</span></footer>
+      `;
+      const add = document.createElement("div");
+      add.className = "lane-add";
+      add.textContent = "+ 할 일 추가";
+      lane.append(task, add);
+    }
+
+    if (view === "board") {
+      stageButton?.addEventListener("click", () => {
+        showStageEntry();
+        lanes[4]?.querySelector("button")?.focus({ preventScroll: true });
+      });
+      if (state === "stage-entry") showStageEntry();
+      if (state === "stage-compose") showStageComposer();
+      if (state === "task-compose") showTaskComposer();
+      if (state === "task-success") showTaskSuccess();
+      if (state === "task-failure") showTaskComposer(true);
+    }
+
+    document.body.style.width = `${selected.getBoundingClientRect().width}px`;
+    document.body.style.height = `${selected.getBoundingClientRect().height}px`;
+  </script>
+</body>
+</html>

@@ -133,8 +133,13 @@ jobs:
             "https://${SUPABASE_PROJECT_ID}.supabase.co/functions/v1/api/api/v1/health")"
           node -e '
             const value = JSON.parse(process.argv[1]);
-            if (value.status !== "ok" || value.capabilities?.roadmap !== true) {
-              throw new Error("deployed API does not advertise the Roadmap contract");
+            if (
+              value.status !== "ok"
+              || value.capabilities?.roadmap !== true
+              || value.capabilities?.roadmap_today !== true
+              || value.capabilities?.roadmap_stage_update !== true
+            ) {
+              throw new Error("deployed API does not advertise the complete Roadmap contract");
             }
           ' "$health"
 

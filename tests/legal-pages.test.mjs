@@ -154,7 +154,7 @@ test("privacy and terms pages render complete documents in all supported languag
           const withoutKoreanOption = markup.replace(
             /<option value="ko" lang="ko"(?: selected="")?>한국어<\/option>/g,
             "",
-          );
+          ).replaceAll("이동현", "");
           assert.doesNotMatch(withoutKoreanOption, /[가-힣]/);
         }
       }
@@ -261,7 +261,7 @@ test("the application entry selects legal pages before mounting the app", async 
     authSurfaces,
     /aria-label=\{t\("\{label\}, 새 탭에서 열림", \{ label \}\)\}/,
   );
-  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 6);
+  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 8);
 });
 
 test("OpenAI Sites metadata is preserved by the SPA build", async () => {

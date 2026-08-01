@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -16,6 +17,7 @@ import {
   type Timer,
 } from "../api";
 import {
+  addIsoDate,
   dateTimeLocalValue,
   dayOffsetAfterDrag,
   formatDateTimeInTimeZone,
@@ -131,6 +133,17 @@ function taskToInput(task: Task): TaskInput {
   };
 }
 
+export function taskScheduleFitsDateBounds(
+  task: Pick<TaskInput, "scheduled_date" | "end_day_offset">,
+  min?: string,
+  max?: string,
+) {
+  if (!task.scheduled_date) return true;
+  if (min && task.scheduled_date < min) return false;
+  const endDate = addIsoDate(task.scheduled_date, task.end_day_offset ?? 0);
+  return Boolean(endDate && (!max || endDate <= max));
+}
+
 function formatCivilDate(
   value: string,
   options: Intl.DateTimeFormatOptions,
@@ -149,6 +162,9 @@ interface TaskFormFieldsProps {
   values: TaskInput;
   showDateControl?: boolean;
   defaultScheduleDate?: string;
+  projectLocked?: boolean;
+  scheduleDateMin?: string;
+  scheduleDateMax?: string;
   scheduleErrors?: ScheduleOptionsFieldErrors;
   onChange(values: TaskInput): void;
 }
@@ -159,6 +175,9 @@ function TaskFormFields({
   values,
   showDateControl = true,
   defaultScheduleDate,
+  projectLocked = false,
+  scheduleDateMin,
+  scheduleDateMax,
   scheduleErrors,
   onChange,
 }: TaskFormFieldsProps) {
@@ -261,6 +280,7 @@ function TaskFormFields({
         <select
           id={`${idPrefix}-project`}
           value={values.project_id ?? ""}
+          disabled={projectLocked}
           onChange={(event) =>
             onChange({ ...values, project_id: event.target.value || null })
           }
@@ -313,6 +333,8 @@ function TaskFormFields({
               <ScheduleDateControl
                 compact
                 value={values.scheduled_date}
+                min={scheduleDateMin}
+                max={scheduleDateMax}
                 onChange={(scheduledDate) =>
                   onChange({ ...values, scheduled_date: scheduledDate })
                 }
@@ -425,6 +447,10 @@ export function NewTaskForm({
   busy,
   onCreate,
   onCreated,
+  initialProjectId = null,
+  projectLocked = false,
+  scheduleDateMin,
+  scheduleDateMax,
 }: {
   projects: Project[];
   today: string;
@@ -433,6 +459,10 @@ export function NewTaskForm({
   busy: boolean;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
   onCreated?(): void;
+  initialProjectId?: string | null;
+  projectLocked?: boolean;
+  scheduleDateMin?: string;
+  scheduleDateMax?: string;
 }) {
   const emptyTask = useCallback(
     (): TaskInput => {
@@ -458,12 +488,18 @@ export function NewTaskForm({
       const endDayOffset = timing.valid ? timing.value.endDayOffset : 0;
       const clickedDate = openedLocal.slice(0, 10);
       const suggestedDate = suggestedLocal.slice(0, 10);
-      const scheduledDate =
+      let scheduledDate =
         today === clickedDate && suggestedDate ? suggestedDate : today;
+      if (scheduleDateMin && scheduledDate < scheduleDateMin) {
+        scheduledDate = scheduleDateMin;
+      }
+      if (scheduleDateMax && scheduledDate > scheduleDateMax) {
+        scheduledDate = scheduleDateMax;
+      }
 
       return {
         title: "",
-        project_id: null,
+        project_id: initialProjectId,
         notes: "",
         estimate_minutes: defaultDuration,
         priority: 2,
@@ -483,7 +519,7 @@ export function NewTaskForm({
         repeat_end_count: null,
       };
     },
-    [openedAtMs, timeZone, today],
+    [initialProjectId, openedAtMs, scheduleDateMax, scheduleDateMin, timeZone, today],
   );
   const [values, setValues] = useState<TaskInput>(emptyTask);
   const [createKey, setCreateKey] = useState(newIdempotencyKey);
@@ -512,6 +548,11 @@ export function NewTaskForm({
         values.end_day_offset,
       );
   const scheduleValidation = validateTaskScheduleInput(values);
+  const scheduleFitsBounds = taskScheduleFitsDateBounds(
+    values,
+    scheduleDateMin,
+    scheduleDateMax,
+  );
 
   return (
     <section className="task-composer" aria-labelledby="new-task-heading">
@@ -522,6 +563,8 @@ export function NewTaskForm({
       </h2>
       <ScheduleDateControl
         value={values.scheduled_date ?? today}
+        min={scheduleDateMin}
+        max={scheduleDateMax}
         onChange={(scheduledDate) => {
           setValues((current) => ({
             ...current,
@@ -536,6 +579,7 @@ export function NewTaskForm({
           event.preventDefault();
           if (
             scheduleValidation.valid
+            && scheduleFitsBounds
             && plannedMinutes !== null
             && await onCreate({
               ...scheduleValidation.value,
@@ -553,6 +597,9 @@ export function NewTaskForm({
           projects={projects}
           values={values}
           showDateControl={false}
+          projectLocked={projectLocked}
+          scheduleDateMin={scheduleDateMin}
+          scheduleDateMax={scheduleDateMax}
           scheduleErrors={
             scheduleValidation.valid ? undefined : scheduleValidation.errors
           }
@@ -561,9 +608,11 @@ export function NewTaskForm({
             setCreateKey(newIdempotencyKey());
           }}
         />
-        {!scheduleValidation.valid ? (
+        {!scheduleValidation.valid || !scheduleFitsBounds ? (
           <p className="error" role="alert">
-            {t(Object.values(scheduleValidation.errors)[0] ?? "")}
+            {scheduleValidation.valid
+              ? t("할 일 일정은 로드맵 단계 기간 안에 있어야 합니다.")
+              : t(Object.values(scheduleValidation.errors)[0] ?? "")}
           </p>
         ) : null}
         <button
@@ -573,6 +622,7 @@ export function NewTaskForm({
             || !values.title.trim()
             || plannedMinutes === null
             || !scheduleValidation.valid
+            || !scheduleFitsBounds
           }
         >
           {t("할 일 추가")}
@@ -710,6 +760,8 @@ export function TaskFiltersForm({
 interface TaskListProps {
   title?: string;
   tasks: Task[];
+  roadmapContent?: ReactNode;
+  hasRoadmapContent?: boolean;
   projects: Project[];
   timezone: string;
   compact: boolean;
@@ -742,21 +794,6 @@ export function TaskList(props: TaskListProps) {
   );
   const overdueTaskIds = new Set(overdueTasks.map((task) => task.id));
   const otherTasks = props.tasks.filter((task) => !overdueTaskIds.has(task.id));
-  const taskListEntries = [
-    ...otherTasks.map((task) => ({
-      kind: "task" as const,
-      overdue: false,
-      task,
-    })),
-    ...(overdueTasks.length
-      ? [{ kind: "overdue-heading" as const }]
-      : []),
-    ...overdueTasks.map((task) => ({
-      kind: "task" as const,
-      overdue: true,
-      task,
-    })),
-  ];
   const deadlineScheduleKey = props.tasks.map((task) => [
     task.id,
     task.completed_at ?? "",
@@ -878,53 +915,65 @@ export function TaskList(props: TaskListProps) {
           ) : null}
         </div>
       </div>
-      {props.tasks.length === 0 ? (
+      {props.tasks.length === 0 && !props.hasRoadmapContent ? (
         <div className="empty-state">
           <span aria-hidden="true">✓</span>
           <h3>{t("할 일이 없습니다")}</h3>
         </div>
       ) : null}
-      {props.tasks.length ? (
+      {props.tasks.length || props.hasRoadmapContent ? (
         <ul
           className={[
             "quiet-task-list",
             overdueTasks.length ? "has-overdue-tasks" : "",
+            props.hasRoadmapContent ? "has-roadmap-content" : "",
           ].filter(Boolean).join(" ")}
         >
-          {taskListEntries.map((entry) => {
-            if (entry.kind === "overdue-heading") {
-              return (
-                <li
-                  key="overdue-heading"
-                  className="task-list-group-heading"
-                >
-                  <span>{t("지난 할 일")}</span>
-                  <small>
-                    {t("{count}개", {
-                      count: formatNumber(overdueTasks.length),
-                    })}
-                  </small>
-                </li>
-              );
-            }
-            return (
-              <TaskRow
-                key={entry.task.id}
-                task={entry.task}
-                overdue={entry.overdue}
-                {...props}
-                swipeOpen={swipeOpenTaskId === entry.task.id}
-                onSwipeOpen={() => setSwipeOpenTaskId(entry.task.id)}
-                onSwipeClose={() => setSwipeOpenTaskId((current) =>
-                  current === entry.task.id ? null : current
-                )}
-                onSelect={(task) => {
-                  setSwipeOpenTaskId(null);
-                  props.onSelect(task);
-                }}
-              />
-            );
-          })}
+          {otherTasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              overdue={false}
+              {...props}
+              swipeOpen={swipeOpenTaskId === task.id}
+              onSwipeOpen={() => setSwipeOpenTaskId(task.id)}
+              onSwipeClose={() => setSwipeOpenTaskId((current) =>
+                current === task.id ? null : current
+              )}
+              onSelect={(selectedTask) => {
+                setSwipeOpenTaskId(null);
+                props.onSelect(selectedTask);
+              }}
+            />
+          ))}
+          {props.roadmapContent}
+          {overdueTasks.length ? (
+            <li key="overdue-heading" className="task-list-group-heading">
+              <span>{t("지난 할 일")}</span>
+              <small>
+                {t("{count}개", {
+                  count: formatNumber(overdueTasks.length),
+                })}
+              </small>
+            </li>
+          ) : null}
+          {overdueTasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              overdue
+              {...props}
+              swipeOpen={swipeOpenTaskId === task.id}
+              onSwipeOpen={() => setSwipeOpenTaskId(task.id)}
+              onSwipeClose={() => setSwipeOpenTaskId((current) =>
+                current === task.id ? null : current
+              )}
+              onSelect={(selectedTask) => {
+                setSwipeOpenTaskId(null);
+                props.onSelect(selectedTask);
+              }}
+            />
+          ))}
         </ul>
       ) : null}
     </section>
@@ -983,12 +1032,16 @@ export function DayPlanner({
   dates,
   plans,
   taskListProps,
+  roadmapContent,
+  hasRoadmapContent = false,
   onDayChange,
 }: {
   dayOffset: DayOffset;
   dates: Record<DayOffset, string>;
   plans: Record<string, Task[]>;
   taskListProps: Omit<TaskListProps, "title" | "tasks">;
+  roadmapContent?: ReactNode;
+  hasRoadmapContent?: boolean;
   onDayChange(offset: DayOffset): void;
 }) {
   const dragStart = useRef<{ x: number; y: number } | null>(null);
@@ -1136,6 +1189,8 @@ export function DayPlanner({
           {...taskListProps}
           title={t("{day}의 할 일", { day: relativeDayName(dayOffset) })}
           tasks={currentTasks}
+          roadmapContent={roadmapContent}
+          hasRoadmapContent={hasRoadmapContent}
         />
       </div>
     </section>
@@ -1450,7 +1505,7 @@ function TaskRow({
   );
 }
 
-function TrashIcon() {
+export function TrashIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24">
       <path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" />
@@ -1568,6 +1623,9 @@ export function QuickEditPanel({
   onDeleteSelected,
   draftSync,
   defaultScheduleDate,
+  scheduleDateMin,
+  scheduleDateMax,
+  timeZone,
   compact,
   compactOpen,
 }: {
@@ -1580,6 +1638,9 @@ export function QuickEditPanel({
   onDeleteSelected(): Promise<void>;
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
+  scheduleDateMin?: string;
+  scheduleDateMax?: string;
+  timeZone: string;
   compact: boolean;
   compactOpen: boolean;
 }) {
@@ -1733,7 +1794,10 @@ export function QuickEditPanel({
     if (!compact || selectedCount === 0) return;
     restoreFocusRef.current = task
       ? document.querySelector<HTMLElement>(
-          `.quiet-task-row[data-task-id="${task.id}"] .task-row-main`,
+          [
+            `.quiet-task-row[data-task-id="${task.id}"] .task-row-main`,
+            `[data-task-id="${task.id}"] [data-task-edit-trigger]`,
+          ].join(", "),
         )
       : document.querySelector<HTMLElement>(
           ".quiet-task-row.is-selected .task-row-main",
@@ -1908,8 +1972,15 @@ export function QuickEditPanel({
   const currentTask = task;
   const currentEditing = editing;
   const isTimed = currentTimer?.task_id === currentTask.id;
+  const roadmapProjectLocked = Boolean(currentTask.roadmap_stage_id);
+  const roadmapProjectHelpId = `quick-${currentTask.id}-project-lock`;
   const scheduleValidation = validateTaskScheduleInput(currentEditing);
-  const scheduleIsValid = scheduleValidation.valid;
+  const scheduleFitsBounds = taskScheduleFitsDateBounds(
+    currentEditing,
+    scheduleDateMin,
+    scheduleDateMax,
+  );
+  const scheduleIsValid = scheduleValidation.valid && scheduleFitsBounds;
   const scheduleOptions: ScheduleOptionsValue = {
     schedule_input_mode: currentEditing.schedule_input_mode ?? "end_time",
     duration_minutes:
@@ -2018,6 +2089,33 @@ export function QuickEditPanel({
       duration_minutes: timing.value.durationMinutes,
       estimate_minutes: timing.value.durationMinutes,
     });
+  }
+
+  function nextMinuteSchedule() {
+    const suggested = dateTimeLocalValue(
+      new Date(Date.now() + 60_000).toISOString(),
+      timeZone,
+    );
+    let scheduledDate = suggested.slice(0, 10) || defaultScheduleDate;
+    if (scheduleDateMin && scheduledDate < scheduleDateMin) {
+      scheduledDate = scheduleDateMin;
+    }
+    if (scheduleDateMax && scheduledDate > scheduleDateMax) {
+      scheduledDate = scheduleDateMax;
+    }
+    const startTime = suggested.slice(11, 16) || "09:00";
+    const timing = resolveScheduleTiming({
+      mode: "duration",
+      startTime,
+      durationMinutes: 30,
+    });
+    return {
+      scheduledDate,
+      startTime: timing.valid ? timing.value.startTime : startTime,
+      endTime: timing.valid ? timing.value.endTime : "09:30",
+      endDayOffset: timing.valid ? timing.value.endDayOffset : 0,
+      durationMinutes: timing.valid ? timing.value.durationMinutes : 30,
+    };
   }
 
   async function saveEditing(): Promise<Task | null> {
@@ -2250,6 +2348,8 @@ export function QuickEditPanel({
                         id={`quick-${task.id}-date`}
                         type="date"
                         value={editing.scheduled_date}
+                        min={scheduleDateMin}
+                        max={scheduleDateMax}
                         onChange={(event) =>
                           updateEditing({ scheduled_date: event.currentTarget.value })
                         }
@@ -2341,19 +2441,28 @@ export function QuickEditPanel({
                       ),
                     )}
                   />
+                  {!scheduleFitsBounds ? (
+                    <p className="error" role="alert">
+                      {t("할 일 일정은 로드맵 단계 기간 안에 있어야 합니다.")}
+                    </p>
+                  ) : null}
                 </>
               ) : (
                 <button
                   type="button"
                   className="quick-add-schedule"
-                  onClick={() => updateEditing({
-                    scheduled_date: defaultScheduleDate,
-                    start_time: editing.start_time ?? "09:00",
-                    end_time: editing.end_time ?? "09:30",
-                    end_day_offset: editing.end_day_offset ?? 0,
-                    schedule_input_mode: editing.schedule_input_mode ?? "end_time",
-                    duration_minutes: editing.duration_minutes ?? 30,
-                  })}
+                  onClick={() => {
+                    const suggested = nextMinuteSchedule();
+                    updateEditing({
+                      scheduled_date: suggested.scheduledDate,
+                      start_time: suggested.startTime,
+                      end_time: suggested.endTime,
+                      end_day_offset: suggested.endDayOffset,
+                      schedule_input_mode: "end_time",
+                      duration_minutes: suggested.durationMinutes,
+                      estimate_minutes: suggested.durationMinutes,
+                    });
+                  }}
                 >
                   <QuickPropertyIcon kind="schedule" />
                   {t("날짜와 시간을 추가")}
@@ -2379,10 +2488,24 @@ export function QuickEditPanel({
                   />
                 </label>
                 <label htmlFor={`quick-${task.id}-project`}>
-                  {t("프로젝트")}
+                  <span className="quick-field-label">
+                    {t("프로젝트")}
+                    {roadmapProjectLocked ? (
+                      <small>{t("로드맵에서 관리")}</small>
+                    ) : null}
+                  </span>
                   <select
                     id={`quick-${task.id}-project`}
                     value={editing.project_id ?? ""}
+                    disabled={roadmapProjectLocked}
+                    aria-describedby={
+                      roadmapProjectLocked ? roadmapProjectHelpId : undefined
+                    }
+                    title={
+                      roadmapProjectLocked
+                        ? t("로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다.")
+                        : undefined
+                    }
                     onChange={(event) =>
                       updateEditing({ project_id: event.currentTarget.value || null })
                     }
@@ -2392,6 +2515,11 @@ export function QuickEditPanel({
                       <option key={item.id} value={item.id}>{item.name}</option>
                     ))}
                   </select>
+                  {roadmapProjectLocked ? (
+                    <small id={roadmapProjectHelpId} className="quick-field-note">
+                      {t("로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다.")}
+                    </small>
+                  ) : null}
                 </label>
                 <label htmlFor={`quick-${task.id}-priority`}>
                   {t("우선순위")}

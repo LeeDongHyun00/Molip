@@ -25,6 +25,13 @@ export function databaseError(
       "Sign in again before deleting your account",
     );
   }
+  if (message.startsWith("MOLIP_CONSENT_REQUIRED:")) {
+    return new ApiError(
+      403,
+      "consent_required",
+      "Accept the current legal documents before using the service",
+    );
+  }
   if (error.code === "PGRST116" || error.code === "P0002") {
     return new ApiError(
       404,
