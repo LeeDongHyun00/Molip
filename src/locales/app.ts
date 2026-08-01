@@ -3,9 +3,9 @@ import type { MessageSegment } from "./types";
 export const appMessages: MessageSegment = {
   en: {
     "알 수 없는 오류가 발생했습니다.": "An unknown error occurred.",
-    "몰입 · Quiet Focus": "Molip · Quiet Focus",
-    "오늘 할 일과 집중 시간을 조용하고 정확하게 기록하는 몰입":
-      "A calm, precise place to plan today's tasks and focus time.",
+    "몰입 Molip": "Molip",
+    "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
+      "A web app that turns ideas into reality. Plan tasks and roadmaps, track focus time, and keep today's work moving forward.",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "Clear tasks. Quiet focus.",
     "다른 기기의 타이머 기록을 새로 불러오지 못했습니다. {message}":
@@ -205,9 +205,9 @@ export const appMessages: MessageSegment = {
   },
   ja: {
     "알 수 없는 오류가 발생했습니다.": "不明なエラーが発生しました。",
-    "몰입 · Quiet Focus": "Molip · Quiet Focus",
-    "오늘 할 일과 집중 시간을 조용하고 정확하게 기록하는 몰입":
-      "今日のタスクと集中時間を静かに、正確に記録します。",
+    "몰입 Molip": "Molip",
+    "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
+      "考えを形にするウェブアプリ。タスクとロードマップを計画し、集中時間を記録して、今日の実行を前へ進めましょう。",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "やることは明確に。集中は静かに。",
     "다른 기기의 타이머 기록을 새로 불러오지 못했습니다. {message}":
@@ -404,9 +404,9 @@ export const appMessages: MessageSegment = {
   },
   "zh-CN": {
     "알 수 없는 오류가 발생했습니다.": "发生未知错误。",
-    "몰입 · Quiet Focus": "Molip · Quiet Focus",
-    "오늘 할 일과 집중 시간을 조용하고 정확하게 기록하는 몰입":
-      "安静、准确地规划今天的任务与专注时间。",
+    "몰입 Molip": "Molip",
+    "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
+      "把想法变成现实的网页应用。规划任务与路线图，记录专注时间，推动今天的行动持续向前。",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "任务清晰，专注安静。",
     "다른 기기의 타이머 기록을 새로 불러오지 못했습니다. {message}":

@@ -363,18 +363,23 @@ export default function App() {
   const compactLayout = useCompactLayout();
 
   useEffect(() => {
-    const title = t("몰입 · Quiet Focus");
-    const description = t("오늘 할 일과 집중 시간을 조용하고 정확하게 기록하는 몰입");
+    const title = t("몰입 Molip");
+    const description = t(
+      "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.",
+    );
     document.title = title;
     document.querySelector<HTMLMetaElement>('meta[name="description"]')
       ?.setAttribute("content", description);
     document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
       ?.setAttribute("content", title);
     document.querySelector<HTMLMetaElement>('meta[property="og:description"]')
-      ?.setAttribute(
-        "content",
-        t("해야 할 일은 선명하게. 집중은 조용하게."),
-      );
+      ?.setAttribute("content", description);
+    document.querySelector<HTMLMetaElement>('meta[property="og:site_name"]')
+      ?.setAttribute("content", title);
+    document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')
+      ?.setAttribute("content", title);
+    document.querySelector<HTMLMetaElement>('meta[name="twitter:description"]')
+      ?.setAttribute("content", description);
   }, [locale]);
 
   const [session, setSession] = useState<"checking" | "anonymous" | "authenticated">(
