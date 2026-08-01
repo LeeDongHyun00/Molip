@@ -3,7 +3,7 @@
 .intro-shell {
   position: relative;
   min-height: 100svh;
-  overflow: hidden;
+  overflow-x: clip;
   color: #f7f7f2;
   background:
     radial-gradient(circle at 8% 12%, rgba(254, 229, 0, 0.18), transparent 22%),

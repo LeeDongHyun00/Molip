@@ -11,6 +11,7 @@ import {
   type SupportedLocale,
   useI18n,
 } from "../i18n";
+import { IntroRoadmapExamples } from "./IntroRoadmapExamples";
 
 const INTRO_STEP_COUNT = 3;
 const INTRO_AUTOPLAY_MS = 3_800;
@@ -28,8 +29,15 @@ export function introStepAfterKey(current: number, key: string): number {
   return current;
 }
 
-export function introStepAfterSwipe(current: number, deltaX: number): number {
-  if (Math.abs(deltaX) < INTRO_SWIPE_THRESHOLD_PX) return current;
+export function introStepAfterSwipe(
+  current: number,
+  deltaX: number,
+  deltaY = 0,
+): number {
+  if (
+    Math.abs(deltaX) < INTRO_SWIPE_THRESHOLD_PX
+    || Math.abs(deltaX) <= Math.abs(deltaY) * 1.25
+  ) return current;
   return deltaX < 0
     ? (current + 1) % INTRO_STEP_COUNT
     : (current + INTRO_STEP_COUNT - 1) % INTRO_STEP_COUNT;
@@ -55,9 +63,15 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
   const { locale, setLocale, t } = useI18n();
   const [activeStep, setActiveStep] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [heroVisible, setHeroVisible] = useState(true);
   const reducedMotion = usePrefersReducedMotion();
   const stage = useRef<HTMLDivElement | null>(null);
-  const pointerStart = useRef<number | null>(null);
+  const pointerStart = useRef<{
+    x: number;
+    y: number;
+    type: string;
+  } | null>(null);
+  const pointerFrame = useRef<number | null>(null);
   const stepButtons = useRef<Array<HTMLButtonElement | null>>([]);
 
   const stepLabels = [
@@ -67,12 +81,28 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
   ];
 
   useEffect(() => {
-    if (reducedMotion || paused) return;
+    if (reducedMotion || paused || !heroVisible) return;
     const timer = window.setInterval(() => {
       setActiveStep((current) => (current + 1) % INTRO_STEP_COUNT);
     }, INTRO_AUTOPLAY_MS);
     return () => window.clearInterval(timer);
-  }, [paused, reducedMotion]);
+  }, [heroVisible, paused, reducedMotion]);
+
+  useEffect(() => {
+    const element = stage.current;
+    if (!element || !("IntersectionObserver" in window)) return undefined;
+    const observer = new window.IntersectionObserver(([entry]) => {
+      setHeroVisible(entry?.isIntersecting ?? true);
+    }, { threshold: 0.12 });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => () => {
+    if (pointerFrame.current !== null) {
+      window.cancelAnimationFrame(pointerFrame.current);
+    }
+  }, []);
 
   function selectStep(nextStep: number, moveFocus = false) {
     setActiveStep(nextStep);
@@ -87,26 +117,41 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
-    if (reducedMotion || event.pointerType !== "mouse") return;
+    if (
+      reducedMotion
+      || event.pointerType !== "mouse"
+      || pointerFrame.current !== null
+    ) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - bounds.left) / bounds.width - 0.5;
     const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-    event.currentTarget.style.setProperty("--intro-shift-x", `${x * 12}px`);
-    event.currentTarget.style.setProperty("--intro-shift-y", `${y * 10}px`);
+    const target = event.currentTarget;
+    pointerFrame.current = window.requestAnimationFrame(() => {
+      target.style.setProperty("--intro-shift-x", `${x * 12}px`);
+      target.style.setProperty("--intro-shift-y", `${y * 10}px`);
+      pointerFrame.current = null;
+    });
   }
 
   function resetPointerShift() {
+    if (pointerFrame.current !== null) {
+      window.cancelAnimationFrame(pointerFrame.current);
+      pointerFrame.current = null;
+    }
     stage.current?.style.setProperty("--intro-shift-x", "0px");
     stage.current?.style.setProperty("--intro-shift-y", "0px");
   }
 
   function finishSwipe(event: PointerEvent<HTMLDivElement>) {
     if (pointerStart.current === null) return;
+    const start = pointerStart.current;
     const nextStep = introStepAfterSwipe(
       activeStep,
-      event.clientX - pointerStart.current,
+      event.clientX - start.x,
+      event.clientY - start.y,
     );
     pointerStart.current = null;
+    if (start.type !== "mouse") setPaused(false);
     if (nextStep !== activeStep) selectStep(nextStep);
   }
 
@@ -179,11 +224,16 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
           className={`intro-product-stage is-step-${activeStep + 1}`}
           aria-label={stepLabels[activeStep]}
           onPointerDown={(event) => {
-            pointerStart.current = event.clientX;
-            setPaused(true);
+            pointerStart.current = {
+              x: event.clientX,
+              y: event.clientY,
+              type: event.pointerType,
+            };
+            if (event.pointerType !== "mouse") setPaused(true);
           }}
           onPointerUp={finishSwipe}
           onPointerCancel={() => {
+            if (pointerStart.current?.type !== "mouse") setPaused(false);
             pointerStart.current = null;
           }}
           onPointerMove={handlePointerMove}
@@ -243,7 +293,6 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
                 }}
                 type="button"
                 aria-label={label}
-                aria-controls={`intro-scene-${["task", "roadmap", "focus"][index]}`}
                 aria-pressed={activeStep === index}
                 onClick={() => selectStep(index)}
               >
@@ -252,7 +301,14 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
             ))}
           </div>
         </div>
+        <a className="intro-scroll-cue" href="#roadmap-examples">
+          <span aria-hidden="true">↓</span>
+          <span className="visually-hidden">
+            {t("아래로 스크롤하여 로드맵 예시 보기")}
+          </span>
+        </a>
       </section>
+      <IntroRoadmapExamples onContinue={onContinue} />
     </main>
   );
 }

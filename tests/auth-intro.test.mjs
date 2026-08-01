@@ -55,8 +55,9 @@ test("introduction is visual-first, operable, and separate from authentication",
     assert.match(markup, /intro-scene-task/);
     assert.match(markup, /intro-scene-roadmap/);
     assert.match(markup, /intro-scene-focus/);
-    assert.equal(markup.match(/aria-controls="intro-scene-/g)?.length, 3);
+    assert.doesNotMatch(markup, /aria-controls="intro-scene-/);
     assert.match(markup, /aria-pressed="true"/);
+    assert.match(markup, /id="roadmap-examples"/);
     assert.doesNotMatch(markup, /class="auth-panel/);
 
     assert.equal(introStepAfterKey(0, "ArrowRight"), 1);
@@ -66,6 +67,8 @@ test("introduction is visual-first, operable, and separate from authentication",
     assert.equal(introStepAfterSwipe(0, -60), 1);
     assert.equal(introStepAfterSwipe(0, 60), 2);
     assert.equal(introStepAfterSwipe(1, 20), 1);
+    assert.equal(introStepAfterSwipe(0, 70, 80), 0);
+    assert.equal(introStepAfterSwipe(0, 70, 40), 2);
   } finally {
     await vite.close();
   }
