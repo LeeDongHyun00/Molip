@@ -1,5 +1,6 @@
 import { appMessages } from "./app";
 import { coreMessages } from "./core";
+import { introExampleMessages } from "./introExamples";
 import { legalMessages } from "./legal";
 import { roadmapMessages } from "./roadmap";
 import { taskMessages } from "./tasks";
@@ -13,6 +14,7 @@ interface NamedMessageSegment {
 const segments: NamedMessageSegment[] = [
   { name: "core", messages: coreMessages },
   { name: "app", messages: appMessages },
+  { name: "intro-examples", messages: introExampleMessages },
   { name: "tasks", messages: taskMessages },
   { name: "roadmap", messages: roadmapMessages },
   { name: "legal", messages: legalMessages },

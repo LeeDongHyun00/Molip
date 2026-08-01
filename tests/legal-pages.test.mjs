@@ -281,7 +281,7 @@ test("the application entry selects legal pages before mounting the app", async 
     authSurfaces,
     /aria-label=\{t\("\{label\}, 새 탭에서 열림", \{ label \}\)\}/,
   );
-  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 8);
+  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 6);
 });
 
 test("OpenAI Sites metadata is preserved by the SPA build", async () => {

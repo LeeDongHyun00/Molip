@@ -102,6 +102,7 @@ import {
   AuthScreen,
   ConsentScreen,
 } from "./components/AuthSurfaces";
+import { IntroScreen } from "./components/IntroSurface";
 import {
   AppSidebar,
   GlobalErrorNotice,
@@ -138,6 +139,11 @@ import {
   type DayOffset,
   type Filters,
 } from "./components/TaskSurfaces";
+import {
+  anonymousSurfaceForPath,
+  anonymousSurfacePath,
+  type AnonymousSurface,
+} from "./publicEntryRoute";
 
 const ACTIVE_TASK_QUERY = "active";
 const FOCUS_TASK_QUERY = "focus";
@@ -385,6 +391,11 @@ export default function App() {
   const [session, setSession] = useState<"checking" | "anonymous" | "authenticated">(
     "checking",
   );
+  const [anonymousSurface, setAnonymousSurface] = useState<AnonymousSurface>(
+    () => anonymousSurfaceForPath(
+      typeof window === "undefined" ? "/" : window.location.pathname,
+    ),
+  );
   const [user, setUser] = useState<User | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [taskEntityState, setTaskEntityState] = useState<TaskEntityState>(
@@ -528,6 +539,49 @@ export default function App() {
     () => {},
   );
   const focusOwnerRef = useRef<string | null>(user?.id ?? null);
+
+  const navigateAnonymousSurface = useCallback((
+    nextSurface: AnonymousSurface,
+    historyMode: "push" | "replace" = "push",
+  ) => {
+    const nextPath = `${anonymousSurfacePath(nextSurface)}${window.location.search}`;
+    const nextState = {
+      ...(window.history.state ?? {}),
+      molipEntrySurface: nextSurface,
+    };
+    if (historyMode === "replace") {
+      window.history.replaceState(nextState, "", nextPath);
+    } else {
+      window.history.pushState(nextState, "", nextPath);
+    }
+    setAnonymousSurface(nextSurface);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, []);
+
+  useEffect(() => {
+    const handlePublicEntryNavigation = () => {
+      const nextSurface = anonymousSurfaceForPath(window.location.pathname);
+      if (nextSurface === "intro") setSessionError("");
+      setAnonymousSurface(nextSurface);
+    };
+    window.addEventListener("popstate", handlePublicEntryNavigation);
+    return () => {
+      window.removeEventListener("popstate", handlePublicEntryNavigation);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (session === "anonymous" && sessionError) {
+      navigateAnonymousSurface("login", "replace");
+      return;
+    }
+    if (
+      session === "authenticated"
+      && anonymousSurfaceForPath(window.location.pathname) === "login"
+    ) {
+      navigateAnonymousSurface("intro", "replace");
+    }
+  }, [navigateAnonymousSurface, session, sessionError]);
 
   const selectOnlyTask = useCallback((taskId: string | null) => {
     setTaskSelection(
@@ -3741,10 +3795,21 @@ export default function App() {
   }
 
   if (session === "anonymous") {
+    if (!sessionError && anonymousSurface === "intro") {
+      return (
+        <IntroScreen
+          onContinue={() => navigateAnonymousSurface("login")}
+        />
+      );
+    }
     return (
       <AuthScreen
         initialError={sessionError}
         authStorageUpgradeNotice={hasLegacyAuthRetirementNotice()}
+        onBack={() => {
+          setSessionError("");
+          navigateAnonymousSurface("intro", "replace");
+        }}
         onAuthenticate={authenticate}
         onGoogleCredential={authenticateGoogle}
         onGoogle={async () => {

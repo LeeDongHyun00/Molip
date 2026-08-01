@@ -13,7 +13,7 @@ async function readApplicationUi() {
   return sources.join("\n");
 }
 
-test("Quiet Focus UI keeps the Figma shell, local assets, and product views", async () => {
+test("Molip UI keeps the product shell, local assets, and product views", async () => {
   const [app, authSurfaces, timerSurfaces, css, assetNames] = await Promise.all([
     readApplicationUi(),
     readFile(

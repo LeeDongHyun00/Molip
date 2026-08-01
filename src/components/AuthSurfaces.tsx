@@ -25,6 +25,7 @@ function errorMessage(error: unknown): string {
 interface AuthScreenProps {
   initialError: string;
   authStorageUpgradeNotice?: boolean;
+  onBack(): void;
   onAuthenticate(
     mode: "login" | "register",
     email: string,
@@ -58,6 +59,7 @@ function AuthLegalLink({
 export function AuthScreen({
   initialError,
   authStorageUpgradeNotice = false,
+  onBack,
   onAuthenticate,
   onGoogleCredential,
   onGoogle,
@@ -77,6 +79,7 @@ export function AuthScreen({
   const [googleIdentityUnavailable, setGoogleIdentityUnavailable] =
     useState(false);
   const googleButton = useRef<HTMLDivElement | null>(null);
+  const authTitle = useRef<HTMLHeadingElement | null>(null);
   const authOperationInFlight = useRef(false);
   const useGoogleIdentity =
     googleConsent
@@ -102,6 +105,7 @@ export function AuthScreen({
   };
 
   useEffect(() => setError(initialError), [initialError]);
+  useEffect(() => authTitle.current?.focus(), []);
   useEffect(() => {
     const parent = googleButton.current;
     if (!parent || !useGoogleIdentity) return;
@@ -168,28 +172,16 @@ export function AuthScreen({
   }
 
   return (
-    <main className="auth-shell">
-      <section className="auth-story" aria-hidden="true">
-        <div className="auth-brand">
-          <span className="brand-mark">
-            <img src="/assets/figma/brand-mark.svg" alt="" />
-          </span>
-          <span>{t("몰입")}</span>
-        </div>
-        <div className="auth-story-copy">
-          <h1>
-            {t("해야 할 일은 선명하게.")}
-            <br />
-            {t("집중은 조용하게.")}
-          </h1>
-        </div>
-        <div className="auth-focus-preview">
-          <span>{t("오늘의 집중")}</span>
-          <strong>48:12</strong>
-          <div><i /></div>
-        </div>
-      </section>
-      <section className="auth-panel" aria-labelledby="auth-title">
+    <main className="auth-shell auth-shell-login">
+      <section className="auth-panel auth-login-panel" aria-labelledby="auth-title">
+        <button
+          className="auth-back-button"
+          type="button"
+          aria-label={t("소개 화면으로 돌아가기")}
+          onClick={onBack}
+        >
+          <span aria-hidden="true">←</span>
+        </button>
         <label className="auth-language-picker">
           <span className="visually-hidden">{t("언어")}</span>
           <select
@@ -210,13 +202,13 @@ export function AuthScreen({
             ))}
           </select>
         </label>
-        <div className="auth-mobile-brand">
+        <div className="auth-login-brand">
           <span className="brand-mark">
             <img src="/assets/figma/brand-mark.svg" alt="" />
           </span>
-          <span>{t("몰입")}</span>
+          <span>몰입 <i>Molip</i></span>
         </div>
-        <h1 id="auth-title">
+        <h1 id="auth-title" ref={authTitle} tabIndex={-1}>
           {mode === "login" ? t("로그인") : t("계정 만들기")}
         </h1>
         {authStorageUpgradeNotice ? (
@@ -388,16 +380,6 @@ export function AuthScreen({
                 : t("계정 만들기")}
           </button>
         </form>
-        <p className="auth-footnote">
-          {t("서비스 이용에는")}{" "}
-          <AuthLegalLink href="/terms" label={t("서비스 이용약관")} />
-          {t("과")}{" "}
-          <AuthLegalLink
-            href="/privacy"
-            label={t("개인정보 처리방침")}
-          />
-          {t("이 적용됩니다.")}
-        </p>
       </section>
     </main>
   );
