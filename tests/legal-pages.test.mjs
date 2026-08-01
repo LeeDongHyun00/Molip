@@ -30,6 +30,21 @@ test("legal route resolver accepts canonical and trailing-slash paths", async ()
   }
 });
 
+test("Vercel sends direct legal-page requests through the SPA entry", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../vercel.json", import.meta.url), "utf8"),
+  );
+
+  assert.equal(config.$schema, "https://openapi.vercel.sh/vercel.json");
+  assert.deepEqual(config.rewrites, [
+    {
+      source: "/(.*)",
+      destination: "/index.html",
+    },
+  ]);
+  assert.equal(config.cleanUrls, undefined);
+});
+
 test("privacy and terms pages render complete documents in all supported languages", async () => {
   const vite = await createServer({
     appType: "custom",
