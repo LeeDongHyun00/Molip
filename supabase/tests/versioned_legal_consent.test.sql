@@ -93,6 +93,16 @@ select is(
 
 select is(
     (
+        select preferences_initialized
+          from public.profiles
+         where id = '99999999-9999-4999-8999-999999999999'
+    ),
+    false,
+    'legal consent does not claim a timezone that the consent form never collected'
+);
+
+select is(
+    (
         select count(*)
           from public.account_consents
          where user_id = '99999999-9999-4999-8999-999999999999'

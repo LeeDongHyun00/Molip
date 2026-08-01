@@ -307,15 +307,14 @@ Deno.test("fresh-login database failures map to one safe Edge error", () => {
 Deno.test("missing legal acceptance maps to an explicit non-retryable gate", () => {
   const mapped = databaseError({
     code: "P0001",
-    message:
-      "MOLIP_CONSENT_REQUIRED: Current legal documents must be accepted",
+    message: "MOLIP_CONSENT_REQUIRED: Current legal documents must be accepted",
   });
 
   assert(mapped.status === 403);
   assert(mapped.code === "consent_required");
   assert(
-    mapped.message
-      === "Accept the current legal documents before using the service",
+    mapped.message ===
+      "Accept the current legal documents before using the service",
   );
 });
 

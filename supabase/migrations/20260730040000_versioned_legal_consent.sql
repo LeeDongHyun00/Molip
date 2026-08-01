@@ -132,9 +132,12 @@ begin
     )
     on conflict (user_id, terms_version, privacy_version) do nothing;
 
+    -- Consent records the language of the reviewed legal documents, but it
+    -- does not initialize timezone preferences that the consent form never
+    -- collected. OAuth profiles must remain claimable until the client sends
+    -- both locale and timezone through the preference-claim endpoint.
     update public.profiles as profile
-       set locale = v_locale,
-           preferences_initialized = true
+       set locale = v_locale
      where profile.id = v_user;
 
     return public.api_current_consent_status();
@@ -148,11 +151,13 @@ stable
 security definer
 set search_path = pg_catalog, public
 as $$
+declare
+    v_user uuid := public._molip_require_user();
 begin
     if not exists (
         select 1
           from public.account_consents as consent
-         where consent.user_id = public._molip_require_user()
+         where consent.user_id = v_user
            and consent.terms_version = '2026-07-30'
            and consent.privacy_version = '2026-07-30'
     )

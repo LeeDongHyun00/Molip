@@ -319,11 +319,11 @@ async function handleMe(
     );
   }
   const profile = {
-      id: auth.user.id,
-      email: auth.user.email ?? "",
-      timezone: data.timezone,
-      locale: data.locale,
-      preferences_initialized: data.preferences_initialized,
+    id: auth.user.id,
+    email: auth.user.email ?? "",
+    timezone: data.timezone,
+    locale: data.locale,
+    preferences_initialized: data.preferences_initialized,
   };
   return jsonResponse(context, {
     user: withConsent(profile, await consentStatus(auth)),
@@ -601,7 +601,9 @@ function parseRoadmapStageUpdate(input: JsonObject): {
   }
   for (const field of ["start_date", "target_date"] as const) {
     if (hasOwn(input, field)) {
-      patch[field] = input[field] === null ? null : dateValue(input[field], field);
+      patch[field] = input[field] === null
+        ? null
+        : dateValue(input[field], field);
     }
   }
   if (!Object.keys(patch).length) {
