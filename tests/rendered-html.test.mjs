@@ -22,7 +22,14 @@ test("Vite entry mounts the Korean Molip application", async () => {
   ]);
 
   assert.match(html, /<html lang="ko">/i);
-  assert.match(html, /<title>몰입 · Quiet Focus<\/title>/i);
+  assert.match(html, /<title>몰입 Molip<\/title>/i);
+  assert.match(
+    html,
+    /<link rel="canonical" href="https:\/\/www\.molip\.app\/" \/>/i,
+  );
+  assert.match(html, /"@type": "WebSite"/);
+  assert.match(html, /"name": "몰입 Molip"/);
+  assert.match(html, /생각을 실제로 만드는 웹 앱/);
   assert.match(html, /id="root"/);
   assert.match(entry, /createRoot/);
   assert.match(app, /<AuthScreen/);
@@ -42,4 +49,22 @@ test("the static build keeps Sites metadata without using D1 or R2", async () =>
   assert.equal(typeof hosting.project_id, "string");
   assert.equal(hosting.d1, null);
   assert.equal(hosting.r2, null);
+});
+
+test("crawler files expose only canonical public URLs", async () => {
+  const [robots, sitemap] = await Promise.all([
+    readFile(new URL("../public/robots.txt", import.meta.url), "utf8"),
+    readFile(new URL("../public/sitemap.xml", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(robots, /^User-agent: \*$/m);
+  assert.match(robots, /^Allow: \/$/m);
+  assert.match(
+    robots,
+    /^Sitemap: https:\/\/www\.molip\.app\/sitemap\.xml$/m,
+  );
+  assert.match(sitemap, /<loc>https:\/\/www\.molip\.app\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/www\.molip\.app\/privacy<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/www\.molip\.app\/terms<\/loc>/);
+  assert.doesNotMatch(sitemap, /https:\/\/molip\.app\//);
 });

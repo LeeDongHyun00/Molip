@@ -48,7 +48,7 @@ export default class ErrorBoundary extends Component<
     return (
       <main className="app-error-boundary" aria-labelledby="app-error-title">
         <section className="app-error-card" role="alert">
-          <p className="eyebrow">Quiet Focus</p>
+          <p className="eyebrow">몰입 Molip</p>
           <h1 id="app-error-title">{t("화면을 불러오지 못했습니다")}</h1>
           <p>
             {t(

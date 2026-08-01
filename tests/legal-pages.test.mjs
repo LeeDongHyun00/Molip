@@ -193,6 +193,10 @@ test("legal metadata keeps Open Graph fields in sync with the document locale", 
       ['meta[property="og:title"]', { content: "old title" }],
       ['meta[property="og:description"]', { content: "old OG description" }],
       ['meta[property="og:site_name"]', { content: "old site" }],
+      ['meta[property="og:url"]', { content: "https://old.example/page" }],
+      ['meta[name="twitter:title"]', { content: "old social title" }],
+      ['meta[name="twitter:description"]', { content: "old social description" }],
+      ['link[rel="canonical"]', { href: "https://old.example/page" }],
     ]);
     const targetDocument = {
       title: "old document title",
@@ -220,6 +224,18 @@ test("legal metadata keeps Open Graph fields in sync with the document locale", 
       elements.get('meta[property="og:site_name"]').content,
       "Molip",
     );
+    assert.equal(
+      elements.get('meta[property="og:url"]').content,
+      "https://www.molip.app/privacy",
+    );
+    assert.equal(
+      elements.get('link[rel="canonical"]').href,
+      "https://www.molip.app/privacy",
+    );
+    assert.equal(
+      elements.get('meta[name="twitter:title"]').content,
+      "プライバシーポリシー · Molip",
+    );
 
     restore();
     assert.equal(targetDocument.title, "old document title");
@@ -230,6 +246,10 @@ test("legal metadata keeps Open Graph fields in sync with the document locale", 
     assert.equal(
       elements.get('meta[property="og:site_name"]').content,
       "old site",
+    );
+    assert.equal(
+      elements.get('link[rel="canonical"]').href,
+      "https://old.example/page",
     );
   } finally {
     await vite.close();

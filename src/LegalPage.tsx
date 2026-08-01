@@ -775,11 +775,16 @@ export function applyLegalPageMeta(
 ): () => void {
   const previousTitle = targetDocument.title;
   const meta = getLegalPageMeta(kind, locale);
+  const canonicalUrl = `${serviceDomain}/${kind}`;
+  const siteName = locale === "ko" ? "몰입 Molip" : "Molip";
   const metaUpdates = [
     ['meta[name="description"]', meta.description],
     ['meta[property="og:title"]', meta.title],
     ['meta[property="og:description"]', meta.description],
-    ['meta[property="og:site_name"]', legalTranslate(locale, "몰입")],
+    ['meta[property="og:site_name"]', siteName],
+    ['meta[property="og:url"]', canonicalUrl],
+    ['meta[name="twitter:title"]', meta.title],
+    ['meta[name="twitter:description"]', meta.description],
   ] as const;
   const previousMeta = metaUpdates.map(([selector, content]) => {
     const element = targetDocument.querySelector<HTMLMetaElement>(selector);
@@ -787,6 +792,11 @@ export function applyLegalPageMeta(
     if (element) element.content = content;
     return { element, previousContent };
   });
+  const canonical = targetDocument.querySelector<HTMLLinkElement>(
+    'link[rel="canonical"]',
+  );
+  const previousCanonical = canonical?.href;
+  if (canonical) canonical.href = canonicalUrl;
 
   targetDocument.title = meta.title;
 
@@ -796,6 +806,9 @@ export function applyLegalPageMeta(
       if (element && previousContent !== undefined) {
         element.content = previousContent;
       }
+    }
+    if (canonical && previousCanonical !== undefined) {
+      canonical.href = previousCanonical;
     }
   };
 }

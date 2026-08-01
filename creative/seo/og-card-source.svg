@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="1200" viewBox="0 0 1200 1200">
+  <g transform="translate(0 285)">
+  <image x="0" y="0" width="1200" height="630" xlink:href="../../public/og.png" />
+  <rect x="135" y="48" width="295" height="84" fill="#f3f2ed" />
+  <rect x="0" y="154" width="632" height="476" fill="#f3f2ed" />
+  <text x="146" y="102" fill="#171717" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="30" font-weight="700">몰입 Molip</text>
+  <text x="64" y="214" fill="#5f625f" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="18" font-weight="600" letter-spacing="0.4">생각을 실제로 만드는 웹 앱</text>
+  <text x="64" y="286" fill="#171717" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="50" font-weight="750">할 일에서 로드맵까지,</text>
+  <text x="64" y="350" fill="#171717" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="50" font-weight="750">오늘의 실행을 끝까지.</text>
+  <text x="64" y="432" fill="#686b68" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="21" font-weight="400">할 일과 로드맵을 계획하고, 집중 시간을 기록하며</text>
+  <text x="64" y="466" fill="#686b68" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="21" font-weight="400">생각을 매일의 실행으로 이어가세요.</text>
+  <text x="64" y="580" fill="#8a8c88" font-family="Inter, Helvetica Neue, sans-serif" font-size="15" font-weight="500" letter-spacing="0.5">www.molip.app</text>
+  </g>
+</svg>
