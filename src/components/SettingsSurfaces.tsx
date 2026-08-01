@@ -48,6 +48,15 @@ const FEATURED_TIME_ZONES = [
   { city: "시드니", region: "호주", value: "Australia/Sydney" },
 ] as const;
 
+type LocalePersistence = "account" | "device" | "failed";
+
+const NATIVE_LANGUAGE_DESCRIPTIONS: Record<SupportedLocale, string> = {
+  ko: "앱의 메뉴, 날짜 및 안내 문구에 사용합니다.",
+  en: "Used for menus, dates, and guidance throughout the app.",
+  ja: "アプリ内のメニュー、日付、案内文に使用します。",
+  "zh-CN": "用于应用中的菜单、日期和提示文字。",
+};
+
 function detectedTimeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
@@ -96,7 +105,7 @@ export function AccountSettings({
   user: User;
   busy: boolean;
   onUpdate(timezone: string): Promise<void>;
-  onLocaleChange(locale: SupportedLocale): Promise<boolean>;
+  onLocaleChange(locale: SupportedLocale): Promise<LocalePersistence>;
   onDeleteAccount(): Promise<boolean>;
   onLogout(): void;
   logoutDisabled: boolean;
@@ -150,12 +159,6 @@ export function AccountSettings({
   }, [submittedTimezone, user.timezone]);
 
   useEffect(() => {
-    if (submittedLocale !== user.locale) return;
-    setSubmittedLocale(null);
-    setLanguageStatus(t("표시 언어를 저장했습니다."));
-  }, [submittedLocale, user.locale]);
-
-  useEffect(() => {
     languageRequestRef.current += 1;
     setSubmittedLocale(null);
     setLanguageStatus("");
@@ -201,10 +204,24 @@ export function AccountSettings({
     setLanguageStatus("");
     setSubmittedLocale(nextLocale);
     setLocale(nextLocale);
-    const saved = await onLocaleChange(nextLocale);
+    const persistence = await onLocaleChange(nextLocale);
     if (
-      !saved
-      && languageRequestRef.current === requestNumber
+      languageRequestRef.current !== requestNumber
+      || currentUserIdRef.current !== ownerId
+    ) {
+      return;
+    }
+    if (persistence !== "failed") {
+      setSubmittedLocale(null);
+      setLanguageStatus(t(
+        persistence === "account"
+          ? "표시 언어를 저장했습니다."
+          : "표시 언어를 이 기기에 저장했습니다.",
+      ));
+      return;
+    }
+    if (
+      languageRequestRef.current === requestNumber
       && currentUserIdRef.current === ownerId
     ) {
       setSubmittedLocale(null);
@@ -332,7 +349,9 @@ export function AccountSettings({
               >
                 <span className="settings-row-copy">
                   <strong lang={option.value}>{option.label}</strong>
-                  <small>{t("앱의 메뉴, 날짜 및 안내 문구에 사용합니다.")}</small>
+                  <small lang={option.value}>
+                    {NATIVE_LANGUAGE_DESCRIPTIONS[option.value]}
+                  </small>
                 </span>
                 <span
                   className="language-option-status"

@@ -4,6 +4,7 @@ import { addIsoDate } from "./domain.js";
 import { translate as t } from "./i18n";
 import { getI18nRuntimeLocale } from "./i18nRuntime.js";
 import type { SupportedLocale } from "./locales/types";
+import { currentLegalVersion } from "./legal";
 import {
   clearStoredSupabaseSessionIf,
   getSupabaseClient,
@@ -18,6 +19,10 @@ export interface User {
   timezone: string;
   locale: SupportedLocale;
   preferences_initialized: boolean;
+  consent_required: boolean;
+  consent_version: string | null;
+  required_consent_version: string;
+  consent_accepted_at: string | null;
 }
 
 export interface ProfilePreferences {
@@ -46,6 +51,22 @@ export interface RoadmapStage {
   updated_at: string;
 }
 
+/** Canonical chronological order for every roadmap projection. */
+export function compareRoadmapStages(
+  left: Pick<RoadmapStage, "start_date" | "target_date" | "position" | "created_at" | "id">,
+  right: Pick<RoadmapStage, "start_date" | "target_date" | "position" | "created_at" | "id">,
+) {
+  const leftStart = left.start_date ?? "9999-12-31";
+  const rightStart = right.start_date ?? "9999-12-31";
+  return leftStart.localeCompare(rightStart)
+    || (left.target_date ?? "9999-12-31").localeCompare(
+      right.target_date ?? "9999-12-31",
+    )
+    || left.position - right.position
+    || left.created_at.localeCompare(right.created_at)
+    || left.id.localeCompare(right.id);
+}
+
 export interface RoadmapStageInput {
   title: string;
   description?: string;
@@ -54,10 +75,24 @@ export interface RoadmapStageInput {
   after_stage_id?: string | null;
 }
 
+export type RoadmapStagePatch = Partial<Pick<
+  RoadmapStage,
+  "title" | "description" | "start_date" | "target_date"
+>>;
+
+export interface RoadmapStageMutationOptions extends IdempotentRequestOptions {
+  /** Revision that the caller edited. A mismatch is returned as HTTP 409. */
+  baseVersion: number;
+}
+
 export interface RoadmapSnapshot {
   project: Project;
   stages: RoadmapStage[];
   tasks: Task[];
+}
+
+export interface TodayRoadmaps {
+  roadmaps: RoadmapSnapshot[];
 }
 
 /**
@@ -66,6 +101,10 @@ export interface RoadmapSnapshot {
  */
 export interface ApiCapabilities {
   roadmap: boolean;
+  /** One-shot, all-or-nothing Today roadmap aggregation. */
+  roadmap_today: boolean;
+  /** Versioned roadmap-stage PATCH contract. */
+  roadmap_stage_update: boolean;
 }
 
 export type ScheduleInputMode = "end_time" | "duration";
@@ -694,6 +733,41 @@ function decodeProfileResponse(
       "profile user.preferences_initialized must be boolean",
     );
   }
+  if (
+    user.consent_required !== undefined
+    && typeof user.consent_required !== "boolean"
+  ) {
+    invalidResponse(status, "profile user.consent_required must be boolean");
+  }
+  if (
+    user.consent_version !== undefined
+    && user.consent_version !== null
+    && typeof user.consent_version !== "string"
+  ) {
+    invalidResponse(status, "profile user.consent_version must be a string or null");
+  }
+  if (
+    user.required_consent_version !== undefined
+    && typeof user.required_consent_version !== "string"
+  ) {
+    invalidResponse(
+      status,
+      "profile user.required_consent_version must be a string",
+    );
+  }
+  if (
+    user.consent_accepted_at !== undefined
+    && user.consent_accepted_at !== null
+    && (
+      typeof user.consent_accepted_at !== "string"
+      || Number.isNaN(Date.parse(user.consent_accepted_at))
+    )
+  ) {
+    invalidResponse(
+      status,
+      "profile user.consent_accepted_at must be a timestamp or null",
+    );
+  }
   return {
     user: {
       id: user.id,
@@ -704,6 +778,13 @@ function decodeProfileResponse(
       // Treat those established accounts as initialized so a rolling frontend
       // release can never overwrite their saved timezone.
       preferences_initialized: user.preferences_initialized ?? true,
+      // During DB -> Edge -> frontend rollouts, an older Edge response has no
+      // consent fields. It must remain usable until the gating backend is live.
+      consent_required: user.consent_required ?? false,
+      consent_version: user.consent_version ?? null,
+      required_consent_version:
+        user.required_consent_version ?? currentLegalVersion,
+      consent_accepted_at: user.consent_accepted_at ?? null,
     },
   };
 }
@@ -1004,8 +1085,21 @@ function decodeRoadmapSnapshot(
   }
   return {
     project: project as unknown as Project,
-    stages: value.stages.map((stage) => decodeRoadmapStage(stage, status)),
+    stages: value.stages
+      .map((stage) => decodeRoadmapStage(stage, status))
+      .sort(compareRoadmapStages),
     tasks: value.tasks.map((task) => decodeTask(task, status)),
+  };
+}
+
+function decodeTodayRoadmaps(value: unknown, status: number): TodayRoadmaps {
+  if (!isObject(value) || !Array.isArray(value.roadmaps)) {
+    invalidTaskResponse(status, "today roadmaps must contain a roadmaps array");
+  }
+  return {
+    roadmaps: value.roadmaps.map((roadmap) =>
+      decodeRoadmapSnapshot(roadmap, status)
+    ),
   };
 }
 
@@ -1019,14 +1113,43 @@ function decodeApiCapabilities(
   // Older deployments returned only { status, server_now }. An absent
   // capability is deliberately unsupported: do not probe a new route and
   // turn a rollout mismatch into a misleading missing-resource error.
-  if (value.capabilities === undefined) return { roadmap: false };
+  if (value.capabilities === undefined) {
+    return {
+      roadmap: false,
+      roadmap_today: false,
+      roadmap_stage_update: false,
+    };
+  }
   if (!isObject(value.capabilities)) {
     invalidTaskResponse(status, "health capabilities must be an object");
   }
   if (typeof value.capabilities.roadmap !== "boolean") {
     invalidTaskResponse(status, "health roadmap capability must be boolean");
   }
-  return { roadmap: value.capabilities.roadmap };
+  if (
+    value.capabilities.roadmap_today !== undefined
+    && typeof value.capabilities.roadmap_today !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health roadmap_today capability must be boolean",
+    );
+  }
+  if (
+    value.capabilities.roadmap_stage_update !== undefined
+    && typeof value.capabilities.roadmap_stage_update !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health roadmap_stage_update capability must be boolean",
+    );
+  }
+  return {
+    roadmap: value.capabilities.roadmap,
+    roadmap_today: value.capabilities.roadmap_today ?? false,
+    roadmap_stage_update:
+      value.capabilities.roadmap_stage_update ?? false,
+  };
 }
 
 function decodeTimer(value: unknown, status: number): Timer {
@@ -1910,6 +2033,20 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ locale }),
     }, options, decodeProfileResponse),
+  acceptCurrentConsent: (
+    locale: SupportedLocale,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<{ user: User }>("/auth/me/consent", {
+      method: "POST",
+      body: JSON.stringify({
+        document_version: currentLegalVersion,
+        locale,
+        age_confirmed_14_plus: true,
+        terms_accepted: true,
+        privacy_acknowledged: true,
+      }),
+    }, options, decodeProfileResponse),
   claimInitialPreferences,
   async deleteMe(options: ApiRequestOptions = {}) {
     const initialSession = await currentSession();
@@ -2095,6 +2232,13 @@ export const api = {
       options,
       decodeRoadmapSnapshot,
     ),
+  todayRoadmaps: (date: string, options: ApiRequestOptions = {}) =>
+    request<TodayRoadmaps>(
+      `/roadmap/today?date=${encodeURIComponent(date)}`,
+      {},
+      options,
+      decodeTodayRoadmaps,
+    ),
   createRoadmapStage: (
     projectId: string,
     data: RoadmapStageInput,
@@ -2113,6 +2257,24 @@ export const api = {
       decodeRoadmapStage,
     );
   },
+  updateRoadmapStage: (
+    stageId: string,
+    patch: RoadmapStagePatch,
+    options: RoadmapStageMutationOptions,
+  ) =>
+    request<RoadmapStage>(
+      `/roadmap/stages/${encodeURIComponent(stageId)}`,
+      {
+        method: "PATCH",
+        headers: mutationHeaders(options),
+        body: JSON.stringify({
+          ...patch,
+          base_version: options.baseVersion,
+        }),
+      },
+      options,
+      decodeRoadmapStage,
+    ),
   createRoadmapTask: (
     stageId: string,
     data: TaskInput,

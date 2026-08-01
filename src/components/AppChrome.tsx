@@ -73,13 +73,12 @@ export function AppSidebar({
   const items: Array<{
     id: AppView;
     label: string;
-    icon?: string;
-    roadmapIcon?: boolean;
+    icon: string;
     count?: number;
   }> = [
     { id: "today", label: dayName, icon: "nav-today.svg", count: openCount },
     { id: "inbox", label: t("검색"), icon: "nav-search.svg" },
-    { id: "roadmap", label: t("로드맵"), roadmapIcon: true },
+    { id: "roadmap", label: t("로드맵"), icon: "nav-roadmap.svg" },
     { id: "calendar", label: t("기록"), icon: "nav-calendar.svg" },
   ];
 
@@ -104,15 +103,7 @@ export function AppSidebar({
                 aria-current={activeView === item.id ? "page" : undefined}
                 onClick={() => onNavigate(item.id)}
               >
-                {item.roadmapIcon ? (
-                  <span className="roadmap-nav-icon" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                ) : (
-                  <img src={`/assets/figma/${item.icon}`} alt="" />
-                )}
+                <img src={`/assets/figma/${item.icon}`} alt="" />
                 <span>{item.label}</span>
                 {item.count !== undefined ? <small>{item.count}</small> : null}
               </button>
@@ -243,6 +234,10 @@ export function TaskComposerDialog({
   busy,
   onClose,
   onCreate,
+  initialProjectId = null,
+  projectLocked = false,
+  scheduleDateMin,
+  scheduleDateMax,
 }: {
   open: boolean;
   openedAtMs: number;
@@ -252,6 +247,10 @@ export function TaskComposerDialog({
   busy: boolean;
   onClose(): void;
   onCreate(task: TaskInput, idempotencyKey: string): Promise<boolean>;
+  initialProjectId?: string | null;
+  projectLocked?: boolean;
+  scheduleDateMin?: string;
+  scheduleDateMax?: string;
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -290,6 +289,10 @@ export function TaskComposerDialog({
         busy={busy}
         onCreate={onCreate}
         onCreated={onClose}
+        initialProjectId={initialProjectId}
+        projectLocked={projectLocked}
+        scheduleDateMin={scheduleDateMin}
+        scheduleDateMax={scheduleDateMax}
       />
     </dialog>
   );

@@ -89,6 +89,12 @@ const ROADMAP_STAGE_FIELDS = [
   "target_date",
   "after_stage_id",
 ] as const;
+const ROADMAP_STAGE_MUTABLE_FIELDS = [
+  "title",
+  "description",
+  "start_date",
+  "target_date",
+] as const;
 
 function fallbackContext(request: Request): RequestContext {
   return {
@@ -246,6 +252,25 @@ function ensureObject(value: unknown): JsonObject {
   return value;
 }
 
+async function consentStatus(auth: AuthContext): Promise<JsonObject> {
+  return ensureObject(
+    await rpc(auth.client, "api_current_consent_status"),
+  );
+}
+
+function withConsent(
+  profile: JsonObject,
+  status: JsonObject,
+): JsonObject {
+  return {
+    ...profile,
+    consent_required: status.consent_required,
+    consent_version: status.consent_version,
+    required_consent_version: status.required_version,
+    consent_accepted_at: status.accepted_at,
+  };
+}
+
 async function handleMe(
   request: Request,
   context: RequestContext,
@@ -269,7 +294,9 @@ async function handleMe(
     const profile = ensureObject(
       await rpc(auth.client, "api_update_profile", { patch }, "User"),
     );
-    return jsonResponse(context, { user: profile });
+    return jsonResponse(context, {
+      user: withConsent(profile, await consentStatus(auth)),
+    });
   }
 
   if (request.method === "DELETE") {
@@ -291,14 +318,15 @@ async function handleMe(
       "User profile has not been initialized",
     );
   }
-  return jsonResponse(context, {
-    user: {
+  const profile = {
       id: auth.user.id,
       email: auth.user.email ?? "",
       timezone: data.timezone,
       locale: data.locale,
       preferences_initialized: data.preferences_initialized,
-    },
+  };
+  return jsonResponse(context, {
+    user: withConsent(profile, await consentStatus(auth)),
   });
 }
 
@@ -319,7 +347,84 @@ async function handlePreferenceClaim(
       locale: localeValue(input.locale),
     }, "User"),
   );
-  return jsonResponse(context, { user: profile });
+  return jsonResponse(context, {
+    user: withConsent(profile, await consentStatus(auth)),
+  });
+}
+
+async function handleConsent(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  const input = await readJsonObject(request);
+  assertAllowedKeys(input, [
+    "document_version",
+    "locale",
+    "age_confirmed_14_plus",
+    "terms_accepted",
+    "privacy_acknowledged",
+  ]);
+  for (
+    const field of [
+      "document_version",
+      "locale",
+      "age_confirmed_14_plus",
+      "terms_accepted",
+      "privacy_acknowledged",
+    ]
+  ) {
+    if (!hasOwn(input, field)) {
+      throw validationError(`${field} is required`);
+    }
+  }
+
+  const status = ensureObject(
+    await rpc(auth.client, "api_record_current_consent", {
+      document_version: stringValue(
+        input.document_version,
+        "document_version",
+        { min: 10, max: 32 },
+      ),
+      locale: localeValue(input.locale),
+      age_confirmed_14_plus: booleanValue(
+        input.age_confirmed_14_plus,
+        "age_confirmed_14_plus",
+      ),
+      terms_accepted: booleanValue(
+        input.terms_accepted,
+        "terms_accepted",
+      ),
+      privacy_acknowledged: booleanValue(
+        input.privacy_acknowledged,
+        "privacy_acknowledged",
+      ),
+    }, "Consent"),
+  );
+
+  const { data, error } = await auth.client
+    .from("profiles")
+    .select("timezone,locale,preferences_initialized")
+    .eq("id", auth.user.id)
+    .maybeSingle();
+  if (error) throw databaseError(error, "User");
+  if (!data) {
+    throw new ApiError(
+      500,
+      "profile_missing",
+      "User profile has not been initialized",
+    );
+  }
+  return jsonResponse(context, {
+    user: withConsent({
+      id: auth.user.id,
+      email: auth.user.email ?? "",
+      timezone: data.timezone,
+      locale: data.locale,
+      preferences_initialized: data.preferences_initialized,
+    }, status),
+  });
 }
 
 function parseProjectCreate(input: JsonObject): {
@@ -467,6 +572,44 @@ function parseRoadmapStageCreate(
   return payload;
 }
 
+function parseRoadmapStageUpdate(input: JsonObject): {
+  patch: Record<string, unknown>;
+  baseVersion: number;
+} {
+  assertAllowedKeys(input, [...ROADMAP_STAGE_MUTABLE_FIELDS, "base_version"]);
+  if (!hasOwn(input, "base_version")) {
+    throw validationError("base_version is required");
+  }
+  const baseVersion = integerValue(
+    input.base_version,
+    "base_version",
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const patch: Record<string, unknown> = {};
+  if (hasOwn(input, "title")) {
+    patch.title = stringValue(input.title, "title", {
+      trim: true,
+      min: 1,
+      max: 120,
+    });
+  }
+  if (hasOwn(input, "description")) {
+    patch.description = stringValue(input.description, "description", {
+      max: 1000,
+    });
+  }
+  for (const field of ["start_date", "target_date"] as const) {
+    if (hasOwn(input, field)) {
+      patch[field] = input[field] === null ? null : dateValue(input[field], field);
+    }
+  }
+  if (!Object.keys(patch).length) {
+    throw validationError("At least one roadmap stage field is required");
+  }
+  return { patch, baseVersion };
+}
+
 async function handleProjectRoadmap(
   request: Request,
   context: RequestContext,
@@ -486,6 +629,33 @@ async function handleProjectRoadmap(
       ),
     ),
   );
+}
+
+async function handleTodayRoadmaps(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  url: URL,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const date = reportDate(url, "date");
+  if (date === null) throw validationError("date is required");
+  const response = ensureObject(
+    await rpc(
+      auth.client,
+      "api_today_roadmaps",
+      { target_date: date },
+      "Roadmap",
+    ),
+  );
+  if (!Array.isArray(response.roadmaps)) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+    );
+  }
+  return jsonResponse(context, response);
 }
 
 async function handleRoadmapStages(
@@ -509,6 +679,36 @@ async function handleRoadmapStages(
       ),
     ),
     201,
+  );
+}
+
+async function handleRoadmapStage(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  stageIdValue: string,
+): Promise<Response> {
+  requireMethod(request, ["PATCH"]);
+  const stageId = uuidValue(stageIdValue, "stage id") as string;
+  const { patch, baseVersion } = parseRoadmapStageUpdate(
+    await readJsonObject(request),
+  );
+  const key = idempotencyKey(request);
+  return jsonResponse(
+    context,
+    ensureObject(
+      await rpc(
+        auth.client,
+        "api_update_roadmap_stage",
+        {
+          stage_id: stageId,
+          patch,
+          base_version: baseVersion,
+          key,
+        },
+        "Roadmap stage",
+      ),
+    ),
   );
 }
 
@@ -1265,6 +1465,12 @@ async function route(
         // and this Edge version must be released before web clients enable the
         // roadmap surface.
         roadmap: true,
+        // This narrower flag distinguishes the one-shot Today RPC from older
+        // deployments that already supported per-project roadmap snapshots.
+        roadmap_today: true,
+        // Stage dates and titles use versioned, idempotent PATCH semantics.
+        // Older Roadmap deployments must not be probed for this route.
+        roadmap_stage_update: true,
       },
     });
   }
@@ -1277,8 +1483,17 @@ async function route(
   if (path === "/auth/me/preferences/claim") {
     return handlePreferenceClaim(request, context, auth);
   }
+  if (path === "/auth/me/consent") {
+    return handleConsent(request, context, auth);
+  }
+
+  await rpc(auth.client, "api_require_current_consent");
+
   if (path === "/projects") {
     return handleProjects(request, context, auth);
+  }
+  if (path === "/roadmap/today") {
+    return handleTodayRoadmaps(request, context, auth, url);
   }
   const projectRoadmapStagesMatch = /^\/projects\/([^/]+)\/roadmap\/stages$/
     .exec(path);
@@ -1297,6 +1512,15 @@ async function route(
       context,
       auth,
       projectRoadmapMatch[1],
+    );
+  }
+  const roadmapStageMatch = /^\/roadmap\/stages\/([^/]+)$/.exec(path);
+  if (roadmapStageMatch) {
+    return handleRoadmapStage(
+      request,
+      context,
+      auth,
+      roadmapStageMatch[1],
     );
   }
   const roadmapStageTasksMatch = /^\/roadmap\/stages\/([^/]+)\/tasks$/.exec(

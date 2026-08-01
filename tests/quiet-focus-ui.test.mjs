@@ -263,16 +263,18 @@ test("overdue, timezone, search, priority, and focus surfaces expose the refined
 
   assert.match(app, /isTaskScheduleOverdue/);
   assert.match(app, /overdueTasks\.length \? "has-overdue-tasks"/);
-  assert.match(app, /const taskListEntries = \[/);
-  assert.match(app, /taskListEntries\.map\(\(entry\) =>/);
+  assert.match(app, /\{props\.roadmapContent\}/);
+  assert.match(app, /hasRoadmapContent/);
   assert.match(app, /className="task-list-group-heading"/);
   assert.match(app, /t\("지난 할 일"\)/);
   assert.doesNotMatch(app, /className="task-overdue-label"/);
   assert.match(app, /overdue \? t\("종료 시간 지남"\)/);
   assert.match(css, /\.quiet-task-row\.is-overdue/);
   assert.ok(
-    app.indexOf("...otherTasks.map") < app.indexOf('"overdue-heading" as const'),
-    "current tasks are rendered before the overdue group",
+    app.indexOf("{otherTasks.map") < app.indexOf("{props.roadmapContent}")
+      && app.indexOf("{props.roadmapContent}")
+        < app.indexOf("{overdueTasks.length ?"),
+    "current tasks, roadmap context, and overdue tasks keep their visual order",
   );
   assert.match(css, /\.task-priority\.priority-1\s*\{/);
   assert.match(css, /\.task-priority\.priority-2\s*\{/);
@@ -590,7 +592,8 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.doesNotMatch(app, /start_time: task\.start_time \?\? ["']09:00["']/);
   assert.doesNotMatch(app, /task \? \{ \.\.\.task \} : null/);
   assert.doesNotMatch(timerSurfaces, /openPet|PetPanel|petOpen/);
-  assert.equal(app.match(/<QuickEditPanel/g)?.length, 1);
+  assert.equal(app.match(/<QuickEditPanel/g)?.length, 2);
+  assert.match(app, /className=\{`roadmap-edit-layout/);
   assert.match(app, /className="find-results"/);
   assert.doesNotMatch(app, /className="task-workspace inbox-task-workspace"/);
   assert.match(app, /저장 버튼을 눌러야 서버에 반영됩니다/);
@@ -688,6 +691,20 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   assert.doesNotMatch(shortViewportRules, /height:\s*100%/);
   assert.match(app, /flushTaskFully/);
   assert.match(app, /restoreFocusRef/);
+  assert.match(app, /\[data-task-edit-trigger\]/);
+  assert.match(
+    app,
+    /const roadmapProjectLocked = Boolean\(currentTask\.roadmap_stage_id\)/,
+  );
+  assert.match(app, /disabled=\{roadmapProjectLocked\}/);
+  assert.match(
+    app,
+    /aria-describedby=\{[\s\S]*?roadmapProjectLocked \? roadmapProjectHelpId/,
+  );
+  assert.match(
+    app,
+    /로드맵 단계에 연결되어 있어 여기서는 프로젝트를 변경할 수 없습니다/,
+  );
   assert.doesNotMatch(app, /taskDraftSync\.flushAll\(\)/);
 });
 
@@ -730,6 +747,13 @@ test("project creation lives with page actions instead of navigation or Settings
     settings,
     /\{submittedLocale \? t\("표시 언어 저장 중…"\) : languageStatus\}/,
   );
+  assert.match(
+    settings,
+    /type LocalePersistence = "account" \| "device" \| "failed"/,
+  );
+  assert.match(settings, /"표시 언어를 이 기기에 저장했습니다\."/);
+  assert.match(app, /isLocalePreferenceUnavailable/);
+  assert.match(app, /persistence = "device"/);
   assert.match(
     settings,
     /role="status"\s*aria-live="polite"\s*aria-atomic="true"/,

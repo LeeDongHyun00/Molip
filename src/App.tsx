@@ -15,6 +15,7 @@ import {
   newIdempotencyKey,
   timerSnapshotFromConflict,
   type Project,
+  type RoadmapStage,
   type Report,
   type ReportPeriod,
   type Task,
@@ -99,6 +100,7 @@ import { useTaskDraftSync } from "./useTaskDraftSync";
 import {
   AppLoading,
   AuthScreen,
+  ConsentScreen,
 } from "./components/AuthSurfaces";
 import {
   AppSidebar,
@@ -123,6 +125,7 @@ import {
 import {
   RoadmapView,
   TodayRoadmapFocus,
+  useTodayRoadmapData,
 } from "./components/RoadmapSurfaces";
 import {
   DayPlanner,
@@ -188,6 +191,12 @@ function dayPlansFromTaskState(
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return t("알 수 없는 오류가 발생했습니다.");
+}
+
+function isLocalePreferenceUnavailable(error: unknown): boolean {
+  return error instanceof ApiError
+    && error.status === 422
+    && error.code === "validation_error";
 }
 
 function clearAccountBrowserData(userId: string) {
@@ -405,6 +414,7 @@ export default function App() {
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [activeView, setActiveView] = useState<AppView>("today");
   const [roadmapProjectId, setRoadmapProjectId] = useState<string | null>(null);
+  const [roadmapDataRevision, setRoadmapDataRevision] = useState(0);
   const [taskSelection, setTaskSelection] = useState<{
     ids: ReadonlySet<string>;
     primaryId: string | null;
@@ -415,6 +425,13 @@ export default function App() {
     useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerOpenedAtMs, setComposerOpenedAtMs] = useState(() => Date.now());
+  const [roadmapComposerContext, setRoadmapComposerContext] = useState<{
+    projectId: string;
+    stage: RoadmapStage;
+  } | null>(null);
+  const [roadmapEditStage, setRoadmapEditStage] = useState<RoadmapStage | null>(
+    null,
+  );
   const [projectComposerOpen, setProjectComposerOpen] = useState(false);
   const [mobileChromeDismissed, setMobileChromeDismissed] = useState(false);
   const [mobileChromeClosing, setMobileChromeClosing] = useState(false);
@@ -1703,6 +1720,20 @@ export default function App() {
   const compactEditingTask = compactEditingTaskId
     ? knownTasks[compactEditingTaskId] ?? null
     : null;
+  const roadmapEditableTask = editableTask?.roadmap_stage_id
+    ? editableTask
+    : null;
+  const roadmapCompactEditingTask = compactEditingTask?.roadmap_stage_id
+    ? compactEditingTask
+    : null;
+  const roadmapPanelTask = compactLayout
+    ? roadmapCompactEditingTask
+    : roadmapEditableTask;
+  const visibleQuickEditTask = compactLayout ? compactEditingTask : editableTask;
+  const quickEditRoadmapStage = roadmapEditStage?.id
+      === visibleQuickEditTask?.roadmap_stage_id
+    ? roadmapEditStage
+    : null;
   const hasActiveInboxSearch = Boolean(
     filters.q.trim()
     || filters.projectId
@@ -1766,8 +1797,22 @@ export default function App() {
     if (dayOffset !== 0 || dayPlans[selectedDayDate]) return dayPlans;
     return { ...dayPlans, [selectedDayDate]: tasks };
   }, [dayOffset, dayPlans, selectedDayDate, tasks]);
+  const selectedDayTasks = plannerPlans[selectedDayDate] ?? EMPTY_TASKS;
+  const todayRoadmapPriorityProjectIds = useMemo(() => [
+    ...new Set(selectedDayTasks.flatMap((task) =>
+      task.roadmap_stage_id && task.project_id ? [task.project_id] : []
+    )),
+  ], [selectedDayTasks]);
+  const todayRoadmapData = useTodayRoadmapData({
+    enabled: session === "authenticated" && activeView === "today",
+    userId: user?.id ?? "",
+    projects,
+    today: selectedDayDate,
+    refreshRevision: roadmapDataRevision,
+    priorityProjectIds: todayRoadmapPriorityProjectIds,
+  });
   const selectableVisibleTasks = activeView === "today"
-    ? plannerPlans[selectedDayDate] ?? EMPTY_TASKS
+    ? selectedDayTasks
     : activeView === "inbox"
       ? inboxTasks
       : null;
@@ -1875,7 +1920,10 @@ export default function App() {
     }
   }, [clearRetry, showRetryableError]);
 
-  const performCreate = useCallback(async (action: () => Promise<void>) => {
+  const performCreate = useCallback(async (
+    action: () => Promise<void>,
+    recover?: (error: unknown) => boolean | Promise<boolean>,
+  ) => {
     const generation = accountStateGeneration.current;
     setBusy(true);
     setError("");
@@ -1885,6 +1933,7 @@ export default function App() {
       return true;
     } catch (nextError) {
       if (nextError instanceof AccountStateChangedError) return false;
+      if (await recover?.(nextError)) return true;
       setError(errorMessage(nextError));
       return false;
     } finally {
@@ -1963,9 +2012,14 @@ export default function App() {
       accountGeneration: accountStateGeneration.current,
       ownerId: focusOwnerRef.current,
     };
-    const response = mode === "login"
+    let response = mode === "login"
       ? await api.login(email, password)
       : await api.register(email, password, timezone, locale);
+    if (mode === "register" && response.user.consent_required) {
+      response = await api.acceptCurrentConsent(locale, {
+        expectedOwnerId: response.user.id,
+      });
+    }
     await finishAuthentication(response.user, attempt);
   }
 
@@ -2028,6 +2082,10 @@ export default function App() {
     setFilters(initialFilters);
     setSessionError("");
     setSession("checking");
+    if (authenticatedUser.consent_required) {
+      setSession("authenticated");
+      return;
+    }
     try {
       await loadDashboard(initialFilters, authenticatedUser.id);
     } catch (nextError) {
@@ -2051,10 +2109,15 @@ export default function App() {
       accountGeneration: accountStateGeneration.current,
       ownerId: focusOwnerRef.current,
     };
-    const response = await api.loginWithGoogleIdToken(token, nonce, {
+    let response = await api.loginWithGoogleIdToken(token, nonce, {
       timezone: browserTimeZone(),
       locale,
     });
+    if (response.user.consent_required) {
+      response = await api.acceptCurrentConsent(locale, {
+        expectedOwnerId: response.user.id,
+      });
+    }
     await finishAuthentication(response.user, attempt);
   }
 
@@ -2134,6 +2197,28 @@ export default function App() {
       }
     });
 
+  const createRoadmapTask = (
+    input: TaskInput,
+    idempotencyKey: string,
+  ) => {
+    const context = roadmapComposerContext;
+    if (!context) return Promise.resolve(false);
+    return performCreate(async () => {
+      const created = await runForCurrentAccount(
+        (ownerId) => api.createRoadmapTask(
+          context.stage.id,
+          { ...input, project_id: context.projectId },
+          idempotencyKey,
+          { expectedOwnerId: ownerId },
+        ),
+      );
+      insertTaskEverywhere(created);
+      rememberTasks([created]);
+      setRoadmapDataRevision((current) => current + 1);
+      openRoadmapTaskEditor(created, context.stage);
+    });
+  };
+
   const completeTask = async (task: Task, completed: boolean) => {
     const operationGeneration = accountStateGeneration.current;
     const completesActiveTimer = completed && timer?.task_id === task.id;
@@ -2196,6 +2281,9 @@ export default function App() {
       return;
     }
     replaceTaskEverywhere(updated);
+    if (updated.roadmap_stage_id) {
+      setRoadmapDataRevision((current) => current + 1);
+    }
     if (completesActiveTimer && updated.completed_at) {
       const latestCanonical = focusSessionSync.getSnapshot();
       timerCanonicalRevisionRequiredRef.current = (
@@ -2291,6 +2379,9 @@ export default function App() {
     }
     if (draftOwnerRef.current !== mutationOwner) return updated;
     replaceTaskEverywhere(updated);
+    if (updated.roadmap_stage_id) {
+      setRoadmapDataRevision((current) => current + 1);
+    }
     await hydrateNextOccurrence(
       updated,
       t("변경은 저장됐지만 다음 반복 일정을 불러오지 못했습니다."),
@@ -2592,6 +2683,10 @@ export default function App() {
         setUser(response.user);
         setFilters(initialFilters);
         setSessionError("");
+        if (response.user.consent_required) {
+          setSession("authenticated");
+          return;
+        }
         try {
           await loadDashboard(initialFilters, ownerId);
         } catch (nextError) {
@@ -2833,6 +2928,11 @@ export default function App() {
     });
 
     if (deletedIds.size > 0) {
+      if (results.some((result) =>
+        result.deleted && Boolean(result.task.roadmap_stage_id)
+      )) {
+        setRoadmapDataRevision((current) => current + 1);
+      }
       setCompactEditingTaskId((current) =>
         current && deletedIds.has(current) ? null : current
       );
@@ -3518,6 +3618,13 @@ export default function App() {
   const autoStopTimer = () => runTimerMutation("stop");
 
   function openTaskComposer() {
+    setRoadmapComposerContext(null);
+    setComposerOpenedAtMs(Date.now());
+    setComposerOpen(true);
+  }
+
+  function openRoadmapTaskComposer(stage: RoadmapStage) {
+    setRoadmapComposerContext({ projectId: stage.project_id, stage });
     setComposerOpenedAtMs(Date.now());
     setComposerOpen(true);
   }
@@ -3525,6 +3632,13 @@ export default function App() {
   function openCompactTaskEditor(task: Task) {
     selectOnlyTask(task.id);
     setCompactEditingTaskId(task.id);
+  }
+
+  function openRoadmapTaskEditor(task: Task, stage: RoadmapStage) {
+    rememberTasks([task]);
+    setRoadmapEditStage(stage);
+    selectOnlyTask(task.id);
+    setCompactEditingTaskId(compactLayout ? task.id : null);
   }
 
   function openFocusView(task?: Task) {
@@ -3545,6 +3659,10 @@ export default function App() {
   }
 
   async function openOrStartFocusForTask(task: Task) {
+    if (timer?.task_id === task.id) {
+      openFocusView(task);
+      return;
+    }
     if (compactLayout) {
       openFocusView(task);
       return;
@@ -3633,6 +3751,23 @@ export default function App() {
 
   if (!user) {
     return <AppLoading />;
+  }
+
+  if (user.consent_required) {
+    return (
+      <ConsentScreen
+        onAccept={async () => {
+          const response = await runForCurrentAccount((ownerId) =>
+            api.acceptCurrentConsent(locale, { expectedOwnerId: ownerId })
+          );
+          await loadDashboard(initialFilters, response.user.id);
+          setLocale(normalizeLocale(response.user.locale, locale));
+          setUser(response.user);
+          setFilters(initialFilters);
+        }}
+        onLogout={logout}
+      />
+    );
   }
 
   if (activeView === "focus") {
@@ -3799,20 +3934,31 @@ export default function App() {
           {activeView === "today" ? (
             <div className="task-workspace">
               <div className="today-plan-stack">
-                <TodayRoadmapFocus
-                  userId={user.id}
-                  projects={projects}
-                  today={dayDates[dayOffset]}
-                  onOpenRoadmap={(projectId) => {
-                    clearTaskSelection();
-                    setRoadmapProjectId(projectId);
-                    setActiveView("roadmap");
-                  }}
-                />
                 <DayPlanner
                   dayOffset={dayOffset}
                   dates={dayDates}
                   plans={plannerPlans}
+                  hasRoadmapContent={Boolean(
+                    todayRoadmapData.loading
+                    || todayRoadmapData.warning
+                    || todayRoadmapData.activeProjects.length
+                  )}
+                  roadmapContent={(
+                    <TodayRoadmapFocus
+                      data={todayRoadmapData}
+                      listedTasks={selectedDayTasks}
+                      taskOverrides={knownTasks}
+                      busy={busy || timerPending}
+                      pendingTaskIds={pendingTaskIds}
+                      onEditTask={openRoadmapTaskEditor}
+                      onCompleteTask={completeTask}
+                      onOpenRoadmap={(projectId) => {
+                        clearTaskSelection();
+                        setRoadmapProjectId(projectId);
+                        setActiveView("roadmap");
+                      }}
+                    />
+                  )}
                   taskListProps={{
                     projects,
                     timezone: user.timezone,
@@ -3862,6 +4008,9 @@ export default function App() {
                   }
                   draftSync={taskDraftSync}
                   defaultScheduleDate={selectedDayDate}
+                  scheduleDateMin={quickEditRoadmapStage?.start_date ?? undefined}
+                  scheduleDateMax={quickEditRoadmapStage?.target_date ?? undefined}
+                  timeZone={user.timezone}
                   compact={compactLayout}
                   compactOpen={
                     compactLayout && Boolean(compactEditingTask)
@@ -3929,18 +4078,55 @@ export default function App() {
           ) : null}
 
           {activeView === "roadmap" ? (
-            <RoadmapView
-              userId={user.id}
-              projects={projects}
-              selectedProjectId={roadmapProjectId ?? projects[0]?.id ?? null}
-              today={localToday || todayInTimeZone(user.timezone)}
-              onProjectChange={setRoadmapProjectId}
-              onTaskCreated={(task) => {
-                setTaskEntityState((current) =>
-                  upsertTaskEntities(current, [task])
-                );
-              }}
-            />
+            <div className={`roadmap-edit-layout${roadmapPanelTask ? " has-editor" : ""}`}>
+              <RoadmapView
+                userId={user.id}
+                projects={projects}
+                selectedProjectId={roadmapProjectId ?? projects[0]?.id ?? null}
+                today={localToday || todayInTimeZone(user.timezone)}
+                refreshRevision={roadmapDataRevision}
+                onProjectChange={(projectId) => {
+                  clearTaskSelection();
+                  setRoadmapProjectId(projectId);
+                }}
+                onTasksLoaded={rememberTasks}
+                onRequestCreateTask={openRoadmapTaskComposer}
+                onEditTask={openRoadmapTaskEditor}
+                onCompleteTask={completeTask}
+                onStartTask={openOrStartFocusForTask}
+                currentTimer={timer}
+              />
+              {roadmapPanelTask ? (
+                <QuickEditPanel
+                  task={roadmapPanelTask}
+                  selectedCount={1}
+                  projects={projects}
+                  currentTimer={timer}
+                  busy={
+                    busy
+                    || timerPending
+                    || pendingTaskIds.has(roadmapPanelTask.id)
+                  }
+                  onClose={clearTaskSelection}
+                  onDeleteSelected={() => deleteSingleTask(roadmapPanelTask)}
+                  draftSync={taskDraftSync}
+                  defaultScheduleDate={
+                    roadmapEditStage?.start_date
+                    && (localToday || todayInTimeZone(user.timezone)) < roadmapEditStage.start_date
+                      ? roadmapEditStage.start_date
+                      : roadmapEditStage?.target_date
+                        && (localToday || todayInTimeZone(user.timezone)) > roadmapEditStage.target_date
+                        ? roadmapEditStage.target_date
+                        : localToday || todayInTimeZone(user.timezone)
+                  }
+                  scheduleDateMin={roadmapEditStage?.start_date ?? undefined}
+                  scheduleDateMax={roadmapEditStage?.target_date ?? undefined}
+                  timeZone={user.timezone}
+                  compact={compactLayout}
+                  compactOpen={compactLayout && Boolean(roadmapCompactEditingTask)}
+                />
+              ) : null}
+            </div>
           ) : null}
 
           {activeView === "calendar" ? (
@@ -3993,15 +4179,24 @@ export default function App() {
                 onLogout={() => void logout()}
                 onDeleteAccount={deleteAccount}
                 onLocaleChange={async (nextLocale) => {
-                  return performCreate(async () => {
-                    const response = await runForCurrentAccount(
-                      (ownerId) =>
-                        api.updateLocale(nextLocale, {
-                          expectedOwnerId: ownerId,
-                        }),
-                    );
-                    setUser(response.user);
-                  });
+                  let persistence: "account" | "device" = "account";
+                  const saved = await performCreate(
+                    async () => {
+                      const response = await runForCurrentAccount(
+                        (ownerId) =>
+                          api.updateLocale(nextLocale, {
+                            expectedOwnerId: ownerId,
+                          }),
+                      );
+                      setUser(response.user);
+                    },
+                    (nextError) => {
+                      if (!isLocalePreferenceUnavailable(nextError)) return false;
+                      persistence = "device";
+                      return true;
+                    },
+                  );
+                  return saved ? persistence : "failed";
                 }}
                 onUpdate={(timezone) => perform(async () => {
                   const response = await runForCurrentAccount(
@@ -4079,16 +4274,38 @@ export default function App() {
         <TaskComposerDialog
           open={composerOpen}
           openedAtMs={composerOpenedAtMs}
-          projects={projects}
-          today={activeView === "today"
-            ? selectedDayDate
-            : activeView === "calendar" && reportAnchor
-              ? reportAnchor
-              : localToday || todayInTimeZone(user.timezone)}
+          projects={roadmapComposerContext
+            ? projects.filter((project) => project.id === roadmapComposerContext.projectId)
+            : projects}
+          today={roadmapComposerContext
+            ? (() => {
+                const current = localToday || todayInTimeZone(user.timezone);
+                if (
+                  roadmapComposerContext.stage.start_date
+                  && current < roadmapComposerContext.stage.start_date
+                ) return roadmapComposerContext.stage.start_date;
+                if (
+                  roadmapComposerContext.stage.target_date
+                  && current > roadmapComposerContext.stage.target_date
+                ) return roadmapComposerContext.stage.target_date;
+                return current;
+              })()
+            : activeView === "today"
+              ? selectedDayDate
+              : activeView === "calendar" && reportAnchor
+                ? reportAnchor
+                : localToday || todayInTimeZone(user.timezone)}
           timeZone={user.timezone}
           busy={busy}
-          onClose={() => setComposerOpen(false)}
-          onCreate={createTask}
+          onClose={() => {
+            setComposerOpen(false);
+            setRoadmapComposerContext(null);
+          }}
+          onCreate={roadmapComposerContext ? createRoadmapTask : createTask}
+          initialProjectId={roadmapComposerContext?.projectId ?? null}
+          projectLocked={Boolean(roadmapComposerContext)}
+          scheduleDateMin={roadmapComposerContext?.stage.start_date ?? undefined}
+          scheduleDateMax={roadmapComposerContext?.stage.target_date ?? undefined}
         />
         <ProjectComposerDialog
           open={projectComposerOpen}

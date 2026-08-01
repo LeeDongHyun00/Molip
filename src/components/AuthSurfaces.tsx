@@ -389,15 +389,143 @@ export function AuthScreen({
           </button>
         </form>
         <p className="auth-footnote">
-          {t("계속하면")}{" "}
+          {t("서비스 이용에는")}{" "}
           <AuthLegalLink href="/terms" label={t("서비스 이용약관")} />
           {t("과")}{" "}
           <AuthLegalLink
             href="/privacy"
             label={t("개인정보 처리방침")}
           />
-          {t("을 확인하고 동의하는 것으로 봅니다.")}
+          {t("이 적용됩니다.")}
         </p>
+      </section>
+    </main>
+  );
+}
+
+export function ConsentScreen({
+  onAccept,
+  onLogout,
+}: {
+  onAccept(): Promise<void>;
+  onLogout(): Promise<void>;
+}) {
+  const { locale, setLocale, t } = useI18n();
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const complete =
+    ageConfirmed && termsAccepted && privacyAcknowledged;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!complete || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onAccept();
+    } catch (nextError) {
+      setError(errorMessage(nextError));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth-shell legal-consent-shell">
+      <section className="auth-story" aria-hidden="true">
+        <div className="auth-brand">
+          <span className="brand-mark">
+            <img src="/assets/figma/brand-mark.svg" alt="" />
+          </span>
+          <span>{t("몰입")}</span>
+        </div>
+        <div className="auth-story-copy">
+          <h1>{t("계속하기 전에 확인해 주세요")}</h1>
+        </div>
+      </section>
+      <section className="auth-panel" aria-labelledby="consent-title">
+        <label className="auth-language-picker">
+          <span className="visually-hidden">{t("언어")}</span>
+          <select
+            aria-label={t("언어")}
+            value={locale}
+            onChange={(event) =>
+              setLocale(event.currentTarget.value as SupportedLocale)
+            }
+          >
+            {supportedLocales.map((option) => (
+              <option key={option.value} value={option.value} lang={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="auth-mobile-brand">
+          <span className="brand-mark">
+            <img src="/assets/figma/brand-mark.svg" alt="" />
+          </span>
+          <span>{t("몰입")}</span>
+        </div>
+        <h1 id="consent-title">{t("서비스 이용 확인")}</h1>
+        <p>{t("현재 정책을 확인해야 할 일과 집중 기능을 계속 사용할 수 있습니다.")}</p>
+        {error ? <p role="alert" className="error">{t(error)}</p> : null}
+        <form onSubmit={submit} aria-busy={busy}>
+          <label className="auth-consent">
+            <input
+              type="checkbox"
+              checked={ageConfirmed}
+              disabled={busy}
+              onChange={(event) => setAgeConfirmed(event.currentTarget.checked)}
+            />
+            <span>{t("만 14세 이상입니다.")}</span>
+          </label>
+          <label className="auth-consent">
+            <input
+              type="checkbox"
+              checked={termsAccepted}
+              disabled={busy}
+              onChange={(event) => setTermsAccepted(event.currentTarget.checked)}
+            />
+            <span>
+              <AuthLegalLink href="/terms" label={t("서비스 이용약관")} />
+              {t("에 동의합니다.")}
+            </span>
+          </label>
+          <label className="auth-consent">
+            <input
+              type="checkbox"
+              checked={privacyAcknowledged}
+              disabled={busy}
+              onChange={(event) =>
+                setPrivacyAcknowledged(event.currentTarget.checked)
+              }
+            />
+            <span>
+              <AuthLegalLink
+                href="/privacy"
+                label={t("개인정보 처리방침")}
+              />
+              {t("을 확인했습니다.")}
+            </span>
+          </label>
+          <button
+            className="primary-button auth-submit"
+            type="submit"
+            disabled={!complete || busy}
+          >
+            {busy ? t("처리 중…") : t("동의하고 계속")}
+          </button>
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={busy}
+            onClick={() => void onLogout()}
+          >
+            {t("로그아웃")}
+          </button>
+        </form>
       </section>
     </main>
   );

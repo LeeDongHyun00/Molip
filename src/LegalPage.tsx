@@ -13,10 +13,14 @@ import {
   type SupportedLocale,
 } from "./i18n";
 import { legalMessages } from "./locales/legal";
+import { currentLegalVersion } from "./legal";
 
 export type LegalPageKind = "privacy" | "terms";
 
-const reviewedAt = "2026-07-30";
+export { currentLegalVersion };
+const operatorName = "이동현";
+const contactEmail = "molipmain@gmail.com";
+const serviceDomain = "https://www.molip.app";
 const LegalLocaleOverride = createContext<SupportedLocale | null>(null);
 
 function legalTranslate(locale: SupportedLocale, source: string): string {
@@ -65,15 +69,6 @@ export function resolveLegalPage(pathname: string): LegalPageKind | null {
   if (normalizedPath === "/privacy") return "privacy";
   if (normalizedPath === "/terms") return "terms";
   return null;
-}
-
-function ConfirmationBadge() {
-  const { t: translate } = useLegalI18n();
-  return (
-    <span className="legal-confirmation-badge">
-      {translate("공개 전 확인 필요")}
-    </span>
-  );
 }
 
 function LegalHeader({ active }: { active: LegalPageKind }) {
@@ -131,25 +126,6 @@ function LegalHeader({ active }: { active: LegalPageKind }) {
   );
 }
 
-function ReviewNotice() {
-  const { t: translate } = useLegalI18n();
-  return (
-    <aside className="legal-review-notice" aria-labelledby="legal-review-title">
-      <div>
-        <ConfirmationBadge />
-        <h2 id="legal-review-title">
-          {translate("운영 정보를 채운 뒤 최종 공개해야 합니다.")}
-        </h2>
-      </div>
-      <p>
-        {translate(
-          "이 검토본에는 운영자의 법적 명칭과 주소, 개인정보·고객지원 이메일, Supabase·OpenAI Sites·Google의 실제 계약 법인과 처리 리전, 로그·백업 보존 설정, 최종 시행일 확인이 남아 있습니다. 확인되지 않은 값은 임의로 기재하지 않았습니다.",
-        )}
-      </p>
-    </aside>
-  );
-}
-
 function LegalFooter() {
   const { t: translate } = useLegalI18n();
   return (
@@ -172,15 +148,15 @@ function DocumentMeta() {
   return (
     <dl className="legal-document-meta">
       <div>
-        <dt>{translate("검토 기준일")}</dt>
+        <dt>{translate("최종 수정일")}</dt>
         <dd>
-          <time dateTime={reviewedAt}>2026-07-30</time>
+          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
         </dd>
       </div>
       <div>
         <dt>{translate("시행일")}</dt>
         <dd>
-          <ConfirmationBadge />
+          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
         </dd>
       </div>
     </dl>
@@ -202,27 +178,41 @@ function PrivacyPolicy() {
         <DocumentMeta />
       </header>
 
-      <ReviewNotice />
-
       <section aria-labelledby="privacy-operator">
         <h2 id="privacy-operator">{translate("1. 개인정보처리자")}</h2>
         <dl className="legal-facts">
           <div>
             <dt>{translate("운영자")}</dt>
-            <dd>
-              {translate("법적 명칭과 주소")} <ConfirmationBadge />
-            </dd>
+            <dd>{operatorName}</dd>
           </div>
           <div>
             <dt>{translate("개인정보 문의")}</dt>
             <dd>
-              {translate("개인정보 담당 이메일")} <ConfirmationBadge />
+              <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
             </dd>
           </div>
           <div>
             <dt>{translate("서비스 문의")}</dt>
             <dd>
-              {translate("고객지원 이메일")} <ConfirmationBadge />
+              <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+            </dd>
+          </div>
+          <div>
+            <dt>{translate("공식 서비스")}</dt>
+            <dd>
+              <a href={serviceDomain}>{serviceDomain}</a>
+            </dd>
+          </div>
+          <div>
+            <dt>{translate("운영 국가")}</dt>
+            <dd>{translate("대한민국")}</dd>
+          </div>
+          <div>
+            <dt>{translate("사업장 주소")}</dt>
+            <dd>
+              {translate(
+                "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.",
+              )}
             </dd>
           </div>
         </dl>
@@ -251,7 +241,7 @@ function PrivacyPolicy() {
                 <td>{translate("계정")}</td>
                 <td>
                   {translate(
-                    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.",
+                    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.",
                   )}
                 </td>
                 <td>
@@ -379,14 +369,17 @@ function PrivacyPolicy() {
               <tr>
                 <td>{translate("인프라 접속·오류·보안 기록")}</td>
                 <td>
-                  {translate("최대 90일")} <ConfirmationBadge />
+                  {translate(
+                    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리",
+                  )}
                 </td>
               </tr>
               <tr>
                 <td>{translate("삭제된 데이터의 백업 사본")}</td>
                 <td>
-                  {translate("순환 백업에서 최대 30일")}{" "}
-                  <ConfirmationBadge />
+                  {translate(
+                    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음",
+                  )}
                 </td>
               </tr>
             </tbody>
@@ -405,7 +398,7 @@ function PrivacyPolicy() {
         </h2>
         <p>
           {translate(
-            "서비스 제공을 위해 아래 사업자가 정보를 처리할 수 있습니다. 실제 계약 법인, 프로젝트 리전과 이전 국가를 확인한 뒤 최종 게시본에 반영해야 합니다.",
+            "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.",
           )}
         </p>
         <div
@@ -419,42 +412,61 @@ function PrivacyPolicy() {
               <tr>
                 <th scope="col">{translate("사업자")}</th>
                 <th scope="col">{translate("역할과 처리 정보")}</th>
-                <th scope="col">{translate("확인할 정보")}</th>
+                <th scope="col">{translate("이전 국가·지역")}</th>
+                <th scope="col">{translate("보유 기준")}</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Supabase</td>
+                <td>Supabase Pte. Ltd.</td>
                 <td>
                   {translate(
                     "인증, 데이터베이스와 API 운영: 계정, 서비스 데이터와 기술 정보",
                   )}
                 </td>
                 <td>
-                  {translate("계약 법인·프로젝트 리전")} <ConfirmationBadge />
+                  {translate(
+                    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역",
+                  )}
+                </td>
+                <td>
+                  {translate(
+                    "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용",
+                  )}
                 </td>
               </tr>
               <tr>
-                <td>OpenAI Sites</td>
+                <td>OpenAI OpCo, LLC</td>
                 <td>
                   {translate(
                     "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록",
                   )}
                 </td>
                 <td>
-                  {translate("계약 법인·처리 리전")} <ConfirmationBadge />
+                  {translate(
+                    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음",
+                  )}
+                </td>
+                <td>
+                  {translate(
+                    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간",
+                  )}
                 </td>
               </tr>
               <tr>
-                <td>Google</td>
+                <td>Google LLC</td>
                 <td>
                   {translate(
                     "선택적 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답",
                   )}
                 </td>
                 <td>
-                  {translate("계약·서비스 법인과 처리 지역")}{" "}
-                  <ConfirmationBadge />
+                  {translate("미국 및 Google 데이터센터 운영 지역")}
+                </td>
+                <td>
+                  {translate(
+                    "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제",
+                  )}
                 </td>
               </tr>
             </tbody>
@@ -462,7 +474,7 @@ function PrivacyPolicy() {
         </div>
         <p>
           {translate(
-            "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.",
+            "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.",
           )}
         </p>
       </section>
@@ -500,7 +512,7 @@ function PrivacyPolicy() {
         <h2 id="privacy-security">{translate("9. 파기와 안전성 확보")}</h2>
         <p>
           {translate(
-            "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호하며, 백업 사본은 순환 만료 때 삭제합니다. 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.",
+            "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.",
           )}
         </p>
       </section>
@@ -517,7 +529,7 @@ function PrivacyPolicy() {
       <section aria-labelledby="privacy-contact">
         <h2 id="privacy-contact">{translate("11. 문의와 권리 구제")}</h2>
         <p>
-          {translate("개인정보 문의 이메일")} <ConfirmationBadge />
+          <a href={`mailto:${contactEmail}`}>{contactEmail}</a>{" "}
           {translate(
             "로 권리 요청이나 불만을 보낼 수 있습니다. 운영자는 본인 확인에 필요한 최소 정보만 요청하고 적용 법률의 기한 안에 답변합니다. 이용자는 거주 지역의 개인정보 감독기관에도 도움을 요청할 수 있습니다.",
           )}
@@ -559,13 +571,15 @@ function TermsOfService() {
         <DocumentMeta />
       </header>
 
-      <ReviewNotice />
-
       <section aria-labelledby="terms-operator">
         <h2 id="terms-operator">{translate("1. 운영자와 적용 범위")}</h2>
         <p>
-          {translate("서비스 운영자의 법적 명칭과 주소")}{" "}
-          <ConfirmationBadge />
+          {translate("서비스 운영자는")} {operatorName}
+          {translate(
+            "이며 공식 서비스 주소는",
+          )}
+          {" "}
+          <a href={serviceDomain}>{serviceDomain}</a>
           {translate(
             "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.",
           )}
@@ -614,7 +628,7 @@ function TermsOfService() {
           </li>
           <li>
             {translate(
-              "가입을 완료하면 이 약관과 개인정보 처리방침을 확인하고 동의한 것으로 봅니다.",
+              "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.",
             )}
           </li>
         </ul>
@@ -673,7 +687,7 @@ function TermsOfService() {
         <h2 id="terms-termination">{translate("8. 이용 종료와 계정 삭제")}</h2>
         <p>
           {translate(
-            "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제되고, 백업 사본은 공개 전 확인된 공급자 설정의 순환 기간 후 삭제됩니다. 개별적으로 삭제한 할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.",
+            "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.",
           )}
         </p>
         <p>
@@ -706,7 +720,7 @@ function TermsOfService() {
           {translate("11. 문의, 준거법과 분쟁 해결")}
         </h2>
         <p>
-          {translate("고객지원 이메일")} <ConfirmationBadge />
+          <a href={`mailto:${contactEmail}`}>{contactEmail}</a>{" "}
           {translate(
             "로 문의할 수 있습니다. 이 약관에는 대한민국 법률을 적용하고 분쟁은 민사소송법상 관할 법원에서 해결합니다. 다만 이용자 거주지의 소비자보호·개인정보보호 강행 법률이 더 유리한 권리를 보장하면 그 권리가 우선합니다.",
           )}

@@ -369,6 +369,22 @@
   font-weight: 600;
 }
 
+.legal-consent-shell .secondary-button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-weight: 600;
+}
+
+.legal-consent-shell .auth-panel > p:not(.error) {
+  margin: -4px 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .auth-footnote {
   margin: 18px 0 0;
   color: var(--muted-soft);

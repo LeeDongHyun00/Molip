@@ -152,20 +152,65 @@ test("public API capabilities gate a rolling Roadmap backend release", async () 
     };
     globalThis.fetch = async (url, init) => {
       calls.push({ url: String(url), init });
-      return new Response(JSON.stringify(calls.length === 1
+      const body = calls.length === 1
         ? { status: "ok", server_now: "2026-07-31T00:00:00.000Z" }
-        : {
-          status: "ok",
-          server_now: "2026-07-31T00:00:00.000Z",
-          capabilities: { roadmap: true },
-        }), {
+        : calls.length === 2
+          ? {
+            status: "ok",
+            server_now: "2026-07-31T00:00:00.000Z",
+            capabilities: { roadmap: true },
+          }
+          : calls.length === 3
+            ? {
+              status: "ok",
+              server_now: "2026-07-31T00:00:00.000Z",
+              capabilities: {
+                roadmap: true,
+                roadmap_today: true,
+                roadmap_stage_update: true,
+              },
+            }
+            : calls.length === 4 ? {
+              status: "ok",
+              server_now: "2026-07-31T00:00:00.000Z",
+              capabilities: { roadmap: true, roadmap_today: "yes" },
+            } : {
+              status: "ok",
+              server_now: "2026-07-31T00:00:00.000Z",
+              capabilities: {
+                roadmap: true,
+                roadmap_stage_update: "yes",
+              },
+            };
+      return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     };
 
-    assert.deepEqual(await api.capabilities(), { roadmap: false });
-    assert.deepEqual(await api.capabilities(), { roadmap: true });
+    assert.deepEqual(await api.capabilities(), {
+      roadmap: false,
+      roadmap_today: false,
+      roadmap_stage_update: false,
+    });
+    assert.deepEqual(await api.capabilities(), {
+      roadmap: true,
+      roadmap_today: false,
+      roadmap_stage_update: false,
+    });
+    assert.deepEqual(await api.capabilities(), {
+      roadmap: true,
+      roadmap_today: true,
+      roadmap_stage_update: true,
+    });
+    await assert.rejects(
+      api.capabilities(),
+      /서버가 올바른 JSON 응답을 반환하지 않았습니다/,
+    );
+    await assert.rejects(
+      api.capabilities(),
+      /서버가 올바른 JSON 응답을 반환하지 않았습니다/,
+    );
     assert.equal(
       calls[0].url,
       "https://molip-test.supabase.co/functions/v1/api/api/v1/health",
@@ -1216,6 +1261,9 @@ test("profile responses use rolling-deploy defaults and reject malformed users",
     const legacyProfile = await api.me();
     assert.equal(legacyProfile.user.locale, "ja");
     assert.equal(legacyProfile.user.preferences_initialized, true);
+    assert.equal(legacyProfile.user.consent_required, false);
+    assert.equal(legacyProfile.user.consent_version, null);
+    assert.equal(legacyProfile.user.required_consent_version, "2026-07-30");
 
     const updated = await api.updateLocale("en");
     assert.equal(updated.user.locale, "en");
@@ -1237,6 +1285,64 @@ test("profile responses use rolling-deploy defaults and reject malformed users",
     );
   } finally {
     i18nRuntime.setI18nRuntimeLocale(originalLocale);
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("current legal consent sends the exact version and decodes server status", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  let request;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      request = {
+        url: String(url),
+        method: init.method,
+        body: JSON.parse(init.body),
+      };
+      return new Response(JSON.stringify({
+        user: {
+          id: "user-a",
+          email: "me@example.com",
+          timezone: "Asia/Seoul",
+          locale: "ja",
+          preferences_initialized: true,
+          consent_required: false,
+          consent_version: "2026-07-30",
+          required_consent_version: "2026-07-30",
+          consent_accepted_at: "2026-07-30T03:00:00.000Z",
+        },
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const response = await api.acceptCurrentConsent("ja", {
+      expectedOwnerId: "user-a",
+    });
+
+    assert.equal(
+      new URL(request.url).pathname,
+      "/functions/v1/api/api/v1/auth/me/consent",
+    );
+    assert.equal(request.method, "POST");
+    assert.deepEqual(request.body, {
+      document_version: "2026-07-30",
+      locale: "ja",
+      age_confirmed_14_plus: true,
+      terms_accepted: true,
+      privacy_acknowledged: true,
+    });
+    assert.equal(response.user.consent_required, false);
+    assert.equal(response.user.consent_version, "2026-07-30");
+  } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
   }
@@ -3062,6 +3168,15 @@ test("roadmap views and inline creates keep one canonical task identity", async 
     created_at: "2026-07-30T00:00:00Z",
     updated_at: "2026-07-30T00:00:00Z",
   };
+  const updatedStage = {
+    ...stage,
+    title: "Build and verify",
+    description: "Ship the canonical flow",
+    start_date: "2026-07-30",
+    target_date: "2026-08-15",
+    version: 2,
+    updated_at: "2026-07-30T01:00:00Z",
+  };
   const task = taskResponse({
     id: taskId,
     project_id: projectId,
@@ -3093,6 +3208,15 @@ test("roadmap views and inline creates keep one canonical task identity", async 
           headers: { "content-type": "application/json" },
         });
       }
+      if (
+        String(url).endsWith(`/roadmap/stages/${stageId}`)
+        && init.method === "PATCH"
+      ) {
+        return new Response(JSON.stringify(updatedStage), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
       return new Response(JSON.stringify(task), {
         status: 201,
         headers: { "content-type": "application/json" },
@@ -3105,6 +3229,19 @@ test("roadmap views and inline creates keep one canonical task identity", async 
       { title: "Build", after_stage_id: null },
       "roadmap-stage-key",
     );
+    const editedStage = await api.updateRoadmapStage(
+      stageId,
+      {
+        title: "Build and verify",
+        description: "Ship the canonical flow",
+        start_date: "2026-07-30",
+        target_date: "2026-08-15",
+      },
+      {
+        baseVersion: 1,
+        idempotencyKey: "roadmap-stage-update-key",
+      },
+    );
     const createdTask = await api.createRoadmapTask(
       stageId,
       { title: "Implement navigation" },
@@ -3115,6 +3252,8 @@ test("roadmap views and inline creates keep one canonical task identity", async 
     assert.equal(snapshot.tasks[0].id, taskId);
     assert.equal(snapshot.tasks[0].roadmap_stage_id, stageId);
     assert.equal(createdStage.id, stageId);
+    assert.equal(editedStage.version, 2);
+    assert.equal(editedStage.title, "Build and verify");
     assert.equal(createdTask.id, snapshot.tasks[0].id);
 
     assert.equal(new URL(calls[0].url).pathname.endsWith(
@@ -3129,14 +3268,106 @@ test("roadmap views and inline creates keep one canonical task identity", async 
       title: "Build",
       after_stage_id: null,
     });
-    assert.equal(calls[2].init.method, "POST");
+    assert.equal(calls[2].init.method, "PATCH");
     assert.equal(
       new Headers(calls[2].init.headers).get("idempotency-key"),
-      "roadmap-task-key",
+      "roadmap-stage-update-key",
     );
     assert.deepEqual(JSON.parse(calls[2].init.body), {
+      title: "Build and verify",
+      description: "Ship the canonical flow",
+      start_date: "2026-07-30",
+      target_date: "2026-08-15",
+      base_version: 1,
+    });
+    assert.equal(calls[3].init.method, "POST");
+    assert.equal(
+      new Headers(calls[3].init.headers).get("idempotency-key"),
+      "roadmap-task-key",
+    );
+    assert.deepEqual(JSON.parse(calls[3].init.body), {
       title: "Implement navigation",
     });
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("Today roadmaps return every overlapping project in one canonical response", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const projectIds = [
+    "00000000-0000-4000-8000-000000000030",
+    "00000000-0000-4000-8000-000000000031",
+  ];
+  const stageIds = [
+    "00000000-0000-4000-8000-000000000032",
+    "00000000-0000-4000-8000-000000000033",
+  ];
+  const requestUrls = [];
+  let malformed = false;
+
+  const roadmap = (index) => ({
+    project: {
+      id: projectIds[index],
+      name: index === 0 ? "Web launch" : "Portfolio",
+      color: index === 0 ? "#2563EB" : null,
+    },
+    stages: [{
+      id: stageIds[index],
+      project_id: projectIds[index],
+      title: index === 0 ? "Build" : "Review",
+      description: "",
+      start_date: "2026-07-30",
+      target_date: "2026-08-15",
+      position: 1024,
+      version: 1,
+      created_at: "2026-07-30T00:00:00Z",
+      updated_at: "2026-07-30T00:00:00Z",
+    }],
+    tasks: [taskResponse({
+      id: `00000000-0000-4000-8000-00000000003${4 + index}`,
+      project_id: projectIds[index],
+      roadmap_stage_id: stageIds[index],
+      roadmap_position: 1024,
+      title: index === 0 ? "Implement" : "Polish",
+    })],
+  });
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      requestUrls.push(String(url));
+      const roadmaps = [roadmap(0), roadmap(1)];
+      if (malformed) roadmaps[1] = { ...roadmaps[1], stages: "partial" };
+      return new Response(JSON.stringify({ roadmaps }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const response = await api.todayRoadmaps("2026-08-01");
+    assert.deepEqual(
+      response.roadmaps.map((item) => item.project.id),
+      projectIds,
+    );
+    assert.deepEqual(
+      response.roadmaps.map((item) => item.tasks[0].roadmap_stage_id),
+      stageIds,
+    );
+    const requestUrl = new URL(requestUrls[0]);
+    assert.equal(requestUrl.pathname.endsWith("/roadmap/today"), true);
+    assert.equal(requestUrl.searchParams.get("date"), "2026-08-01");
+
+    malformed = true;
+    await assert.rejects(
+      api.todayRoadmaps("2026-08-01"),
+      /서버가 올바른 JSON 응답을 반환하지 않았습니다/,
+    );
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();

@@ -23,7 +23,44 @@ export const legalMessages: MessageSegment = {
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "Clear tasks. Quiet focus.",
     "검토 기준일": "Reviewed on",
+    "최종 수정일": "Last updated",
     "시행일": "Effective date",
+    "공식 서비스": "Official service",
+    "운영 국가": "Operating country",
+    "대한민국": "South Korea",
+    "사업장 주소": "Business address",
+    "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
+      "This free service is operated by an individual without a separate business location, so no public address is provided. All inquiries and rights requests are accepted at the email above.",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
+      "Supabase Free plan API and database logs: 1 day. OpenAI Sites does not publish a fixed retention period for access logs; they are handled under the hosting agreement and provider policy.",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "The operator creates no separate backups, and the current Supabase Free plan includes neither automatic backups nor point-in-time recovery (PITR).",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "The providers below process information to deliver the service. Transfers occur continuously over encrypted networks when you sign in or use the service.",
+    "이전 국가·지역": "Transfer country or region",
+    "보유 기준": "Retention basis",
+    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
+      "Japan (Tokyo region), Singapore, and provider subprocessor locations",
+    "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
+      "Until the account is deleted or the user requests deletion. On contract termination, the provider's contractual deletion process applies.",
+    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
+      "United States and OpenAI subprocessor locations. ChatGPT Sites does not provide fixed data residency.",
+    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
+      "For the hosting term and the period afterward needed to return or delete data and meet legal obligations.",
+    "미국 및 Google 데이터센터 운영 지역":
+      "United States and locations where Google operates data centers",
+    "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
+      "According to the retention rules for each data type in the Google account and Privacy Policy. Login information received by Molip is deleted when the Molip account is deleted.",
+    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
+      "Processing by Supabase and OpenAI Sites is required to provide the service. Google sign-in is optional and email sign-in is available instead. If you refuse required overseas processing, we cannot provide an account or the service; you can stop the processing by deleting your account in Settings.",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "Data is deleted in a manner designed to make recovery difficult when its retention period ends. Production data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. The operator creates no separate database backups, and any legally retained or security-investigation records are separated from ordinary service data.",
+    "서비스 운영자는": "The service operator is",
+    "이며 공식 서비스 주소는": ", and the official service URL is",
+    "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
+      "Before using the service, you must confirm that you are at least 14 years old, agree to the applicable Terms of Service, and acknowledge the Privacy Policy. The document versions and acceptance time are recorded on your account.",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "You may delete your account at any time in Settings, and a recent sign-in may be required for security. Account and service data are deleted immediately from the production database. The operator creates no separate backups, and the current Supabase Free plan includes neither automatic backups nor PITR. When a project or task is deleted individually, its content and linked focus records are deleted immediately; only minimal content-free deletion identifiers are retained for up to 30 days after deletion. Information required by law or for a security investigation may be retained separately.",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molip processes only the information needed for tasks and focus features. We do not collect user information for advertising, analytics, AI training, or payments.",
     "1. 개인정보처리자": "1. Data controller",
@@ -40,8 +77,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "Information",
     "목적": "Purpose",
     "계정": "Account",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "Email address; password authentication data handled in protected form by the authentication provider; user ID; sign-in provider; time zone; and selected language. The app and task database do not store plaintext passwords. If you choose Google sign-in, Google may provide the account ID, email, name, profile image, and other basic profile information in the authentication response.",
+    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
+      "Email address; password authentication data handled in protected form by the authentication provider; user ID; sign-in provider; time zone; selected language; and the versions and acceptance time of legal documents. The app and task database do not store plaintext passwords. If you choose Google sign-in, Google may provide the account ID, email, name, profile image, and other basic profile information in the authentication response.",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "Registration, authentication, account settings, and cross-device sync",
     "할 일": "Tasks",
@@ -223,7 +260,44 @@ export const legalMessages: MessageSegment = {
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "やることは明確に。集中は静かに。",
     "검토 기준일": "確認基準日",
+    "최종 수정일": "最終更新日",
     "시행일": "施行日",
+    "공식 서비스": "公式サービス",
+    "운영 국가": "運営国",
+    "대한민국": "韓国",
+    "사업장 주소": "事業所住所",
+    "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
+      "本無料サービスは、別個の事業所を置かず個人が運営しているため、公開住所を設けていません。お問い合わせおよび権利行使の請求は、上記メールアドレスで受け付けます。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
+      "Supabase FreeプランのAPI・データベースログは1日。OpenAI Sitesはアクセスログの固定保存期間を公表しておらず、ホスティング契約および提供者のポリシーに従って処理されます。",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "運営者は別途バックアップを作成せず、現在のSupabase Freeプランには自動バックアップおよびポイントインタイムリカバリ（PITR）が含まれません。",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "サービス提供のため、以下の事業者が情報を処理します。移転は、利用者がログインまたはサービスを利用する際に、暗号化されたネットワークを通じて継続的に行われます。",
+    "이전 국가·지역": "移転先の国・地域",
+    "보유 기준": "保存基準",
+    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
+      "日本（東京リージョン）、シンガポール、および提供者の復処理者の所在地域",
+    "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
+      "アカウント削除または利用者からの削除請求まで。契約終了時は、提供者との契約に基づく削除手続が適用されます。",
+    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
+      "米国およびOpenAIの復処理者の所在地域。ChatGPT Sitesは固定されたデータレジデンシーを提供していません。",
+    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
+      "ホスティング契約期間および終了後のデータ返却・削除と法的義務の履行に必要な期間。",
+    "미국 및 Google 데이터센터 운영 지역":
+      "米国およびGoogleがデータセンターを運営する地域",
+    "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
+      "Googleアカウントおよびプライバシーポリシーに定めるデータ種類別の保存基準に従います。Molipが受領したログイン情報は、Molipアカウントの削除時に削除します。",
+    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
+      "SupabaseおよびOpenAI Sitesによる処理は、サービス提供に必要です。Googleログインは任意であり、代わりにメールログインを利用できます。必要な国外処理を拒否した場合、アカウントまたはサービスを提供できません。設定からアカウントを削除することで処理を停止できます。",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "保存期間が終了したデータは、復元が困難な方法で削除します。運用データは、利用者ごとのアクセス制御、認証トークンと入力の検証、通信の暗号化、最小権限によって保護します。運営者は別途データベースのバックアップを作成せず、法的保存またはセキュリティ調査資料は通常のサービスデータから分離します。",
+    "서비스 운영자는": "サービス運営者は",
+    "이며 공식 서비스 주소는": "で、公式サービスURLは",
+    "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
+      "サービス利用前に、14歳以上であることを確認し、適用される利用規約に同意し、プライバシーポリシーを確認する必要があります。同意した文書のバージョンと時刻はアカウントに記録されます。",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "利用者は設定からいつでもアカウントを削除でき、セキュリティのため直近の再ログインが必要となる場合があります。アカウントとサービスデータは運用データベースから直ちに削除されます。運営者は別途バックアップを作成せず、現在のSupabase Freeプランには自動バックアップおよびPITRがありません。個別に削除したプロジェクト・タスクの内容と関連する集中記録は直ちに削除し、内容を含まない最小限の削除処理識別子のみを削除日から最長30日間保存します。法令上の保存またはセキュリティ調査に必要な情報のみ、分離して保存する場合があります。",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molipは、タスクと集中機能に必要な情報のみを取り扱います。広告、分析、AI学習、決済のために利用者情報を収集しません。",
     "1. 개인정보처리자": "1. 個人情報取扱事業者",
@@ -239,8 +313,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "情報",
     "목적": "目的",
     "계정": "アカウント",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "メールアドレス、認証事業者が保護された形式で処理するパスワード認証情報、利用者識別子、ログインプロバイダー、タイムゾーン、選択言語を取り扱います。アプリとタスクデータベースは平文のパスワードを保存しません。Googleログインを選択すると、Googleアカウント識別子、メールアドレス、氏名・プロフィール画像など、認証応答に含まれる基本プロフィール情報が送信される場合があります。",
+    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
+      "メールアドレス、認証事業者が保護された形式で処理するパスワード認証情報、利用者識別子、ログインプロバイダー、タイムゾーン、選択言語、同意した法的文書のバージョンと時刻を取り扱います。アプリとタスクデータベースは平文のパスワードを保存しません。Googleログインを選択すると、Googleアカウント識別子、メールアドレス、氏名・プロフィール画像など、認証応答に含まれる基本プロフィール情報が送信される場合があります。",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "登録、認証、アカウント設定、端末間同期",
     "할 일": "タスク",
@@ -418,7 +492,44 @@ export const legalMessages: MessageSegment = {
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "任务清晰，专注安静。",
     "검토 기준일": "审核日期",
+    "최종 수정일": "最后更新日期",
     "시행일": "生效日期",
+    "공식 서비스": "官方网站",
+    "운영 국가": "运营国家",
+    "대한민국": "韩国",
+    "사업장 주소": "经营地址",
+    "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
+      "本免费服务由个人运营，目前没有单独的经营场所，因此不公开地址。所有咨询与权利请求均通过上述邮箱受理。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
+      "Supabase Free套餐的API与数据库日志保留1天。OpenAI Sites未公开访问日志的固定保存期限；相关日志依据托管合同及服务商政策处理。",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "运营者不另行创建备份；当前Supabase Free套餐不包含自动备份或时间点恢复（PITR）。",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "为提供服务，以下服务商将处理信息。用户登录或使用服务时，相关传输会通过加密网络持续发生。",
+    "이전 국가·지역": "传输国家或地区",
+    "보유 기준": "保存依据",
+    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
+      "日本（东京区域）、新加坡及服务商的子处理者所在地区",
+    "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
+      "保存至账户删除或用户提出删除请求。合同终止时，按照服务商合同规定的删除程序处理。",
+    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
+      "美国及OpenAI子处理者所在地区。ChatGPT Sites不提供固定的数据驻留区域。",
+    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
+      "托管合同期限内，以及终止后返还或删除数据并履行法律义务所需期间。",
+    "미국 및 Google 데이터센터 운영 지역":
+      "美国及Google运营数据中心的地区",
+    "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
+      "按照Google账户及其隐私政策针对各类数据规定的保存标准处理。Molip收到的登录信息将在Molip账户删除时删除。",
+    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
+      "Supabase与OpenAI Sites的处理是提供服务所必需的。Google登录为可选功能，也可改用邮箱登录。若拒绝必要的境外处理，我们将无法提供账户或服务；您可在设置中删除账户以停止处理。",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "保存期限结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌和输入验证、传输加密及最小权限原则保护。运营者不另行创建数据库备份，依法留存或用于安全调查的资料将与一般服务数据分离。",
+    "서비스 운영자는": "服务运营者为",
+    "이며 공식 서비스 주소는": "，官方网站为",
+    "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
+      "使用服务前，用户须确认已满14周岁，同意适用的服务条款，并确认已阅读隐私政策。所同意文件的版本与时间将记录在账户中。",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "用户可随时在设置中删除账户；为保障安全，可能需要近期重新登录。账户与服务数据将立即从生产数据库中删除。运营者不另行创建备份，当前Supabase Free套餐也不包含自动备份或PITR。单独删除的项目、待办内容及其关联专注记录将立即删除，仅将不含内容的最小删除处理标识符自删除日起保留最长30天。依法保存或安全调查所需的信息可被单独保存。",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molip仅处理待办与专注功能所需的信息。我们不会为广告、分析、AI训练或支付而收集用户信息。",
     "1. 개인정보처리자": "1. 个人信息处理者",
@@ -434,8 +545,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "信息",
     "목적": "目的",
     "계정": "账户",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "我们会处理邮箱、由身份验证服务商以受保护形式处理的密码验证信息、用户标识符、登录服务商、时区及所选语言。应用和待办数据库不存储明文密码。选择Google登录时，Google可能会传输账户标识符、邮箱、姓名、头像等认证响应中的基本资料。",
+    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
+      "我们会处理邮箱、由身份验证服务商以受保护形式处理的密码验证信息、用户标识符、登录服务商、时区、所选语言，以及已同意法律文件的版本与时间。应用和待办数据库不存储明文密码。选择Google登录时，Google可能会传输账户标识符、邮箱、姓名、头像等认证响应中的基本资料。",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "注册、身份验证、账户设置及跨设备同步",
     "할 일": "待办",

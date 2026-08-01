@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import React from "react";
@@ -20,6 +21,246 @@ test("the React application renders a visible initial screen", async () => {
     assert.match(markup, /class="loading-shell"/);
     assert.match(markup, /role="status">앱 불러오는 중/);
     assert.doesNotMatch(markup, /style="[^"]*background:\s*(?:#000|black)/i);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("the legal-consent gate renders explicit, independently checkable choices", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { ConsentScreen } = await vite.ssrLoadModule(
+      "/src/components/AuthSurfaces.tsx",
+    );
+    const markup = renderToStaticMarkup(
+      React.createElement(ConsentScreen, {
+        onAccept: async () => undefined,
+        onLogout: async () => undefined,
+      }),
+    );
+
+    assert.match(markup, /id="consent-title">서비스 이용 확인/);
+    assert.equal(markup.match(/type="checkbox"/g)?.length, 3);
+    assert.match(markup, /href="\/terms"/);
+    assert.match(markup, /href="\/privacy"/);
+    assert.match(markup, /동의하고 계속/);
+    assert.match(markup, /disabled=""/);
+    assert.match(markup, />로그아웃</);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("the roadmap shell exposes three views and contextual stage creation", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { RoadmapView } = await vite.ssrLoadModule(
+      "/src/components/RoadmapSurfaces.tsx",
+    );
+    const markup = renderToStaticMarkup(
+      React.createElement(RoadmapView, {
+        userId: "00000000-0000-4000-8000-000000000001",
+        projects: [{
+          id: "00000000-0000-4000-8000-000000000002",
+          name: "Web launch",
+          color: "#2563EB",
+        }],
+        selectedProjectId: "00000000-0000-4000-8000-000000000002",
+        today: "2026-07-30",
+        onProjectChange: () => undefined,
+        onRequestCreateTask: () => undefined,
+        onEditTask: () => undefined,
+        onCompleteTask: () => undefined,
+        onStartTask: () => undefined,
+        currentTimer: null,
+      }),
+    );
+
+    assert.match(markup, /aria-label="로드맵 보기"/);
+    assert.match(markup, />보드</);
+    assert.match(markup, />길</);
+    assert.match(markup, />테이블</);
+    assert.match(markup, />단계 추가</);
+    assert.doesNotMatch(markup, /role="dialog"/);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("roadmap periods surface context on Today and progress counts completed tasks only", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const {
+      activeRoadmapProjects,
+      isRoadmapLoadAbort,
+      roadmapOverallProgress,
+      roadmapProgress,
+      roadmapStageIsActiveOnDate,
+      resolveTodayRoadmapTask,
+    } = await vite.ssrLoadModule("/src/components/RoadmapSurfaces.tsx");
+    assert.deepEqual(roadmapProgress([
+      { completed_at: "2026-07-30T10:00:00.000Z" },
+      { completed_at: null },
+      { completed_at: null },
+    ]), { completed: 1, total: 3, percent: 33 });
+    assert.deepEqual(roadmapOverallProgress([
+      {
+        completed_at: "2026-07-30T10:00:00.000Z",
+        roadmap_stage_id: "00000000-0000-4000-8000-000000000003",
+      },
+      {
+        completed_at: null,
+        roadmap_stage_id: "00000000-0000-4000-8000-000000000003",
+      },
+      {
+        completed_at: "2026-07-30T11:00:00.000Z",
+        roadmap_stage_id: null,
+      },
+    ]), { completed: 1, total: 2, percent: 50 });
+    const { ApiRequestAbortedError } = await vite.ssrLoadModule("/src/api.ts");
+    const { taskScheduleFitsDateBounds } = await vite.ssrLoadModule(
+      "/src/components/TaskSurfaces.tsx",
+    );
+    assert.equal(taskScheduleFitsDateBounds({
+      scheduled_date: "2026-07-30",
+      end_day_offset: 0,
+    }, "2026-07-29", "2026-07-30"), true);
+    assert.equal(taskScheduleFitsDateBounds({
+      scheduled_date: "2026-07-30",
+      end_day_offset: 1,
+    }, "2026-07-29", "2026-07-30"), false);
+    assert.equal(
+      isRoadmapLoadAbort(new ApiRequestAbortedError()),
+      true,
+    );
+    assert.equal(isRoadmapLoadAbort(new Error("network failed")), false);
+    const unresolvedTask = { id: "task-state", version: 2, completed_at: null };
+    const staleCompletedTask = {
+      ...unresolvedTask,
+      version: 1,
+      completed_at: "2026-07-30T10:00:00.000Z",
+    };
+    const optimisticCompletedTask = {
+      ...unresolvedTask,
+      completed_at: "2026-07-30T10:00:00.000Z",
+    };
+    assert.equal(
+      resolveTodayRoadmapTask(unresolvedTask, {
+        [unresolvedTask.id]: staleCompletedTask,
+      }),
+      unresolvedTask,
+    );
+    assert.equal(
+      resolveTodayRoadmapTask(unresolvedTask, {
+        [unresolvedTask.id]: optimisticCompletedTask,
+      }),
+      optimisticCompletedTask,
+    );
+    assert.equal(roadmapStageIsActiveOnDate({
+      start_date: "2026-07-29",
+      target_date: "2026-08-02",
+    }, "2026-07-31"), true);
+    assert.equal(roadmapStageIsActiveOnDate({
+      start_date: "2026-08-01",
+      target_date: "2026-08-02",
+    }, "2026-07-31"), false);
+    const projectA = { id: "project-a", name: "Alpha", color: null };
+    const projectB = { id: "project-b", name: "Beta", color: null };
+    const stage = (id, projectId, title, position, startDate, targetDate) => ({
+      id,
+      project_id: projectId,
+      title,
+      description: "",
+      start_date: startDate,
+      target_date: targetDate,
+      position,
+      version: 1,
+      created_at: "2026-07-01T00:00:00.000Z",
+      updated_at: "2026-07-01T00:00:00.000Z",
+    });
+    const task = (id, projectId, stageId, position, completedAt = null) => ({
+      id,
+      project_id: projectId,
+      roadmap_stage_id: stageId,
+      roadmap_position: position,
+      completed_at: completedAt,
+    });
+    const grouped = activeRoadmapProjects([{
+      project: projectA,
+      stages: [
+        stage("stage-a2", projectA.id, "Build", 1, "2026-07-25", "2026-08-03"),
+        stage("stage-a1", projectA.id, "Design", 2, "2026-07-20", "2026-08-01"),
+      ],
+      tasks: [
+        task("task-a2", projectA.id, "stage-a2", 1),
+        task("task-a1", projectA.id, "stage-a1", 1, "2026-07-30T10:00:00.000Z"),
+      ],
+    }, {
+      project: projectB,
+      stages: [
+        stage("stage-b1", projectB.id, "Launch", 1, "2026-07-30", "2026-08-02"),
+      ],
+      tasks: [task("task-b1", projectB.id, "stage-b1", 1)],
+    }], "2026-07-30");
+    assert.deepEqual(grouped.map((group) => group.project.id), [
+      "project-a",
+      "project-b",
+    ]);
+    assert.deepEqual(grouped[0].stages.map((item) => item.stage.id), [
+      "stage-a1",
+      "stage-a2",
+    ]);
+    assert.equal(grouped[0].tasks.length, 2);
+    assert.equal(grouped[1].stages.length, 1);
+    const appSource = await readFile(
+      new URL("../src/App.tsx", import.meta.url),
+      "utf8",
+    );
+    const roadmapSource = await readFile(
+      new URL("../src/components/RoadmapSurfaces.tsx", import.meta.url),
+      "utf8",
+    );
+    const todayLoaderSource = await readFile(
+      new URL("../src/todayRoadmapLoader.ts", import.meta.url),
+      "utf8",
+    );
+    assert.match(appSource, /<TodayRoadmapFocus/);
+    assert.match(appSource, /<DayPlanner/);
+    assert.match(appSource, /roadmapContent=\{\(/);
+    assert.match(todayLoaderSource, /dependencies\.todayRoadmaps\(request\.date/);
+    assert.match(todayLoaderSource, /const FALLBACK_CONCURRENCY = 3/);
+    assert.match(todayLoaderSource, /const flights = new Map/);
+    assert.doesNotMatch(todayLoaderSource, /Promise\.allSettled/);
+    assert.match(roadmapSource, /className="roadmap-task-focus"/);
+    assert.match(roadmapSource, /void onStartTask\(item\)/);
+    assert.doesNotMatch(roadmapSource, /roadmap-task-delete/);
+    assert.match(roadmapSource, /t\("진행 중인 로드맵"\)/);
+    assert.match(roadmapSource, /roadmapProgress\(resolvedTasks\)/);
+    assert.match(roadmapSource, /className="task-check today-roadmap-task-check"/);
+    assert.match(roadmapSource, /onCompleteTask\(\s*task,\s*event\.target\.checked/);
+    assert.match(appSource, /<TodayRoadmapFocus[\s\S]*?onCompleteTask=\{completeTask\}/);
+    assert.doesNotMatch(roadmapSource, /today-roadmap-percent/);
+    assert.match(appSource, /onRequestCreateTask=\{openRoadmapTaskComposer\}/);
+    assert.match(roadmapSource, /t\("계획일"\)/);
+    assert.match(roadmapSource, /t\("예상 소요"\)/);
+    assert.match(roadmapSource, /capabilities\.roadmap_stage_update/);
+    assert.match(roadmapSource, /aria-current=\{current \? "step"/);
+    assert.match(roadmapSource, /inlineRoadmapPath && selected/);
   } finally {
     await vite.close();
   }
