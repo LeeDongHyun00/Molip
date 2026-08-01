@@ -48,6 +48,25 @@ values
         clock_timestamp()
     );
 
+insert into public.account_consents(
+    user_id,
+    terms_version,
+    privacy_version,
+    locale,
+    age_confirmed_14_plus,
+    terms_accepted,
+    privacy_acknowledged
+)
+values (
+    'a3000000-0000-4000-8000-000000000003',
+    '2026-07-30',
+    '2026-07-30',
+    'en',
+    true,
+    true,
+    true
+);
+
 select set_config('request.jwt.claim.sub', '', true);
 select set_config(
     'request.jwt.claims',
@@ -138,6 +157,16 @@ select is(
     ),
     0::bigint,
     'successful deletion removes the authenticated user'
+);
+
+select is(
+    (
+        select count(*)
+          from public.account_consents
+         where user_id = 'a3000000-0000-4000-8000-000000000003'
+    ),
+    0::bigint,
+    'successful deletion cascades the private legal consent ledger'
 );
 
 select is(

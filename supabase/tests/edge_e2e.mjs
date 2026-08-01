@@ -2315,16 +2315,6 @@ async function main() {
     0,
     "account deletion must remove the product profile",
   );
-  const deletedConsents = await admin
-    .from("account_consents")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", deletionActor.id);
-  assert.ifError(deletedConsents.error);
-  assert.equal(
-    deletedConsents.count,
-    0,
-    "account deletion must remove the legal consent ledger",
-  );
   const survivingAlice = await request(alice, "/auth/me");
   assert.equal(
     survivingAlice.data.user.id,
