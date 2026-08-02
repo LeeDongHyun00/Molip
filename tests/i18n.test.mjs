@@ -97,6 +97,60 @@ test("all locale catalogs have identical keys and placeholders", async () => {
   }
 });
 
+test("introduction locale keys stay aligned and displayed copy has no terminal punctuation", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const { introExampleMessages } = await vite.ssrLoadModule(
+      "/src/locales/introExamples.ts",
+    );
+    const localeKeys = Object.keys(introExampleMessages.en).sort();
+
+    assert.deepEqual(Object.keys(introExampleMessages.ja).sort(), localeKeys);
+    assert.deepEqual(
+      Object.keys(introExampleMessages["zh-CN"]).sort(),
+      localeKeys,
+    );
+
+    const introFiles = [
+      path.join(projectRoot, "src/components/IntroSurface.tsx"),
+      path.join(projectRoot, "src/components/IntroRoadmapExamples.tsx"),
+    ];
+    const introKeys = new Set();
+    for (const file of introFiles) {
+      const source = await readFile(file, "utf8");
+      for (const key of translatedKoreanLiterals(source, file)) {
+        introKeys.add(key);
+      }
+    }
+
+    assert.ok(introKeys.size > 20, "expected substantial localized intro copy");
+    for (const key of introKeys) {
+      const localized = [
+        ["ko", key],
+        ["en", messages.en[key]],
+        ["ja", messages.ja[key]],
+        ["zh-CN", messages["zh-CN"][key]],
+      ];
+      for (const [locale, value] of localized) {
+        assert.equal(typeof value, "string", `${locale} is missing: ${key}`);
+        assert.doesNotMatch(
+          value.trim(),
+          /[.,，。]$/u,
+          `${locale} intro copy ends in punctuation: ${key}`,
+        );
+      }
+    }
+  } finally {
+    await vite.close();
+  }
+});
+
 test("catalog merging rejects divergent duplicates instead of silently overwriting", async () => {
   const vite = await createServer({
     appType: "custom",

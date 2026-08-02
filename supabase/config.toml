@@ -42,6 +42,8 @@ port = 54323
 api_url = "http://127.0.0.1"
 
 [local_smtp]
+# Local-only mail capture for Auth tests. The hosted Google-only product does
+# not depend on this inbox or on the hosted default SMTP service.
 enabled = true
 port = 54324
 
@@ -59,6 +61,9 @@ additional_redirect_urls = ["http://127.0.0.1:3000"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10
+# Keep global signup enabled in both local and hosted Auth. Hosted Google
+# sign-in needs this setting to create a first-time Google user. Provider-level
+# settings decide which login methods may create users.
 enable_signup = true
 enable_anonymous_sign_ins = false
 enable_manual_linking = false
@@ -66,10 +71,15 @@ minimum_password_length = 12
 password_requirements = ""
 
 [auth.email]
+# LOCAL TEST CONTRACT: Edge E2E creates disposable email/password users through
+# local GoTrue. Do not change this to false without replacing those fixtures.
+# The hosted project is configured separately in the Dashboard with the Email
+# provider disabled; this local value must never be read as production policy.
 enable_signup = true
 double_confirm_changes = true
-# Local development intentionally skips confirmation. Configure hosted Auth
-# confirmation and SMTP separately in the Dashboard before a public launch.
+# Local development intentionally skips confirmation and captures mail without
+# external delivery. Hosted Molip is Google-only and keeps Email disabled, so it
+# does not require custom SMTP unless an email-based Auth flow is reintroduced.
 enable_confirmations = false
 secure_password_change = false
 max_frequency = "1s"

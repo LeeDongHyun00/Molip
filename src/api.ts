@@ -13,6 +13,78 @@ import {
   supabaseUrl,
 } from "./supabase";
 
+const GOOGLE_OAUTH_CONSENT_INTENT_KEY = "molip.google-oauth-consent.v1";
+const GOOGLE_OAUTH_CONSENT_INTENT_TTL_MS = 15 * 60 * 1_000;
+
+interface GoogleOAuthConsentIntent {
+  createdAt: number;
+  locale: SupportedLocale;
+  version: string;
+}
+
+function googleOAuthConsentStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isSupportedConsentLocale(value: unknown): value is SupportedLocale {
+  return value === "ko" || value === "en" || value === "ja" || value === "zh-CN";
+}
+
+function rememberGoogleOAuthConsentIntent(locale: SupportedLocale): void {
+  const storage = googleOAuthConsentStorage();
+  if (!storage) return;
+  const intent: GoogleOAuthConsentIntent = {
+    createdAt: Date.now(),
+    locale,
+    version: currentLegalVersion,
+  };
+  try {
+    storage.setItem(GOOGLE_OAUTH_CONSENT_INTENT_KEY, JSON.stringify(intent));
+  } catch {
+    // A blocked sessionStorage falls back to the post-login consent screen.
+  }
+}
+
+function clearGoogleOAuthConsentIntent(): void {
+  try {
+    googleOAuthConsentStorage()?.removeItem(GOOGLE_OAUTH_CONSENT_INTENT_KEY);
+  } catch {
+    // The intent expires naturally when this tab closes.
+  }
+}
+
+function pendingGoogleOAuthConsentLocale(): SupportedLocale | null {
+  const storage = googleOAuthConsentStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(GOOGLE_OAUTH_CONSENT_INTENT_KEY);
+    if (!raw) return null;
+    const intent = JSON.parse(raw) as Partial<GoogleOAuthConsentIntent>;
+    const locale = intent.locale;
+    const createdAt = intent.createdAt;
+    const now = Date.now();
+    const isCurrent = intent.version === currentLegalVersion
+      && isSupportedConsentLocale(locale)
+      && typeof createdAt === "number"
+      && Number.isFinite(createdAt)
+      && createdAt <= now
+      && now - createdAt <= GOOGLE_OAUTH_CONSENT_INTENT_TTL_MS;
+    if (!isCurrent) {
+      storage.removeItem(GOOGLE_OAUTH_CONSENT_INTENT_KEY);
+      return null;
+    }
+    return isSupportedConsentLocale(locale) ? locale : null;
+  } catch {
+    clearGoogleOAuthConsentIntent();
+    return null;
+  }
+}
+
 export interface User {
   id: string;
   email: string;
@@ -1951,22 +2023,6 @@ function mutationHeaders(options: IdempotentRequestOptions): HeadersInit {
 
 export const api = {
   me: profile,
-  async login(
-    email: string,
-    password: string,
-    options: ApiRequestOptions = {},
-  ) {
-    const client = getSupabaseClient();
-    const { data, error } = await client.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) throw authError(t("로그인하지 못했습니다"), error);
-    if (!data.session) {
-      throw new Error(t("로그인 세션을 만들지 못했습니다. 다시 시도해 주세요."));
-    }
-    return profileAfterLogin(options);
-  },
   async loginWithGoogleIdToken(
     token: string,
     nonce: string,
@@ -1991,38 +2047,26 @@ export const api = {
     if (response.user.preferences_initialized) return response;
     return claimInitialPreferences(preferences, options);
   },
-  async loginWithGoogle() {
+  async loginWithGoogle(locale: SupportedLocale) {
     const client = getSupabaseClient();
-    const { data, error } = await client.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) {
-      throw authError(t("Google로 로그인하지 못했습니다"), error);
+    rememberGoogleOAuthConsentIntent(locale);
+    try {
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) {
+        clearGoogleOAuthConsentIntent();
+        throw authError(t("Google로 로그인하지 못했습니다"), error);
+      }
+      return data;
+    } catch (error) {
+      clearGoogleOAuthConsentIntent();
+      throw error;
     }
-    return data;
   },
-  async register(
-    email: string,
-    password: string,
-    timezone: string,
-    locale: SupportedLocale,
-    options: ApiRequestOptions = {},
-  ) {
-    const client = getSupabaseClient();
-    const { data, error } = await client.auth.signUp({
-      email,
-      password,
-      options: { data: { timezone, locale } },
-    });
-    if (error) throw authError(t("계정을 만들지 못했습니다"), error);
-    if (!data.session) {
-      throw new Error(
-        t("계정이 생성되었습니다. 받은 편지함의 확인 링크를 누른 뒤 로그인해 주세요."),
-      );
-    }
-    return profile(options);
-  },
+  pendingGoogleOAuthConsentLocale,
+  clearGoogleOAuthConsentIntent,
   updateMe: (timezone: string, options: ApiRequestOptions = {}) =>
     request<{ user: User }>("/auth/me", {
       method: "PATCH",

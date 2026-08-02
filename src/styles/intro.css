@@ -167,6 +167,11 @@
   animation: intro-spark-breathe 3.6s ease-in-out infinite;
 }
 
+.intro-spark img {
+  width: 24px;
+  height: 24px;
+}
+
 .intro-message h1 {
   display: grid;
   margin-bottom: clamp(28px, 4vh, 52px);

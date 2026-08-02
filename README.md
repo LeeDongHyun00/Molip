@@ -13,7 +13,8 @@ React + Vite (Sites)
 ```
 
 - 프런트엔드: React, TypeScript, Vite
-- 인증: Supabase Auth의 Google OAuth 및 이메일·비밀번호 로그인
+- 인증: 운영은 Supabase Auth의 Google 로그인만 제공하며, 로컬 이메일·비밀번호
+  Auth는 자동화 테스트 전용
 - API: Supabase Edge Function `api`
 - 데이터베이스: Supabase Postgres, 사용자별 Row Level Security(RLS)
 - 운영 배포 소스: `src`, `supabase`, `.openai/hosting.json`
@@ -22,7 +23,7 @@ React + Vite (Sites)
 
 ## 구현 범위
 
-- 계정: 회원가입, 로그인, 로그아웃, 계정 삭제, 사용자 시간대와
+- 계정: Google 회원가입·로그인, 로그아웃, 계정 삭제, 사용자 시간대와
   한국어·영어·일본어·중국어(간체) 표시 언어 동기화
 - 프로젝트: 생성, 조회, 수정, 삭제
 - 할 일: CRUD, 완료·완료 취소, 오늘 보기, 계획 날짜, 시작·종료 또는 duration
@@ -118,6 +119,13 @@ VITE_GOOGLE_CLIENT_ID=<Google Auth Platform의 Web client ID>
 Google Client ID가 있으면 공식 Google Identity Services 팝업과 ID 토큰
 검증을 사용하며, 없으면 Supabase redirect OAuth를 fallback으로 사용합니다.
 
+`supabase/config.toml`의 전역 가입과 이메일 가입은 로컬 Edge E2E가 일회성
+사용자를 만들기 위해 의도적으로 켜 둡니다. 이 설정은 hosted Auth에 적용하는
+운영 정책이 아닙니다. 운영 Supabase는 전역 **Allow new users to sign up**을 켜
+Google 첫 로그인이 사용자를 만들 수 있게 하고, Google provider만 활성화하며
+Email provider는 비활성화합니다. 프런트엔드는 이메일·비밀번호 입력을 제공하지
+않습니다.
+
 ### 2. 프런트엔드 시작
 
 ```bash
@@ -204,14 +212,19 @@ commit만 대상으로, Sites에서 source push → version 저장 → productio
 Auth·secret 값은 [Supabase 설정 문서](docs/SUPABASE.md)를, production의 단일
 배포 순서와 확인 절차는 [배포 문서](docs/DEPLOYMENT.md)를 기준으로 합니다.
 
+현재 Google-only 운영에는 이메일 확인, magic link, 비밀번호 복구를 사용하지
+않으므로 custom SMTP가 필요하지 않습니다. 이메일 기반 Auth를 다시 도입할 때는
+Email provider를 켜기 전에 custom SMTP, 발신 도메인 인증과 rate limit을 먼저
+검토합니다.
+
 ## 보안 원칙
 
 - 브라우저에는 project URL과 publishable key만 넣습니다. publishable key는 공개 가능한 식별 키이며 데이터 보호는 사용자 JWT와 RLS가 담당합니다.
 - secret key, `service_role`, DB 비밀번호, access token은 소스·Vite 환경 변수·로그에 넣지 않습니다.
 - 모든 제품 테이블은 RLS가 켜져 있고 사용자 소유 행만 접근할 수 있어야 합니다.
 - `functions.api.verify_jwt=false`는 인증 생략이 아닙니다. 함수 내부에서 보호
-  경로마다 `auth.getClaims()`로 JWT claims를 검증하고 같은 caller JWT로
-  query/RPC를 실행하므로 RLS가 사용자 행을 제한합니다.
+  경로마다 `auth.getClaims()`로 JWT와 Google-only provider claims를 검증하고
+  같은 caller JWT로 query/RPC를 실행하므로 RLS가 사용자 행을 제한합니다.
 - `ALLOWED_ORIGINS`에는 실제 프런트 origin을 쉼표로 구분해 넣습니다. 운영은
   HTTPS origin을 사용하고, 로컬 검증이 필요하면 `http://localhost:3000`을
   명시적으로 추가합니다. 경로, wildcard, trailing slash는 넣지 않습니다.

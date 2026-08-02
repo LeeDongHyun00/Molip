@@ -74,7 +74,7 @@ test("introduction is visual-first, operable, and separate from authentication",
   }
 });
 
-test("login removes marketing prose while preserving functional and legal text", async () => {
+test("login is Google-only while preserving functional and legal text", async () => {
   const vite = await createServer({
     appType: "custom",
     logLevel: "silent",
@@ -89,7 +89,6 @@ test("login removes marketing prose while preserving functional and legal text",
       React.createElement(AuthScreen, {
         initialError: "",
         onBack: () => undefined,
-        onAuthenticate: async () => undefined,
         onGoogleCredential: async () => undefined,
         onGoogle: async () => undefined,
       }),
@@ -97,10 +96,13 @@ test("login removes marketing prose while preserving functional and legal text",
 
     assert.match(markup, /auth-shell auth-shell-login/);
     assert.match(markup, /id="auth-title"/);
-    assert.match(markup, /type="email"/);
-    assert.match(markup, /type="password"/);
+    assert.match(markup, /Google로 계속하기/);
+    assert.match(markup, /auth-google-consent/);
     assert.match(markup, /href="\/terms"/);
     assert.match(markup, /href="\/privacy"/);
+    assert.doesNotMatch(markup, /type="email"|type="password"/);
+    assert.doesNotMatch(markup, /auth-divider|auth-tabs|또는 이메일로/);
+    assert.doesNotMatch(markup, /계정 만들기/);
     assert.doesNotMatch(markup, /auth-story|auth-focus-preview/);
     assert.doesNotMatch(
       markup,
@@ -139,4 +141,16 @@ test("introduction styles cover touch, responsive layouts, and reduced motion", 
     app,
     /onBack=\{\(\) => \{[\s\S]*?setSessionError\(""\);[\s\S]*?navigateAnonymousSurface\("intro", "replace"\)/,
   );
+  assert.doesNotMatch(app, /onAuthenticate=/);
+  assert.doesNotMatch(app, /async function authenticate\(/);
+  const bootstrapSource = app.slice(
+    app.indexOf("async function bootstrapOwner"),
+    app.indexOf("function openProject"),
+  );
+  assert.match(
+    bootstrapSource,
+    /response\.user\.consent_required[\s\S]*?pendingGoogleOAuthConsentLocale\(\)[\s\S]*?acceptCurrentConsent\(consentLocale[\s\S]*?clearGoogleOAuthConsentIntent\(\)/,
+    "redirect OAuth must consume the already accepted legal intent once",
+  );
+  assert.match(app, /api\.loginWithGoogle\(locale\)/);
 });

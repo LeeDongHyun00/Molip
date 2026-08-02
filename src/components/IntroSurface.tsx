@@ -195,10 +195,12 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
 
       <section className="intro-hero" aria-labelledby="intro-title">
         <div className="intro-message">
-          <span className="intro-spark" aria-hidden="true">✦</span>
+          <span className="intro-spark" aria-hidden="true">
+            <img src="/assets/figma/brand-mark.svg" alt="" />
+          </span>
           <h1 id="intro-title">
             <span>{t("생각을")}</span>
-            <span>{t("실제로.")}</span>
+            <span>{t("실제로")}</span>
           </h1>
           <div className="intro-flow-symbols" aria-hidden="true">
             <span className="intro-symbol intro-symbol-add">
