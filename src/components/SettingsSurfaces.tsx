@@ -99,6 +99,7 @@ export function AccountSettings({
   onUpdate,
   onLocaleChange,
   onDeleteAccount,
+  onDisconnectGpt,
   onLogout,
   logoutDisabled,
 }: {
@@ -107,6 +108,7 @@ export function AccountSettings({
   onUpdate(timezone: string): Promise<void>;
   onLocaleChange(locale: SupportedLocale): Promise<LocalePersistence>;
   onDeleteAccount(): Promise<boolean>;
+  onDisconnectGpt(): Promise<void>;
   onLogout(): void;
   logoutDisabled: boolean;
 }) {
@@ -122,9 +124,13 @@ export function AccountSettings({
   const [languageStatus, setLanguageStatus] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [disconnectingGpt, setDisconnectingGpt] = useState(false);
+  const [gptDisconnectStatus, setGptDisconnectStatus] = useState("");
+  const [gptDisconnectError, setGptDisconnectError] = useState("");
   const timezoneToggleRef = useRef<HTMLButtonElement>(null);
   const languageOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const languageRequestRef = useRef(0);
+  const gptDisconnectRequestRef = useRef(0);
   const currentUserIdRef = useRef(user.id);
   currentUserIdRef.current = user.id;
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
@@ -160,8 +166,12 @@ export function AccountSettings({
 
   useEffect(() => {
     languageRequestRef.current += 1;
+    gptDisconnectRequestRef.current += 1;
     setSubmittedLocale(null);
     setLanguageStatus("");
+    setDisconnectingGpt(false);
+    setGptDisconnectStatus("");
+    setGptDisconnectError("");
   }, [user.id]);
 
   useEffect(() => {
@@ -235,6 +245,44 @@ export function AccountSettings({
     window.requestAnimationFrame(() => {
       deleteTriggerRef.current?.focus({ preventScroll: true });
     });
+  }
+
+  async function disconnectGpt() {
+    if (busy || disconnectingGpt) return;
+    const requestNumber = ++gptDisconnectRequestRef.current;
+    const ownerId = user.id;
+    setDisconnectingGpt(true);
+    setGptDisconnectStatus("");
+    setGptDisconnectError("");
+    try {
+      await onDisconnectGpt();
+      if (
+        gptDisconnectRequestRef.current !== requestNumber
+        || currentUserIdRef.current !== ownerId
+      ) {
+        return;
+      }
+      setGptDisconnectStatus(t("GPT 연결을 해제했습니다."));
+    } catch (nextError) {
+      if (
+        gptDisconnectRequestRef.current !== requestNumber
+        || currentUserIdRef.current !== ownerId
+      ) {
+        return;
+      }
+      setGptDisconnectError(
+        nextError instanceof Error
+          ? nextError.message
+          : t("GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요."),
+      );
+    } finally {
+      if (
+        gptDisconnectRequestRef.current === requestNumber
+        && currentUserIdRef.current === ownerId
+      ) {
+        setDisconnectingGpt(false);
+      }
+    }
   }
 
   function keepDeleteDialogFocus(
@@ -558,6 +606,47 @@ export function AccountSettings({
             <span aria-hidden="true">›</span>
           </a>
         </nav>
+      </section>
+
+      <section
+        className="settings-group"
+        aria-labelledby="settings-gpt-connection-title"
+      >
+        <h2 id="settings-gpt-connection-title">{t("GPT 연결")}</h2>
+        <div className="settings-list">
+          <div className="settings-row">
+            <span className="settings-row-copy">
+              <strong>Molip Roadmap GPT</strong>
+              <small id="settings-gpt-connection-description">
+                {t(
+                  "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.",
+                )}
+              </small>
+            </span>
+            <button
+              className="settings-inline-button settings-disconnect-gpt-button"
+              type="button"
+              aria-describedby="settings-gpt-connection-description"
+              disabled={busy || disconnectingGpt}
+              onClick={() => void disconnectGpt()}
+            >
+              {disconnectingGpt ? t("해제 중…") : t("GPT 연결 해제")}
+            </button>
+          </div>
+        </div>
+        <p
+          className="settings-connection-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {gptDisconnectStatus}
+        </p>
+        {gptDisconnectError ? (
+          <p className="settings-connection-error" role="alert">
+            {gptDisconnectError}
+          </p>
+        ) : null}
       </section>
 
       <section

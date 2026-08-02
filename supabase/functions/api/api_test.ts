@@ -18,6 +18,7 @@ import {
   dateValue,
   drainRequestBody,
   idempotencyKey,
+  type JsonObject,
   localeValue,
   localTimeValue,
   MAX_JSON_BODY_BYTES,
@@ -26,6 +27,30 @@ import {
   timezoneValue,
   uuidValue,
 } from "../_shared/validation.ts";
+import {
+  gptRoadmapImportKey,
+  parseGptRoadmapImport,
+  parseGptRoadmapImportResponse,
+} from "./gpt-roadmap.ts";
+import {
+  approvalRedirect,
+  authorizationIdResponse,
+  denialRedirect,
+  executeOAuthTokenGrant,
+  mapOAuthAccessDatabaseError,
+  mapOAuthTokenDatabaseError,
+  normalizeOAuthTokenError,
+  OAuthError,
+  opaqueAccessToken,
+  parseOAuthAuthorizationDetails,
+  parseOAuthAuthorizationRequest,
+  parseOAuthTokenRequest,
+  parseOAuthTokenResponse,
+} from "./oauth-broker.ts";
+import {
+  parseOAuthGrantRevocationResponse,
+  requireEmptyOAuthGrantRevokeBody,
+} from "./oauth-grant-revoke.ts";
 
 function assert(
   condition: unknown,
@@ -53,6 +78,59 @@ function assertApiError(
     return;
   }
   throw new Error("expected callback to throw");
+}
+
+function assertOAuthError(
+  error: unknown,
+  status: number,
+  code: string,
+): asserts error is OAuthError {
+  assert(error instanceof OAuthError, "expected OAuthError");
+  assert(
+    error.status === status,
+    `expected status ${status}, got ${error.status}`,
+  );
+  assert(
+    error.errorCode === code,
+    `expected code ${code}, got ${error.errorCode}`,
+  );
+}
+
+async function assertOAuthRejection(
+  promise: Promise<unknown>,
+  status: number,
+  code: string,
+): Promise<void> {
+  try {
+    await promise;
+  } catch (error) {
+    assertOAuthError(error, status, code);
+    return;
+  }
+  throw new Error("expected promise to reject");
+}
+
+function tokenRequest(
+  body: URLSearchParams,
+  authorization?: string,
+): Request {
+  return new Request("https://api.example.com/api/v1/oauth/token", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(authorization === undefined ? {} : { authorization }),
+    },
+    body,
+  });
+}
+
+function basicClientAuthorization(
+  clientId: string,
+  clientSecret: string,
+): string {
+  return `Basic ${
+    btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)
+  }`;
 }
 
 function providerClaims(
@@ -169,6 +247,663 @@ Deno.test("idempotency key is required and constrained", () => {
     headers: { "idempotency-key": "request-123" },
   });
   assert(idempotencyKey(request) === "request-123");
+});
+
+Deno.test("GPT roadmap import parser applies canonical defaults", () => {
+  const parsed = parseGptRoadmapImport({
+    request_id: "gpt-request-123",
+    project: { name: "  Launch Molip  " },
+    stages: [{
+      title: "  Prepare  ",
+      tasks: [{ title: "  Publish  " }],
+    }],
+  });
+
+  assert(parsed.requestId === "gpt-request-123");
+  const project = parsed.payload.project as JsonObject;
+  assert(project.name === "Launch Molip");
+  assert(project.color === null);
+  const stages = parsed.payload.stages as JsonObject[];
+  assert(stages.length === 1);
+  assert(stages[0].title === "Prepare");
+  assert(stages[0].description === "");
+  assert(stages[0].start_date === null);
+  assert(stages[0].target_date === null);
+  const tasks = stages[0].tasks as JsonObject[];
+  assert(tasks[0].title === "Publish");
+  assert(tasks[0].notes === "");
+  assert(tasks[0].estimate_minutes === 0);
+  assert(tasks[0].priority === 2);
+  assert(tasks[0].scheduled_date === null);
+});
+
+Deno.test("GPT roadmap import parser rejects unsupported and oversized input", () => {
+  const base = {
+    request_id: "gpt-request-123",
+    project: { name: "Launch Molip" },
+    stages: [{ title: "Prepare", tasks: [{ title: "Publish" }] }],
+  };
+  assertApiError(
+    () => parseGptRoadmapImport({ ...base, unexpected: true }),
+    422,
+    "validation_error",
+  );
+  assertApiError(
+    () => parseGptRoadmapImport({ ...base, request_id: "has space" }),
+    422,
+    "validation_error",
+  );
+  assertApiError(
+    () =>
+      parseGptRoadmapImport({
+        ...base,
+        stages: [{
+          title: "Prepare",
+          tasks: [{ title: "Publish", unexpected: true }],
+        }],
+      }),
+    422,
+    "validation_error",
+  );
+  assertApiError(
+    () =>
+      parseGptRoadmapImport({
+        ...base,
+        stages: [{
+          title: "Prepare",
+          tasks: Array.from({ length: 26 }, (_, index) => ({
+            title: `Task ${index}`,
+          })),
+        }],
+      }),
+    422,
+    "validation_error",
+  );
+  assertApiError(
+    () =>
+      parseGptRoadmapImport({
+        ...base,
+        stages: Array.from({ length: 5 }, (_, stageIndex) => ({
+          title: `Stage ${stageIndex}`,
+          tasks: Array.from({ length: 25 }, (_, taskIndex) => ({
+            title: `Task ${taskIndex}`,
+          })),
+        })),
+      }),
+    422,
+    "validation_error",
+  );
+});
+
+Deno.test("GPT roadmap import parser enforces roadmap date bounds", () => {
+  assertApiError(
+    () =>
+      parseGptRoadmapImport({
+        request_id: "gpt-request-123",
+        project: { name: "Launch Molip" },
+        stages: [{
+          title: "Prepare",
+          start_date: "2026-08-10",
+          target_date: "2026-08-01",
+          tasks: [{ title: "Publish" }],
+        }],
+      }),
+    422,
+    "validation_error",
+  );
+  assertApiError(
+    () =>
+      parseGptRoadmapImport({
+        request_id: "gpt-request-123",
+        project: { name: "Launch Molip" },
+        stages: [{
+          title: "Prepare",
+          start_date: "2026-08-01",
+          target_date: "2026-08-10",
+          tasks: [{
+            title: "Publish",
+            scheduled_date: "2026-08-11",
+          }],
+        }],
+      }),
+    422,
+    "validation_error",
+  );
+});
+
+Deno.test("GPT roadmap import uses request_id as its idempotency key", () => {
+  const requestId = "gpt-request-123";
+  assert(
+    gptRoadmapImportKey(new Request("http://localhost"), requestId) ===
+      requestId,
+  );
+  assert(
+    gptRoadmapImportKey(
+      new Request("http://localhost", {
+        headers: { "idempotency-key": requestId },
+      }),
+      requestId,
+    ) === requestId,
+  );
+  assertApiError(
+    () =>
+      gptRoadmapImportKey(
+        new Request("http://localhost", {
+          headers: { "idempotency-key": "different-request" },
+        }),
+        requestId,
+      ),
+    422,
+    "validation_error",
+  );
+});
+
+Deno.test("GPT roadmap import response excludes task content and internals", () => {
+  const response = parseGptRoadmapImportResponse({
+    project: {
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "Launch Molip",
+      color: null,
+    },
+    created: { stages: 2, tasks: 8 },
+  });
+  assert(response.project.name === "Launch Molip");
+  assert(response.created.stages === 2);
+  assert(response.created.tasks === 8);
+  assertApiError(
+    () =>
+      parseGptRoadmapImportResponse({
+        ...response,
+        access_token_hash: "must-not-leak",
+      }),
+    500,
+    "internal_error",
+  );
+});
+
+Deno.test("GPT roadmap import rate limits map to a retryable response", () => {
+  const error = databaseError({
+    code: "P0001",
+    message:
+      "MOLIP_RATE_LIMIT: At most 10 roadmap imports are allowed per hour",
+  });
+  assert(error.status === 429);
+  assert(error.code === "rate_limited");
+  assert(new Headers(error.headers).get("retry-after") === "3600");
+});
+
+Deno.test("OAuth authorization parser accepts exact scope and optional S256 PKCE", () => {
+  const url = new URL("https://api.example.com/api/v1/oauth/authorize");
+  url.searchParams.set("client_id", "molip-gpt-client");
+  url.searchParams.set("redirect_uri", "https://chat.openai.com/aip/callback");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("state", "opaque-state");
+  url.searchParams.set("scope", "roadmap.write");
+  url.searchParams.set("code_challenge", "A".repeat(43));
+  url.searchParams.set("code_challenge_method", "S256");
+
+  const parsed = parseOAuthAuthorizationRequest(url);
+  assert(parsed.clientId === "molip-gpt-client");
+  assert(parsed.scope === "roadmap.write");
+  assert(parsed.codeChallenge === "A".repeat(43));
+  assert(parsed.codeChallengeMethod === "S256");
+
+  url.searchParams.delete("code_challenge");
+  url.searchParams.delete("code_challenge_method");
+  const withoutPkce = parseOAuthAuthorizationRequest(url);
+  assert(withoutPkce.codeChallenge === null);
+  assert(withoutPkce.codeChallengeMethod === null);
+});
+
+Deno.test("OAuth authorization parser rejects redirect, scope, and PKCE confusion", () => {
+  const validUrl = () => {
+    const url = new URL("https://api.example.com/api/v1/oauth/authorize");
+    url.searchParams.set("client_id", "molip-gpt-client");
+    url.searchParams.set(
+      "redirect_uri",
+      "https://chat.openai.com/aip/callback",
+    );
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("state", "opaque-state");
+    url.searchParams.set("scope", "roadmap.write");
+    return url;
+  };
+
+  const insecure = validUrl();
+  insecure.searchParams.set("redirect_uri", "http://chat.openai.com/callback");
+  assertApiError(
+    () => parseOAuthAuthorizationRequest(insecure),
+    422,
+    "validation_error",
+  );
+
+  const wrongScope = validUrl();
+  wrongScope.searchParams.set("scope", "profile roadmap.write");
+  assertApiError(
+    () => parseOAuthAuthorizationRequest(wrongScope),
+    422,
+    "validation_error",
+  );
+
+  const partialPkce = validUrl();
+  partialPkce.searchParams.set("code_challenge", "A".repeat(43));
+  assertApiError(
+    () => parseOAuthAuthorizationRequest(partialPkce),
+    422,
+    "validation_error",
+  );
+
+  const duplicate = validUrl();
+  duplicate.searchParams.append("client_id", "other-client");
+  assertApiError(
+    () => parseOAuthAuthorizationRequest(duplicate),
+    422,
+    "validation_error",
+  );
+});
+
+Deno.test("OAuth token parser supports Basic authorization_code with PKCE", async () => {
+  const clientId = "molip-gpt-client";
+  const clientSecret = "client-secret-value-123456";
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: clientId,
+    code: "a".repeat(32),
+    redirect_uri: "https://chat.openai.com/aip/callback",
+    code_verifier: "v".repeat(43),
+  });
+  const grant = await parseOAuthTokenRequest(
+    tokenRequest(body, basicClientAuthorization(clientId, clientSecret)),
+  );
+  assert(grant.grantType === "authorization_code");
+  assert(grant.credentials.clientId === clientId);
+  assert(grant.credentials.clientSecret === clientSecret);
+  assert(grant.codeVerifier === "v".repeat(43));
+});
+
+Deno.test("OAuth token parser supports client_secret_post refresh rotation", async () => {
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    client_id: "molip-gpt-client",
+    client_secret: "client-secret-value-123456",
+    refresh_token: "r".repeat(32),
+    scope: "roadmap.write",
+  });
+  const grant = await parseOAuthTokenRequest(tokenRequest(body));
+  assert(grant.grantType === "refresh_token");
+  assert(grant.refreshToken === "r".repeat(32));
+  assert(grant.scope === "roadmap.write");
+});
+
+Deno.test("OAuth token execution records a rate-limit attempt before exchange", async () => {
+  const clientId = "molip-gpt-client";
+  const clientSecret = "client-secret-value-123456";
+  const code = "a".repeat(32);
+  const redirectUri = "https://chat.openai.com/aip/callback";
+  const grant = await parseOAuthTokenRequest(tokenRequest(
+    new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      redirect_uri: redirectUri,
+    }),
+  ));
+  const calls: Array<{
+    name: string;
+    args: Record<string, unknown>;
+  }> = [];
+
+  const response = await executeOAuthTokenGrant(
+    grant,
+    (name, args) => {
+      calls.push({ name, args });
+      if (name === "api_oauth_record_token_attempt") {
+        return Promise.resolve({ data: null, error: null });
+      }
+      return Promise.resolve({
+        data: {
+          access_token: "a".repeat(32),
+          refresh_token: "r".repeat(32),
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: "roadmap.write",
+        },
+        error: null,
+      });
+    },
+  );
+
+  assert(calls.length === 2);
+  assert(calls[0].name === "api_oauth_record_token_attempt");
+  assert(Object.keys(calls[0].args).length === 2);
+  assert(calls[0].args.client_id === clientId);
+  assert(calls[0].args.client_secret === clientSecret);
+  assert(calls[1].name === "api_oauth_exchange_authorization_code");
+  assert(calls[1].args.client_secret === clientSecret);
+  assert(calls[1].args.code === code);
+  assert(calls[1].args.redirect_uri === redirectUri);
+  assert(response.access_token === "a".repeat(32));
+});
+
+Deno.test("OAuth token execution records a rate-limit attempt before refresh", async () => {
+  const grant = await parseOAuthTokenRequest(tokenRequest(
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: "molip-gpt-client",
+      client_secret: "client-secret-value-123456",
+      refresh_token: "r".repeat(32),
+      scope: "roadmap.write",
+    }),
+  ));
+  const calls: string[] = [];
+
+  await executeOAuthTokenGrant(grant, (name) => {
+    calls.push(name);
+    return Promise.resolve(
+      name === "api_oauth_record_token_attempt"
+        ? { data: null, error: null }
+        : {
+          data: {
+            access_token: "a".repeat(32),
+            refresh_token: "n".repeat(32),
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: "roadmap.write",
+          },
+          error: null,
+        },
+    );
+  });
+
+  assert(calls.length === 2);
+  assert(calls[0] === "api_oauth_record_token_attempt");
+  assert(calls[1] === "api_oauth_refresh_access_token");
+});
+
+Deno.test("OAuth token rate limit stops issuance with a retryable 429", async () => {
+  const grant = await parseOAuthTokenRequest(tokenRequest(
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: "molip-gpt-client",
+      client_secret: "client-secret-value-123456",
+      refresh_token: "r".repeat(32),
+    }),
+  ));
+  const calls: string[] = [];
+
+  try {
+    await executeOAuthTokenGrant(grant, (name) => {
+      calls.push(name);
+      return Promise.resolve({
+        data: null,
+        error: {
+          code: "P0001",
+          message: "MOLIP_OAUTH_RATE_LIMIT: private database context",
+        },
+      });
+    });
+  } catch (error) {
+    assertOAuthError(error, 429, "temporarily_unavailable");
+    assert(
+      new Headers(error.headers).get("retry-after") === "60",
+      "rate limit must include Retry-After: 60",
+    );
+    assert(!error.message.includes("private database context"));
+    assert(calls.length === 1);
+    assert(calls[0] === "api_oauth_record_token_attempt");
+    return;
+  }
+  throw new Error("expected token rate limit to reject issuance");
+});
+
+Deno.test("OAuth token issuance fails closed on rate-limit contract drift", async () => {
+  const grant = await parseOAuthTokenRequest(tokenRequest(
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: "molip-gpt-client",
+      client_secret: "client-secret-value-123456",
+      refresh_token: "r".repeat(32),
+    }),
+  ));
+  const calls: string[] = [];
+
+  try {
+    await executeOAuthTokenGrant(grant, (name) => {
+      calls.push(name);
+      return Promise.resolve({ data: { unexpected: true }, error: null });
+    });
+  } catch (error) {
+    assert(error instanceof ApiError);
+    assert(error.status === 500);
+    assert(error.code === "internal_error");
+    assert(calls.length === 1);
+    assert(calls[0] === "api_oauth_record_token_attempt");
+    return;
+  }
+  throw new Error("expected rate-limit response drift to stop token issuance");
+});
+
+Deno.test("OAuth token parser rejects mixed credentials and malformed grants", async () => {
+  const mismatch = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: "different-client",
+    code: "a".repeat(32),
+    redirect_uri: "https://chat.openai.com/aip/callback",
+  });
+  await assertOAuthRejection(
+    parseOAuthTokenRequest(
+      tokenRequest(
+        mismatch,
+        basicClientAuthorization(
+          "molip-gpt-client",
+          "client-secret-value-123456",
+        ),
+      ),
+    ),
+    401,
+    "invalid_client",
+  );
+
+  const incompatible = new URLSearchParams({
+    grant_type: "refresh_token",
+    client_id: "molip-gpt-client",
+    client_secret: "client-secret-value-123456",
+    refresh_token: "r".repeat(32),
+    code: "a".repeat(32),
+  });
+  await assertOAuthRejection(
+    parseOAuthTokenRequest(tokenRequest(incompatible)),
+    400,
+    "invalid_request",
+  );
+
+  const unsupported = new URLSearchParams({
+    grant_type: "client_credentials",
+    client_id: "molip-gpt-client",
+    client_secret: "client-secret-value-123456",
+  });
+  await assertOAuthRejection(
+    parseOAuthTokenRequest(tokenRequest(unsupported)),
+    400,
+    "unsupported_grant_type",
+  );
+});
+
+Deno.test("OAuth broker validates one-time response shapes and callback redirects", () => {
+  const authorizationId = "11111111-1111-4111-8111-111111111111";
+  assert(
+    authorizationIdResponse({ authorization_id: authorizationId }) ===
+      authorizationId,
+  );
+  const details = parseOAuthAuthorizationDetails({
+    authorization_id: authorizationId,
+    client: {
+      id: "molip-gpt-client",
+      name: "Molip Roadmap",
+      uri: "https://www.molip.app",
+      logo_uri: null,
+    },
+    user: {
+      id: "22222222-2222-4222-8222-222222222222",
+      email: "owner@example.com",
+    },
+    scope: "roadmap.write",
+    redirect_uri: "https://chat.openai.com/aip/callback",
+  });
+  assert(details.client.name === "Molip Roadmap");
+
+  const approved = new URL(approvalRedirect({
+    redirect_uri: "https://chat.openai.com/aip/callback?source=molip",
+    code: "c".repeat(32),
+    state: "opaque-state",
+  }, "https://chat.openai.com/aip/callback?source=molip"));
+  assert(approved.searchParams.get("source") === "molip");
+  assert(approved.searchParams.get("code") === "c".repeat(32));
+  assert(approved.searchParams.get("state") === "opaque-state");
+
+  const denied = new URL(denialRedirect({
+    redirect_uri: "https://chat.openai.com/aip/callback",
+    state: "opaque-state",
+  }, "https://chat.openai.com/aip/callback"));
+  assert(denied.searchParams.get("error") === "access_denied");
+  assert(denied.searchParams.get("state") === "opaque-state");
+
+  assertApiError(
+    () =>
+      approvalRedirect({
+        redirect_uri: "https://attacker.example/callback",
+        code: "c".repeat(32),
+        state: "opaque-state",
+      }, "https://chat.openai.com/aip/callback"),
+    500,
+    "internal_error",
+  );
+});
+
+Deno.test("OAuth broker validates opaque tokens and maps secret-safe errors", () => {
+  const accessToken = "t".repeat(32);
+  assert(
+    opaqueAccessToken(
+      new Request("https://api.example.com/gpt/roadmaps", {
+        headers: { authorization: `Bearer ${accessToken}` },
+      }),
+    ) === accessToken,
+  );
+  assertApiError(
+    () => opaqueAccessToken(new Request("https://api.example.com")),
+    401,
+    "invalid_token",
+  );
+
+  const tokenError = mapOAuthTokenDatabaseError({
+    code: "P0001",
+    message: "MOLIP_OAUTH_INVALID_GRANT: private database context",
+  });
+  assertOAuthError(tokenError, 400, "invalid_grant");
+  assert(!tokenError.message.includes("private database context"));
+
+  const accessError = mapOAuthAccessDatabaseError({
+    code: "P0001",
+    message: "MOLIP_OAUTH_INVALID_TOKEN: private token hash context",
+  });
+  assert(accessError.status === 401);
+  assert(accessError.code === "invalid_token");
+  assert(!accessError.message.includes("private token hash context"));
+
+  const unexpected = normalizeOAuthTokenError(
+    new Error("PRIVATE_CLIENT_SECRET_AND_TOKEN"),
+  );
+  assertOAuthError(unexpected, 503, "temporarily_unavailable");
+  assert(new Headers(unexpected.headers).get("retry-after") === "3");
+  assert(!unexpected.message.includes("PRIVATE_CLIENT_SECRET_AND_TOKEN"));
+});
+
+Deno.test("OAuth token response is exact and includes rotated opaque tokens", () => {
+  const response = parseOAuthTokenResponse({
+    access_token: "a".repeat(32),
+    refresh_token: "r".repeat(32),
+    token_type: "Bearer",
+    expires_in: 3600,
+    scope: "roadmap.write",
+  });
+  assert(response.access_token === "a".repeat(32));
+  assert(response.refresh_token === "r".repeat(32));
+  assert(response.expires_in === 3600);
+  assertApiError(
+    () =>
+      parseOAuthTokenResponse({
+        ...response,
+        internal_token_hash: "must-not-leak",
+      }),
+    500,
+    "internal_error",
+  );
+
+  let replayMarkerRejected = false;
+  try {
+    parseOAuthTokenResponse({ error: "invalid_grant" });
+  } catch (error) {
+    assertOAuthError(error, 400, "invalid_grant");
+    replayMarkerRejected = true;
+  }
+  assert(replayMarkerRejected);
+  assertApiError(
+    () =>
+      parseOAuthTokenResponse({
+        error: "invalid_grant",
+        internal_grant_id: "must-not-leak",
+      }),
+    500,
+    "internal_error",
+  );
+});
+
+Deno.test("OAuth all-grant revocation requires an empty body and exact response", async () => {
+  await requireEmptyOAuthGrantRevokeBody(
+    new Request("https://api.example.com/api/v1/oauth/grants/revoke", {
+      method: "POST",
+    }),
+  );
+  await requireEmptyOAuthGrantRevokeBody(
+    new Request("https://api.example.com/api/v1/oauth/grants/revoke", {
+      method: "POST",
+      body: new Uint8Array(),
+    }),
+  );
+
+  const nonEmpty = new Request(
+    "https://api.example.com/api/v1/oauth/grants/revoke",
+    { method: "POST", body: "{}" },
+  );
+  let rejection: unknown;
+  try {
+    await requireEmptyOAuthGrantRevokeBody(nonEmpty);
+  } catch (error) {
+    rejection = error;
+  }
+  assert(rejection instanceof ApiError);
+  assert(rejection.status === 422);
+  assert(rejection.code === "validation_error");
+  assert(nonEmpty.bodyUsed, "a rejected request body must be fully drained");
+
+  assert(
+    parseOAuthGrantRevocationResponse({ disconnected: true }).disconnected ===
+      true,
+  );
+  for (
+    const malformed of [
+      { disconnected: false },
+      { disconnected: true, unexpected: true },
+      null,
+    ]
+  ) {
+    assertApiError(
+      () => parseOAuthGrantRevocationResponse(malformed),
+      500,
+      "internal_error",
+    );
+  }
 });
 
 Deno.test("JSON reader rejects a non-object request body", async () => {
@@ -497,6 +1232,19 @@ Deno.test({
       assert(
         response.headers.get("access-control-expose-headers") ===
           "x-request-id, retry-after",
+      );
+
+      const serverToServer = createRequestContext(
+        new Request("https://edge.example.com"),
+      );
+      requireAllowedOrigin(serverToServer);
+      const serverResponse = jsonResponse(serverToServer, { ok: true });
+      assert(
+        serverResponse.headers.get("access-control-allow-origin") === null,
+      );
+      assert(
+        serverResponse.headers.get("access-control-allow-credentials") ===
+          null,
       );
 
       const disallowed = createRequestContext(

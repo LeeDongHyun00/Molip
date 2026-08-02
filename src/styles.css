@@ -10,3 +10,237 @@
 @import "./styles/states-responsive.css";
 @import "./styles/refinements.css";
 @import "./styles/mobile-polish.css";
+
+/* GPT Store OAuth consent */
+
+.oauth-consent-panel {
+  z-index: 1;
+  width: min(100%, 560px);
+  max-height: calc(100svh - clamp(36px, 8vw, 104px));
+  overflow-y: auto;
+  padding: clamp(30px, 5vw, 48px);
+  background: rgba(255, 254, 250, 0.94);
+}
+
+.auth-shell-login .oauth-consent-panel h1 {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.oauth-consent-panel h1:focus {
+  outline: none;
+}
+
+.oauth-consent-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 30px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+}
+
+.oauth-consent-panel > .eyebrow {
+  margin-bottom: 8px;
+  color: var(--focus-deep);
+}
+
+.oauth-consent-lead {
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.oauth-client-summary {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.oauth-client-summary > img {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  object-fit: contain;
+}
+
+.oauth-client-summary > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.oauth-client-summary strong {
+  font-size: 16px;
+}
+
+.oauth-client-summary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.oauth-consent-details {
+  display: grid;
+  margin: 18px 0;
+  border-block: 1px solid var(--line);
+}
+
+.oauth-consent-details > div {
+  display: grid;
+  grid-template-columns: minmax(112px, 0.38fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 13px 2px;
+}
+
+.oauth-consent-details > div + div {
+  border-top: 1px solid var(--line);
+}
+
+.oauth-consent-details dt,
+.oauth-consent-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.oauth-consent-details dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.oauth-consent-details dd {
+  color: var(--ink);
+}
+
+.oauth-consent-details ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.oauth-consent-details li {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--focus-soft);
+  color: var(--focus-deep);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.oauth-consent-notice {
+  margin-bottom: 18px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.oauth-consent-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.oauth-consent-actions button,
+.oauth-consent-state > button {
+  min-height: 48px;
+  border-radius: 10px;
+  font-weight: 650;
+}
+
+.oauth-consent-actions .secondary-button {
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.oauth-consent-actions .secondary-button:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+.oauth-other-account {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.oauth-other-account:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-soft);
+}
+
+.oauth-consent-legal {
+  margin: 14px 0 0;
+  color: var(--muted-soft);
+  text-align: center;
+  font-size: 11px;
+}
+
+.oauth-consent-legal a,
+.oauth-home-link {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.oauth-consent-state {
+  text-align: center;
+}
+
+.auth-shell-login .oauth-consent-state h1 {
+  text-align: center;
+}
+
+.oauth-consent-state > p:not(.error) {
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.oauth-consent-state > button,
+.oauth-home-link {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.oauth-home-link {
+  min-height: 44px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .oauth-consent-panel {
+    width: 100%;
+    max-height: none;
+    padding: 32px 24px;
+  }
+
+  .oauth-consent-details > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .oauth-consent-actions {
+    grid-template-columns: 1fr;
+  }
+}

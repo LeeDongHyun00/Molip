@@ -61,7 +61,7 @@ Select every country or region offered by the portal where the public Molip webs
 
 ## Data handling statement
 
-Molip Roadmap is a skills-only plugin. It does not operate an MCP server or transmit prompts or generated plans to Molip. It uses only text or resources explicitly supplied for the requested planning task. Molip does not require separate authentication and does not retain plugin inputs or outputs. ChatGPT processing and retention are governed by OpenAI's applicable terms, privacy policy, user settings, and data controls.
+Molip Roadmap is a skills-only plugin. It does not operate an MCP server or transmit prompts or generated plans to Molip. It uses only text or resources explicitly supplied for the requested planning task. Molip does not require separate authentication and does not retain plugin inputs or outputs. Codex processing and retention are governed by OpenAI's applicable terms, privacy policy, user settings, and data controls.
 
 ## Review setup
 

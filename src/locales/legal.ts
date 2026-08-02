@@ -8,7 +8,6 @@ export const legalMessages: MessageSegment = {
     "서비스 이용약관 · 몰입": "Terms of Service · Molip",
     "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.":
       "Learn the terms and operating principles of the free Molip service.",
-    "공개 전 확인 필요": "Required before publication",
     "몰입 홈으로 이동": "Go to Molip home",
     "몰입": "Molip",
     "법적 문서": "Legal documents",
@@ -16,13 +15,8 @@ export const legalMessages: MessageSegment = {
     "이용약관": "Terms of Service",
     "언어": "Language",
     "문서 언어 선택": "Select document language",
-    "운영 정보를 채운 뒤 최종 공개해야 합니다.":
-      "Complete the operator details before publication.",
-    "이 검토본에는 운영자의 법적 명칭과 주소, 개인정보·고객지원 이메일, Supabase·OpenAI Sites·Google의 실제 계약 법인과 처리 리전, 로그·백업 보존 설정, 최종 시행일 확인이 남아 있습니다. 확인되지 않은 값은 임의로 기재하지 않았습니다.":
-      "This review draft still requires confirmation of the operator’s legal name and address, privacy and support email addresses, the actual contracting entities and processing regions for Supabase, OpenAI Sites, and Google, log and backup retention settings, and the final effective date. No unverified value has been invented.",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "Clear tasks. Quiet focus.",
-    "검토 기준일": "Reviewed on",
     "최종 수정일": "Last updated",
     "시행일": "Effective date",
     "공식 서비스": "Official service",
@@ -31,28 +25,32 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "Business address",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "This free service is operated by an individual without a separate business location, so no public address is provided. All inquiries and rights requests are accepted at the email above.",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
-      "Supabase Free plan API and database logs: 1 day. OpenAI Sites does not publish a fixed retention period for access logs; they are handled under the hosting agreement and provider policy.",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase Free plan API and database logs are currently available for up to 1 day. On Vercel Hobby, runtime logs currently available to the operator are limited to 1 hour.",
     "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
       "The operator creates no separate backups, and the current Supabase Free plan includes neither automatic backups nor point-in-time recovery (PITR).",
     "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
       "The providers below process information to deliver the service. Transfers occur continuously over encrypted networks when you sign in or use the service.",
     "이전 국가·지역": "Transfer country or region",
     "보유 기준": "Retention basis",
-    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
-      "Japan (Tokyo region), Singapore, and provider subprocessor locations",
+    "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
+      "Japan (Tokyo database region) and locations where Supabase and its subprocessors operate",
     "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
       "Until the account is deleted or the user requests deletion. On contract termination, the provider's contractual deletion process applies.",
-    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
-      "United States and OpenAI subprocessor locations. ChatGPT Sites does not provide fixed data residency.",
-    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
-      "For the hosting term and the period afterward needed to return or delete data and meet legal obligations.",
+    "미국(주요 처리 시설) 및 요청이 전달되는 Vercel 글로벌 CDN·하위처리자 지역":
+      "United States (primary processing facilities) and Vercel global CDN and subprocessor locations through which requests are routed",
+    "현재 Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 최대 1시간. 배포된 정적 파일은 배포 유지 기간, 그 밖의 정보는 Vercel의 계약·개인정보 처리 기준과 법적 의무에 필요한 기간":
+      "On the current Hobby plan, runtime logs available to the operator are limited to 1 hour. Deployed static files remain for the life of the deployment; other information follows Vercel's contractual and privacy terms and periods required by law.",
     "미국 및 Google 데이터센터 운영 지역":
       "United States and locations where Google operates data centers",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "According to the retention rules for each data type in the Google account and Privacy Policy. Login information received by Molip is deleted when the Molip account is deleted.",
-    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
-      "Processing by Supabase, OpenAI Sites, and Google is required to provide the service. If you decline Google authentication, you cannot register or sign in. You can stop future processing by deleting your Molip account in Settings and disconnecting Molip in your Google Account settings.",
+    "미국 및 OpenAI와 하위처리자가 운영하는 지역":
+      "United States and locations where OpenAI and its subprocessors operate",
+    "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
+      "Molip authorization codes are used for a one-time exchange. Access and refresh tokens on OpenAI's side are handled until disconnect, expiry, or revocation; user inputs and Action requests and responses follow ChatGPT settings and OpenAI retention rules, subject to periods required by law.",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Processing by Vercel, Supabase, and Google is required to provide the Molip web service, and declining Google authentication prevents registration or sign-in. OpenAI processing occurs only when a user chooses to connect and run the Molip Roadmap GPT and OAuth Action in ChatGPT; it is not required to use the web app. Users can delete their Molip account and saved content and disconnect Molip in Google Account settings. Disconnecting GPT in Molip Settings revokes Molip-side Action grants and tokens; disconnecting Molip in ChatGPT's connection management also stops subsequent OpenAI-side Action calls and token use.",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "Data is deleted in a manner designed to make recovery difficult when its retention period ends. Production data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. The operator creates no separate database backups, and any legally retained or security-investigation records are separated from ordinary service data.",
     "서비스 운영자는": "The service operator is",
@@ -65,10 +63,7 @@ export const legalMessages: MessageSegment = {
       "Molip processes only the information needed for tasks and focus features. We do not collect user information for advertising, analytics, AI training, or payments.",
     "1. 개인정보처리자": "1. Data controller",
     "운영자": "Operator",
-    "법적 명칭과 주소": "Legal name and address",
     "개인정보 문의": "Privacy contact",
-    "개인정보 담당 이메일": "Privacy email",
-    "개인정보 문의 이메일": "Privacy email",
     "서비스 문의": "Service contact",
     "고객지원 이메일": "Support email",
     "2. 처리하는 정보와 이용 목적":
@@ -119,47 +114,37 @@ export const legalMessages: MessageSegment = {
     "중복 요청 방지 기록": "Idempotency records",
     "24시간 동안 유효하며 만료 후 시간별 정리 작업의 제한된 배치에서 삭제":
       "Valid for 24 hours and deleted in a bounded hourly cleanup batch after expiry",
+    "Molip OAuth 브로커 기록": "Molip OAuth broker records",
+    "인증 요청은 최대 10분, 접근 토큰은 최대 1시간, 갱신 토큰과 승인 기록은 최대 30일. 인증 코드와 접근 토큰은 사용·만료·철회 시 사용할 수 없게 하고, 사용 완료된 갱신 토큰 해시는 재사용 탐지를 위해 토큰 패밀리 만료까지 최대 30일 보관한 뒤 시간별 제한 배치에서 삭제":
+      "Authorization requests last up to 10 minutes, access tokens up to one hour, and refresh tokens and grant records up to 30 days. Authorization codes and access tokens become unusable on use, expiry, or revocation. Consumed refresh-token hashes remain until token-family expiry, for up to 30 days, to detect replay and are then removed in bounded hourly cleanup batches.",
     "브라우저의 저장 전 복구본": "Unsaved browser recovery copies",
     "마지막 사용자 변경 후 30일 동안만 복구에 사용하며, 저장·직접 폐기 시 또는 만료 후 앱을 다음에 실행할 때 삭제":
       "Used for recovery for 30 days after the last user edit; deleted when saved or discarded, or the next time the app runs after expiry",
     "인프라 접속·오류·보안 기록":
       "Infrastructure access, error, and security logs",
-    "최대 90일": "Up to 90 days",
     "삭제된 데이터의 백업 사본": "Backup copies of deleted data",
-    "순환 백업에서 최대 30일": "Up to 30 days in rotating backups",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "If retention is required by law or for a dispute or security investigation, only the necessary information is isolated, kept for the required period, and then deleted. We do not bulk-delete tasks from active accounts without the user’s direction.",
     "5. 처리위탁과 국외 이전": "5. Processors and international transfers",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리할 수 있습니다. 실제 계약 법인, 프로젝트 리전과 이전 국가를 확인한 뒤 최종 게시본에 반영해야 합니다.":
-      "The providers below may process information to deliver the service. Their actual contracting entities, project regions, and transfer countries must be confirmed in the final published version.",
     "사업자": "Provider",
     "역할과 처리 정보": "Role and information processed",
-    "확인할 정보": "Details to confirm",
     "인증, 데이터베이스와 API 운영: 계정, 서비스 데이터와 기술 정보":
       "Authentication, database, and API operations: account, service, and technical information",
-    "계약 법인·프로젝트 리전": "Contracting entity and project region",
-    "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
-      "Web application hosting and delivery: IP, browser, device, and access records",
-    "계약 법인·처리 리전": "Contracting entity and processing region",
+    "웹 애플리케이션 호스팅, CDN 전송과 Molip API 역방향 프록시: IP 주소, HTTP 요청 정보, 브라우저·기기 정보, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰, 접속·오류·보안 기록":
+      "Web application hosting, CDN delivery, and Molip API reverse proxying: IP address, HTTP request data, browser and device information, structured Action requests and responses, Molip OAuth authorization codes, access and refresh tokens, and access, error, and security logs",
     "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
       "Required Google sign-in: account information shown on Google’s consent screen and authentication response",
-    "계약·서비스 법인과 처리 지역":
-      "Contracting/service entity and processing location",
-    "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
-      "Where an international transfer occurs, we disclose the recipient, country, data, purpose, timing and method, retention period, legal basis, and how to object as required by applicable law. Refusing a transfer essential to processing may prevent us from providing the account or feature.",
+    "선택적 ChatGPT·GPT Action OAuth 클라이언트: ChatGPT 사용자 입력, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰":
+      "Optional ChatGPT and GPT Action OAuth client: ChatGPT user inputs; structured Action requests and responses; and Molip OAuth authorization codes, access tokens, and refresh tokens",
     "6. 제공, 광고와 AI": "6. Sharing, advertising, and AI",
-    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "GPT-based roadmap design is currently a preview on the introduction screen, not an operational service feature. Molip does not transmit personal data or task, roadmap, or focus content to GPT or any other AI model, use it as model input or training data, or use it for targeted advertising or behavioral analytics. We do not disclose it to other third parties unless required by law or separately requested or consented to by the user.",
     "7. 브라우저 저장 정보와 이용자 기기":
       "7. Browser storage and your device",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
       "Your browser may store an authentication session to keep you signed in, your selected language, and an unsaved task recovery copy. Clearing site data may sign you out or prevent recovery of unsaved changes. We currently use no advertising or analytics cookies.",
     "8. 이용자의 권리": "8. Your rights",
-    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있고, 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
-      "You can view, correct, or delete information, change your language and time zone, and sign out in Settings and the task screens. You may withdraw and close your account with Delete account in Settings, and send other access, restriction, or objection requests to the privacy email. Broader rights under your local law take priority.",
+    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 GPT 연결 해제 기능으로 Molip 측 Action 승인을 철회할 수 있고, 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있습니다. 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
+      "You can view, correct, or delete information, change your language and time zone, and sign out in Settings and the task screens. Disconnect GPT in Settings revokes Molip-side Action grants, while Delete account lets you close the account and withdraw consent. Send other access, restriction, or objection requests to the privacy email. Broader rights under your local law take priority.",
     "9. 파기와 안전성 확보": "9. Deletion and security",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호하며, 백업 사본은 순환 만료 때 삭제합니다. 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "Data is deleted in a manner designed to prevent recovery when its retention period ends. Live data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. Backup copies are removed as they rotate out. Legal holds and security investigation material are separated from ordinary service data.",
     "10. 아동의 개인정보": "10. Children’s privacy",
     "몰입은 만 14세 미만의 가입을 허용하지 않습니다. 만 14세 미만 이용자의 정보가 확인되면 계정을 중지하고 필요한 확인 후 삭제합니다. 거주 국가가 더 높은 최소 연령을 정하면 그 기준이 적용됩니다.":
       "Molip does not permit registration by children under 14. If we learn that an account belongs to a child under 14, we will suspend it and delete the information after any necessary verification. A higher minimum age required in the user’s country applies.",
@@ -176,10 +161,6 @@ export const legalMessages: MessageSegment = {
     "이 약관은 무료 할 일·집중 서비스 몰입의 이용 조건과 운영자와 이용자의 권리·책임을 정합니다.":
       "These Terms set the conditions for using the free Molip task and focus service and the rights and responsibilities of the operator and users.",
     "1. 운영자와 적용 범위": "1. Operator and scope",
-    "서비스 운영자의 법적 명칭과 주소":
-      "The service operator’s legal name and address",
-    "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
-      ". These Terms apply to the Molip web service and its features.",
     "2. 제공하는 서비스": "2. Service",
     "Google 계정을 통한 필수 로그인과 인증":
       "Required sign-in and authentication with a Google Account",
@@ -187,8 +168,6 @@ export const legalMessages: MessageSegment = {
       "Managing and syncing projects, tasks, schedules, recurrence, and reminder settings. The current web version does not send reminders.",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "Focus timer and daily, weekly, and monthly focus records",
-    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "The service is currently free and provides no payment features. GPT-based roadmap design on the introduction screen is a preview, not a current service feature. Account, project, task, roadmap, and focus data entered by users is not transmitted to GPT or any other AI model or used as AI input or training data. If paid features are introduced, we will not charge you before you agree to the price and terms.",
     "3. 가입과 계정": "3. Registration and accounts",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "You must be at least 14 and legally able to use the service where you live.",
@@ -196,8 +175,6 @@ export const legalMessages: MessageSegment = {
       "You must use accurate account information and keep your sign-in method secure.",
     "계정의 무단 사용을 발견하면 고객지원 이메일로 알려야 합니다.":
       "Notify the support email if you discover unauthorized use of your account.",
-    "가입을 완료하면 이 약관과 개인정보 처리방침을 확인하고 동의한 것으로 봅니다.":
-      "By completing registration, you confirm that you have reviewed and agreed to these Terms and the Privacy Policy.",
     "4. 이용자 데이터와 권리": "4. User data and rights",
     "프로젝트명, 할 일과 메모 등 이용자가 입력한 내용의 권리는 이용자에게 유지됩니다. 이용자는 몰입에 해당 내용을 저장·동기화·표시하고 알림 설정을 저장하며 장애와 보안 문제를 처리하는 데 필요한 범위의 권한만 부여합니다. 몰입은 이를 광고나 AI 학습에 사용하지 않습니다.":
       "You retain your rights in project names, tasks, notes, and other content you enter. You grant Molip only the permission needed to store, sync, and display that content, store reminder settings, and handle incidents and security issues. Molip does not use it for advertising or AI training.",
@@ -218,8 +195,6 @@ export const legalMessages: MessageSegment = {
     "현재 웹 버전은 알림 설정을 저장하지만 알림을 발송하지 않습니다. 타이머와 향후 제공될 수 있는 알림은 네트워크, 브라우저의 백그라운드 제한, 기기 설정과 외부 서비스 상태에 따라 늦거나 누락될 수 있습니다. 생명·안전, 의료, 법적 기한처럼 실패 시 중대한 피해가 생기는 용도의 유일한 수단으로 사용해서는 안 됩니다.":
       "The current web version stores reminder settings but does not send reminders. Timers and any reminders offered in the future may be delayed or missed because of network conditions, browser background limits, device settings, or third-party service status. Do not use them as the sole mechanism for life, safety, medical, legal-deadline, or other uses where failure could cause serious harm.",
     "8. 이용 종료와 계정 삭제": "8. Ending use and deleting an account",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제되고, 백업 사본은 공개 전 확인된 공급자 설정의 순환 기간 후 삭제됩니다. 개별적으로 삭제한 할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "You may delete your account in Settings at any time, and a recent sign-in may be required for security. Account and service data are removed immediately from the live database. Backup copies are deleted after the provider’s rotating period, which must be verified before publication. Individually deleted task content and linked focus records are deleted immediately; only a content-free deletion-processing identifier is kept for up to 30 days from deletion. Information required by law or for a security investigation may be isolated and retained.",
     "중대한 약관 위반이나 보안 위험이 있으면 이용을 제한할 수 있습니다. 가능한 경우 사유와 이의 제기 방법을 알리며, 긴급 위험은 먼저 제한한 뒤 안내할 수 있습니다.":
       "We may restrict use for a material violation or security risk. Where possible, we explain the reason and how to appeal; an urgent risk may be restricted before notice.",
     "9. 책임과 법정 권리": "9. Liability and statutory rights",
@@ -237,38 +212,11 @@ export const legalMessages: MessageSegment = {
       "We maintain the four language versions with the same meaning. The Korean version may be consulted if interpretations differ, but this does not limit rights under applicable law. Providing Chinese documents does not represent a separate launch in mainland China.",
     "개인정보 처리방침 보기": "View Privacy Policy",
     "고객지원 · 몰입": "Support · Molip",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
-      "Learn how to get support for the Molip web service and Molip Roadmap plugin.",
     "고객지원": "Support",
-    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmap plugin",
-    "Molip Roadmap 조항 시행일": "Effective date for the Molip Roadmap terms",
-    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
-      "Molip Roadmap is a skills-only plugin that runs inside ChatGPT. The plugin does not operate an MCP server or any other external Molip processing server.",
-    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
-      "Molip does not receive the prompts or resources users provide to the plugin in ChatGPT, or the roadmaps and Todo lists it generates.",
-    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
-      "Within ChatGPT, content the user explicitly provides is used only to create the requested roadmap and Todo list.",
-    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
-      "Because Molip does not receive plugin inputs or outputs, Molip does not disclose them to third parties or retain them.",
-    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
-      "ChatGPT processing and retention are governed by OpenAI's applicable terms, privacy policy, user settings, and data controls. Users choose what to share and may stop using or remove the plugin.",
-    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
-      "Send plugin privacy questions to the support email. Do not send passwords, authentication codes, API keys, or unnecessary sensitive information.",
-    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
-      ". These Terms apply to the Molip web service and the published Molip Roadmap plugin.",
-    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "The current Molip web app is free and provides no payment feature. If paid features are introduced, no charge will be made before the user agrees to the price and conditions.",
-    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmap plugin",
-    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
-      "Molip Roadmap is a skills-only planning aid that creates draft plans from user input in ChatGPT. It does not save tasks to a Molip account, create reminders or calendar events, or access external accounts. Generated plans are not professional medical, legal, financial, or other advice and must be reviewed by the user for accuracy and suitability. OpenAI's applicable terms and policies also govern use of the plugin.",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
-      "We accept requests for help, bug reports, and privacy or terms questions about the Molip web service and Molip Roadmap plugin.",
     "1. 연락 방법": "1. Contact",
     "2. 지원 범위": "2. Support scope",
     "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
       "Registration, accounts, tasks, and focus features in the Molip web service",
-    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
-      "Installation, usage, and result errors for the Molip Roadmap plugin",
     "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
       "Privacy-rights requests and questions about the Privacy Policy or Terms",
     "접근성 문제, 보안 우려와 서비스 오류 제보":
@@ -276,6 +224,65 @@ export const legalMessages: MessageSegment = {
     "3. 안전하게 문의하기": "3. Contact us safely",
     "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
       "Send the product name, environment, time of occurrence, steps to reproduce, and a screen description with sensitive information removed. Do not send passwords, one-time authentication codes, API keys, payment information, government ID numbers, or full ChatGPT conversations. We review inquiries and respond where reasonably possible.",
+    "몰입 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action의 지원 방법을 안내합니다.":
+      "Learn how to get support for the Molip web service, the Molip Roadmap Codex plugin, and the GPT Store Action.",
+    "GPT Store Action 저장": "GPT Store Action save",
+    "저장 요청 ID, 프로젝트 이름·색상, 로드맵 단계의 제목·설명·시작일·목표일, 할 일의 제목·메모·예상 소요시간·우선순위·예정일. 이 정보는 이용자가 저장을 명시적으로 확인하고 Molip OAuth로 계정 연결을 승인한 요청에 한해 ChatGPT에서 Molip으로 전송됩니다.":
+      "Save request ID; project name and color; roadmap stage title, description, start date, and target date; and task title, notes, estimated duration, priority, and scheduled date. This information is sent from ChatGPT to Molip only for a request where the user explicitly confirms the save and authorizes account connection through Molip OAuth.",
+    "확인한 로드맵을 인증된 Molip 계정에 저장하고 중복 저장 방지":
+      "Saving the confirmed roadmap to the authenticated Molip account and preventing duplicate saves",
+    "GPT Store Action 저장 정보는 이용자가 ChatGPT에서 저장 내용을 확인하고 Molip OAuth 연결과 저장을 승인할 때 ChatGPT로부터 수집됩니다.":
+      "GPT Store Action save information is collected from ChatGPT when the user reviews what will be saved and authorizes the Molip OAuth connection and save.",
+    "Molip 웹앱에 이미 저장된 계정·프로젝트·할 일·로드맵·집중 데이터는 이용자의 별도 요청 없이 GPT 또는 다른 AI 모델로 전송되지 않습니다. Molip은 웹앱 데이터나 GPT Store Action으로 받은 정보를 광고, 이용 행태 분석 또는 AI 학습에 사용하지 않습니다. GPT Store Action을 통한 저장은 아래 6-2항에 따라 이용자가 요청하고 승인한 경우에만 처리합니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "Account, project, task, roadmap, and focus data already stored in the Molip web app is not sent to GPT or another AI model without a separate user request. Molip does not use web-app data or information received through the GPT Store Action for advertising, behavioral analytics, or AI training. Saving through the GPT Store Action is processed only when requested and authorized by the user as described in section 6-2 below. We do not disclose data to other third parties unless required by law or separately requested or consented to by the user.",
+    "6-1. Molip Roadmap Codex 플러그인":
+      "6-1. Molip Roadmap Codex plugin",
+    "이 6-1항은 Codex 안에서 동작하는 Molip Roadmap skills-only 플러그인에만 적용됩니다. 이 플러그인은 아래 6-2항의 GPT Store Action과 별개이며, MCP 서버·Molip API·OAuth 또는 그 밖의 외부 처리 서버에 연결하지 않습니다.":
+      "This section 6-1 applies only to the Molip Roadmap skills-only plugin that runs in Codex. This plugin is separate from the GPT Store Action in section 6-2 below and does not connect to an MCP server, the Molip API, OAuth, or any other external processing server.",
+    "Codex 플러그인 조항 시행일":
+      "Effective date for the Codex plugin terms",
+    "Molip은 이용자가 Codex의 skills-only 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molip does not receive the prompts or resources users provide to the skills-only plugin in Codex, or the roadmaps and Todo lists it generates.",
+    "Codex 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "Within Codex, content the user explicitly provides is used only to create the requested roadmap and Todo list.",
+    "Molip은 이 Codex 플러그인의 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "Because Molip does not receive inputs or outputs from this Codex plugin, Molip does not disclose or retain them.",
+    "Codex에서의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "Processing and retention in Codex are governed by OpenAI's applicable terms, privacy policy, user settings, and data controls. Users choose what to share and may stop using or remove the plugin.",
+    "Codex 플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "Send privacy questions about the Codex plugin to the support email. Do not send passwords, authentication codes, API keys, or unnecessary sensitive information.",
+    "6-2. Molip Roadmap GPT Store Action":
+      "6-2. Molip Roadmap GPT Store Action",
+    "GPT Store에서 제공하는 별도의 Molip Roadmap GPT는 이용자가 생성된 계획을 확인하고 저장을 명시적으로 승인하며 Molip OAuth로 본인 계정 연결을 허용한 경우에만 확인 후 저장 Action을 호출합니다.":
+      "The separate Molip Roadmap GPT offered in the GPT Store calls the reviewed-save Action only after the user reviews the generated plan, explicitly authorizes the save, and permits connection to their account through Molip OAuth.",
+    "ChatGPT는 Action을 호출할 때 저장 요청 ID와 프로젝트, 로드맵 단계, 할 일 필드 중 저장에 필요한 값만 Molip으로 보냅니다. Molip은 이를 OAuth로 확인된 이용자의 Molip 계정에 저장합니다.":
+      "When ChatGPT calls the Action, it sends Molip only the save request ID and the project, roadmap-stage, and task field values needed for the save. Molip stores them in the user's Molip account verified through OAuth.",
+    "OpenAI OpCo, LLC는 ChatGPT 및 GPT Action OAuth 클라이언트로서 이용자가 ChatGPT에 입력한 내용, Molip으로 보내는 구조화된 Action 요청과 Molip의 최소 응답, OpenAI의 GPT Action OAuth 콜백으로 전달되는 Molip 인증 코드 및 토큰 교환으로 받은 접근·갱신 토큰을 처리합니다.":
+      "OpenAI OpCo, LLC, as ChatGPT and the GPT Action OAuth client, processes content the user enters in ChatGPT, the structured Action request sent to Molip and Molip's minimal response, the Molip authorization code delivered to OpenAI's GPT Action OAuth callback, and the access and refresh tokens received from the token exchange.",
+    "Molip Action API는 저장 처리 시 계정 확인용 Molip OAuth 접근 토큰과 구조화된 Action 요청 본문을 받습니다. Molip의 OAuth 인증 서버는 인증 코드와 접근·갱신 토큰 교환을 처리하지만, Action API 자체는 인증 코드나 갱신 토큰을 받지 않습니다. Google 비밀번호·Google 접근 토큰·Google 인증 코드 등 Google 자격 증명과 Action 요청 본문 밖의 ChatGPT 대화 또는 전체 대화 기록도 Molip Action API로 전송되지 않습니다.":
+      "When processing a save, the Molip Action API receives the Molip OAuth access token used to identify the account and the structured Action request body. Molip's OAuth authorization server handles the authorization-code and access/refresh-token exchange, but the Action API itself does not receive the authorization code or refresh token. The Molip Action API does not receive Google credentials such as a Google password, Google access token, or Google authorization code, or ChatGPT messages outside the Action request body or the full conversation history.",
+    "이용자는 Molip에서 저장된 프로젝트와 할 일을 삭제하거나 계정을 삭제할 수 있습니다. Action으로 저장된 내용에는 이 방침의 계정·서비스 데이터 보유 및 삭제 기준이 동일하게 적용됩니다.":
+      "Users may delete saved projects and tasks in Molip or delete their account. The account and service-data retention and deletion rules in this Policy apply equally to content saved by the Action.",
+    "이용자는 Molip 설정의 GPT 연결 해제로 Molip 측 모든 Action 승인을 철회하고 활성 접근·갱신 토큰 해시와 아직 교환되지 않은 본인 승인 코드를 삭제할 수 있습니다. ChatGPT의 연결 관리에서도 Molip 연결을 해제하여 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다. OpenAI가 보유하는 사용자 입력·Action 요청·응답·OAuth 토큰의 삭제 시점은 OpenAI의 적용되는 설정과 보유 기준을 따릅니다. Molip은 인증 코드와 토큰 원문을 저장하지 않고 SHA-256 해시만 저장하며, 승인 기록에는 사용자·클라이언트·권한·시각 등 최소 정보만 남깁니다. 인증 코드는 1회 사용 즉시, 접근 토큰은 1시간 만료 또는 철회 시 사용할 수 없게 되고, 활성 갱신 토큰과 승인은 최대 30일 뒤 만료됩니다. 사용 완료된 갱신 토큰 해시는 탈취 토큰 재사용을 탐지하기 위해 해당 토큰 패밀리 만료 시점까지 최대 30일 보관하며, 보유기간이 끝난 기록은 시간별 제한 배치에서 삭제합니다. 법적 의무·보안 대응에 필요한 기록만 예외적으로 분리 보관될 수 있습니다.":
+      "In Molip Settings, users can disconnect GPT to revoke all Molip-side Action grants and delete active access- and refresh-token hashes and their own unexchanged authorization codes. Users can also disconnect Molip in ChatGPT's connection management to stop subsequent OpenAI-side Action calls and token use. Deletion timing for user inputs, Action requests and responses, and OAuth tokens held by OpenAI follows OpenAI's applicable settings and retention rules. Molip never stores raw authorization codes or tokens; it stores only SHA-256 hashes, while grant records contain only minimal user, client, scope, and timing information. Authorization codes become unusable after one use, access tokens at their one-hour expiry or revocation, and active refresh tokens and grants no later than 30 days. Hashes of consumed refresh tokens remain for up to 30 days, until that token family expires, solely to detect stolen-token replay; records are deleted in bounded hourly batches after retention ends. Records required for legal obligations or security response may be retained separately.",
+    "입니다. 이 약관은 Molip 웹 서비스, 공개된 Molip Roadmap Codex 플러그인과 Molip Roadmap GPT Store Action에 적용됩니다.":
+      ". These Terms apply to the Molip web service, the published Molip Roadmap Codex plugin, and the Molip Roadmap GPT Store Action.",
+    "현재 Molip 웹앱과 Molip의 GPT Store Action은 Molip 이용료가 없고 결제 기능을 제공하지 않습니다. 다만 ChatGPT 이용 자격·구독료, 인터넷 접속료 등 제3자 비용은 각 제공자의 조건에 따릅니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 Molip이 비용을 청구하지 않습니다.":
+      "The Molip web app and Molip's GPT Store Action currently charge no Molip fee and provide no payment feature. Separate third-party costs, such as ChatGPT eligibility or subscription fees and internet access charges, follow each provider's terms. If Molip introduces paid features, Molip will not charge the user before the user agrees to the price and conditions.",
+    "2-1. Molip Roadmap Codex 플러그인":
+      "2-1. Molip Roadmap Codex plugin",
+    "Molip Roadmap Codex 플러그인은 Codex에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. 이 플러그인은 Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "The Molip Roadmap Codex plugin is a skills-only planning aid that creates draft plans from user input in Codex. It does not save tasks to a Molip account, create reminders or calendar events, or access external accounts. Generated plans are not professional medical, legal, financial, or other advice and must be reviewed by the user for accuracy and suitability. OpenAI's applicable terms and policies also govern use of the plugin.",
+    "2-2. Molip Roadmap GPT Store Action":
+      "2-2. Molip Roadmap GPT Store Action",
+    "Molip Roadmap GPT Store Action은 이용자가 ChatGPT에서 생성된 계획을 검토하고 Molip 저장을 명시적으로 확인한 뒤 Molip OAuth로 본인 계정 연결을 승인한 경우에만 해당 계획을 인증된 Molip 계정에 저장합니다. Action이 저장 성공을 알리기 전에는 저장된 것으로 보아서는 안 됩니다. Action은 알림이나 캘린더 일정을 만들지 않습니다. 이용자는 Molip 설정에서 GPT 연결을 해제해 Molip 측 저장 권한과 활성 토큰을 철회할 수 있습니다. 생성된 계획의 정확성과 적합성은 이용자가 검토해야 하며, ChatGPT 사용에는 OpenAI의 약관과 정책이, Molip 저장에는 이 약관과 개인정보 처리방침이 적용됩니다.":
+      "The Molip Roadmap GPT Store Action saves a plan to the authenticated Molip account only after the user reviews the plan generated in ChatGPT, explicitly confirms saving it to Molip, and authorizes connection to their account through Molip OAuth. The plan should not be treated as saved until the Action reports a successful save. The Action does not create reminders or calendar events. Users can disconnect GPT in Molip Settings to revoke Molip-side save permission and active tokens. The user must review the generated plan for accuracy and suitability. OpenAI's terms and policies apply to use of ChatGPT, while these Terms and the Privacy Policy apply to storage in Molip.",
+    "Molip 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "We accept requests for help, bug reports, and privacy or terms questions about the Molip web service, the Molip Roadmap Codex plugin, and the GPT Store Action.",
+    "Molip Roadmap Codex 플러그인의 설치, 사용 방법과 결과 오류":
+      "Installation, usage, and result errors for the Molip Roadmap Codex plugin",
+    "Molip Roadmap GPT Store Action의 OAuth 연결, 확인 후 저장과 결과 오류":
+      "OAuth connection, reviewed saving, and result errors for the Molip Roadmap GPT Store Action",
     "본문으로 건너뛰기": "Skip to main content",
   },
   ja: {
@@ -285,7 +292,6 @@ export const legalMessages: MessageSegment = {
     "서비스 이용약관 · 몰입": "利用規約 · Molip",
     "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.":
       "無料のMolipサービスの利用条件と運営方針をご案内します。",
-    "공개 전 확인 필요": "公開前に確認が必要",
     "몰입 홈으로 이동": "Molipホームへ移動",
     "몰입": "Molip",
     "법적 문서": "法的文書",
@@ -293,13 +299,8 @@ export const legalMessages: MessageSegment = {
     "이용약관": "利用規約",
     "언어": "言語",
     "문서 언어 선택": "文書の言語を選択",
-    "운영 정보를 채운 뒤 최종 공개해야 합니다.":
-      "運営者情報を入力してから最終公開してください。",
-    "이 검토본에는 운영자의 법적 명칭과 주소, 개인정보·고객지원 이메일, Supabase·OpenAI Sites·Google의 실제 계약 법인과 처리 리전, 로그·백업 보존 설정, 최종 시행일 확인이 남아 있습니다. 확인되지 않은 값은 임의로 기재하지 않았습니다.":
-      "この確認用文書には、運営者の法的名称・住所、プライバシー・サポート用メールアドレス、Supabase・OpenAI Sites・Googleの実際の契約法人と処理リージョン、ログ・バックアップの保存設定、最終施行日の確認が残っています。未確認の値は記載していません。",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "やることは明確に。集中は静かに。",
-    "검토 기준일": "確認基準日",
     "최종 수정일": "最終更新日",
     "시행일": "施行日",
     "공식 서비스": "公式サービス",
@@ -308,28 +309,32 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "事業所住所",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "本無料サービスは、別個の事業所を置かず個人が運営しているため、公開住所を設けていません。お問い合わせおよび権利行使の請求は、上記メールアドレスで受け付けます。",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
-      "Supabase FreeプランのAPI・データベースログは1日。OpenAI Sitesはアクセスログの固定保存期間を公表しておらず、ホスティング契約および提供者のポリシーに従って処理されます。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase FreeプランのAPI・データベースログは現在最長1日、Vercel Hobbyプランで運営者が閲覧できるランタイムログは現在最長1時間です。",
     "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
       "運営者は別途バックアップを作成せず、現在のSupabase Freeプランには自動バックアップおよびポイントインタイムリカバリ（PITR）が含まれません。",
     "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
       "サービス提供のため、以下の事業者が情報を処理します。移転は、利用者がログインまたはサービスを利用する際に、暗号化されたネットワークを通じて継続的に行われます。",
     "이전 국가·지역": "移転先の国・地域",
     "보유 기준": "保存基準",
-    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
-      "日本（東京リージョン）、シンガポール、および提供者の復処理者の所在地域",
+    "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
+      "日本（東京データベースリージョン）およびSupabaseとその復処理者が運営する地域",
     "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
       "アカウント削除または利用者からの削除請求まで。契約終了時は、提供者との契約に基づく削除手続が適用されます。",
-    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
-      "米国およびOpenAIの復処理者の所在地域。ChatGPT Sitesは固定されたデータレジデンシーを提供していません。",
-    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
-      "ホスティング契約期間および終了後のデータ返却・削除と法的義務の履行に必要な期間。",
+    "미국(주요 처리 시설) 및 요청이 전달되는 Vercel 글로벌 CDN·하위처리자 지역":
+      "米国（主要な処理施設）およびリクエストが経由するVercelのグローバルCDN・復処理者の所在地域",
+    "현재 Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 최대 1시간. 배포된 정적 파일은 배포 유지 기간, 그 밖의 정보는 Vercel의 계약·개인정보 처리 기준과 법적 의무에 필요한 기간":
+      "現在のHobbyプランで運営者が閲覧できるランタイムログは最長1時間です。デプロイ済み静的ファイルはデプロイの存続期間、その他の情報はVercelの契約・プライバシー基準および法的義務に必要な期間に従います。",
     "미국 및 Google 데이터센터 운영 지역":
       "米国およびGoogleがデータセンターを運営する地域",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "Googleアカウントおよびプライバシーポリシーに定めるデータ種類別の保存基準に従います。Molipが受領したログイン情報は、Molipアカウントの削除時に削除します。",
-    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
-      "Supabase、OpenAI Sites、Googleによる処理はサービス提供に必須です。Google認証を拒否すると、登録またはログインできません。設定からMolipアカウントを削除し、Googleアカウント設定でMolipとの接続を解除することで、その後の処理を停止できます。",
+    "미국 및 OpenAI와 하위처리자가 운영하는 지역":
+      "米国およびOpenAIとその復処理者が運営する地域",
+    "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
+      "Molip認証コードは1回限りの交換に使用されます。OpenAI側のアクセス・リフレッシュトークンは接続解除、期限切れ、または失効まで、利用者入力とActionのリクエスト・レスポンスはChatGPTの設定とOpenAIの保存基準に従って処理され、法的義務に必要な期間は例外となります。",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Vercel、Supabase、Googleによる処理はMolip Webサービスの提供に必須であり、Google認証を拒否すると登録またはログインできません。OpenAIによる処理は、利用者がChatGPTのMolip Roadmap GPTとOAuth Actionを選択して接続・実行した場合にのみ行われ、Webアプリの利用には必須ではありません。利用者はMolipアカウントと保存内容を削除し、Googleアカウント設定でMolipとの接続を解除できます。Molipの設定でGPT連携を解除するとMolip側のAction承認とトークンが失効し、ChatGPTの接続管理でも解除するとOpenAI側の以後のAction呼び出しとトークン利用を停止できます。",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "保存期間が終了したデータは、復元が困難な方法で削除します。運用データは、利用者ごとのアクセス制御、認証トークンと入力の検証、通信の暗号化、最小権限によって保護します。運営者は別途データベースのバックアップを作成せず、法的保存またはセキュリティ調査資料は通常のサービスデータから分離します。",
     "서비스 운영자는": "サービス運営者は",
@@ -342,10 +347,7 @@ export const legalMessages: MessageSegment = {
       "Molipは、タスクと集中機能に必要な情報のみを取り扱います。広告、分析、AI学習、決済のために利用者情報を収集しません。",
     "1. 개인정보처리자": "1. 個人情報取扱事業者",
     "운영자": "運営者",
-    "법적 명칭과 주소": "法的名称と住所",
     "개인정보 문의": "プライバシー窓口",
-    "개인정보 담당 이메일": "プライバシー担当メール",
-    "개인정보 문의 이메일": "プライバシー窓口メール",
     "서비스 문의": "サービス窓口",
     "고객지원 이메일": "サポートメール",
     "2. 처리하는 정보와 이용 목적": "2. 取り扱う情報と利用目的",
@@ -394,46 +396,37 @@ export const legalMessages: MessageSegment = {
     "중복 요청 방지 기록": "重複リクエスト防止記録",
     "24시간 동안 유효하며 만료 후 시간별 정리 작업의 제한된 배치에서 삭제":
       "24時間有効で、期限後は時間単位のクリーンアップ処理の制限付きバッチで削除",
+    "Molip OAuth 브로커 기록": "Molip OAuthブローカー記録",
+    "인증 요청은 최대 10분, 접근 토큰은 최대 1시간, 갱신 토큰과 승인 기록은 최대 30일. 인증 코드와 접근 토큰은 사용·만료·철회 시 사용할 수 없게 하고, 사용 완료된 갱신 토큰 해시는 재사용 탐지를 위해 토큰 패밀리 만료까지 최대 30일 보관한 뒤 시간별 제한 배치에서 삭제":
+      "認証リクエストは最長10分、アクセストークンは最長1時間、リフレッシュトークンと承認記録は最長30日です。認証コードとアクセストークンは使用、期限切れ、または取消し時に使用不能となります。使用済みリフレッシュトークンのハッシュは再利用検知のためトークンファミリー満了まで最長30日保存し、その後、時間単位の限定バッチ処理で削除します。",
     "브라우저의 저장 전 복구본": "ブラウザ内の未保存復元コピー",
     "마지막 사용자 변경 후 30일 동안만 복구에 사용하며, 저장·직접 폐기 시 또는 만료 후 앱을 다음에 실행할 때 삭제":
       "利用者による最後の編集から30日間のみ復元に使用し、保存・破棄時、または期限後に次回アプリを実行したときに削除",
     "인프라 접속·오류·보안 기록":
       "インフラのアクセス・エラー・セキュリティ記録",
-    "최대 90일": "最長90日",
     "삭제된 데이터의 백업 사본": "削除データのバックアップコピー",
-    "순환 백업에서 최대 30일": "ローテーションバックアップで最長30日",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "法令上の保存義務、紛争またはセキュリティ調査のため保存が必要な場合は、必要な情報のみを分離し、必要期間の経過後に削除します。利用中のアカウントのタスクを、利用者の意思なく一括削除しません。",
     "5. 처리위탁과 국외 이전": "5. 委託先と国外移転",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리할 수 있습니다. 실제 계약 법인, 프로젝트 리전과 이전 국가를 확인한 뒤 최종 게시본에 반영해야 합니다.":
-      "サービス提供のため、以下の事業者が情報を取り扱う場合があります。実際の契約法人、プロジェクトリージョン、移転国を確認して最終公開版に反映する必要があります。",
     "사업자": "事業者",
     "역할과 처리 정보": "役割と取扱情報",
-    "확인할 정보": "確認事項",
     "인증, 데이터베이스와 API 운영: 계정, 서비스 데이터와 기술 정보":
       "認証、データベース、API運用：アカウント、サービスデータ、技術情報",
-    "계약 법인·프로젝트 리전": "契約法人・プロジェクトリージョン",
-    "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
-      "Webアプリのホスティングと配信：IP、ブラウザ・端末、アクセス記録",
-    "계약 법인·처리 리전": "契約法人・処理リージョン",
+    "웹 애플리케이션 호스팅, CDN 전송과 Molip API 역방향 프록시: IP 주소, HTTP 요청 정보, 브라우저·기기 정보, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰, 접속·오류·보안 기록":
+      "Webアプリのホスティング、CDN配信、およびMolip APIのリバースプロキシ：IPアドレス、HTTPリクエスト情報、ブラウザ・端末情報、構造化されたActionのリクエスト・レスポンス、Molip OAuthの認証コード・アクセス・リフレッシュトークン、アクセス・エラー・セキュリティログ",
     "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
       "必須のGoogleログイン：Googleの同意画面に表示されたアカウント情報と認証応答",
-    "계약·서비스 법인과 처리 지역": "契約・サービス法人と処理地域",
-    "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
-      "国外移転が生じる場合、適用法に従い、移転先、国、項目、目的、時期・方法、保存期間、法的根拠、拒否方法を通知します。必須処理の移転を拒否すると、アカウントまたは機能を提供できない場合があります。",
+    "선택적 ChatGPT·GPT Action OAuth 클라이언트: ChatGPT 사용자 입력, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰":
+      "任意のChatGPT・GPT Action OAuthクライアント：ChatGPTへの利用者入力、構造化されたActionのリクエスト・レスポンス、Molip OAuthの認証コード・アクセストークン・リフレッシュトークン",
     "6. 제공, 광고와 AI": "6. 提供、広告、AI",
-    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "GPTによるロードマップ設計は現在、紹介画面上のプレビューであり、実際に動作するサービス機能ではありません。Molipは個人情報やタスク・ロードマップ・集中内容をGPTその他のAIモデルへ送信せず、モデルへの入力・学習、パーソナライズ広告、行動分析にも使用しません。法令上の義務がある場合、または利用者が別途依頼・同意した場合を除き、他の第三者に提供しません。",
     "7. 브라우저 저장 정보와 이용자 기기":
       "7. ブラウザ保存情報と利用者の端末",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
       "ブラウザにはログイン維持用の認証セッション、選択言語、未保存タスクの復元コピーが保存される場合があります。サイトデータを削除するとログアウトしたり、未保存の変更を復元できなくなったりします。現在、広告・分析Cookieは使用していません。",
     "8. 이용자의 권리": "8. 利用者の権利",
-    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있고, 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
-      "利用者は、設定とタスク画面で情報の閲覧・訂正・削除、言語・タイムゾーンの変更、ログアウトができます。設定のアカウント削除機能で退会と同意撤回を行い、その他の開示・処理停止・異議申立てはプライバシー担当メールで請求できます。居住地の法律がより広い権利を保障する場合は、その権利が優先します。",
+    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 GPT 연결 해제 기능으로 Molip 측 Action 승인을 철회할 수 있고, 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있습니다. 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
+      "利用者は、設定とタスク画面で情報の閲覧・訂正・削除、言語・タイムゾーンの変更、ログアウトができます。設定のGPT連携解除でMolip側のAction承認を撤回でき、アカウント削除機能で退会と同意撤回を請求できます。その他の開示・処理停止・異議申立てはプライバシー担当メールで請求できます。居住地の法律がより広い権利を保障する場合は、その権利が優先します。",
     "9. 파기와 안전성 확보": "9. 削除と安全管理",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호하며, 백업 사본은 순환 만료 때 삭제합니다. 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "保存期間を終えたデータは復元が困難な方法で削除します。本番データは利用者ごとのアクセス制御、認証トークン・入力の検証、通信の暗号化、最小権限で保護し、バックアップはローテーション満了時に削除します。法的保存またはセキュリティ調査資料は通常のサービスデータと分離します。",
     "10. 아동의 개인정보": "10. 子どもの個人情報",
     "몰입은 만 14세 미만의 가입을 허용하지 않습니다. 만 14세 미만 이용자의 정보가 확인되면 계정을 중지하고 필요한 확인 후 삭제합니다. 거주 국가가 더 높은 최소 연령을 정하면 그 기준이 적용됩니다.":
       "Molipは14歳未満の登録を認めません。14歳未満の利用者の情報を確認した場合、アカウントを停止し、必要な確認後に削除します。居住国がより高い最低年齢を定める場合は、その基準を適用します。",
@@ -450,9 +443,6 @@ export const legalMessages: MessageSegment = {
     "이 약관은 무료 할 일·집중 서비스 몰입의 이용 조건과 운영자와 이용자의 권리·책임을 정합니다.":
       "本規約は、無料のタスク・集中サービスMolipの利用条件と、運営者および利用者の権利・責任を定めます。",
     "1. 운영자와 적용 범위": "1. 運営者と適用範囲",
-    "서비스 운영자의 법적 명칭과 주소": "サービス運営者の法的名称と住所",
-    "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
-      "です。本規約はMolipのWebサービスとその機能に適用されます。",
     "2. 제공하는 서비스": "2. 提供するサービス",
     "Google 계정을 통한 필수 로그인과 인증":
       "Googleアカウントによる必須のログインと認証",
@@ -460,8 +450,6 @@ export const legalMessages: MessageSegment = {
       "プロジェクト、タスク、予定、繰り返し、通知設定の管理・同期。現在のWeb版は通知を送信しません。",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "集中タイマーと日次・週次・月次の集中記録",
-    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "現在のサービスは無料で、決済機能を提供していません。紹介画面のGPTによるロードマップ設計はプレビューであり、現在のサービス機能ではありません。利用者が入力したアカウント・プロジェクト・タスク・ロードマップ・集中データはGPTその他のAIモデルへ送信されず、AIへの入力や学習にも使用されません。有料機能を導入する場合、価格と条件に同意いただく前に料金を請求しません。",
     "3. 가입과 계정": "3. 登録とアカウント",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "利用者は14歳以上で、居住地の法律上サービスを利用できる必要があります。",
@@ -469,8 +457,6 @@ export const legalMessages: MessageSegment = {
       "正確なアカウント情報を使用し、ログイン手段を安全に管理してください。",
     "계정의 무단 사용을 발견하면 고객지원 이메일로 알려야 합니다.":
       "アカウントの不正利用を発見した場合はサポートメールにご連絡ください。",
-    "가입을 완료하면 이 약관과 개인정보 처리방침을 확인하고 동의한 것으로 봅니다.":
-      "登録を完了すると、本規約とプライバシーポリシーを確認し同意したものとみなします。",
     "4. 이용자 데이터와 권리": "4. 利用者データと権利",
     "프로젝트명, 할 일과 메모 등 이용자가 입력한 내용의 권리는 이용자에게 유지됩니다. 이용자는 몰입에 해당 내용을 저장·동기화·표시하고 알림 설정을 저장하며 장애와 보안 문제를 처리하는 데 필요한 범위의 권한만 부여합니다. 몰입은 이를 광고나 AI 학습에 사용하지 않습니다.":
       "プロジェクト名、タスク、メモなど利用者が入力した内容の権利は利用者に留保されます。利用者はMolipに対し、内容の保存・同期・表示、通知設定の保存、障害・セキュリティ問題への対応に必要な範囲の権限のみを付与します。Molipは広告やAI学習に使用しません。",
@@ -491,8 +477,6 @@ export const legalMessages: MessageSegment = {
     "현재 웹 버전은 알림 설정을 저장하지만 알림을 발송하지 않습니다. 타이머와 향후 제공될 수 있는 알림은 네트워크, 브라우저의 백그라운드 제한, 기기 설정과 외부 서비스 상태에 따라 늦거나 누락될 수 있습니다. 생명·안전, 의료, 법적 기한처럼 실패 시 중대한 피해가 생기는 용도의 유일한 수단으로 사용해서는 안 됩니다.":
       "現在のWeb版は通知設定を保存しますが、通知は送信しません。タイマーと今後提供される可能性のある通知は、ネットワーク、ブラウザのバックグラウンド制限、端末設定、外部サービスの状態により遅延または欠落する場合があります。生命・安全、医療、法的期限など、失敗により重大な損害が生じる用途の唯一の手段として使用しないでください。",
     "8. 이용 종료와 계정 삭제": "8. 利用終了とアカウント削除",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제되고, 백업 사본은 공개 전 확인된 공급자 설정의 순환 기간 후 삭제됩니다. 개별적으로 삭제한 할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "利用者は設定からいつでもアカウントを削除でき、セキュリティのため直近のログインが必要になる場合があります。削除時、本番データベースのアカウントとサービスデータは直ちに削除されます。バックアップは、公開前に確認した事業者設定のローテーション期間後に削除されます。個別に削除したタスクの内容と関連する集中記録は直ちに削除し、内容を含まない最小限の削除処理識別子のみ削除日から最長30日保存します。法的保存またはセキュリティ調査に必要な情報のみ分離保管する場合があります。",
     "중대한 약관 위반이나 보안 위험이 있으면 이용을 제한할 수 있습니다. 가능한 경우 사유와 이의 제기 방법을 알리며, 긴급 위험은 먼저 제한한 뒤 안내할 수 있습니다.":
       "重大な規約違反やセキュリティ上の危険がある場合、利用を制限できます。可能な場合は理由と異議申立て方法を通知し、緊急時は先に制限してから通知することがあります。",
     "9. 책임과 법정 권리": "9. 責任と法定の権利",
@@ -509,38 +493,11 @@ export const legalMessages: MessageSegment = {
       "4言語の文書は同じ意味になるよう管理します。解釈に差がある場合は韓国語版を参照しますが、適用法上の利用者の権利を制限しません。中国語文書の提供は、中国本土での別途リリースを意味しません。",
     "개인정보 처리방침 보기": "プライバシーポリシーを見る",
     "고객지원 · 몰입": "サポート · Molip",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
-      "MolipのWebサービスとMolip Roadmapプラグインのサポート方法をご案内します。",
     "고객지원": "サポート",
-    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmapプラグイン",
-    "Molip Roadmap 조항 시행일": "Molip Roadmap条項の施行日",
-    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
-      "Molip RoadmapはChatGPT内で動作するskills-onlyプラグインです。このプラグインはMCPサーバーその他のMolip外部処理サーバーを運営しません。",
-    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
-      "Molipは、利用者がChatGPTでプラグインに提供するプロンプトや資料、生成されたロードマップやTodoリストを受信しません。",
-    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
-      "ChatGPT内で利用者が明示的に提供した内容は、依頼されたロードマップとTodoリストを作成する目的にのみ使用されます。",
-    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
-      "Molipはプラグインの入力と出力を受信しないため、第三者への提供や保存を行いません。",
-    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
-      "ChatGPTでの処理と保存には、OpenAIの適用される規約、プライバシーポリシー、利用者設定、データ管理が適用されます。利用者は共有内容を選択し、プラグインの利用を停止または削除できます。",
-    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
-      "プラグインのプライバシーに関するお問い合わせはサポートメールで受け付けます。パスワード、認証コード、APIキー、不要な機微情報は送信しないでください。",
-    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
-      "です。本規約はMolipのWebサービスおよび公開されたMolip Roadmapプラグインに適用されます。",
-    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "現在のMolip Webアプリは無料で、決済機能を提供していません。有料機能を導入する場合、価格と条件への同意前に請求することはありません。",
-    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmapプラグイン",
-    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
-      "Molip Roadmapは、ChatGPTで利用者の入力に基づく計画案を作成するskills-onlyの補助ツールです。Molipアカウントへのタスク保存、通知やカレンダー予定の作成、外部アカウントへのアクセスは行いません。生成された計画は医療・法律・金融その他の専門助言ではなく、利用者が正確性と適合性を確認して使用する必要があります。プラグインの利用にはOpenAIの適用される規約とポリシーも適用されます。",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
-      "MolipのWebサービスとMolip Roadmapプラグインに関するサポート、バグ報告、プライバシーおよび規約の問い合わせを受け付けます。",
     "1. 연락 방법": "1. 連絡方法",
     "2. 지원 범위": "2. サポート範囲",
     "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
       "Molip Webサービスの登録、アカウント、タスク、集中機能",
-    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
-      "Molip Roadmapプラグインのインストール、利用方法、結果の不具合",
     "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
       "個人情報の権利請求、プライバシーポリシーおよび利用規約の問い合わせ",
     "접근성 문제, 보안 우려와 서비스 오류 제보":
@@ -548,6 +505,65 @@ export const legalMessages: MessageSegment = {
     "3. 안전하게 문의하기": "3. 安全な問い合わせ方法",
     "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
       "製品名、利用環境、発生時刻、再現手順、機微情報を除いた画面説明をお送りください。パスワード、ワンタイム認証コード、APIキー、決済情報、公的身分証番号、ChatGPTの会話全文は送信しないでください。内容を確認し、可能な範囲で回答します。",
+    "몰입 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action의 지원 방법을 안내합니다.":
+      "Molip Webサービス、Molip Roadmap Codexプラグイン、GPT Store Actionのサポート方法をご案内します。",
+    "GPT Store Action 저장": "GPT Store Actionによる保存",
+    "저장 요청 ID, 프로젝트 이름·색상, 로드맵 단계의 제목·설명·시작일·목표일, 할 일의 제목·메모·예상 소요시간·우선순위·예정일. 이 정보는 이용자가 저장을 명시적으로 확인하고 Molip OAuth로 계정 연결을 승인한 요청에 한해 ChatGPT에서 Molip으로 전송됩니다.":
+      "保存リクエストID、プロジェクト名・色、ロードマップ段階のタイトル・説明・開始日・目標日、タスクのタイトル・メモ・見積時間・優先度・予定日。この情報は、利用者が保存を明示的に確認し、Molip OAuthによるアカウント接続を承認したリクエストに限り、ChatGPTからMolipへ送信されます。",
+    "확인한 로드맵을 인증된 Molip 계정에 저장하고 중복 저장 방지":
+      "確認済みロードマップの認証済みMolipアカウントへの保存と重複保存の防止",
+    "GPT Store Action 저장 정보는 이용자가 ChatGPT에서 저장 내용을 확인하고 Molip OAuth 연결과 저장을 승인할 때 ChatGPT로부터 수집됩니다.":
+      "GPT Store Actionの保存情報は、利用者がChatGPTで保存内容を確認し、Molip OAuth接続と保存を承認したときにChatGPTから収集されます。",
+    "Molip 웹앱에 이미 저장된 계정·프로젝트·할 일·로드맵·집중 데이터는 이용자의 별도 요청 없이 GPT 또는 다른 AI 모델로 전송되지 않습니다. Molip은 웹앱 데이터나 GPT Store Action으로 받은 정보를 광고, 이용 행태 분석 또는 AI 학습에 사용하지 않습니다. GPT Store Action을 통한 저장은 아래 6-2항에 따라 이용자가 요청하고 승인한 경우에만 처리합니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "Molip Webアプリにすでに保存されているアカウント、プロジェクト、タスク、ロードマップ、集中データは、利用者からの別途の依頼なしにGPTその他のAIモデルへ送信されません。MolipはWebアプリのデータまたはGPT Store Actionから受け取った情報を、広告、行動分析、AI学習に使用しません。GPT Store Actionによる保存は、下記6-2項に従い利用者が依頼し承認した場合に限り処理します。法的義務がある場合または利用者が別途依頼・同意した場合を除き、他の第三者へ提供しません。",
+    "6-1. Molip Roadmap Codex 플러그인":
+      "6-1. Molip Roadmap Codexプラグイン",
+    "이 6-1항은 Codex 안에서 동작하는 Molip Roadmap skills-only 플러그인에만 적용됩니다. 이 플러그인은 아래 6-2항의 GPT Store Action과 별개이며, MCP 서버·Molip API·OAuth 또는 그 밖의 외부 처리 서버에 연결하지 않습니다.":
+      "本6-1項は、Codex内で動作するMolip Roadmap skills-onlyプラグインにのみ適用されます。このプラグインは下記6-2項のGPT Store Actionとは別であり、MCPサーバー、Molip API、OAuth、その他の外部処理サーバーには接続しません。",
+    "Codex 플러그인 조항 시행일":
+      "Codexプラグイン条項の施行日",
+    "Molip은 이용자가 Codex의 skills-only 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molipは、利用者がCodexのskills-onlyプラグインに提供するプロンプトや資料、または生成されたロードマップやTodoリストを受信しません。",
+    "Codex 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "Codex内で利用者が明示的に提供した内容は、依頼されたロードマップとTodoリストを作成する目的にのみ使用されます。",
+    "Molip은 이 Codex 플러그인의 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "MolipはこのCodexプラグインの入力と出力を受信しないため、それらを第三者へ提供または保存しません。",
+    "Codex에서의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "Codexでの処理と保存には、OpenAIの適用される規約、プライバシーポリシー、利用者設定、データ管理が適用されます。利用者は共有内容を選択し、プラグインの利用を停止または削除できます。",
+    "Codex 플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "Codexプラグインのプライバシーに関するお問い合わせはサポートメールで受け付けます。パスワード、認証コード、APIキー、不要な機微情報は送信しないでください。",
+    "6-2. Molip Roadmap GPT Store Action":
+      "6-2. Molip Roadmap GPT Store Action",
+    "GPT Store에서 제공하는 별도의 Molip Roadmap GPT는 이용자가 생성된 계획을 확인하고 저장을 명시적으로 승인하며 Molip OAuth로 본인 계정 연결을 허용한 경우에만 확인 후 저장 Action을 호출합니다.":
+      "GPT Storeで提供される別のMolip Roadmap GPTは、利用者が生成された計画を確認し、保存を明示的に承認し、Molip OAuthによる本人アカウントへの接続を許可した場合にのみ確認後の保存Actionを呼び出します。",
+    "ChatGPT는 Action을 호출할 때 저장 요청 ID와 프로젝트, 로드맵 단계, 할 일 필드 중 저장에 필요한 값만 Molip으로 보냅니다. Molip은 이를 OAuth로 확인된 이용자의 Molip 계정에 저장합니다.":
+      "ChatGPTはActionを呼び出す際、保存リクエストIDと、プロジェクト、ロードマップ段階、タスクの各フィールドのうち保存に必要な値だけをMolipへ送信します。MolipはこれらをOAuthで確認された利用者のMolipアカウントに保存します。",
+    "OpenAI OpCo, LLC는 ChatGPT 및 GPT Action OAuth 클라이언트로서 이용자가 ChatGPT에 입력한 내용, Molip으로 보내는 구조화된 Action 요청과 Molip의 최소 응답, OpenAI의 GPT Action OAuth 콜백으로 전달되는 Molip 인증 코드 및 토큰 교환으로 받은 접근·갱신 토큰을 처리합니다.":
+      "OpenAI OpCo, LLCは、ChatGPTおよびGPT ActionのOAuthクライアントとして、利用者がChatGPTへ入力した内容、Molipへ送る構造化されたActionリクエストとMolipの最小限のレスポンス、OpenAIのGPT Action OAuthコールバックへ渡されるMolip認証コード、ならびにトークン交換で受け取るアクセス・リフレッシュトークンを処理します。",
+    "Molip Action API는 저장 처리 시 계정 확인용 Molip OAuth 접근 토큰과 구조화된 Action 요청 본문을 받습니다. Molip의 OAuth 인증 서버는 인증 코드와 접근·갱신 토큰 교환을 처리하지만, Action API 자체는 인증 코드나 갱신 토큰을 받지 않습니다. Google 비밀번호·Google 접근 토큰·Google 인증 코드 등 Google 자격 증명과 Action 요청 본문 밖의 ChatGPT 대화 또는 전체 대화 기록도 Molip Action API로 전송되지 않습니다.":
+      "Molip Action APIは、保存処理時にアカウント確認用のMolip OAuthアクセストークンと構造化されたActionリクエスト本文を受信します。MolipのOAuth認証サーバーは認証コードとアクセス・リフレッシュトークンの交換を処理しますが、Action API自体は認証コードやリフレッシュトークンを受信しません。Molip Action APIは、Googleパスワード、Googleアクセストークン、Google認証コードなどのGoogle認証情報を受信せず、Actionリクエスト本文外のChatGPTメッセージや会話履歴全体も受信しません。",
+    "이용자는 Molip에서 저장된 프로젝트와 할 일을 삭제하거나 계정을 삭제할 수 있습니다. Action으로 저장된 내용에는 이 방침의 계정·서비스 데이터 보유 및 삭제 기준이 동일하게 적용됩니다.":
+      "利用者はMolipで保存されたプロジェクトとタスクを削除するか、アカウントを削除できます。Actionで保存された内容にも、本ポリシーのアカウント・サービスデータの保存および削除基準が同様に適用されます。",
+    "이용자는 Molip 설정의 GPT 연결 해제로 Molip 측 모든 Action 승인을 철회하고 활성 접근·갱신 토큰 해시와 아직 교환되지 않은 본인 승인 코드를 삭제할 수 있습니다. ChatGPT의 연결 관리에서도 Molip 연결을 해제하여 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다. OpenAI가 보유하는 사용자 입력·Action 요청·응답·OAuth 토큰의 삭제 시점은 OpenAI의 적용되는 설정과 보유 기준을 따릅니다. Molip은 인증 코드와 토큰 원문을 저장하지 않고 SHA-256 해시만 저장하며, 승인 기록에는 사용자·클라이언트·권한·시각 등 최소 정보만 남깁니다. 인증 코드는 1회 사용 즉시, 접근 토큰은 1시간 만료 또는 철회 시 사용할 수 없게 되고, 활성 갱신 토큰과 승인은 최대 30일 뒤 만료됩니다. 사용 완료된 갱신 토큰 해시는 탈취 토큰 재사용을 탐지하기 위해 해당 토큰 패밀리 만료 시점까지 최대 30일 보관하며, 보유기간이 끝난 기록은 시간별 제한 배치에서 삭제합니다. 법적 의무·보안 대응에 필요한 기록만 예외적으로 분리 보관될 수 있습니다.":
+      "利用者はMolipの設定でGPT連携を解除し、Molip側のすべてのAction承認を取り消して、アクティブなアクセス・リフレッシュトークンのハッシュと未交換の本人認証コードを削除できます。ChatGPTの接続管理でもMolipとの接続を解除し、OpenAI側の以後のAction呼び出しとトークン利用を停止できます。OpenAIが保有する利用者入力、Actionのリクエスト・レスポンス、OAuthトークンの削除時期は、OpenAIの適用される設定と保存基準に従います。Molipは認証コードやトークンの生の値を保存せず、SHA-256ハッシュのみを保存し、承認記録には利用者、クライアント、権限、時刻など最小限の情報だけを残します。認証コードは1回の使用直後、アクセストークンは1時間の期限切れまたは取消し時に使用不能となり、アクティブなリフレッシュトークンと承認は最長30日で期限切れになります。使用済みリフレッシュトークンのハッシュは盗難トークンの再利用検知のみを目的として、そのトークンファミリーの満了まで最長30日保存し、保存期間終了後に時間単位の限定バッチで削除します。法的義務またはセキュリティ対応に必要な記録のみ例外的に分離保存される場合があります。",
+    "입니다. 이 약관은 Molip 웹 서비스, 공개된 Molip Roadmap Codex 플러그인과 Molip Roadmap GPT Store Action에 적용됩니다.":
+      "です。本規約はMolip Webサービス、公開されたMolip Roadmap Codexプラグイン、Molip Roadmap GPT Store Actionに適用されます。",
+    "현재 Molip 웹앱과 Molip의 GPT Store Action은 Molip 이용료가 없고 결제 기능을 제공하지 않습니다. 다만 ChatGPT 이용 자격·구독료, 인터넷 접속료 등 제3자 비용은 각 제공자의 조건에 따릅니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 Molip이 비용을 청구하지 않습니다.":
+      "現在、Molip WebアプリとMolipのGPT Store ActionにはMolip利用料がなく、決済機能も提供していません。ただし、ChatGPTの利用資格・サブスクリプション料金、インターネット接続料などの第三者費用は、各提供者の条件に従います。Molipが有料機能を導入する場合、利用者が価格と条件に同意する前にMolipが料金を請求することはありません。",
+    "2-1. Molip Roadmap Codex 플러그인":
+      "2-1. Molip Roadmap Codexプラグイン",
+    "Molip Roadmap Codex 플러그인은 Codex에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. 이 플러그인은 Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "Molip Roadmap Codexプラグインは、Codexで利用者の入力に基づく計画案を作成するskills-onlyの補助ツールです。このプラグインはMolipアカウントへのタスク保存、通知やカレンダー予定の作成、外部アカウントへのアクセスを行いません。生成された計画は医療、法律、金融その他の専門助言ではなく、利用者が正確性と適合性を確認して使用する必要があります。プラグインの利用にはOpenAIの適用される規約とポリシーも適用されます。",
+    "2-2. Molip Roadmap GPT Store Action":
+      "2-2. Molip Roadmap GPT Store Action",
+    "Molip Roadmap GPT Store Action은 이용자가 ChatGPT에서 생성된 계획을 검토하고 Molip 저장을 명시적으로 확인한 뒤 Molip OAuth로 본인 계정 연결을 승인한 경우에만 해당 계획을 인증된 Molip 계정에 저장합니다. Action이 저장 성공을 알리기 전에는 저장된 것으로 보아서는 안 됩니다. Action은 알림이나 캘린더 일정을 만들지 않습니다. 이용자는 Molip 설정에서 GPT 연결을 해제해 Molip 측 저장 권한과 활성 토큰을 철회할 수 있습니다. 생성된 계획의 정확성과 적합성은 이용자가 검토해야 하며, ChatGPT 사용에는 OpenAI의 약관과 정책이, Molip 저장에는 이 약관과 개인정보 처리방침이 적용됩니다.":
+      "Molip Roadmap GPT Store Actionは、利用者がChatGPTで生成された計画を確認し、Molipへの保存を明示的に確認した後、Molip OAuthによる本人アカウントへの接続を承認した場合にのみ、その計画を認証済みMolipアカウントへ保存します。Actionが保存成功を通知するまでは、保存済みとみなさないでください。Actionは通知やカレンダー予定を作成しません。利用者はMolipの設定でGPT連携を解除し、Molip側の保存権限とアクティブなトークンを取り消せます。生成された計画の正確性と適合性は利用者が確認する必要があります。ChatGPTの利用にはOpenAIの規約とポリシーが、Molipへの保存には本規約とプライバシーポリシーが適用されます。",
+    "Molip 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "Molip Webサービス、Molip Roadmap Codexプラグイン、GPT Store Actionに関するサポート、バグ報告、プライバシーおよび規約の問い合わせを受け付けます。",
+    "Molip Roadmap Codex 플러그인의 설치, 사용 방법과 결과 오류":
+      "Molip Roadmap Codexプラグインのインストール、利用方法、結果の不具合",
+    "Molip Roadmap GPT Store Action의 OAuth 연결, 확인 후 저장과 결과 오류":
+      "Molip Roadmap GPT Store ActionのOAuth接続、確認後の保存、結果の不具合",
     "본문으로 건너뛰기": "本文へスキップ",
   },
   "zh-CN": {
@@ -557,7 +573,6 @@ export const legalMessages: MessageSegment = {
     "서비스 이용약관 · 몰입": "服务条款 · Molip",
     "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.":
       "说明免费Molip服务的使用条件与运营原则。",
-    "공개 전 확인 필요": "发布前需确认",
     "몰입 홈으로 이동": "前往Molip首页",
     "몰입": "Molip",
     "법적 문서": "法律文件",
@@ -565,13 +580,8 @@ export const legalMessages: MessageSegment = {
     "이용약관": "服务条款",
     "언어": "语言",
     "문서 언어 선택": "选择文件语言",
-    "운영 정보를 채운 뒤 최종 공개해야 합니다.":
-      "补充运营者信息后方可正式发布。",
-    "이 검토본에는 운영자의 법적 명칭과 주소, 개인정보·고객지원 이메일, Supabase·OpenAI Sites·Google의 실제 계약 법인과 처리 리전, 로그·백업 보존 설정, 최종 시행일 확인이 남아 있습니다. 확인되지 않은 값은 임의로 기재하지 않았습니다.":
-      "本审核稿仍需确认：运营者法定名称与地址、隐私与客服邮箱、Supabase、OpenAI Sites 和 Google 的实际签约主体及处理区域、日志与备份保存设置，以及最终生效日期。未擅自填写未经确认的信息。",
     "해야 할 일은 선명하게. 집중은 조용하게.":
       "任务清晰，专注安静。",
-    "검토 기준일": "审核日期",
     "최종 수정일": "最后更新日期",
     "시행일": "生效日期",
     "공식 서비스": "官方网站",
@@ -580,28 +590,32 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "经营地址",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "本免费服务由个人运营，目前没有单独的经营场所，因此不公开地址。所有咨询与权利请求均通过上述邮箱受理。",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리":
-      "Supabase Free套餐的API与数据库日志保留1天。OpenAI Sites未公开访问日志的固定保存期限；相关日志依据托管合同及服务商政策处理。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase Free套餐的API与数据库日志目前最长可查1天；在Vercel Hobby套餐中，运营者目前可查的运行时日志最长为1小时。",
     "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
       "运营者不另行创建备份；当前Supabase Free套餐不包含自动备份或时间点恢复（PITR）。",
     "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
       "为提供服务，以下服务商将处理信息。用户登录或使用服务时，相关传输会通过加密网络持续发生。",
     "이전 국가·지역": "传输国家或地区",
     "보유 기준": "保存依据",
-    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역":
-      "日本（东京区域）、新加坡及服务商的子处理者所在地区",
+    "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
+      "日本（东京数据库区域）以及Supabase及其子处理者运营所在地区",
     "계정 유지 기간 또는 이용자의 삭제 요청 시까지. 계약 종료 시 공급자 계약에 따른 삭제 절차 적용":
       "保存至账户删除或用户提出删除请求。合同终止时，按照服务商合同规定的删除程序处理。",
-    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음":
-      "美国及OpenAI子处理者所在地区。ChatGPT Sites不提供固定的数据驻留区域。",
-    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간":
-      "托管合同期限内，以及终止后返还或删除数据并履行法律义务所需期间。",
+    "미국(주요 처리 시설) 및 요청이 전달되는 Vercel 글로벌 CDN·하위처리자 지역":
+      "美国（主要处理设施）以及请求所经过的Vercel全球CDN和子处理者所在地区",
+    "현재 Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 최대 1시간. 배포된 정적 파일은 배포 유지 기간, 그 밖의 정보는 Vercel의 계약·개인정보 처리 기준과 법적 의무에 필요한 기간":
+      "在当前Hobby套餐中，运营者可查的运行时日志最长为1小时。已部署的静态文件在部署存续期间保留；其他信息依Vercel合同与隐私处理标准以及履行法律义务所需期间处理。",
     "미국 및 Google 데이터센터 운영 지역":
       "美国及Google运营数据中心的地区",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "按照Google账户及其隐私政策针对各类数据规定的保存标准处理。Molip收到的登录信息将在Molip账户删除时删除。",
-    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
-      "Supabase、OpenAI Sites与Google的处理是提供服务所必需的。若拒绝Google认证，将无法注册或登录。您可在设置中删除Molip账户，并在Google账户设置中解除Molip连接，以停止后续处理。",
+    "미국 및 OpenAI와 하위처리자가 운영하는 지역":
+      "美国以及OpenAI及其子处理者运营所在地区",
+    "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
+      "Molip授权代码仅用于一次性交换。OpenAI侧的访问令牌和刷新令牌处理至连接解除、到期或撤销；用户输入及Action请求与响应依ChatGPT设置和OpenAI保存标准处理，但履行法律义务所需期间除外。",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Vercel、Supabase与Google的处理是提供Molip Web服务所必需的；若拒绝Google认证，将无法注册或登录。OpenAI处理仅在用户选择连接并运行ChatGPT中的Molip Roadmap GPT及OAuth Action时发生，并非使用Web应用的必需条件。用户可以删除Molip账户和已保存内容，并在Google账户设置中解除Molip连接。在Molip设置中解除GPT连接会撤销Molip侧的Action授权与令牌；同时在ChatGPT的连接管理中解除连接，可停止OpenAI侧后续Action调用与令牌使用。",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "保存期限结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌和输入验证、传输加密及最小权限原则保护。运营者不另行创建数据库备份，依法留存或用于安全调查的资料将与一般服务数据分离。",
     "서비스 운영자는": "服务运营者为",
@@ -614,10 +628,7 @@ export const legalMessages: MessageSegment = {
       "Molip仅处理待办与专注功能所需的信息。我们不会为广告、分析、AI训练或支付而收集用户信息。",
     "1. 개인정보처리자": "1. 个人信息处理者",
     "운영자": "运营者",
-    "법적 명칭과 주소": "法定名称与地址",
     "개인정보 문의": "隐私咨询",
-    "개인정보 담당 이메일": "隐私联系邮箱",
-    "개인정보 문의 이메일": "隐私联系邮箱",
     "서비스 문의": "服务咨询",
     "고객지원 이메일": "客服邮箱",
     "2. 처리하는 정보와 이용 목적": "2. 处理的信息及用途",
@@ -666,44 +677,35 @@ export const legalMessages: MessageSegment = {
     "중복 요청 방지 기록": "防重复请求记录",
     "24시간 동안 유효하며 만료 후 시간별 정리 작업의 제한된 배치에서 삭제":
       "有效期为24小时，过期后由每小时清理任务的有限批次删除",
+    "Molip OAuth 브로커 기록": "Molip OAuth代理记录",
+    "인증 요청은 최대 10분, 접근 토큰은 최대 1시간, 갱신 토큰과 승인 기록은 최대 30일. 인증 코드와 접근 토큰은 사용·만료·철회 시 사용할 수 없게 하고, 사용 완료된 갱신 토큰 해시는 재사용 탐지를 위해 토큰 패밀리 만료까지 최대 30일 보관한 뒤 시간별 제한 배치에서 삭제":
+      "授权请求最长10分钟，访问令牌最长1小时，刷新令牌与授权记录最长30天。授权代码与访问令牌在使用、到期或撤销后即无法使用。已使用刷新令牌的哈希为检测重放而保留至令牌族到期，最长30天，随后由每小时执行的有限批次删除。",
     "브라우저의 저장 전 복구본": "浏览器内未保存的恢复副本",
     "마지막 사용자 변경 후 30일 동안만 복구에 사용하며, 저장·직접 폐기 시 또는 만료 후 앱을 다음에 실행할 때 삭제":
       "仅在用户最后一次编辑后的30天内用于恢复；保存、主动丢弃时，或过期后下次运行应用时删除",
     "인프라 접속·오류·보안 기록": "基础设施访问、错误与安全记录",
-    "최대 90일": "最长90天",
     "삭제된 데이터의 백업 사본": "已删除数据的备份副本",
-    "순환 백업에서 최대 30일": "轮换备份中最长30天",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "依法需要保存，或因争议、安全调查需要保存时，仅隔离保存必要信息，并在必要期限结束后删除。我们不会违背用户意愿批量删除活跃账户中的待办。",
     "5. 처리위탁과 국외 이전": "5. 委托处理与跨境传输",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리할 수 있습니다. 실제 계약 법인, 프로젝트 리전과 이전 국가를 확인한 뒤 최종 게시본에 반영해야 합니다.":
-      "为提供服务，下列服务商可能处理信息。实际签约主体、项目区域与传输国家须经确认后写入最终发布版本。",
     "사업자": "服务商",
     "역할과 처리 정보": "角色与处理信息",
-    "확인할 정보": "待确认信息",
     "인증, 데이터베이스와 API 운영: 계정, 서비스 데이터와 기술 정보":
       "身份验证、数据库与API运营：账户、服务数据与技术信息",
-    "계약 법인·프로젝트 리전": "签约主体与项目区域",
-    "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
-      "Web应用托管与传输：IP、浏览器、设备及访问记录",
-    "계약 법인·처리 리전": "签约主体与处理区域",
+    "웹 애플리케이션 호스팅, CDN 전송과 Molip API 역방향 프록시: IP 주소, HTTP 요청 정보, 브라우저·기기 정보, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰, 접속·오류·보안 기록":
+      "Web应用托管、CDN传输及Molip API反向代理：IP地址、HTTP请求信息、浏览器与设备信息、结构化Action请求与响应、Molip OAuth授权代码、访问令牌与刷新令牌，以及访问、错误与安全日志",
     "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
       "必要的Google登录：Google授权页面显示的账户信息与认证响应",
-    "계약·서비스 법인과 처리 지역": "签约/服务主体与处理地区",
-    "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
-      "发生跨境传输时，我们会依适用法律告知接收方、国家、信息项目、目的、时间与方式、保存期限、法律依据及拒绝方式。拒绝必要处理所需的传输，可能导致无法提供账户或相关功能。",
+    "선택적 ChatGPT·GPT Action OAuth 클라이언트: ChatGPT 사용자 입력, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰":
+      "可选的ChatGPT与GPT Action OAuth客户端：ChatGPT用户输入、结构化Action请求与响应，以及Molip OAuth授权代码、访问令牌和刷新令牌",
     "6. 제공, 광고와 AI": "6. 提供、广告与AI",
-    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "基于GPT的路线图设计目前只是介绍页面中的预览，并非可实际使用的服务功能。Molip不会把个人信息或待办、路线图、专注内容传输给GPT或其他AI模型，也不会将其用于模型输入、训练、定向广告或行为分析。除法律要求或用户另行请求、同意外，我们不会向其他第三方提供。",
     "7. 브라우저 저장 정보와 이용자 기기": "7. 浏览器存储与用户设备",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
       "浏览器可能保存用于保持登录的认证会话、所选语言及未保存待办的恢复副本。清除网站数据可能会退出登录或无法恢复未保存的更改。目前不使用广告或分析Cookie。",
     "8. 이용자의 권리": "8. 用户权利",
-    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있고, 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
-      "用户可在设置与待办页面查看、更正、删除信息，修改语言与时区并退出登录。可通过设置中的删除账户功能注销并撤回同意，其他查阅、限制处理或异议请求可发送至隐私邮箱。当地法律提供更广泛权利的，以当地权利为准。",
+    "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 GPT 연결 해제 기능으로 Molip 측 Action 승인을 철회할 수 있고, 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있습니다. 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.":
+      "用户可在设置与待办页面查看、更正、删除信息，修改语言与时区并退出登录。可通过设置中的GPT连接解除功能撤销Molip侧Action授权，并通过删除账户功能注销与撤回同意。其他查阅、限制处理或异议请求可发送至隐私邮箱。当地法律提供更广泛权利的，以当地权利为准。",
     "9. 파기와 안전성 확보": "9. 删除与安全措施",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호하며, 백업 사본은 순환 만료 때 삭제합니다. 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "保存期结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌与输入验证、传输加密及最小权限保护，备份副本在轮换到期时删除。依法留存或安全调查资料与一般服务数据隔离。",
     "10. 아동의 개인정보": "10. 儿童个人信息",
     "몰입은 만 14세 미만의 가입을 허용하지 않습니다. 만 14세 미만 이용자의 정보가 확인되면 계정을 중지하고 필요한 확인 후 삭제합니다. 거주 국가가 더 높은 최소 연령을 정하면 그 기준이 적용됩니다.":
       "Molip不允许未满14周岁的用户注册。如确认账户属于未满14周岁的用户，我们将暂停账户并在必要核实后删除信息。居住国规定更高最低年龄的，适用该标准。",
@@ -720,9 +722,6 @@ export const legalMessages: MessageSegment = {
     "이 약관은 무료 할 일·집중 서비스 몰입의 이용 조건과 운영자와 이용자의 권리·책임을 정합니다.":
       "本条款规定免费待办与专注服务Molip的使用条件，以及运营者和用户的权利与责任。",
     "1. 운영자와 적용 범위": "1. 运营者与适用范围",
-    "서비스 운영자의 법적 명칭과 주소": "服务运营者的法定名称与地址",
-    "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
-      "。本条款适用于Molip Web服务及其提供的功能。",
     "2. 제공하는 서비스": "2. 服务内容",
     "Google 계정을 통한 필수 로그인과 인증":
       "通过Google账户进行必要的登录与认证",
@@ -730,8 +729,6 @@ export const legalMessages: MessageSegment = {
       "管理与同步项目、待办、日程、重复及提醒设置。当前 Web 版本不发送提醒。",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "专注计时器与每日、每周、每月专注记录",
-    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "当前服务免费，不提供支付功能。介绍页面中基于GPT的路线图设计只是预览，并非当前服务功能。用户输入的账户、项目、待办、路线图和专注数据不会传输给GPT或其他AI模型，也不会用于AI输入或训练。如引入付费功能，在用户同意价格与条件前不会收费。",
     "3. 가입과 계정": "3. 注册与账户",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "用户须年满14周岁，并依据居住地法律具备使用本服务的资格。",
@@ -739,8 +736,6 @@ export const legalMessages: MessageSegment = {
       "用户应使用准确的账户信息并妥善保管登录方式。",
     "계정의 무단 사용을 발견하면 고객지원 이메일로 알려야 합니다.":
       "发现账户被未经授权使用时，应通过客服邮箱通知我们。",
-    "가입을 완료하면 이 약관과 개인정보 처리방침을 확인하고 동의한 것으로 봅니다.":
-      "完成注册即表示已查阅并同意本条款与隐私政策。",
     "4. 이용자 데이터와 권리": "4. 用户数据与权利",
     "프로젝트명, 할 일과 메모 등 이용자가 입력한 내용의 권리는 이용자에게 유지됩니다. 이용자는 몰입에 해당 내용을 저장·동기화·표시하고 알림 설정을 저장하며 장애와 보안 문제를 처리하는 데 필요한 범위의 권한만 부여합니다. 몰입은 이를 광고나 AI 학습에 사용하지 않습니다.":
       "项目名、待办、备注等用户输入内容的权利仍归用户所有。用户仅授予 Molip 为保存、同步、显示内容、保存提醒设置以及处理故障与安全问题所必需的权限。Molip 不会将其用于广告或 AI 训练。",
@@ -760,8 +755,6 @@ export const legalMessages: MessageSegment = {
     "현재 웹 버전은 알림 설정을 저장하지만 알림을 발송하지 않습니다. 타이머와 향후 제공될 수 있는 알림은 네트워크, 브라우저의 백그라운드 제한, 기기 설정과 외부 서비스 상태에 따라 늦거나 누락될 수 있습니다. 생명·안전, 의료, 법적 기한처럼 실패 시 중대한 피해가 생기는 용도의 유일한 수단으로 사용해서는 안 됩니다.":
       "当前 Web 版本会保存提醒设置，但不发送提醒。计时器及未来可能提供的提醒可能因网络、浏览器后台限制、设备设置或外部服务状态而延迟或遗漏。请勿将其作为生命安全、医疗、法律期限等一旦失败可能造成重大损害用途的唯一手段。",
     "8. 이용 종료와 계정 삭제": "8. 终止使用与删除账户",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제되고, 백업 사본은 공개 전 확인된 공급자 설정의 순환 기간 후 삭제됩니다. 개별적으로 삭제한 할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "用户可随时在设置中删除账户；为保障安全，可能需要近期重新登录。删除后，账户与服务数据会立即从生产数据库中删除。备份副本将在发布前确认的服务商轮换周期结束后删除。单独删除的待办内容及关联专注记录会立即删除，仅保留不含内容的最小删除处理标识符，自删除日起最长30天。仅依法保存或安全调查所需的信息可被隔离保存。",
     "중대한 약관 위반이나 보안 위험이 있으면 이용을 제한할 수 있습니다. 가능한 경우 사유와 이의 제기 방법을 알리며, 긴급 위험은 먼저 제한한 뒤 안내할 수 있습니다.":
       "发生重大条款违反或安全风险时，我们可限制使用。可行时会告知理由与申诉方式；紧急风险可先行限制后再通知。",
     "9. 책임과 법정 권리": "9. 责任与法定权利",
@@ -778,38 +771,11 @@ export const legalMessages: MessageSegment = {
       "四种语言文件保持含义一致。如有解释差异，可参考韩语版本，但不因此限制适用法律赋予用户的权利。提供中文文件不代表在中国大陆单独上线。",
     "개인정보 처리방침 보기": "查看隐私政策",
     "고객지원 · 몰입": "支持 · Molip",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
-      "说明如何获得Molip Web服务和Molip Roadmap插件的支持。",
     "고객지원": "支持",
-    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmap插件",
-    "Molip Roadmap 조항 시행일": "Molip Roadmap条款生效日期",
-    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
-      "Molip Roadmap是在ChatGPT内运行的skills-only插件。该插件不运营MCP服务器或其他Molip外部处理服务器。",
-    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
-      "Molip不会接收用户在ChatGPT中向插件提供的提示词、资料或生成的路线图与待办清单。",
-    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
-      "在ChatGPT内，用户明确提供的内容仅用于生成所请求的路线图和待办清单。",
-    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
-      "由于Molip不接收插件输入或输出，因此不会向第三方提供或保存这些内容。",
-    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
-      "ChatGPT的处理与保存受OpenAI适用条款、隐私政策、用户设置和数据控制约束。用户可选择分享内容，并可停止使用或移除插件。",
-    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
-      "插件隐私问题请发送至客服邮箱。请勿发送密码、验证码、API密钥或不必要的敏感信息。",
-    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
-      "。本条款适用于Molip Web服务和已公开的Molip Roadmap插件。",
-    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "当前Molip Web应用免费且不提供支付功能。如引入付费功能，在用户同意价格和条件前不会收费。",
-    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmap插件",
-    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
-      "Molip Roadmap是在ChatGPT中根据用户输入生成计划草案的skills-only辅助工具。它不会把任务保存到Molip账户，不会创建提醒或日历事件，也不会访问外部账户。生成的计划不构成医疗、法律、金融或其他专业建议，用户应在使用前审查其准确性和适用性。插件使用还受OpenAI适用条款和政策约束。",
-    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
-      "我们受理Molip Web服务和Molip Roadmap插件的帮助请求、错误报告以及隐私和条款咨询。",
     "1. 연락 방법": "1. 联系方式",
     "2. 지원 범위": "2. 支持范围",
     "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
       "Molip Web服务的注册、账户、待办和专注功能",
-    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
-      "Molip Roadmap插件的安装、使用方法和结果错误",
     "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
       "个人信息权利请求以及隐私政策和使用条款咨询",
     "접근성 문제, 보안 우려와 서비스 오류 제보":
@@ -817,6 +783,65 @@ export const legalMessages: MessageSegment = {
     "3. 안전하게 문의하기": "3. 安全咨询",
     "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
       "请提供产品名称、使用环境、发生时间、复现步骤，以及已移除敏感信息的页面说明。请勿发送密码、一次性验证码、API密钥、支付信息、身份证件号码或完整ChatGPT对话。我们会审核咨询并在合理可行范围内回复。",
+    "몰입 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action의 지원 방법을 안내합니다.":
+      "说明如何获得Molip Web服务、Molip Roadmap Codex插件和GPT Store Action的支持。",
+    "GPT Store Action 저장": "GPT Store Action保存",
+    "저장 요청 ID, 프로젝트 이름·색상, 로드맵 단계의 제목·설명·시작일·목표일, 할 일의 제목·메모·예상 소요시간·우선순위·예정일. 이 정보는 이용자가 저장을 명시적으로 확인하고 Molip OAuth로 계정 연결을 승인한 요청에 한해 ChatGPT에서 Molip으로 전송됩니다.":
+      "保存请求ID、项目名称与颜色、路线图阶段的标题、说明、开始日期与目标日期，以及待办的标题、备注、预计用时、优先级与计划日期。仅当用户明确确认保存并通过Molip OAuth授权连接账户时，这些信息才会从ChatGPT发送至Molip。",
+    "확인한 로드맵을 인증된 Molip 계정에 저장하고 중복 저장 방지":
+      "将已确认的路线图保存至已认证的Molip账户并防止重复保存",
+    "GPT Store Action 저장 정보는 이용자가 ChatGPT에서 저장 내용을 확인하고 Molip OAuth 연결과 저장을 승인할 때 ChatGPT로부터 수집됩니다.":
+      "当用户在ChatGPT中查看保存内容并授权Molip OAuth连接及保存时，GPT Store Action保存信息将从ChatGPT收集。",
+    "Molip 웹앱에 이미 저장된 계정·프로젝트·할 일·로드맵·집중 데이터는 이용자의 별도 요청 없이 GPT 또는 다른 AI 모델로 전송되지 않습니다. Molip은 웹앱 데이터나 GPT Store Action으로 받은 정보를 광고, 이용 행태 분석 또는 AI 학습에 사용하지 않습니다. GPT Store Action을 통한 저장은 아래 6-2항에 따라 이용자가 요청하고 승인한 경우에만 처리합니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "已保存在Molip Web应用中的账户、项目、待办、路线图与专注数据，不会在用户未另行请求的情况下发送至GPT或其他AI模型。Molip不会将Web应用数据或通过GPT Store Action收到的信息用于广告、行为分析或AI训练。通过GPT Store Action保存仅在用户依照下述第6-2节提出请求并授权时处理。除法律要求或用户另行请求、同意外，我们不会向其他第三方提供数据。",
+    "6-1. Molip Roadmap Codex 플러그인":
+      "6-1. Molip Roadmap Codex插件",
+    "이 6-1항은 Codex 안에서 동작하는 Molip Roadmap skills-only 플러그인에만 적용됩니다. 이 플러그인은 아래 6-2항의 GPT Store Action과 별개이며, MCP 서버·Molip API·OAuth 또는 그 밖의 외부 처리 서버에 연결하지 않습니다.":
+      "本第6-1节仅适用于在Codex内运行的Molip Roadmap skills-only插件。该插件与下述第6-2节的GPT Store Action彼此独立，不连接MCP服务器、Molip API、OAuth或其他外部处理服务器。",
+    "Codex 플러그인 조항 시행일":
+      "Codex插件条款生效日期",
+    "Molip은 이용자가 Codex의 skills-only 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molip不会接收用户向Codex的skills-only插件提供的提示词、资料或其生成的路线图与待办清单。",
+    "Codex 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "在Codex内，用户明确提供的内容仅用于创建所请求的路线图与待办清单。",
+    "Molip은 이 Codex 플러그인의 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "由于Molip不接收此Codex插件的输入或输出，因此不会向第三方提供或保存这些内容。",
+    "Codex에서의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "Codex中的处理与保存受OpenAI适用条款、隐私政策、用户设置和数据控制约束。用户可选择分享内容，并可停止使用或移除插件。",
+    "Codex 플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "Codex插件隐私问题请发送至客服邮箱。请勿发送密码、验证码、API密钥或不必要的敏感信息。",
+    "6-2. Molip Roadmap GPT Store Action":
+      "6-2. Molip Roadmap GPT Store Action",
+    "GPT Store에서 제공하는 별도의 Molip Roadmap GPT는 이용자가 생성된 계획을 확인하고 저장을 명시적으로 승인하며 Molip OAuth로 본인 계정 연결을 허용한 경우에만 확인 후 저장 Action을 호출합니다.":
+      "GPT Store中另行提供的Molip Roadmap GPT仅在用户查看生成的计划、明确授权保存并允许通过Molip OAuth连接本人账户后，才会调用确认后保存Action。",
+    "ChatGPT는 Action을 호출할 때 저장 요청 ID와 프로젝트, 로드맵 단계, 할 일 필드 중 저장에 필요한 값만 Molip으로 보냅니다. Molip은 이를 OAuth로 확인된 이용자의 Molip 계정에 저장합니다.":
+      "ChatGPT调用Action时，仅向Molip发送保存请求ID，以及项目、路线图阶段和待办字段中保存所需的值。Molip将其保存到通过OAuth确认的用户Molip账户。",
+    "OpenAI OpCo, LLC는 ChatGPT 및 GPT Action OAuth 클라이언트로서 이용자가 ChatGPT에 입력한 내용, Molip으로 보내는 구조화된 Action 요청과 Molip의 최소 응답, OpenAI의 GPT Action OAuth 콜백으로 전달되는 Molip 인증 코드 및 토큰 교환으로 받은 접근·갱신 토큰을 처리합니다.":
+      "OpenAI OpCo, LLC作为ChatGPT及GPT Action的OAuth客户端，会处理用户在ChatGPT中输入的内容、发送至Molip的结构化Action请求与Molip的最小响应、传至OpenAI GPT Action OAuth回调地址的Molip授权代码，以及通过令牌交换取得的访问令牌和刷新令牌。",
+    "Molip Action API는 저장 처리 시 계정 확인용 Molip OAuth 접근 토큰과 구조화된 Action 요청 본문을 받습니다. Molip의 OAuth 인증 서버는 인증 코드와 접근·갱신 토큰 교환을 처리하지만, Action API 자체는 인증 코드나 갱신 토큰을 받지 않습니다. Google 비밀번호·Google 접근 토큰·Google 인증 코드 등 Google 자격 증명과 Action 요청 본문 밖의 ChatGPT 대화 또는 전체 대화 기록도 Molip Action API로 전송되지 않습니다.":
+      "Molip Action API在处理保存时接收用于确认账户的Molip OAuth访问令牌和结构化Action请求正文。Molip的OAuth授权服务器处理授权代码及访问令牌、刷新令牌的交换，但Action API本身不会接收授权代码或刷新令牌。Molip Action API不会接收Google密码、Google访问令牌、Google授权代码等Google凭据，也不会接收Action请求正文之外的ChatGPT消息或完整对话记录。",
+    "이용자는 Molip에서 저장된 프로젝트와 할 일을 삭제하거나 계정을 삭제할 수 있습니다. Action으로 저장된 내용에는 이 방침의 계정·서비스 데이터 보유 및 삭제 기준이 동일하게 적용됩니다.":
+      "用户可在Molip中删除已保存的项目和待办，或删除账户。通过Action保存的内容同样适用本政策中的账户与服务数据保存和删除标准。",
+    "이용자는 Molip 설정의 GPT 연결 해제로 Molip 측 모든 Action 승인을 철회하고 활성 접근·갱신 토큰 해시와 아직 교환되지 않은 본인 승인 코드를 삭제할 수 있습니다. ChatGPT의 연결 관리에서도 Molip 연결을 해제하여 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다. OpenAI가 보유하는 사용자 입력·Action 요청·응답·OAuth 토큰의 삭제 시점은 OpenAI의 적용되는 설정과 보유 기준을 따릅니다. Molip은 인증 코드와 토큰 원문을 저장하지 않고 SHA-256 해시만 저장하며, 승인 기록에는 사용자·클라이언트·권한·시각 등 최소 정보만 남깁니다. 인증 코드는 1회 사용 즉시, 접근 토큰은 1시간 만료 또는 철회 시 사용할 수 없게 되고, 활성 갱신 토큰과 승인은 최대 30일 뒤 만료됩니다. 사용 완료된 갱신 토큰 해시는 탈취 토큰 재사용을 탐지하기 위해 해당 토큰 패밀리 만료 시점까지 최대 30일 보관하며, 보유기간이 끝난 기록은 시간별 제한 배치에서 삭제합니다. 법적 의무·보안 대응에 필요한 기록만 예외적으로 분리 보관될 수 있습니다.":
+      "用户可在Molip设置中解除GPT连接，撤销Molip侧全部Action授权，并删除有效访问令牌、刷新令牌的哈希及本人尚未交换的授权代码。用户也可在ChatGPT的连接管理中解除Molip连接，以停止OpenAI侧后续Action调用与令牌使用。OpenAI所持用户输入、Action请求与响应以及OAuth令牌的删除时间，依OpenAI适用设置和保存标准处理。Molip不保存授权代码或令牌原文，仅保存SHA-256哈希；授权记录仅保留用户、客户端、权限与时间等最少信息。授权代码在一次使用后立即失效，访问令牌在一小时到期或撤销时失效，有效刷新令牌与授权最迟30天到期。已使用刷新令牌的哈希仅为检测被盗令牌重放而保留至该令牌族到期，最长30天；保存期结束后由每小时有限批次删除。履行法律义务或安全响应所需记录可例外单独保存。",
+    "입니다. 이 약관은 Molip 웹 서비스, 공개된 Molip Roadmap Codex 플러그인과 Molip Roadmap GPT Store Action에 적용됩니다.":
+      "。本条款适用于Molip Web服务、已公开的Molip Roadmap Codex插件和Molip Roadmap GPT Store Action。",
+    "현재 Molip 웹앱과 Molip의 GPT Store Action은 Molip 이용료가 없고 결제 기능을 제공하지 않습니다. 다만 ChatGPT 이용 자격·구독료, 인터넷 접속료 등 제3자 비용은 각 제공자의 조건에 따릅니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 Molip이 비용을 청구하지 않습니다.":
+      "目前Molip Web应用和Molip的GPT Store Action不收取Molip使用费，也不提供支付功能。但ChatGPT使用资格或订阅费、网络接入费等第三方费用，依各提供商的条件执行。若Molip引入付费功能，在用户同意价格和条件前，Molip不会收费。",
+    "2-1. Molip Roadmap Codex 플러그인":
+      "2-1. Molip Roadmap Codex插件",
+    "Molip Roadmap Codex 플러그인은 Codex에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. 이 플러그인은 Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "Molip Roadmap Codex插件是在Codex中根据用户输入创建计划草案的skills-only辅助工具。该插件不会把待办保存到Molip账户，不会创建提醒或日历事件，也不会访问外部账户。生成的计划不构成医疗、法律、金融或其他专业建议，用户应在使用前审查其准确性与适用性。插件使用还受OpenAI适用条款与政策约束。",
+    "2-2. Molip Roadmap GPT Store Action":
+      "2-2. Molip Roadmap GPT Store Action",
+    "Molip Roadmap GPT Store Action은 이용자가 ChatGPT에서 생성된 계획을 검토하고 Molip 저장을 명시적으로 확인한 뒤 Molip OAuth로 본인 계정 연결을 승인한 경우에만 해당 계획을 인증된 Molip 계정에 저장합니다. Action이 저장 성공을 알리기 전에는 저장된 것으로 보아서는 안 됩니다. Action은 알림이나 캘린더 일정을 만들지 않습니다. 이용자는 Molip 설정에서 GPT 연결을 해제해 Molip 측 저장 권한과 활성 토큰을 철회할 수 있습니다. 생성된 계획의 정확성과 적합성은 이용자가 검토해야 하며, ChatGPT 사용에는 OpenAI의 약관과 정책이, Molip 저장에는 이 약관과 개인정보 처리방침이 적용됩니다.":
+      "Molip Roadmap GPT Store Action仅在用户查看ChatGPT生成的计划、明确确认保存至Molip并通过Molip OAuth授权连接本人账户后，才会将该计划保存到已认证的Molip账户。在Action报告保存成功前，不应视为已经保存。Action不会创建提醒或日历事件。用户可在Molip设置中解除GPT连接，以撤销Molip侧保存权限与有效令牌。用户应审查生成计划的准确性与适用性。使用ChatGPT适用OpenAI的条款与政策，Molip中的保存适用本条款与隐私政策。",
+    "Molip 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "我们受理Molip Web服务、Molip Roadmap Codex插件和GPT Store Action的帮助请求、错误报告以及隐私和条款咨询。",
+    "Molip Roadmap Codex 플러그인의 설치, 사용 방법과 결과 오류":
+      "Molip Roadmap Codex插件的安装、使用方法和结果错误",
+    "Molip Roadmap GPT Store Action의 OAuth 연결, 확인 후 저장과 결과 오류":
+      "Molip Roadmap GPT Store Action的OAuth连接、确认后保存和结果错误",
     "본문으로 건너뛰기": "跳到主要内容",
   },
 };

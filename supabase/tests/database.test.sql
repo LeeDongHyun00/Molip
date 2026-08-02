@@ -30,10 +30,13 @@ select is(
 
 select is(
     (
-        select count(*)::integer
-          from pg_catalog.pg_policies
-         where schemaname = 'public'
-           and tablename in (
+        select array_agg(
+            policy.tablename || '.' || policy.policyname
+            order by policy.tablename, policy.policyname
+        )
+          from pg_catalog.pg_policies as policy
+         where policy.schemaname = 'public'
+           and policy.tablename in (
                'profiles',
                'projects',
                'tasks',
@@ -42,10 +45,24 @@ select is(
                'focus_states',
                'idempotency_keys'
            )
-           and 'authenticated' = any(roles)
+           and 'authenticated' = any(policy.roles)
     ),
-    7,
-    'only the expected authenticated read policies and task compatibility policy exist'
+    array[
+        'focus_states.focus_states_block_action_client_tokens',
+        'focus_states.focus_states_select_own',
+        'profiles.profiles_block_action_client_tokens',
+        'profiles.profiles_select_own',
+        'projects.projects_block_action_client_tokens',
+        'projects.projects_select_own',
+        'tasks.tasks_block_action_client_tokens',
+        'tasks.tasks_select_own',
+        'tasks.tasks_update_own',
+        'timer_segments.timer_segments_block_action_client_tokens',
+        'timer_segments.timer_segments_select_own',
+        'timers.timers_block_action_client_tokens',
+        'timers.timers_select_own'
+    ]::text[],
+    'only the reviewed authenticated read, compatibility, and action-token isolation policies exist'
 );
 
 select is(

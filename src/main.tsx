@@ -6,6 +6,8 @@ import ErrorBoundary from "./ErrorBoundary";
 import { I18nProvider } from "./i18n";
 import LegalPage, { resolveLegalPage } from "./LegalPage";
 import { installGlobalErrorReporting } from "./observability";
+import OAuthConsentPage from "./OAuthConsentPage";
+import { isOAuthConsentPath } from "./oauthConsent";
 import "./styles.css";
 import "./legal.css";
 
@@ -16,13 +18,16 @@ if (!rootElement) {
 }
 
 const legalPage = resolveLegalPage(window.location.pathname);
+const oauthConsentPage = isOAuthConsentPath(window.location.pathname);
 installGlobalErrorReporting();
 
 createRoot(rootElement).render(
   <StrictMode>
     <I18nProvider>
       <ErrorBoundary>
-        {legalPage ? <LegalPage kind={legalPage} /> : <App />}
+        {oauthConsentPage
+          ? <OAuthConsentPage />
+          : legalPage ? <LegalPage kind={legalPage} /> : <App />}
       </ErrorBoundary>
     </I18nProvider>
   </StrictMode>,

@@ -2,8 +2,47 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/v1/oauth/authorize",
+      "destination": "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/authorize"
+    },
+    {
+      "source": "/api/v1/oauth/token",
+      "destination": "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/token"
+    },
+    {
+      "source": "/api/v1/gpt/roadmaps",
+      "destination": "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/gpt/roadmaps"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/privacy/index.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/terms/index.html"
+    },
+    {
+      "source": "/support",
+      "destination": "/support/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'none'"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        }
+      ]
     }
   ]
 }

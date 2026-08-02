@@ -5,7 +5,7 @@ Molip은 오늘 할 일과 프로젝트를 관리하고, 서버 기준 타이머
 ## 현재 운영 구조
 
 ```text
-React + Vite (Sites)
+React + Vite (Vercel / www.molip.app)
         │
         ├── Supabase Auth
         └── Supabase Edge Function: api
@@ -17,7 +17,8 @@ React + Vite (Sites)
   Auth는 자동화 테스트 전용
 - API: Supabase Edge Function `api`
 - 데이터베이스: Supabase Postgres, 사용자별 Row Level Security(RLS)
-- 운영 배포 소스: `src`, `supabase`, `.openai/hosting.json`
+- 운영 배포 소스: `src`, `supabase`, `vercel.json`
+- 대체 호스트 구성: `.openai/hosting.json`의 Sites 프로젝트(현재 www 아님)
 
 `apple/`은 별도 Apple 프로토타입이며 웹 production 배포 대상이 아닙니다.
 
@@ -33,6 +34,8 @@ React + Vite (Sites)
   메모리 프리패치
 - 공통 API: `/api/v1`, 입력 검증, 사용자 격리, 일관된 오류, 멱등성,
   task version 충돌 감지, bounded pagination
+- GPT Store 연결: 사용자가 검토한 roadmap을 `roadmap.write` 한정 opaque OAuth
+  token으로 Molip에 원자적으로 저장
 
 ## Quiet Focus 프런트엔드
 
@@ -46,7 +49,7 @@ React + Vite (Sites)
 - 찾기·기록·설정: 데스크톱 우측 편집 패널을 포함한 검색·필터, 중요도와 현재 시각
   근접도로 고른 중요 업무 Top 4, 즉시 전환 가능한 일·주·월간 업무 캘린더,
   프로젝트·계정 기능
-- 공개 문서: Sites SPA routing이 적용된 `/privacy`, `/terms`
+- 공개 문서: Vercel static routing이 적용된 `/privacy`, `/terms`, `/support`
 - 반응형: 데스크톱 사이드바를 모바일 하단 내비게이션으로 전환
 - 접근성: semantic HTML, 키보드 포커스, skip link, 네이티브 dialog, 상태 텍스트
 - 모션: 선택·패널·타이머 상태를 설명하는 짧은 전환만 사용하고 `prefers-reduced-motion`에서 비활성화
@@ -56,7 +59,8 @@ Figma export 자산은 만료되는 원격 URL을 사용하지 않고
 DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브라우저·푸시 알림
 전송 서비스는 이 저장소의 범위에 포함하지 않습니다.
 
-자동 계획 생성, 결제·구독, 외부 대화형 앱 연동, 네이티브 래퍼는 포함하지 않습니다.
+결제·구독과 네이티브 래퍼는 포함하지 않습니다. GPT는 사용자의 ChatGPT 사용량을
+쓰며 Molip 서버는 OpenAI API를 호출하지 않습니다.
 
 ## 저장소 구조
 
@@ -64,7 +68,8 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
 .
 ├── src/                         React/Vite 프런트엔드
 ├── tests/                       프런트엔드 테스트
-├── .openai/hosting.json         기존 Sites 프로젝트 식별자
+├── .openai/hosting.json         구성된 대체 Sites 프로젝트 식별자
+├── vercel.json                  현재 www 정적 routing·보안 header
 ├── supabase/
 │   ├── config.toml              로컬 Supabase 및 함수 배포 설정
 │   ├── migrations/              운영 DB 스키마, 제약, RLS
@@ -73,7 +78,7 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
 ├── .github/workflows/
 │   ├── ci.yml                   PR 품질 게이트
 │   ├── quality-gates.yml        Web·Edge·DB 재사용 검사
-│   └── supabase.yml             production backend release와 Sites handoff
+│   └── supabase.yml             production backend release와 Vercel handoff
 ├── apple/                       별도 Apple 프로토타입
 └── docs/
     ├── SUPABASE.md              Supabase 설정과 사용자 작업
@@ -178,7 +183,8 @@ production backend 대상은 Supabase 프로젝트 `ttxlbrejhfgiqqdgmfpp`입니�
 
 - Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
 - Edge API: `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api`
-- 프런트엔드: `.openai/hosting.json`의 기존 Sites 프로젝트
+- 프런트엔드: Vercel의 `https://www.molip.app`
+- 대체 호스트 구성: `.openai/hosting.json`의 기존 Sites 프로젝트
 
 현재 적용된 migration과 Edge Function deployment version은 Supabase
 Dashboard의 history에서 확인합니다. 문서의 고정된 version이나 status를 배포
@@ -200,14 +206,14 @@ workflow는 production 데이터를 바꾸기 전에 세 secret을 모두 검사
 1. linked DB migration dry-run
 2. DB migration 적용
 3. `api` Edge Function 배포
-4. 같은 commit의 Sites deployment gate 생성
+4. 같은 commit의 Vercel deployment promotion gate 생성
 
-Sites production 배포는 backend release와 handoff job이 모두 성공한 정확한
-commit만 대상으로, Sites에서 source push → version 저장 → production 배포
-순서로 수행합니다. Sites 배포는 GitHub Actions가 자동 실행하지 않으므로 backend
-보다 먼저 시작될 수 없습니다. Supabase Dashboard GitHub Integration은 이
-순서를 우회하지 않도록 비활성화합니다. `ALLOWED_ORIGINS`는 GitHub secret이
-아니라 Supabase Edge Function secret으로 관리합니다.
+Vercel production 승격은 backend release와 handoff job이 모두 성공한 exact main
+commit의 미승격 deployment만 대상으로 수행합니다. Vercel의 `main` 자동 production
+승격과 Supabase Dashboard GitHub Integration은 이 순서를 우회하지 않도록
+비활성화합니다. `ALLOWED_ORIGINS`는 GitHub secret이 아니라 Supabase Edge Function
+secret으로 관리합니다. Sites 프로젝트는 구성되어 있지만 현재 www 배포 경로가
+아닙니다.
 
 Auth·secret 값은 [Supabase 설정 문서](docs/SUPABASE.md)를, production의 단일
 배포 순서와 확인 절차는 [배포 문서](docs/DEPLOYMENT.md)를 기준으로 합니다.
@@ -229,8 +235,8 @@ Email provider를 켜기 전에 custom SMTP, 발신 도메인 인증과 rate lim
   HTTPS origin을 사용하고, 로컬 검증이 필요하면 `http://localhost:3000`을
   명시적으로 추가합니다. 경로, wildcard, trailing slash는 넣지 않습니다.
 - 로그인 직후 서버 연결 오류가 나타나면 현재 브라우저의 정확한 origin이
-  `ALLOWED_ORIGINS`에 있는지 먼저 확인합니다. Sites 배포 URL과 custom domain은
-  서로 다른 origin으로 취급합니다.
+  `ALLOWED_ORIGINS`에 있는지 먼저 확인합니다. Vercel preview URL과 custom
+  domain은 서로 다른 origin으로 취급합니다.
 
 공식 참고:
 

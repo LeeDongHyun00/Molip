@@ -4,7 +4,54 @@ import test from "node:test";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { createServer } from "vite";
+
+test("legal locale catalogs contain exactly the published document copy", async () => {
+  const source = await readFile(
+    new URL("../src/LegalPage.tsx", import.meta.url),
+    "utf8",
+  );
+  const sourceFile = ts.createSourceFile(
+    "LegalPage.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const publishedKeys = new Set();
+
+  function visit(node) {
+    if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === "translate"
+      && node.arguments[0]
+      && ts.isStringLiteralLike(node.arguments[0])
+    ) {
+      publishedKeys.add(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+  try {
+    const { legalMessages } = await vite.ssrLoadModule(
+      "/src/locales/legal.ts",
+    );
+    const expected = [...publishedKeys].sort();
+    for (const locale of ["en", "ja", "zh-CN"]) {
+      assert.deepEqual(Object.keys(legalMessages[locale]).sort(), expected);
+    }
+  } finally {
+    await vite.close();
+  }
+});
 
 test("legal route resolver accepts canonical and trailing-slash paths", async () => {
   const vite = await createServer({
@@ -32,7 +79,7 @@ test("legal route resolver accepts canonical and trailing-slash paths", async ()
   }
 });
 
-test("Vercel sends direct legal-page requests through the SPA entry", async () => {
+test("Vercel serves prerendered legal pages before the SPA fallback", async () => {
   const config = JSON.parse(
     await readFile(new URL("../vercel.json", import.meta.url), "utf8"),
   );
@@ -40,8 +87,50 @@ test("Vercel sends direct legal-page requests through the SPA entry", async () =
   assert.equal(config.$schema, "https://openapi.vercel.sh/vercel.json");
   assert.deepEqual(config.rewrites, [
     {
+      source: "/api/v1/oauth/authorize",
+      destination:
+        "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/authorize",
+    },
+    {
+      source: "/api/v1/oauth/token",
+      destination:
+        "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/token",
+    },
+    {
+      source: "/api/v1/gpt/roadmaps",
+      destination:
+        "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/gpt/roadmaps",
+    },
+    {
+      source: "/privacy",
+      destination: "/privacy/index.html",
+    },
+    {
+      source: "/terms",
+      destination: "/terms/index.html",
+    },
+    {
+      source: "/support",
+      destination: "/support/index.html",
+    },
+    {
       source: "/(.*)",
       destination: "/index.html",
+    },
+  ]);
+  assert.deepEqual(config.headers, [
+    {
+      source: "/(.*)",
+      headers: [
+        {
+          key: "Content-Security-Policy",
+          value: "frame-ancestors 'none'",
+        },
+        {
+          key: "X-Frame-Options",
+          value: "DENY",
+        },
+      ],
     },
   ]);
   assert.equal(config.cleanUrls, undefined);
@@ -67,7 +156,20 @@ test("privacy, terms, and support pages render complete documents in all support
         termsTitle: "서비스 이용약관",
         termsTimer: "타이머와 알림 설정의 한계",
         supportTitle: "고객지원",
-        pluginHeading: "Molip Roadmap 플러그인",
+        pluginHeading: "Molip Roadmap Codex 플러그인",
+        actionHeading: "Molip Roadmap GPT Store Action",
+        actionCredentialScope: "Google 자격 증명과 Action 요청 본문 밖",
+        actionPayloadScope: "저장 요청 ID, 프로젝트 이름·색상",
+        actionConfirmation: "저장을 명시적으로 승인",
+        thirdPartyCost: "ChatGPT 이용 자격·구독료",
+        vercelRegion: "Vercel 글로벌 CDN",
+        openAiRole: "OpenAI OpCo, LLC는 ChatGPT 및 GPT Action OAuth 클라이언트",
+        openAiTokenRetention:
+          "OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회",
+        optionalOpenAi: "웹앱 이용에는 필수가 아닙니다",
+        disconnect: "ChatGPT의 연결 관리에서도 Molip 연결을 해제",
+        brokerRetention: "시간별 제한 배치에서 삭제",
+        draftMarker: /공개 전 확인 필요|운영 정보를 채운 뒤|이 검토본에는/,
         languageLabel: "문서 언어 선택",
         metaTitle: "개인정보 처리방침 · 몰입",
         fingerprint: "일방향 요청 지문\\(해시\\)",
@@ -84,7 +186,21 @@ test("privacy, terms, and support pages render complete documents in all support
         termsTitle: "Terms of Service",
         termsTimer: "Timer and reminder-setting limitations",
         supportTitle: "Support",
-        pluginHeading: "Molip Roadmap plugin",
+        pluginHeading: "Molip Roadmap Codex plugin",
+        actionHeading: "Molip Roadmap GPT Store Action",
+        actionCredentialScope: "does not receive Google credentials",
+        actionPayloadScope: "Save request ID; project name and color",
+        actionConfirmation: "explicitly authorizes the save",
+        thirdPartyCost: "Separate third-party costs",
+        vercelRegion: "Vercel global CDN",
+        openAiRole:
+          "OpenAI OpCo, LLC, as ChatGPT and the GPT Action OAuth client",
+        openAiTokenRetention: "Access and refresh tokens",
+        optionalOpenAi: "it is not required to use the web app",
+        disconnect: "disconnect Molip in ChatGPT",
+        brokerRetention: "bounded hourly cleanup batches",
+        draftMarker:
+          /Required before publication|Complete the operator details|This review draft still/,
         languageLabel: "Select document language",
         metaTitle: "Privacy Policy · Molip",
         fingerprint: "one-way request fingerprint \\(hash\\)",
@@ -102,7 +218,22 @@ test("privacy, terms, and support pages render complete documents in all support
         termsTitle: "サービス利用規約",
         termsTimer: "タイマーと通知設定の制限",
         supportTitle: "サポート",
-        pluginHeading: "Molip Roadmapプラグイン",
+        pluginHeading: "Molip Roadmap Codexプラグイン",
+        actionHeading: "Molip Roadmap GPT Store Action",
+        actionCredentialScope: "Google認証情報を受信せず",
+        actionPayloadScope: "保存リクエストID、プロジェクト名・色",
+        actionConfirmation: "保存を明示的に承認",
+        thirdPartyCost: "第三者費用",
+        vercelRegion: "VercelのグローバルCDN",
+        openAiRole:
+          "OpenAI OpCo, LLCは、ChatGPTおよびGPT ActionのOAuthクライアント",
+        openAiTokenRetention:
+          "OpenAI側のアクセス・リフレッシュトークンは接続解除",
+        optionalOpenAi: "Webアプリの利用には必須ではありません",
+        disconnect: "ChatGPTの接続管理でもMolipとの接続を解除",
+        brokerRetention: "時間単位の限定バッチ処理で削除",
+        draftMarker:
+          /公開前に確認が必要|運営者情報を入力|この確認用文書には/,
         languageLabel: "文書の言語を選択",
         metaTitle: "プライバシーポリシー · Molip",
         fingerprint: "一方向のリクエストフィンガープリント（ハッシュ）",
@@ -120,7 +251,20 @@ test("privacy, terms, and support pages render complete documents in all support
         termsTitle: "服务条款",
         termsTimer: "计时器与提醒设置的限制",
         supportTitle: "支持",
-        pluginHeading: "Molip Roadmap插件",
+        pluginHeading: "Molip Roadmap Codex插件",
+        actionHeading: "Molip Roadmap GPT Store Action",
+        actionCredentialScope: "不会接收Google密码",
+        actionPayloadScope: "保存请求ID、项目名称与颜色",
+        actionConfirmation: "明确授权保存",
+        thirdPartyCost: "第三方费用",
+        vercelRegion: "Vercel全球CDN",
+        openAiRole: "OpenAI OpCo, LLC作为ChatGPT及GPT Action的OAuth客户端",
+        openAiTokenRetention:
+          "OpenAI侧的访问令牌和刷新令牌处理至连接解除",
+        optionalOpenAi: "并非使用Web应用的必需条件",
+        disconnect: "在ChatGPT的连接管理中解除Molip连接",
+        brokerRetention: "每小时执行的有限批次删除",
+        draftMarker: /发布前需确认|补充运营者信息|本审核稿仍需确认/,
         languageLabel: "选择文件语言",
         metaTitle: "隐私政策 · Molip",
         fingerprint: "单向请求指纹（哈希）",
@@ -170,6 +314,25 @@ test("privacy, terms, and support pages render complete documents in all support
       assert.match(terms, new RegExp(item.termsTimer));
       assert.match(privacy, new RegExp(item.pluginHeading));
       assert.match(terms, new RegExp(item.pluginHeading));
+      assert.match(privacy, new RegExp(item.actionHeading));
+      assert.match(terms, new RegExp(item.actionHeading));
+      assert.match(privacy, new RegExp(item.actionCredentialScope));
+      assert.match(privacy, new RegExp(item.actionPayloadScope));
+      assert.match(privacy, new RegExp(item.actionConfirmation));
+      assert.match(terms, new RegExp(item.thirdPartyCost));
+      assert.match(privacy, /Vercel Inc\./);
+      assert.match(privacy, new RegExp(item.vercelRegion));
+      assert.match(privacy, new RegExp(item.openAiRole));
+      assert.match(privacy, new RegExp(item.openAiTokenRetention));
+      assert.match(privacy, new RegExp(item.optionalOpenAi));
+      assert.match(privacy, new RegExp(item.disconnect));
+      assert.match(privacy, new RegExp(item.brokerRetention));
+      assert.doesNotMatch(privacy, item.draftMarker);
+      assert.doesNotMatch(privacy, /OpenAI Sites|ChatGPT Sites/);
+      assert.match(
+        privacy,
+        /<time dateTime="2026-08-02">2026-08-02<\/time>/,
+      );
       assert.match(
         support,
         new RegExp(`<h1 id="support-title">${item.supportTitle}</h1>`),
@@ -341,13 +504,17 @@ test("the application entry selects legal pages before mounting the app", async 
   assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 4);
 });
 
-test("OpenAI Sites metadata is preserved by the SPA build", async () => {
-  const [hostingSource, packageSource, copyScript, viteConfig] =
+test("portable hosting metadata and legal prerendering are preserved by the SPA build", async () => {
+  const [hostingSource, packageSource, copyScript, workerScript, viteConfig] =
     await Promise.all([
       readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
       readFile(new URL("../package.json", import.meta.url), "utf8"),
       readFile(
         new URL("../scripts/copy-hosting.mjs", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("../scripts/create-sites-worker.mjs", import.meta.url),
         "utf8",
       ),
       readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
@@ -361,6 +528,10 @@ test("OpenAI Sites metadata is preserved by the SPA build", async () => {
   assert.match(packageJson.scripts.build, /\bvite build\b/);
   assert.match(
     packageJson.scripts.build,
+    /\bnode scripts\/prerender-legal\.mjs\b/,
+  );
+  assert.match(
+    packageJson.scripts.build,
     /\bnode scripts\/copy-hosting\.mjs\b/,
   );
   assert.match(copyScript, /mkdir\("dist\/\.openai"/);
@@ -368,6 +539,11 @@ test("OpenAI Sites metadata is preserved by the SPA build", async () => {
     copyScript,
     /cp\("\.openai\/hosting\.json", "dist\/\.openai\/hosting\.json"\)/,
   );
+  assert.match(workerScript, /legalPaths = new Set/);
+  assert.match(workerScript, /Content-Security-Policy/);
+  assert.match(workerScript, /frame-ancestors 'none'/);
+  assert.match(workerScript, /X-Frame-Options/);
+  assert.match(workerScript, /DENY/);
   assert.match(viteConfig, /build: \{ outDir: "dist" \}/);
   assert.doesNotMatch(viteConfig, /appType:\s*["']mpa["']/);
 });
