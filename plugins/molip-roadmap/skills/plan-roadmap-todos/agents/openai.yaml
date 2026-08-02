@@ -1,0 +1,4 @@
+interface:
+  display_name: "Molip Roadmap"
+  short_description: "Capacity-first roadmaps"
+  default_prompt: "Use $plan-roadmap-todos to turn my goal into a realistic roadmap and prioritized Todo list."

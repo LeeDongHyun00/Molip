@@ -37,6 +37,28 @@ import {
   uuidValue,
   validationError,
 } from "../_shared/validation.ts";
+import {
+  gptRoadmapImportKey,
+  parseGptRoadmapImport,
+  parseGptRoadmapImportResponse,
+} from "./gpt-roadmap.ts";
+import {
+  approvalRedirect,
+  authorizationIdResponse,
+  denialRedirect,
+  executeOAuthTokenGrant,
+  mapOAuthAccessDatabaseError,
+  normalizeOAuthTokenError,
+  OAuthError,
+  opaqueAccessToken,
+  parseOAuthAuthorizationDetails,
+  parseOAuthAuthorizationRequest,
+  parseOAuthTokenRequest,
+} from "./oauth-broker.ts";
+import {
+  parseOAuthGrantRevocationResponse,
+  requireEmptyOAuthGrantRevokeBody,
+} from "./oauth-grant-revoke.ts";
 
 interface AuthContext {
   client: SupabaseClient;
@@ -182,6 +204,20 @@ function supabasePublicKey(): string {
   return requiredEnvironment("SUPABASE_ANON_KEY");
 }
 
+function serviceClient(): SupabaseClient {
+  return createClient(
+    requiredEnvironment("SUPABASE_URL"),
+    requiredEnvironment("SUPABASE_SERVICE_ROLE_KEY"),
+    {
+      auth: {
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        persistSession: false,
+      },
+    },
+  );
+}
+
 async function authenticate(request: Request): Promise<AuthContext> {
   const token = bearerToken(request);
   const client = createClient(
@@ -223,6 +259,9 @@ async function authenticate(request: Request): Promise<AuthContext> {
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
   requireGoogleOnlyAuthProvider(data.claims);
+  if (Object.prototype.hasOwnProperty.call(data.claims, "client_id")) {
+    throw new ApiError(401, "unauthorized", "Authentication required");
+  }
   return {
     client,
     user: {
@@ -738,6 +777,208 @@ async function handleRoadmapStageTasks(
     ),
     201,
   );
+}
+
+async function handleGptRoadmaps(
+  request: Request,
+  context: RequestContext,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  const accessToken = opaqueAccessToken(request);
+  const { requestId, payload } = parseGptRoadmapImport(
+    await readJsonObject(request),
+  );
+  const key = gptRoadmapImportKey(request, requestId);
+  const { data, error } = await serviceClient().rpc(
+    "api_import_gpt_roadmap_oauth",
+    { access_token: accessToken, payload, key },
+  );
+  if (error) throw mapOAuthAccessDatabaseError(error);
+  return jsonResponse(
+    context,
+    parseGptRoadmapImportResponse(data),
+    201,
+  );
+}
+
+function oauthErrorResponse(
+  context: RequestContext,
+  error: OAuthError,
+): Response {
+  return jsonResponse(
+    context,
+    {
+      error: error.errorCode,
+      error_description: error.message,
+    },
+    error.status,
+    {
+      pragma: "no-cache",
+      ...error.headers,
+    },
+  );
+}
+
+function redirectResponse(
+  context: RequestContext,
+  location: string,
+): Response {
+  return emptyResponse(context, 302, {
+    location,
+    "referrer-policy": "no-referrer",
+  });
+}
+
+async function handleOAuthAuthorize(
+  request: Request,
+  context: RequestContext,
+  url: URL,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const input = parseOAuthAuthorizationRequest(url);
+  const authorization = ensureObject(
+    await rpc(
+      serviceClient(),
+      "api_oauth_create_authorization_request",
+      {
+        client_id: input.clientId,
+        redirect_uri: input.redirectUri,
+        response_type: input.responseType,
+        state: input.state,
+        scope: input.scope,
+        code_challenge: input.codeChallenge,
+        code_challenge_method: input.codeChallengeMethod,
+      },
+      "OAuth client",
+    ),
+  );
+  const consent = new URL("https://www.molip.app/oauth/consent");
+  consent.searchParams.set(
+    "authorization_id",
+    authorizationIdResponse(authorization),
+  );
+  return redirectResponse(context, consent.toString());
+}
+
+async function handleOAuthAuthorization(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  authorizationIdValue: string,
+  decision?: "approve" | "deny",
+): Promise<Response> {
+  const authorizationId = uuidValue(
+    authorizationIdValue,
+    "authorization id",
+  ) as string;
+
+  if (decision === undefined) {
+    requireMethod(request, ["GET"]);
+    const details = await oauthAuthorizationDetails(auth, authorizationId);
+    return jsonResponse(context, details);
+  }
+
+  requireMethod(request, ["POST"]);
+  const input = await readJsonObject(request);
+  assertAllowedKeys(input, []);
+  const details = await oauthAuthorizationDetails(auth, authorizationId);
+  const response = await rpc(
+    auth.client,
+    decision === "approve"
+      ? "api_oauth_approve_authorization"
+      : "api_oauth_deny_authorization",
+    { authorization_id: authorizationId },
+    "OAuth authorization",
+  );
+  return jsonResponse(
+    context,
+    {
+      redirect_url: decision === "approve"
+        ? approvalRedirect(response, details.redirect_uri)
+        : denialRedirect(response, details.redirect_uri),
+    },
+    200,
+    { pragma: "no-cache" },
+  );
+}
+
+async function handleOAuthGrantRevoke(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  if (request.method !== "POST") await drainRequestBody(request);
+  requireMethod(request, ["POST"]);
+  await requireEmptyOAuthGrantRevokeBody(request);
+  return jsonResponse(
+    context,
+    parseOAuthGrantRevocationResponse(
+      await rpc(
+        auth.client,
+        "api_oauth_revoke_all_action_grants",
+        {},
+        "OAuth Action grant",
+      ),
+    ),
+  );
+}
+
+async function oauthAuthorizationDetails(
+  auth: AuthContext,
+  authorizationId: string,
+) {
+  const details = parseOAuthAuthorizationDetails(
+    await rpc(
+      auth.client,
+      "api_oauth_authorization_details",
+      { authorization_id: authorizationId },
+      "OAuth authorization",
+    ),
+  );
+  if (details.authorization_id !== authorizationId) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+      undefined,
+      undefined,
+      "oauth_response:authorization_id_mismatch",
+    );
+  }
+  return details;
+}
+
+async function handleOAuthToken(
+  request: Request,
+  context: RequestContext,
+): Promise<Response> {
+  requireMethod(request, ["POST"]);
+  try {
+    const grant = await parseOAuthTokenRequest(request);
+    const client = serviceClient();
+    const token = await executeOAuthTokenGrant(
+      grant,
+      async (name, args) => {
+        const { data, error } = await client.rpc(name, args);
+        return { data, error };
+      },
+    );
+    return jsonResponse(
+      context,
+      token,
+      200,
+      { pragma: "no-cache" },
+    );
+  } catch (error) {
+    if (!(error instanceof OAuthError)) {
+      console.error(JSON.stringify({
+        request_id: context.requestId,
+        code: "temporarily_unavailable",
+        category: "oauth_token_internal",
+      }));
+    }
+    return oauthErrorResponse(context, normalizeOAuthTokenError(error));
+  }
 }
 
 function parseTaskFields(
@@ -1475,11 +1716,43 @@ async function route(
         // Stage dates and titles use versioned, idempotent PATCH semantics.
         // Older Roadmap deployments must not be probed for this route.
         roadmap_stage_update: true,
+        // GPT Actions can atomically import an approved roadmap and its tasks.
+        gpt_roadmap_import: true,
+        // OAuth credentials are brokered as opaque, revocable tokens.
+        oauth_broker: true,
       },
     });
   }
 
+  if (path === "/oauth/authorize") {
+    return handleOAuthAuthorize(request, context, url);
+  }
+  if (path === "/oauth/token") {
+    return handleOAuthToken(request, context);
+  }
+  if (path === "/gpt/roadmaps") {
+    return handleGptRoadmaps(request, context);
+  }
+
   const auth = await authenticate(request);
+
+  const oauthAuthorizationMatch =
+    /^\/oauth\/authorization\/([^/]+)(?:\/(approve|deny))?$/.exec(path);
+  if (oauthAuthorizationMatch) {
+    return handleOAuthAuthorization(
+      request,
+      context,
+      auth,
+      oauthAuthorizationMatch[1],
+      oauthAuthorizationMatch[2] as "approve" | "deny" | undefined,
+    );
+  }
+
+  // A user must be able to withdraw previously granted GPT access even when
+  // a newer legal-document version is still awaiting acceptance.
+  if (path === "/oauth/grants/revoke") {
+    return handleOAuthGrantRevoke(request, context, auth);
+  }
 
   if (path === "/auth/me") {
     return handleMe(request, context, auth);

@@ -32,6 +32,15 @@ export function databaseError(
       "Accept the current legal documents before using the service",
     );
   }
+  if (message.startsWith("MOLIP_RATE_LIMIT:")) {
+    return new ApiError(
+      429,
+      "rate_limited",
+      "Too many roadmap imports. Try again later",
+      undefined,
+      { "retry-after": "3600" },
+    );
+  }
   if (error.code === "PGRST116" || error.code === "P0002") {
     return new ApiError(
       404,

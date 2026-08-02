@@ -1,0 +1,506 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Molip Roadmap API",
+    "description": "Creates one new Molip project with user-confirmed roadmap stages and tasks. This API cannot list or read existing projects and never updates or deletes them.",
+    "version": "1.0.0",
+    "termsOfService": "https://www.molip.app/terms",
+    "contact": {
+      "name": "Molip Support",
+      "url": "https://www.molip.app/support",
+      "email": "molipmain@gmail.com"
+    }
+  },
+  "externalDocs": {
+    "description": "Molip",
+    "url": "https://www.molip.app"
+  },
+  "servers": [
+    {
+      "url": "https://www.molip.app/api/v1",
+      "description": "Molip production API on the verified Molip domain"
+    }
+  ],
+  "security": [
+    {
+      "molipOAuth": [
+        "roadmap.write"
+      ]
+    }
+  ],
+  "paths": {
+    "/gpt/roadmaps": {
+      "post": {
+        "operationId": "saveMolipRoadmap",
+        "summary": "Save a user-confirmed roadmap to Molip",
+        "description": "Creates one new project, all roadmap stages, and all tasks atomically for the OAuth-authenticated Molip user. Call this operation only after showing the exact complete preview and receiving the user's explicit confirmation in a subsequent message. An uncertain result may be retried with the same request_id and identical body only within 24 hours of the first call. Do not claim success unless this operation returns the documented 201 body with project.id, created.stages, and created.tasks.",
+        "tags": [
+          "Roadmaps"
+        ],
+        "x-openai-isConsequential": true,
+        "requestBody": {
+          "required": true,
+          "description": "The exact roadmap the user reviewed and explicitly confirmed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRoadmapRequest"
+              },
+              "examples": {
+                "confirmedRoadmap": {
+                  "summary": "A confirmed three-stage roadmap without invented dates",
+                  "value": {
+                    "request_id": "5b2c1d55-8a09-4c2b-a9df-0eed6d74b51d",
+                    "project": {
+                      "name": "Molip MVP launch",
+                      "color": "#B38600"
+                    },
+                    "stages": [
+                      {
+                        "title": "MVP scope approved",
+                        "description": "Entry: target users are defined. Exit: one-page scope lists included and excluded features and is approved.",
+                        "start_date": null,
+                        "target_date": null,
+                        "tasks": [
+                          {
+                            "title": "Write the one-page MVP scope",
+                            "notes": "List target user, core outcome, included features, and exclusions.",
+                            "estimate_minutes": 60,
+                            "priority": 4,
+                            "scheduled_date": null
+                          }
+                        ]
+                      },
+                      {
+                        "title": "Core workflow passes acceptance checks",
+                        "description": "Entry: MVP scope approved. Exit: the primary workflow passes the agreed acceptance checklist.",
+                        "start_date": null,
+                        "target_date": null,
+                        "tasks": [
+                          {
+                            "title": "Implement the primary user workflow",
+                            "notes": "Use the approved acceptance checklist as completion evidence.",
+                            "estimate_minutes": 120,
+                            "priority": 3,
+                            "scheduled_date": null
+                          }
+                        ]
+                      },
+                      {
+                        "title": "Launch review completed",
+                        "description": "Entry: acceptance checks pass. Exit: launch checklist is complete and remaining risks have owners.",
+                        "start_date": null,
+                        "target_date": null,
+                        "tasks": [
+                          {
+                            "title": "Run the launch-readiness checklist",
+                            "notes": "Record failures, owners, and the final go/no-go decision.",
+                            "estimate_minutes": 45,
+                            "priority": 3,
+                            "scheduled_date": null
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The complete roadmap was saved atomically. Within 24 hours of the first call, an idempotent replay of the same request_id and body returns the same result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveRoadmapResponse"
+                },
+                "example": {
+                  "project": {
+                    "id": "7e572167-81d2-4ac6-90ef-4f8b81382559",
+                    "name": "Molip MVP launch",
+                    "color": "#B38600"
+                  },
+                  "created": {
+                    "stages": 3,
+                    "tasks": 3
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "molipOAuth": {
+        "type": "oauth2",
+        "description": "Molip's first-party OAuth broker issues opaque tokens that authorize only creating a confirmed roadmap in the connected user's account. Configure the same endpoints and exact roadmap.write scope in the GPT editor.",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://www.molip.app/api/v1/oauth/authorize",
+            "tokenUrl": "https://www.molip.app/api/v1/oauth/token",
+            "scopes": {
+              "roadmap.write": "Create one user-confirmed Molip project with its roadmap stages and tasks."
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SaveRoadmapRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "project",
+          "stages"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 200,
+            "pattern": "^[!-~]+$",
+            "description": "A UUID v4 generated once for this confirmed save intent. Reuse it only with the identical body and only within 24 hours of the first call when retrying an uncertain result."
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectInput"
+          },
+          "stages": {
+            "type": "array",
+            "description": "Dependency-ordered roadmap stages. The API also enforces no more than 100 tasks across all stages and a 64 KiB request-body limit.",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "$ref": "#/components/schemas/StageInput"
+            }
+          }
+        }
+      },
+      "ProjectInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "A trimmed, specific project name shown in Molip."
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "Optional project color as #RRGGBB, or null."
+          }
+        }
+      },
+      "StageInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "tasks"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "An observable milestone outcome, not a vague activity."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Work, dependency or entry condition, and a measurable exit criterion."
+          },
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Exact YYYY-MM-DD date only when grounded in user-provided or reliably known calendar anchors; otherwise null."
+          },
+          "target_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Exact YYYY-MM-DD target date not earlier than start_date, or null."
+          },
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 25,
+            "items": {
+              "$ref": "#/components/schemas/TaskInput"
+            }
+          }
+        }
+      },
+      "TaskInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "One concrete action that produces one deliverable or decision."
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 5000,
+            "description": "Optional concise context, completion evidence, or dependency."
+          },
+          "estimate_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Estimated effort in minutes. Prefer 15 to 120 minutes for immediately actionable tasks."
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "Molip priority: 0 none, 1 low, 2 normal, 3 high, 4 urgent. Map P0 to 4, P1 to 3, and P2 to 1."
+          },
+          "scheduled_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Exact YYYY-MM-DD date within the containing stage, or null when no exact date is grounded."
+          }
+        }
+      },
+      "SaveRoadmapResponse": {
+        "type": "object",
+        "required": [
+          "project",
+          "created"
+        ],
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/SavedProject"
+          },
+          "created": {
+            "$ref": "#/components/schemas/CreatedReceipt"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SavedProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "color"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreatedReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stages",
+          "tasks"
+        ],
+        "properties": {
+          "stages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "Number of stages the server committed."
+          },
+          "tasks": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Number of tasks the server committed."
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The Molip OAuth token is missing, invalid, or expired. The user must reconnect their Molip account.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The OAuth client or grant is not allowed, or current Molip legal consent is required.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The request_id was already used with a different body, or a write conflict prevented the atomic save.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "The request exceeds the 64 KiB body limit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "A project, stage, task, date, schedule, capacity, count, or field constraint failed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests. No save success may be inferred.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Seconds to wait before a retry."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "The save result is unknown or failed. Reuse the same request_id and identical body only within 24 hours of the first call. After that window, do not retry automatically; ask the user to inspect Molip before deciding whether to create a new confirmed save. Never claim success from this response.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      }
+    }
+  }
+}

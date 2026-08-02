@@ -28,3 +28,44 @@ test("account deletion uses an isolated, keyboard-contained confirmation dialog"
   assert.match(source, /deleteTriggerRef\.current\?\.focus/);
   assert.match(styles, /\.settings-confirm-dialog::backdrop/);
 });
+
+test("settings exposes an accessible, account-bound GPT disconnect action", async () => {
+  const [surface, app, styles, localeMessages] = await Promise.all([
+    readFile(
+      new URL("../src/components/SettingsSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/styles/settings-reports.css", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/locales/core.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(surface, /onDisconnectGpt\(\): Promise<void>/);
+  assert.match(surface, /aria-labelledby="settings-gpt-connection-title"/);
+  assert.match(surface, /Molip Roadmap GPT/);
+  assert.match(surface, /aria-describedby="settings-gpt-connection-description"/);
+  assert.match(surface, /disabled=\{busy \|\| disconnectingGpt\}/);
+  assert.match(surface, /role="status"[\s\S]*?aria-live="polite"/);
+  assert.match(surface, /settings-connection-error" role="alert"/);
+  assert.match(surface, /gptDisconnectRequestRef\.current !== requestNumber/);
+  assert.ok(
+    surface.indexOf("settings-gpt-connection-title")
+      < surface.indexOf("settings-danger-title"),
+    "GPT disconnect must remain separate from account deletion",
+  );
+
+  assert.match(
+    app,
+    /runForCurrentAccount\(\(ownerId\) =>[\s\S]*?api\.revokeAllOAuthActionGrants\(\{ expectedOwnerId: ownerId \}\)/,
+  );
+  assert.match(app, /onDisconnectGpt=\{revokeAllOAuthActionGrants\}/);
+  assert.match(styles, /\.settings-connection-status/);
+  assert.match(styles, /\.settings-connection-error/);
+
+  assert.match(localeMessages, /"GPT 연결 해제": "Disconnect GPT"/);
+  assert.match(localeMessages, /"GPT 연결 해제": "GPT連携を解除"/);
+  assert.match(localeMessages, /"GPT 연결 해제": "解除GPT连接"/);
+});

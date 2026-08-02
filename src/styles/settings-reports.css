@@ -342,6 +342,30 @@ textarea,
   background: var(--surface-soft);
 }
 
+.settings-disconnect-gpt-button {
+  min-width: 108px;
+}
+
+.settings-connection-status,
+.settings-connection-error {
+  min-height: 0;
+  margin: 0 4px;
+  font-size: 10px;
+  line-height: 17px;
+}
+
+.settings-connection-status {
+  color: #2f6046;
+}
+
+.settings-connection-error {
+  color: #a0443a;
+}
+
+.settings-connection-status:empty {
+  display: none;
+}
+
 .timezone-summary-actions {
   display: flex;
   min-width: 0;

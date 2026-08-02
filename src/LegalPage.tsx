@@ -15,12 +15,13 @@ import {
 import { legalMessages } from "./locales/legal";
 import { currentLegalVersion } from "./legal";
 
-export type LegalPageKind = "privacy" | "terms";
+export type LegalPageKind = "privacy" | "terms" | "support";
 
 export { currentLegalVersion };
 const operatorName = "이동현";
 const contactEmail = "molipmain@gmail.com";
 const serviceDomain = "https://www.molip.app";
+const pluginLegalVersion = "2026-08-02";
 const LegalLocaleOverride = createContext<SupportedLocale | null>(null);
 
 function legalTranslate(locale: SupportedLocale, source: string): string {
@@ -49,25 +50,35 @@ export function getLegalPageMeta(
   locale: SupportedLocale,
 ): { title: string; description: string } {
   const translate = (source: string) => legalTranslate(locale, source);
-  return kind === "privacy"
-    ? {
-        title: translate("개인정보 처리방침 · 몰입"),
-        description: translate(
-          "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.",
-        ),
-      }
-    : {
-        title: translate("서비스 이용약관 · 몰입"),
-        description: translate(
-          "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.",
-        ),
-      };
+  if (kind === "privacy") {
+    return {
+      title: translate("개인정보 처리방침 · 몰입"),
+      description: translate(
+        "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.",
+      ),
+    };
+  }
+  if (kind === "terms") {
+    return {
+      title: translate("서비스 이용약관 · 몰입"),
+      description: translate(
+        "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.",
+      ),
+    };
+  }
+  return {
+    title: translate("고객지원 · 몰입"),
+    description: translate(
+      "몰입 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action의 지원 방법을 안내합니다.",
+    ),
+  };
 }
 
 export function resolveLegalPage(pathname: string): LegalPageKind | null {
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   if (normalizedPath === "/privacy") return "privacy";
   if (normalizedPath === "/terms") return "terms";
+  if (normalizedPath === "/support") return "support";
   return null;
 }
 
@@ -101,6 +112,12 @@ function LegalHeader({ active }: { active: LegalPageKind }) {
             aria-current={active === "terms" ? "page" : undefined}
           >
             {translate("이용약관")}
+          </a>
+          <a
+            href="/support"
+            aria-current={active === "support" ? "page" : undefined}
+          >
+            {translate("고객지원")}
           </a>
         </nav>
         <label className="legal-language">
@@ -143,20 +160,20 @@ function LegalFooter() {
   );
 }
 
-function DocumentMeta() {
+function DocumentMeta({ version = currentLegalVersion }: { version?: string }) {
   const { t: translate } = useLegalI18n();
   return (
     <dl className="legal-document-meta">
       <div>
         <dt>{translate("최종 수정일")}</dt>
         <dd>
-          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
+          <time dateTime={version}>{version}</time>
         </dd>
       </div>
       <div>
         <dt>{translate("시행일")}</dt>
         <dd>
-          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
+          <time dateTime={version}>{version}</time>
         </dd>
       </div>
     </dl>
@@ -271,6 +288,19 @@ function PrivacyPolicy() {
                 </td>
               </tr>
               <tr>
+                <td>{translate("GPT Store Action 저장")}</td>
+                <td>
+                  {translate(
+                    "저장 요청 ID, 프로젝트 이름·색상, 로드맵 단계의 제목·설명·시작일·목표일, 할 일의 제목·메모·예상 소요시간·우선순위·예정일. 이 정보는 이용자가 저장을 명시적으로 확인하고 Molip OAuth로 계정 연결을 승인한 요청에 한해 ChatGPT에서 Molip으로 전송됩니다.",
+                  )}
+                </td>
+                <td>
+                  {translate(
+                    "확인한 로드맵을 인증된 Molip 계정에 저장하고 중복 저장 방지",
+                  )}
+                </td>
+              </tr>
+              <tr>
                 <td>{translate("기술 정보")}</td>
                 <td>
                   {translate(
@@ -307,6 +337,11 @@ function PrivacyPolicy() {
           <li>
             {translate(
               "별도 동의가 법적으로 필요한 선택 기능은 목적과 항목을 먼저 알리고 동의를 받습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "GPT Store Action 저장 정보는 이용자가 ChatGPT에서 저장 내용을 확인하고 Molip OAuth 연결과 저장을 승인할 때 ChatGPT로부터 수집됩니다.",
             )}
           </li>
         </ul>
@@ -359,6 +394,14 @@ function PrivacyPolicy() {
                 </td>
               </tr>
               <tr>
+                <td>{translate("Molip OAuth 브로커 기록")}</td>
+                <td>
+                  {translate(
+                    "인증 요청은 최대 10분, 접근 토큰은 최대 1시간, 갱신 토큰과 승인 기록은 최대 30일. 인증 코드와 접근 토큰은 사용·만료·철회 시 사용할 수 없게 하고, 사용 완료된 갱신 토큰 해시는 재사용 탐지를 위해 토큰 패밀리 만료까지 최대 30일 보관한 뒤 시간별 제한 배치에서 삭제",
+                  )}
+                </td>
+              </tr>
+              <tr>
                 <td>{translate("브라우저의 저장 전 복구본")}</td>
                 <td>
                   {translate(
@@ -370,7 +413,7 @@ function PrivacyPolicy() {
                 <td>{translate("인프라 접속·오류·보안 기록")}</td>
                 <td>
                   {translate(
-                    "Supabase Free 플랜의 API·데이터베이스 로그는 1일. OpenAI Sites는 접속 로그의 고정 보유 기간을 공개하지 않으며 호스팅 계약과 공급자 정책에 따라 처리",
+                    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간",
                   )}
                 </td>
               </tr>
@@ -426,7 +469,7 @@ function PrivacyPolicy() {
                 </td>
                 <td>
                   {translate(
-                    "일본(도쿄 리전), 싱가포르 및 공급자의 하위처리자 지역",
+                    "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역",
                   )}
                 </td>
                 <td>
@@ -436,20 +479,20 @@ function PrivacyPolicy() {
                 </td>
               </tr>
               <tr>
-                <td>OpenAI OpCo, LLC</td>
+                <td>Vercel Inc.</td>
                 <td>
                   {translate(
-                    "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록",
+                    "웹 애플리케이션 호스팅, CDN 전송과 Molip API 역방향 프록시: IP 주소, HTTP 요청 정보, 브라우저·기기 정보, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰, 접속·오류·보안 기록",
                   )}
                 </td>
                 <td>
                   {translate(
-                    "미국 및 OpenAI 하위처리자 지역. ChatGPT Sites는 고정 데이터 레지던시를 제공하지 않음",
+                    "미국(주요 처리 시설) 및 요청이 전달되는 Vercel 글로벌 CDN·하위처리자 지역",
                   )}
                 </td>
                 <td>
                   {translate(
-                    "호스팅 계약 기간과 종료 후 데이터 반환·삭제 및 법적 의무 이행에 필요한 기간",
+                    "현재 Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 최대 1시간. 배포된 정적 파일은 배포 유지 기간, 그 밖의 정보는 Vercel의 계약·개인정보 처리 기준과 법적 의무에 필요한 기간",
                   )}
                 </td>
               </tr>
@@ -469,12 +512,30 @@ function PrivacyPolicy() {
                   )}
                 </td>
               </tr>
+              <tr>
+                <td>OpenAI OpCo, LLC</td>
+                <td>
+                  {translate(
+                    "선택적 ChatGPT·GPT Action OAuth 클라이언트: ChatGPT 사용자 입력, 구조화된 Action 요청·응답, Molip OAuth 인증 코드·접근 토큰·갱신 토큰",
+                  )}
+                </td>
+                <td>
+                  {translate(
+                    "미국 및 OpenAI와 하위처리자가 운영하는 지역",
+                  )}
+                </td>
+                <td>
+                  {translate(
+                    "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외",
+                  )}
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
         <p>
           {translate(
-            "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.",
+            "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.",
           )}
         </p>
       </section>
@@ -483,9 +544,89 @@ function PrivacyPolicy() {
         <h2 id="privacy-sharing">{translate("6. 제공, 광고와 AI")}</h2>
         <p>
           {translate(
-            "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.",
+            "Molip 웹앱에 이미 저장된 계정·프로젝트·할 일·로드맵·집중 데이터는 이용자의 별도 요청 없이 GPT 또는 다른 AI 모델로 전송되지 않습니다. Molip은 웹앱 데이터나 GPT Store Action으로 받은 정보를 광고, 이용 행태 분석 또는 AI 학습에 사용하지 않습니다. GPT Store Action을 통한 저장은 아래 6-2항에 따라 이용자가 요청하고 승인한 경우에만 처리합니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.",
           )}
         </p>
+      </section>
+
+      <section aria-labelledby="privacy-roadmap-plugin">
+        <h2 id="privacy-roadmap-plugin">
+          {translate("6-1. Molip Roadmap Codex 플러그인")}
+        </h2>
+        <p>
+          {translate(
+            "이 6-1항은 Codex 안에서 동작하는 Molip Roadmap skills-only 플러그인에만 적용됩니다. 이 플러그인은 아래 6-2항의 GPT Store Action과 별개이며, MCP 서버·Molip API·OAuth 또는 그 밖의 외부 처리 서버에 연결하지 않습니다.",
+          )}
+        </p>
+        <p className="legal-callout">
+          {translate("Codex 플러그인 조항 시행일")}: {" "}
+          <time dateTime={pluginLegalVersion}>{pluginLegalVersion}</time>
+        </p>
+        <ul>
+          <li>
+            {translate(
+              "Molip은 이용자가 Codex의 skills-only 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "Codex 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "Molip은 이 Codex 플러그인의 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "Codex에서의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.",
+            )}
+          </li>
+        </ul>
+        <p>
+          {translate(
+            "Codex 플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.",
+          )}
+        </p>
+      </section>
+
+      <section aria-labelledby="privacy-roadmap-action">
+        <h2 id="privacy-roadmap-action">
+          {translate("6-2. Molip Roadmap GPT Store Action")}
+        </h2>
+        <p>
+          {translate(
+            "GPT Store에서 제공하는 별도의 Molip Roadmap GPT는 이용자가 생성된 계획을 확인하고 저장을 명시적으로 승인하며 Molip OAuth로 본인 계정 연결을 허용한 경우에만 확인 후 저장 Action을 호출합니다.",
+          )}
+        </p>
+        <ul>
+          <li>
+            {translate(
+              "ChatGPT는 Action을 호출할 때 저장 요청 ID와 프로젝트, 로드맵 단계, 할 일 필드 중 저장에 필요한 값만 Molip으로 보냅니다. Molip은 이를 OAuth로 확인된 이용자의 Molip 계정에 저장합니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "OpenAI OpCo, LLC는 ChatGPT 및 GPT Action OAuth 클라이언트로서 이용자가 ChatGPT에 입력한 내용, Molip으로 보내는 구조화된 Action 요청과 Molip의 최소 응답, OpenAI의 GPT Action OAuth 콜백으로 전달되는 Molip 인증 코드 및 토큰 교환으로 받은 접근·갱신 토큰을 처리합니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "Molip Action API는 저장 처리 시 계정 확인용 Molip OAuth 접근 토큰과 구조화된 Action 요청 본문을 받습니다. Molip의 OAuth 인증 서버는 인증 코드와 접근·갱신 토큰 교환을 처리하지만, Action API 자체는 인증 코드나 갱신 토큰을 받지 않습니다. Google 비밀번호·Google 접근 토큰·Google 인증 코드 등 Google 자격 증명과 Action 요청 본문 밖의 ChatGPT 대화 또는 전체 대화 기록도 Molip Action API로 전송되지 않습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "이용자는 Molip에서 저장된 프로젝트와 할 일을 삭제하거나 계정을 삭제할 수 있습니다. Action으로 저장된 내용에는 이 방침의 계정·서비스 데이터 보유 및 삭제 기준이 동일하게 적용됩니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "이용자는 Molip 설정의 GPT 연결 해제로 Molip 측 모든 Action 승인을 철회하고 활성 접근·갱신 토큰 해시와 아직 교환되지 않은 본인 승인 코드를 삭제할 수 있습니다. ChatGPT의 연결 관리에서도 Molip 연결을 해제하여 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다. OpenAI가 보유하는 사용자 입력·Action 요청·응답·OAuth 토큰의 삭제 시점은 OpenAI의 적용되는 설정과 보유 기준을 따릅니다. Molip은 인증 코드와 토큰 원문을 저장하지 않고 SHA-256 해시만 저장하며, 승인 기록에는 사용자·클라이언트·권한·시각 등 최소 정보만 남깁니다. 인증 코드는 1회 사용 즉시, 접근 토큰은 1시간 만료 또는 철회 시 사용할 수 없게 되고, 활성 갱신 토큰과 승인은 최대 30일 뒤 만료됩니다. 사용 완료된 갱신 토큰 해시는 탈취 토큰 재사용을 탐지하기 위해 해당 토큰 패밀리 만료 시점까지 최대 30일 보관하며, 보유기간이 끝난 기록은 시간별 제한 배치에서 삭제합니다. 법적 의무·보안 대응에 필요한 기록만 예외적으로 분리 보관될 수 있습니다.",
+            )}
+          </li>
+        </ul>
       </section>
 
       <section aria-labelledby="privacy-device">
@@ -503,7 +644,7 @@ function PrivacyPolicy() {
         <h2 id="privacy-rights">{translate("8. 이용자의 권리")}</h2>
         <p>
           {translate(
-            "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있고, 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.",
+            "이용자는 설정과 할 일 화면에서 정보의 열람·정정·삭제, 언어·시간대 변경, 로그아웃을 할 수 있습니다. 설정의 GPT 연결 해제 기능으로 Molip 측 Action 승인을 철회할 수 있고, 계정 삭제 기능을 통해 탈퇴와 동의 철회를 요청할 수 있습니다. 그 밖의 열람·처리정지·이의 제기 요청은 개인정보 이메일로 접수할 수 있습니다. 현지 법률이 더 넓은 권리를 보장하면 그 권리가 우선합니다.",
           )}
         </p>
       </section>
@@ -581,7 +722,7 @@ function TermsOfService() {
           {" "}
           <a href={serviceDomain}>{serviceDomain}</a>
           {translate(
-            "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.",
+            "입니다. 이 약관은 Molip 웹 서비스, 공개된 Molip Roadmap Codex 플러그인과 Molip Roadmap GPT Store Action에 적용됩니다.",
           )}
         </p>
       </section>
@@ -603,7 +744,33 @@ function TermsOfService() {
         </ul>
         <p>
           {translate(
-            "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.",
+            "현재 Molip 웹앱과 Molip의 GPT Store Action은 Molip 이용료가 없고 결제 기능을 제공하지 않습니다. 다만 ChatGPT 이용 자격·구독료, 인터넷 접속료 등 제3자 비용은 각 제공자의 조건에 따릅니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 Molip이 비용을 청구하지 않습니다.",
+          )}
+        </p>
+      </section>
+
+      <section aria-labelledby="terms-roadmap-plugin">
+        <h2 id="terms-roadmap-plugin">
+          {translate("2-1. Molip Roadmap Codex 플러그인")}
+        </h2>
+        <p>
+          {translate(
+            "Molip Roadmap Codex 플러그인은 Codex에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. 이 플러그인은 Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.",
+          )}
+        </p>
+        <p className="legal-callout">
+          {translate("Codex 플러그인 조항 시행일")}: {" "}
+          <time dateTime={pluginLegalVersion}>{pluginLegalVersion}</time>
+        </p>
+      </section>
+
+      <section aria-labelledby="terms-roadmap-action">
+        <h2 id="terms-roadmap-action">
+          {translate("2-2. Molip Roadmap GPT Store Action")}
+        </h2>
+        <p>
+          {translate(
+            "Molip Roadmap GPT Store Action은 이용자가 ChatGPT에서 생성된 계획을 검토하고 Molip 저장을 명시적으로 확인한 뒤 Molip OAuth로 본인 계정 연결을 승인한 경우에만 해당 계획을 인증된 Molip 계정에 저장합니다. Action이 저장 성공을 알리기 전에는 저장된 것으로 보아서는 안 됩니다. Action은 알림이나 캘린더 일정을 만들지 않습니다. 이용자는 Molip 설정에서 GPT 연결을 해제해 Molip 측 저장 권한과 활성 토큰을 철회할 수 있습니다. 생성된 계획의 정확성과 적합성은 이용자가 검토해야 하며, ChatGPT 사용에는 OpenAI의 약관과 정책이, Molip 저장에는 이 약관과 개인정보 처리방침이 적용됩니다.",
           )}
         </p>
       </section>
@@ -747,6 +914,75 @@ function TermsOfService() {
   );
 }
 
+function SupportPage() {
+  const { t: translate } = useLegalI18n();
+  return (
+    <article className="legal-document" aria-labelledby="support-title">
+      <header className="legal-document-heading">
+        <p>Support</p>
+        <h1 id="support-title">{translate("고객지원")}</h1>
+        <p>
+          {translate(
+            "Molip 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.",
+          )}
+        </p>
+        <DocumentMeta version={pluginLegalVersion} />
+      </header>
+
+      <section aria-labelledby="support-contact">
+        <h2 id="support-contact">{translate("1. 연락 방법")}</h2>
+        <dl className="legal-facts">
+          <div>
+            <dt>{translate("운영자")}</dt>
+            <dd>{operatorName}</dd>
+          </div>
+          <div>
+            <dt>{translate("고객지원 이메일")}</dt>
+            <dd>
+              <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+            </dd>
+          </div>
+          <div>
+            <dt>{translate("공식 서비스")}</dt>
+            <dd>
+              <a href={serviceDomain}>{serviceDomain}</a>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="support-scope">
+        <h2 id="support-scope">{translate("2. 지원 범위")}</h2>
+        <ul>
+          <li>{translate("몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능")}</li>
+          <li>{translate("Molip Roadmap Codex 플러그인의 설치, 사용 방법과 결과 오류")}</li>
+          <li>{translate("Molip Roadmap GPT Store Action의 OAuth 연결, 확인 후 저장과 결과 오류")}</li>
+          <li>{translate("개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의")}</li>
+          <li>{translate("접근성 문제, 보안 우려와 서비스 오류 제보")}</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="support-safe-reporting">
+        <h2 id="support-safe-reporting">{translate("3. 안전하게 문의하기")}</h2>
+        <p>
+          {translate(
+            "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.",
+          )}
+        </p>
+      </section>
+
+      <nav
+        className="legal-next-document"
+        aria-label={translate("다른 법적 문서")}
+      >
+        <span>{translate("함께 확인해 주세요")}</span>
+        <a href="/privacy">{translate("개인정보 처리방침")}</a>
+        <a href="/terms">{translate("이용약관")}</a>
+      </nav>
+    </article>
+  );
+}
+
 function LegalPageContent({ kind }: { kind: LegalPageKind }) {
   const { locale, t: translate } = useLegalI18n();
 
@@ -761,7 +997,11 @@ function LegalPageContent({ kind }: { kind: LegalPageKind }) {
       </a>
       <LegalHeader active={kind} />
       <main className="legal-page" id="main-content" tabIndex={-1}>
-        {kind === "privacy" ? <PrivacyPolicy /> : <TermsOfService />}
+        {kind === "privacy"
+          ? <PrivacyPolicy />
+          : kind === "terms"
+            ? <TermsOfService />
+            : <SupportPage />}
       </main>
       <LegalFooter />
     </div>

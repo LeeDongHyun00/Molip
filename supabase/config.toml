@@ -57,7 +57,11 @@ enabled = true
 [auth]
 enabled = true
 site_url = "http://localhost:3000"
-additional_redirect_urls = ["http://127.0.0.1:3000"]
+additional_redirect_urls = [
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:3000/oauth/consent\\?authorization_id=*",
+  "http://localhost:3000/oauth/consent\\?authorization_id=*",
+]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10
@@ -69,6 +73,10 @@ enable_anonymous_sign_ins = false
 enable_manual_linking = false
 minimum_password_length = 12
 password_requirements = ""
+
+# Do not enable Supabase Auth's OAuth server here. The GPT Action uses Molip's
+# first-party opaque-token broker in the `api` Edge Function; Supabase session
+# JWTs must never be issued to ChatGPT.
 
 [auth.email]
 # LOCAL TEST CONTRACT: Edge E2E creates disposable email/password users through
@@ -107,5 +115,5 @@ backend = "postgres"
 enabled = true
 # The gateway's legacy JWT verifier is disabled so the function can accept the
 # current Supabase publishable-key format. The handler still validates every
-# protected request with auth.getUser() and uses that JWT for RLS.
+# protected request with auth.getClaims() and uses that JWT for RLS.
 verify_jwt = false

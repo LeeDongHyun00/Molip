@@ -292,6 +292,52 @@ export const coreMessages: MessageSegment = {
       "To continue with Google, I confirm that I am at least 14 and agree to the",
     "Google로 계속하기": "Continue with Google",
     "Google로 이동 중…": "Opening Google…",
+    "GPT 연결": "GPT connection",
+    "GPT 연결 해제": "Disconnect GPT",
+    "GPT 연결을 해제했습니다.": "GPT disconnected.",
+    "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
+      "Couldn’t disconnect GPT. Please try again.",
+    "Molip 연결 승인": "Authorize Molip connection",
+    "Molip 연결 확인 중": "Checking the Molip connection",
+    "Molip 홈으로 이동": "Go to Molip home",
+    "OAuth 승인 요청 주소가 올바르지 않습니다.":
+      "The OAuth authorization request URL is invalid.",
+    "OAuth 승인 요청을 처리하지 못했습니다.":
+      "Couldn’t process the OAuth authorization request.",
+    "OAuth 승인 요청을 확인할 수 없습니다.":
+      "Couldn’t verify the OAuth authorization request.",
+    "OAuth 승인 요청이 없거나 만료되었습니다.":
+      "The OAuth authorization request is missing or has expired.",
+    "OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.":
+      "The OAuth client return URL is invalid.",
+    "기본 연결 권한": "Basic connection access",
+    "다른 Molip 계정으로 연결": "Connect another Molip account",
+    "다음 서비스가 Molip에 로드맵을 저장하도록 허용할지 확인해 주세요.":
+      "Review whether to allow this service to save roadmaps to Molip.",
+    "로그인과 승인 요청을 안전하게 확인하고 있습니다…":
+      "Securely checking your sign-in and authorization request…",
+    "로그인 세션을 확인하지 못했습니다.":
+      "Couldn’t verify your sign-in session.",
+    "안전한 OAuth 동의 화면으로 돌아갈 수 없습니다.":
+      "Couldn’t return to a secure OAuth consent page.",
+    "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
+      "An insecure OAuth return URL was blocked.",
+    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
+      "Revoke the connected GPT’s permission to save roadmaps to this account.",
+    "연결 요청을 확인할 수 없습니다": "Can’t verify the connection request",
+    "연결할 계정": "Account to connect",
+    "요청한 OAuth 권한 목록": "Requested OAuth permissions",
+    "요청한 권한": "Requested permissions",
+    "요청한 서비스": "Requesting service",
+    "요청한 서비스로 돌아가는 중…": "Returning to the requesting service…",
+    "승인 후 돌아갈 곳": "Return destination",
+    "허용되지 않은 OAuth 승인 요청입니다.":
+      "This OAuth authorization request is not allowed.",
+    "허용하고 연결": "Allow and connect",
+    "허용하지 않음": "Don’t allow",
+    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "If allowed, the service can save the roadmap projects, stages, and tasks you confirmed to this Molip account. Your Google password is never shared.",
+    "해제 중…": "Disconnecting…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "Couldn’t set up the real-time subscription. ({status})",
     "Realtime 인증 사용자와 현재 사용자가 일치하지 않습니다.":
@@ -591,6 +637,52 @@ export const coreMessages: MessageSegment = {
       "Googleで続行するため、私は14歳以上であり、",
     "Google로 계속하기": "Googleで続行",
     "Google로 이동 중…": "Googleを開いています…",
+    "GPT 연결": "GPT連携",
+    "GPT 연결 해제": "GPT連携を解除",
+    "GPT 연결을 해제했습니다.": "GPT連携を解除しました。",
+    "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
+      "GPT連携を解除できませんでした。もう一度お試しください。",
+    "Molip 연결 승인": "Molipとの接続を承認",
+    "Molip 연결 확인 중": "Molipとの接続を確認中",
+    "Molip 홈으로 이동": "Molipホームへ移動",
+    "OAuth 승인 요청 주소가 올바르지 않습니다.":
+      "OAuth承認リクエストのURLが正しくありません。",
+    "OAuth 승인 요청을 처리하지 못했습니다.":
+      "OAuth承認リクエストを処理できませんでした。",
+    "OAuth 승인 요청을 확인할 수 없습니다.":
+      "OAuth承認リクエストを確認できませんでした。",
+    "OAuth 승인 요청이 없거나 만료되었습니다.":
+      "OAuth承認リクエストがないか、有効期限が切れています。",
+    "OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.":
+      "OAuthクライアントの戻り先URLが正しくありません。",
+    "기본 연결 권한": "基本の接続権限",
+    "다른 Molip 계정으로 연결": "別のMolipアカウントで接続",
+    "다음 서비스가 Molip에 로드맵을 저장하도록 허용할지 확인해 주세요.":
+      "このサービスにMolipへのロードマップ保存を許可するか確認してください。",
+    "로그인과 승인 요청을 안전하게 확인하고 있습니다…":
+      "ログインと承認リクエストを安全に確認しています…",
+    "로그인 세션을 확인하지 못했습니다.":
+      "ログインセッションを確認できませんでした。",
+    "안전한 OAuth 동의 화면으로 돌아갈 수 없습니다.":
+      "安全なOAuth同意画面に戻れませんでした。",
+    "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
+      "安全でないOAuth戻り先URLをブロックしました。",
+    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
+      "連携済みGPTがこのアカウントにロードマップを保存する権限を取り消します。",
+    "연결 요청을 확인할 수 없습니다": "接続リクエストを確認できません",
+    "연결할 계정": "接続するアカウント",
+    "요청한 OAuth 권한 목록": "要求されたOAuth権限",
+    "요청한 권한": "要求された権限",
+    "요청한 서비스": "リクエスト元サービス",
+    "요청한 서비스로 돌아가는 중…": "リクエスト元サービスに戻っています…",
+    "승인 후 돌아갈 곳": "承認後の戻り先",
+    "허용되지 않은 OAuth 승인 요청입니다.":
+      "許可されていないOAuth承認リクエストです。",
+    "허용하고 연결": "許可して接続",
+    "허용하지 않음": "許可しない",
+    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "許可すると、確認済みロードマップのプロジェクト・ステージ・タスクをこのMolipアカウントに保存できます。Googleパスワードは共有されません。",
+    "해제 중…": "解除中…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "リアルタイム購読を設定できませんでした。（{status}）",
     "Realtime 인증 사용자와 현재 사용자가 일치하지 않습니다.":
@@ -888,6 +980,52 @@ export const coreMessages: MessageSegment = {
       "如要使用Google继续，我确认自己已年满14周岁，并同意",
     "Google로 계속하기": "使用Google继续",
     "Google로 이동 중…": "正在打开Google…",
+    "GPT 연결": "GPT连接",
+    "GPT 연결 해제": "解除GPT连接",
+    "GPT 연결을 해제했습니다.": "已解除GPT连接。",
+    "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
+      "无法解除GPT连接。请重试。",
+    "Molip 연결 승인": "授权连接Molip",
+    "Molip 연결 확인 중": "正在检查Molip连接",
+    "Molip 홈으로 이동": "前往Molip首页",
+    "OAuth 승인 요청 주소가 올바르지 않습니다.":
+      "OAuth授权请求地址无效。",
+    "OAuth 승인 요청을 처리하지 못했습니다.":
+      "无法处理OAuth授权请求。",
+    "OAuth 승인 요청을 확인할 수 없습니다.":
+      "无法确认OAuth授权请求。",
+    "OAuth 승인 요청이 없거나 만료되었습니다.":
+      "OAuth授权请求不存在或已过期。",
+    "OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.":
+      "OAuth客户端的返回地址无效。",
+    "기본 연결 권한": "基本连接权限",
+    "다른 Molip 계정으로 연결": "连接其他Molip账户",
+    "다음 서비스가 Molip에 로드맵을 저장하도록 허용할지 확인해 주세요.":
+      "请确认是否允许此服务将路线图保存到Molip。",
+    "로그인과 승인 요청을 안전하게 확인하고 있습니다…":
+      "正在安全检查登录和授权请求…",
+    "로그인 세션을 확인하지 못했습니다.":
+      "无法确认登录会话。",
+    "안전한 OAuth 동의 화면으로 돌아갈 수 없습니다.":
+      "无法返回安全的OAuth同意页面。",
+    "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
+      "已拦截不安全的OAuth返回地址。",
+    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
+      "撤销已连接GPT将路线图保存到此账户的权限。",
+    "연결 요청을 확인할 수 없습니다": "无法确认连接请求",
+    "연결할 계정": "要连接的账户",
+    "요청한 OAuth 권한 목록": "请求的OAuth权限",
+    "요청한 권한": "请求的权限",
+    "요청한 서비스": "发起请求的服务",
+    "요청한 서비스로 돌아가는 중…": "正在返回发起请求的服务…",
+    "승인 후 돌아갈 곳": "授权后返回位置",
+    "허용되지 않은 OAuth 승인 요청입니다.":
+      "此OAuth授权请求不被允许。",
+    "허용하고 연결": "允许并连接",
+    "허용하지 않음": "不允许",
+    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "允许后，服务可将您确认的路线图项目、阶段和待办保存到此Molip账户。不会共享您的Google密码。",
+    "해제 중…": "正在解除…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "无法设置实时订阅。（{status}）",
     "Realtime 인증 사용자와 현재 사용자가 일치하지 않습니다.":

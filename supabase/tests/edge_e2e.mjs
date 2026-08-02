@@ -348,7 +348,7 @@ async function signUp(label, timezone, locale = "ko", acceptLegal = true) {
     await request(actor, "/auth/me/consent", {
       method: "POST",
       body: {
-        document_version: "2026-08-01",
+        document_version: "2026-08-02",
         locale,
         age_confirmed_14_plus: true,
         terms_accepted: true,
@@ -388,7 +388,7 @@ async function signUpWithoutPreferences(label) {
   await request(actor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: "2026-08-01",
+      document_version: "2026-08-02",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -560,6 +560,7 @@ async function main() {
   assert.equal(health.data.capabilities?.roadmap, true);
   assert.equal(health.data.capabilities?.roadmap_today, true);
   assert.equal(health.data.capabilities?.roadmap_stage_update, true);
+  assert.equal(health.data.capabilities?.gpt_roadmap_import, true);
 
   const corsHealth = await request(null, "/health", {
     authorization: null,
@@ -634,6 +635,18 @@ async function main() {
   );
   const gatedProjects = await rawRequest(consentActor, "/projects");
   expectError(gatedProjects, 403, "consent_required");
+  const disconnectedWithoutConsent = await request(
+    consentActor,
+    "/oauth/grants/revoke",
+    { method: "POST" },
+  );
+  assert.deepEqual(disconnectedWithoutConsent.data, { disconnected: true });
+  const disconnectWithBody = await rawRequest(
+    consentActor,
+    "/oauth/grants/revoke",
+    { method: "POST", body: {} },
+  );
+  expectError(disconnectWithBody, 422, "validation_error");
   const pendingConsentProfile = await request(consentActor, "/auth/me");
   assert.equal(pendingConsentProfile.data.user.consent_required, true);
   assert.equal(pendingConsentProfile.data.user.consent_version, null);
@@ -651,7 +664,7 @@ async function main() {
   const acceptedConsent = await request(consentActor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: "2026-08-01",
+      document_version: "2026-08-02",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -659,7 +672,7 @@ async function main() {
     },
   });
   assert.equal(acceptedConsent.data.user.consent_required, false);
-  assert.equal(acceptedConsent.data.user.consent_version, "2026-08-01");
+  assert.equal(acceptedConsent.data.user.consent_version, "2026-08-02");
   await request(consentActor, "/projects");
 
   const alice = await signUp("alice", "Asia/Seoul");
@@ -681,7 +694,7 @@ async function main() {
     preferences_initialized: true,
   });
   assert.equal(me.data.user.consent_required, false);
-  assert.equal(me.data.user.consent_version, "2026-08-01");
+  assert.equal(me.data.user.consent_version, "2026-08-02");
 
   const profileUpdate = await request(alice, "/auth/me", {
     method: "PATCH",

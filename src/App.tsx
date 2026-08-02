@@ -2185,6 +2185,12 @@ export default function App() {
     });
   }
 
+  async function revokeAllOAuthActionGrants(): Promise<void> {
+    await runForCurrentAccount((ownerId) =>
+      api.revokeAllOAuthActionGrants({ expectedOwnerId: ownerId })
+    );
+  }
+
   async function hydrateNextOccurrence(
     task: Task,
     failureMessage: string,
@@ -4234,6 +4240,7 @@ export default function App() {
                 logoutDisabled={busy || timerPending}
                 onLogout={() => void logout()}
                 onDeleteAccount={deleteAccount}
+                onDisconnectGpt={revokeAllOAuthActionGrants}
                 onLocaleChange={async (nextLocale) => {
                   let persistence: "account" | "device" = "account";
                   const saved = await performCreate(

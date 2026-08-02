@@ -1,35 +1,44 @@
 # Supabase 운영 설정
 
 이 문서는 Molip의 Supabase Auth, Postgres, Edge Function 운영 설정을 설명합니다.
-프런트엔드의 source of truth는 Sites이고, production backend 배포의 단일
-진입점은 `.github/workflows/supabase.yml`입니다. 계정 비밀번호, access token,
-database password, secret key는 저장소에 넣지 않습니다.
+현재 공개 프런트엔드는 Vercel의 `https://www.molip.app`이고, production backend
+배포의 단일 진입점은 `.github/workflows/supabase.yml`입니다.
+`.openai/hosting.json`의 Sites 프로젝트는 구성되어 있지만 현재 www 호스트가
+아닙니다. 계정 비밀번호, access token, database password, secret key는 저장소에
+넣지 않습니다.
 
 ## 운영 구조
 
 ```text
-Sites (React + Vite)
+Vercel / www.molip.app (React + Vite)
   ├─ Supabase Auth
   ├─ Supabase Edge Function: api
   │    └─ Postgres (호출자 JWT + RLS)
-  └─ Supabase Realtime ← focus_states revision
+  ├─ Supabase Realtime ← focus_states revision
+  └─ /oauth/consent ← Molip OAuth broker 승인 UI
+
+ChatGPT GPT Action
+  └─ Edge OAuth broker → opaque roadmap.write token → atomic roadmap import
 
 GitHub main HEAD
-  └─ exact-SHA undeployed Sites version 준비
+  └─ exact-SHA 미승격 Vercel deployment 준비
        └─ Controlled Backend Release 수동 실행
             └─ quality gates → production 승인
                  └─ DB push → Edge Function deploy
-                      └─ prepared Sites version handoff
+                      └─ prepared Vercel deployment handoff
 ```
 
 - Supabase project ref: `ttxlbrejhfgiqqdgmfpp`
 - Project URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co`
-- API base URL: `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api`
-- 프런트엔드 project: `.openai/hosting.json`의 기존 Sites `project_id`
+- 공개 GPT Action base URL: `https://www.molip.app/api/v1`
+- Edge upstream(배포 health·운영 진단용):
+  `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api`
+- 공개 프런트엔드: Vercel의 `https://www.molip.app`
+- 구성된 대체 호스트: `.openai/hosting.json`의 기존 Sites `project_id`
 
 배포된 migration 목록, Edge Function version, 활성 상태는 배포 시점마다
 달라지므로 문서에 고정하지 않습니다. Supabase Dashboard의 migration history와
-Edge Function deployment history, Sites의 saved version에서 확인합니다.
+Edge Function deployment history와 Vercel deployment의 Source commit에서 확인합니다.
 
 ## 1. 단일 backend 배포 경로
 
@@ -49,13 +58,13 @@ required reviewer와 `main` branch 제한을 설정합니다. 다음 environment
 | `SUPABASE_DB_PASSWORD` | 프로젝트 생성 때 저장한 database password |
 
 `.github/workflows/supabase.yml`은 merge로 자동 실행되지 않습니다. main HEAD와
-동일한 source를 Sites에 push해 undeployed saved version을 먼저 만든 다음,
-Actions의 `Controlled Backend Release and Sites Handoff`를 수동 실행합니다.
-`release_commit`에는 current main full SHA, `sites_version_id`에는 준비한 opaque
-version ID를 그대로 입력합니다.
+동일한 source로 미승격 Vercel deployment를 먼저 만든 다음, Actions의
+`Controlled Backend Release and Vercel Handoff`를 수동 실행합니다.
+`release_commit`에는 current main full SHA, `vercel_deployment_id`에는 준비한
+`dpl_...` ID를 그대로 입력합니다.
 
-1. reviewer가 `.openai/hosting.json`의 project, saved version ID, exact SHA,
-   undeployed 상태를 Sites에서 직접 확인
+1. reviewer가 Vercel deployment ID, Source commit, exact SHA, 미승격 상태를
+   Vercel에서 직접 확인
 2. workflow가 입력 SHA와 current main HEAD 일치 검증
 3. exact SHA의 Web·Edge Function·Database·Cross-device Focus Integration
    quality gate
@@ -63,18 +72,18 @@ version ID를 그대로 입력합니다.
 5. production project link와 pending migration dry-run
 6. migration 적용과 RPC·테이블 경계의 legacy timer command fail-closed
 7. `api` Edge Function 배포
-8. 같은 SHA와 Sites version ID의 handoff artifact 생성
-9. 준비한 saved version을 Sites로 즉시 production 배포하고 smoke test
+8. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
+9. 준비한 deployment 자체를 Vercel production으로 승격하고 smoke test
 
 세 secret 중 하나라도 없으면 backend release는 성공으로 건너뛰지 않고 배포
-전에 실패합니다. DB 적용부터 prepared Sites version 배포까지는 구버전 timer
+전에 실패합니다. DB 적용부터 prepared Vercel deployment 승격까지는 구버전 timer
 조작이 409로 실패하는 maintenance window입니다. Dashboard에서 migration이나
 함수를 수동 변경하거나 이전 Edge/web로 rollback하지 말고 current v2를 재배포하거나
 새 forward migration/코드로 복구합니다.
 
-## 2. Sites 프런트엔드
+## 2. Vercel 프런트엔드와 Sites 구성
 
-Sites는 Vite 앱의 production frontend source of truth입니다.
+Vercel이 현재 Vite 앱과 `www.molip.app`의 production frontend를 제공합니다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -82,10 +91,10 @@ Sites는 Vite 앱의 production frontend source of truth입니다.
 | Root | `/` |
 | Build | `npm run build` |
 | Output | `dist` |
-| Project | `.openai/hosting.json`의 기존 `project_id` |
 | Node | `22.13.0` 이상 |
+| Canonical URL | `https://www.molip.app` |
 
-Sites 프로젝트에 다음 build 환경 변수를 설정합니다.
+Vercel Project Settings에 다음 build 환경 변수를 설정합니다.
 
 ```text
 VITE_SUPABASE_URL=https://<project-ref>.supabase.co
@@ -94,14 +103,20 @@ VITE_GOOGLE_CLIENT_ID=<Google Auth Platform Web client ID>
 ```
 
 `VITE_*` 변수에는 브라우저에 공개 가능한 project URL, publishable key,
-Google Web client ID만 넣습니다. `service_role`, secret key, database password,
-Supabase access token은 넣지 않습니다.
+Google Web client ID만 넣습니다. Molip OAuth broker client ID/secret은 프런트에
+필요하지 않습니다. `service_role`, secret key, database password, Supabase access
+token은 넣지 않습니다.
 
-Sites 배포는 backend workflow 전에 exact main SHA의 source를 push해 undeployed
-version으로 저장합니다. workflow handoff가 같은 SHA와 version ID를 확인한 즉시
-그 준비된 version만 production에 배포합니다. 배포 실패 동안 maintenance가
-계속되므로 이전 version으로 되돌리지 말고 current version 재배포 또는
-forward-fix로 복구합니다. 상세 순서는 [배포 체크리스트](DEPLOYMENT.md)를 따릅니다.
+Vercel의 `main` 자동 production 승격은 비활성화합니다. backend workflow 전에
+exact main SHA로 미승격 deployment를 준비하고, workflow handoff가 같은 SHA와
+deployment ID를 기록한 뒤에만 그 deployment 자체를 승격합니다. 승격 시 재빌드하거나
+이전 deployment로 되돌리지 말고 current deployment 재승격 또는 forward-fix로
+복구합니다. 상세 순서는 [배포 체크리스트](DEPLOYMENT.md)를 따릅니다.
+
+`.openai/hosting.json`의 Sites project ID는 대체/검증용 구성을 보존합니다. 현재
+Sites URL은 www의 source of truth나 production release gate가 아닙니다. Sites로
+호스트를 전환하려면 DNS, 법적 문서, Auth redirect, CORS, release workflow를 함께
+변경해야 합니다.
 
 ## 3. hosted Auth 설정
 
@@ -132,12 +147,14 @@ lineage 검사를 통과하지 못한 API 응답을 버립니다. 구형 저장�
 Dashboard의 **Authentication → URL Configuration**에서 설정합니다.
 
 - **Site URL:** `https://www.molip.app`
-- **Redirect URLs:** 현재 프런트엔드가 `redirectTo=window.location.origin`을
-  사용하므로 `https://www.molip.app`을 정확히 등록
+- **Redirect URLs:** 일반 로그인용 `https://www.molip.app`을 정확히 등록하고,
+  OAuth 동의 중 Google 로그인 복귀용
+  `https://www.molip.app/oauth/consent\?authorization_id=*`를 추가 등록. Supabase
+  glob의 `?` wildcard와 구분하려고 literal query separator를 `\?`로 escape함
 - 로컬 redirect OAuth 검증이 필요할 때만 `http://localhost:3000`과
   `http://127.0.0.1:3000`을 별도로 등록
 
-서로 다른 Sites deployment URL과 custom domain은 서로 다른 origin입니다.
+서로 다른 Vercel preview URL과 custom domain은 서로 다른 origin입니다.
 불필요하게 넓은 wildcard는 사용하지 않습니다. `https://molip.app`과
 `https://www.molip.app`도 서로 다른 origin이므로 non-www가 www로 이동하는지만
 호스팅 계층에서 검사하고 Auth의 canonical origin은 www 하나로 유지합니다.
@@ -147,6 +164,7 @@ Supabase의 로그인 후 redirect와 Google provider callback은 서로 다른 
 | 용도 | 등록 위치 | 운영 값 |
 | --- | --- | --- |
 | 로그인 완료 뒤 앱으로 복귀 | Supabase URL Configuration | `https://www.molip.app` |
+| GPT OAuth 동의 중 Google 로그인 복귀 | Supabase URL Configuration | `https://www.molip.app/oauth/consent\?authorization_id=*` |
 | Google이 Supabase로 돌려보내는 callback | Google Authorized redirect URIs | `https://ttxlbrejhfgiqqdgmfpp.supabase.co/auth/v1/callback` |
 | 브라우저에서 Google Identity Services 실행 | Google Authorized JavaScript origins | `https://www.molip.app` |
 
@@ -194,7 +212,7 @@ Dashboard 또는 Management API로 확인할 때 기대 상태는
 2. Google Auth Platform의 운영 Web client에서 JavaScript origin이
    `https://www.molip.app`, redirect URI가 Supabase Dashboard에 표시된 hosted
    callback과 글자 단위로 같은지 확인합니다.
-3. Sites의 `VITE_GOOGLE_CLIENT_ID`가 같은 운영 Web client의 ID인지 확인하고
+3. Vercel의 `VITE_GOOGLE_CLIENT_ID`가 같은 운영 Web client의 ID인지 확인하고
    Edge Function의 `ALLOWED_ORIGINS`에 `https://www.molip.app`이 있는지 확인합니다.
 4. 로그아웃된 시크릿 창에서 `https://www.molip.app`을 직접 열고 한 번도 Molip을
    사용하지 않은 Google 계정으로 로그인합니다.
@@ -203,6 +221,70 @@ Dashboard 또는 Management API로 확인할 때 기대 상태는
    확인합니다.
 6. `https://molip.app` 직접 접근은 로그인 UI를 렌더링하기 전에 www로 이동하고,
    email/password·OTP·magic link·recovery 요청은 제공되지 않는지 확인합니다.
+
+### GPT Store OAuth Action
+
+Supabase Auth의 OAuth Server는 사용하지 않고 비활성 상태로 둡니다. 해당 서버의
+access token은 일반 Supabase 사용자 세션이어서 GPT Action에 필요한 save-only
+권한보다 넓습니다. 대신 `api` Edge Function 안의 Molip broker를 사용합니다.
+
+| 용도 | URL/값 |
+| --- | --- |
+| Authorization endpoint | `https://www.molip.app/api/v1/oauth/authorize` |
+| Token endpoint | `https://www.molip.app/api/v1/oauth/token` |
+| Consent page | `https://www.molip.app/oauth/consent?authorization_id=...` |
+| Action endpoint | `POST https://www.molip.app/api/v1/gpt/roadmaps` |
+| Scope | `roadmap.write` |
+
+GPT Builder와 OpenAPI에는 위 `www.molip.app` URL만 입력합니다. Vercel의 exact
+external rewrite가 세 공개 경로를 다음 내부 upstream으로 전달하며, rewrite는
+SPA catch-all보다 먼저 평가되어야 합니다.
+
+| Public exact path | Supabase Edge upstream |
+| --- | --- |
+| `/api/v1/oauth/authorize` | `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/authorize` |
+| `/api/v1/oauth/token` | `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/oauth/token` |
+| `/api/v1/gpt/roadmaps` | `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/gpt/roadmaps` |
+
+퍼블리셔 확인 도메인, Action server, OAuth endpoint를 일치시키기 위한 경계입니다.
+넓은 `/api/(.*)` rewrite는 만들지 않고 query string과 요청 인증·멱등성 header,
+upstream의 `no-store` 응답을 보존합니다. Supabase upstream URL은 deployment health,
+로그 상관관계 확인과 장애 진단에만 직접 사용합니다.
+
+1. GPT Builder에서 Action schema를 먼저 저장하고, Builder가 표시한 callback URL을
+   글자 단위로 복사합니다. 추측한 ChatGPT URL을 등록하지 않습니다.
+2. Supabase Dashboard SQL Editor의 운영자 세션에서 아래 admin-only 함수를 한 번
+   실행합니다.
+
+   ```sql
+   select public.api_oauth_register_action_client(
+     client_name  => 'Molip Roadmap GPT',
+     redirect_uri => '<GPT Builder exact callback URL>',
+     client_uri   => 'https://www.molip.app',
+     logo_uri     => null
+   );
+   ```
+
+3. 결과의 `client_id`와 일회 표시되는 `client_secret`을 즉시 GPT Builder OAuth
+   설정에 입력합니다. secret 원문은 DB에 저장되지 않으며 source, Vercel,
+   `VITE_*`, SQL seed, 이슈, 채팅, 로그에 복사하지 않습니다. 분실하면 기존 client를
+   `enabled=false`로 폐기하고 새 client를 등록합니다.
+4. broker는 등록된 exact HTTPS callback, `response_type=code`, state,
+   `scope=roadmap.write`를 검증합니다. GPT가 PKCE를 제공하면 S256만 허용하고 token
+   교환에서 verifier를 검증합니다. PKCE 유무와 관계없이 confidential client
+   secret은 항상 검증합니다.
+5. 사용자는 www 동의 화면에서 Google Molip 계정, 요청 client, scope, callback을
+   확인하고 허용 또는 거부합니다. 승인 code는 한 번만 사용할 수 있습니다.
+6. access/refresh token은 충분한 엔트로피의 opaque 값이며 DB에는 SHA-256 hash만
+   남습니다. access token은 원자적 roadmap import 외에는 사용할 수 없고 refresh
+   token은 사용할 때마다 회전합니다. grant/client 폐기 또는 만료도 fail-closed로
+   검증합니다.
+7. 공개 전에 GPT Preview에서 승인·거부, 잘못된 callback/scope/secret, code 재사용,
+   optional PKCE, refresh 회전, 실제 저장, 24시간 request ID 재시도를 확인합니다.
+
+Molip 서버는 OpenAI API를 호출하지 않으므로 이 연결에 OpenAI API key나 별도 API
+사용료가 필요하지 않습니다. 사용자 ChatGPT 이용 조건과 Supabase/Vercel 트래픽
+요금·무료 한도는 별개이므로 운영 사용량 알림을 설정합니다.
 
 Supabase project domain 대신 소유한 auth domain을 표시하려면 Supabase Custom
 Domain과 Google OAuth callback을 함께 변경해야 합니다.
@@ -238,9 +320,15 @@ Edge gateway의 legacy JWT verifier 대신 함수가 모든 보호 경로에서 
 4. 같은 caller JWT를 가진 Supabase client로 RPC와 query를 실행합니다.
 5. Postgres RLS가 JWT의 사용자 소유 행만 허용합니다.
 
-함수는 `service_role`로 사용자 데이터 접근을 우회하지 않습니다. 인증 서비스의
-일시 장애는 503, 유효하지 않은 자격 증명은 401로 구분합니다. `getClaims()`와
-RLS 중 하나만으로 보호된다고 가정하지 말고 두 계층을 함께 유지합니다.
+일반 웹 API는 `service_role`로 사용자 데이터 접근을 우회하지 않습니다. 예외는
+Molip OAuth broker endpoint뿐입니다. broker는 hosted function의 service-role
+client로 admin-only RPC를 호출하지만, RPC가 opaque token hash·client·scope·만료·
+grant를 검증하고 transaction-local 사용자 claims를 바인딩한 뒤 제한된 roadmap
+import만 실행합니다. service-role client로 임의 제품 query를 추가하지 않습니다.
+
+인증 서비스의 일시 장애는 503, 유효하지 않은 자격 증명은 401로 구분합니다.
+`getClaims()`와 RLS 중 하나만으로 보호된다고 가정하지 말고 두 계층을 함께
+유지합니다.
 로컬 Edge E2E는 우회 헤더나 운영 예외를 두지 않고, service role로 disposable
 fixture의 `app_metadata`만 Google-only 형태로 설정한 뒤 새 JWT를 발급해 같은
 provider 검사를 통과시킵니다.
@@ -256,7 +344,7 @@ Dashboard의 **Edge Functions → Secrets**에서 다음 값을 설정합니다.
 예:
 
 ```text
-https://<sites-production-host>,http://localhost:3000
+https://www.molip.app,http://localhost:3000
 ```
 
 origin은 `scheme://host[:port]` 형식으로만 쓰고 path, query, wildcard,
@@ -264,8 +352,11 @@ trailing slash를 넣지 않습니다. 인증 요청에 allow-origin `*`를 사�
 않습니다. 함수의 preflight는 `Authorization`, `apikey`, `Content-Type`,
 `Idempotency-Key`를 포함한 실제 요청 헤더를 허용해야 합니다.
 
-Hosted Edge Function에는 Supabase URL과 공개 키 관련 기본 환경 변수가
-제공됩니다. 별도의 `service_role` 값을 만들거나 저장소에 넣지 않습니다.
+Hosted Edge Function에는 `SUPABASE_URL`, 공개 키와 예약
+`SUPABASE_SERVICE_ROLE_KEY`가 플랫폼 환경 변수로 제공됩니다. broker는 마지막
+값을 admin-only OAuth RPC에만 읽습니다. 별도의 service-role 값을 생성하거나
+Vercel, `VITE_*`, GitHub secret, GPT Builder, 저장소, 로그에 복사하지 않습니다.
+로컬 `supabase functions serve`도 CLI가 제공하는 로컬 값만 사용합니다.
 
 ## 6. 현재 task API와 DB 계약
 

@@ -6,6 +6,11 @@ import { getI18nRuntimeLocale } from "./i18nRuntime.js";
 import type { SupportedLocale } from "./locales/types";
 import { currentLegalVersion } from "./legal";
 import {
+  canonicalOAuthConsentReturnTarget,
+  isSafeOAuthAuthorizationId,
+  rememberOAuthConsentAuthorization,
+} from "./oauthConsent";
+import {
   clearStoredSupabaseSessionIf,
   getSupabaseClient,
   readStoredSupabaseSession,
@@ -100,6 +105,30 @@ export interface User {
 export interface ProfilePreferences {
   timezone: string;
   locale: SupportedLocale;
+}
+
+export interface OAuthAuthorizationDetails {
+  authorization_id: string;
+  client: {
+    id: string;
+    name: string;
+    uri: string;
+    logo_uri: string | null;
+  };
+  user: {
+    id: string;
+    email: string;
+  };
+  scope: "roadmap.write";
+  redirect_uri: string;
+}
+
+export interface OAuthAuthorizationRedirect {
+  redirect_url: string;
+}
+
+export interface OAuthActionGrantRevocation {
+  disconnected: true;
 }
 
 export interface Project {
@@ -859,6 +888,120 @@ function decodeProfileResponse(
       consent_accepted_at: user.consent_accepted_at ?? null,
     },
   };
+}
+
+function hasExactKeys(
+  value: Record<string, unknown>,
+  expected: readonly string[],
+): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.length
+    && expected.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function isSafeBrokerUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2_048) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:"
+      && url.username === ""
+      && url.password === ""
+      && url.hash === "";
+  } catch {
+    return false;
+  }
+}
+
+function decodeOAuthAuthorizationDetails(
+  value: unknown,
+  status: number,
+  expectedAuthorizationId: string,
+  expectedOwnerId?: string,
+): OAuthAuthorizationDetails {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, [
+      "authorization_id",
+      "client",
+      "user",
+      "scope",
+      "redirect_uri",
+    ])
+    || value.authorization_id !== expectedAuthorizationId
+    || !isObject(value.client)
+    || !hasExactKeys(value.client, ["id", "name", "uri", "logo_uri"])
+    || typeof value.client.id !== "string"
+    || value.client.id.trim() === ""
+    || value.client.id.length > 200
+    || !/^[\x21-\x7e]+$/.test(value.client.id)
+    || typeof value.client.name !== "string"
+    || value.client.name.trim() === ""
+    || value.client.name !== value.client.name.trim()
+    || value.client.name.length > 120
+    || !isSafeBrokerUrl(value.client.uri)
+    || (
+      value.client.logo_uri !== null
+      && !isSafeBrokerUrl(value.client.logo_uri)
+    )
+    || !isObject(value.user)
+    || !hasExactKeys(value.user, ["id", "email"])
+    || typeof value.user.id !== "string"
+    || !uuidPattern.test(value.user.id)
+    || (
+      expectedOwnerId !== undefined
+      && value.user.id !== expectedOwnerId
+    )
+    || typeof value.user.email !== "string"
+    || value.user.email.trim() === ""
+    || value.user.email !== value.user.email.trim()
+    || value.user.email.length > 320
+    || value.scope !== "roadmap.write"
+    || !isSafeBrokerUrl(value.redirect_uri)
+  ) {
+    invalidResponse(status, "OAuth authorization response is malformed");
+  }
+  return {
+    authorization_id: value.authorization_id,
+    client: {
+      id: value.client.id,
+      name: value.client.name,
+      uri: value.client.uri,
+      logo_uri: value.client.logo_uri,
+    },
+    user: { id: value.user.id, email: value.user.email },
+    scope: value.scope,
+    redirect_uri: value.redirect_uri,
+  };
+}
+
+function decodeOAuthAuthorizationRedirect(
+  value: unknown,
+  status: number,
+): OAuthAuthorizationRedirect {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["redirect_url"])
+    || !isSafeBrokerUrl(value.redirect_url)
+  ) {
+    invalidResponse(status, "OAuth authorization redirect is malformed");
+  }
+  return { redirect_url: value.redirect_url };
+}
+
+function decodeOAuthActionGrantRevocation(
+  value: unknown,
+  status: number,
+): OAuthActionGrantRevocation {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["disconnected"])
+    || value.disconnected !== true
+  ) {
+    invalidResponse(status, "OAuth Action grant revocation response is malformed");
+  }
+  return { disconnected: true };
 }
 
 function isNullableString(value: unknown): value is string | null {
@@ -2021,6 +2164,13 @@ function mutationHeaders(options: IdempotentRequestOptions): HeadersInit {
   };
 }
 
+function oauthAuthorizationPath(authorizationId: string): string {
+  if (!isSafeOAuthAuthorizationId(authorizationId)) {
+    throw new RangeError("authorizationId is invalid");
+  }
+  return `/oauth/authorization/${encodeURIComponent(authorizationId)}`;
+}
+
 export const api = {
   me: profile,
   async loginWithGoogleIdToken(
@@ -2047,13 +2197,35 @@ export const api = {
     if (response.user.preferences_initialized) return response;
     return claimInitialPreferences(preferences, options);
   },
-  async loginWithGoogle(locale: SupportedLocale) {
+  async loginWithGoogle(
+    locale: SupportedLocale,
+    optionalReturnTarget?: string,
+  ) {
     const client = getSupabaseClient();
+    const origin = window.location.origin;
+    let redirectTo = origin;
+    if (optionalReturnTarget !== undefined) {
+      const canonical = canonicalOAuthConsentReturnTarget(
+        optionalReturnTarget,
+        origin,
+      );
+      if (!canonical) {
+        throw new Error(t("안전한 OAuth 동의 화면으로 돌아갈 수 없습니다."));
+      }
+      const authorizationId = new URL(canonical).searchParams.get(
+        "authorization_id",
+      );
+      if (!authorizationId) {
+        throw new Error(t("OAuth 승인 요청을 확인할 수 없습니다."));
+      }
+      rememberOAuthConsentAuthorization(authorizationId);
+      redirectTo = canonical;
+    }
     rememberGoogleOAuthConsentIntent(locale);
     try {
       const { data, error } = await client.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: window.location.origin },
+        options: { redirectTo },
       });
       if (error) {
         clearGoogleOAuthConsentIntent();
@@ -2067,6 +2239,51 @@ export const api = {
   },
   pendingGoogleOAuthConsentLocale,
   clearGoogleOAuthConsentIntent,
+  oauthAuthorization: (
+    authorizationId: string,
+    options: ApiRequestOptions = {},
+  ) => {
+    const path = oauthAuthorizationPath(authorizationId);
+    return request<OAuthAuthorizationDetails>(
+      path,
+      {},
+      options,
+      (value, status) =>
+        decodeOAuthAuthorizationDetails(
+          value,
+          status,
+          authorizationId,
+          options.expectedOwnerId,
+        ),
+    );
+  },
+  approveOAuthAuthorization: (
+    authorizationId: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<OAuthAuthorizationRedirect>(
+      `${oauthAuthorizationPath(authorizationId)}/approve`,
+      { method: "POST", body: JSON.stringify({}) },
+      options,
+      decodeOAuthAuthorizationRedirect,
+    ),
+  denyOAuthAuthorization: (
+    authorizationId: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<OAuthAuthorizationRedirect>(
+      `${oauthAuthorizationPath(authorizationId)}/deny`,
+      { method: "POST", body: JSON.stringify({}) },
+      options,
+      decodeOAuthAuthorizationRedirect,
+    ),
+  revokeAllOAuthActionGrants: (options: ApiRequestOptions = {}) =>
+    request<OAuthActionGrantRevocation>(
+      "/oauth/grants/revoke",
+      { method: "POST" },
+      options,
+      decodeOAuthActionGrantRevocation,
+    ),
   updateMe: (timezone: string, options: ApiRequestOptions = {}) =>
     request<{ user: User }>("/auth/me", {
       method: "PATCH",

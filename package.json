@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/copy-hosting.mjs && node scripts/create-sites-worker.mjs",
+    "build": "tsc -b && vite build && node scripts/prerender-legal.mjs && node scripts/copy-hosting.mjs && node scripts/create-sites-worker.mjs && node --test tests/legal-prerender-dist.test.mjs",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs",
     "lint": "eslint src --ext .ts,.tsx"

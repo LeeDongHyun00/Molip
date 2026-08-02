@@ -1195,7 +1195,7 @@ test("profile responses use rolling-deploy defaults and reject malformed users",
     assert.equal(legacyProfile.user.preferences_initialized, true);
     assert.equal(legacyProfile.user.consent_required, false);
     assert.equal(legacyProfile.user.consent_version, null);
-    assert.equal(legacyProfile.user.required_consent_version, "2026-08-01");
+    assert.equal(legacyProfile.user.required_consent_version, "2026-08-02");
 
     const updated = await api.updateLocale("en");
     assert.equal(updated.user.locale, "en");
@@ -1246,9 +1246,9 @@ test("current legal consent sends the exact version and decodes server status", 
           locale: "ja",
           preferences_initialized: true,
           consent_required: false,
-          consent_version: "2026-08-01",
-          required_consent_version: "2026-08-01",
-          consent_accepted_at: "2026-08-01T03:00:00.000Z",
+          consent_version: "2026-08-02",
+          required_consent_version: "2026-08-02",
+          consent_accepted_at: "2026-08-02T03:00:00.000Z",
         },
       }), {
         status: 200,
@@ -1266,14 +1266,224 @@ test("current legal consent sends the exact version and decodes server status", 
     );
     assert.equal(request.method, "POST");
     assert.deepEqual(request.body, {
-      document_version: "2026-08-01",
+      document_version: "2026-08-02",
       locale: "ja",
       age_confirmed_14_plus: true,
       terms_accepted: true,
       privacy_acknowledged: true,
     });
     assert.equal(response.user.consent_required, false);
-    assert.equal(response.user.consent_version, "2026-08-01");
+    assert.equal(response.user.consent_version, "2026-08-02");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("OAuth consent broker uses the Molip web session and exact wire contract", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const authorizationId = "authorization_request-1";
+  const ownerId = "00000000-0000-4000-8000-00000000000a";
+  const responses = [
+    {
+      authorization_id: authorizationId,
+      client: {
+        id: "molip-roadmap-gpt",
+        name: "Molip Roadmap GPT",
+        uri: "https://chatgpt.com/",
+        logo_uri: null,
+      },
+      user: {
+        id: ownerId,
+        email: "me@example.com",
+      },
+      scope: "roadmap.write",
+      redirect_uri: "https://chat.openai.com/aip/callback",
+    },
+    {
+      redirect_url:
+        "https://chat.openai.com/aip/callback?code=approved&state=state-1",
+    },
+    {
+      redirect_url:
+        "https://chat.openai.com/aip/callback?error=access_denied&state=state-1",
+    },
+  ];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", ownerId) },
+      error: null,
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({
+        url: String(url),
+        method: init.method ?? "GET",
+        body: init.body === undefined ? null : JSON.parse(init.body),
+        headers: new Headers(init.headers),
+      });
+      return new Response(JSON.stringify(responses.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const details = await api.oauthAuthorization(authorizationId, {
+      expectedOwnerId: ownerId,
+    });
+    const approved = await api.approveOAuthAuthorization(authorizationId, {
+      expectedOwnerId: ownerId,
+    });
+    const denied = await api.denyOAuthAuthorization(authorizationId, {
+      expectedOwnerId: ownerId,
+    });
+
+    assert.equal(details.client.name, "Molip Roadmap GPT");
+    assert.equal(details.client.logo_uri, null);
+    assert.match(approved.redirect_url, /code=approved/);
+    assert.match(denied.redirect_url, /error=access_denied/);
+    assert.deepEqual(
+      calls.map((call) => new URL(call.url).pathname),
+      [
+        `/functions/v1/api/api/v1/oauth/authorization/${authorizationId}`,
+        `/functions/v1/api/api/v1/oauth/authorization/${authorizationId}/approve`,
+        `/functions/v1/api/api/v1/oauth/authorization/${authorizationId}/deny`,
+      ],
+    );
+    assert.deepEqual(calls.map((call) => call.method), ["GET", "POST", "POST"]);
+    assert.deepEqual(calls.map((call) => call.body), [null, {}, {}]);
+    assert.equal(calls[0].headers.get("authorization"), "Bearer access-token");
+    assert.equal(calls[1].headers.get("content-type"), "application/json");
+    assert.equal(calls[2].headers.get("content-type"), "application/json");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("OAuth consent broker rejects unsafe IDs and malformed success responses", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const authorizationId = "authorization-request-2";
+  const validDetails = {
+    authorization_id: authorizationId,
+    client: {
+      id: "molip-roadmap-gpt",
+      name: "Molip Roadmap GPT",
+      uri: "https://chatgpt.com/",
+      logo_uri: "https://www.molip.app/icon.svg",
+    },
+    user: {
+      id: "00000000-0000-4000-8000-00000000000a",
+      email: "me@example.com",
+    },
+    scope: "roadmap.write",
+    redirect_uri: "https://chat.openai.com/aip/callback",
+  };
+  const responses = [
+    { ...validDetails, unexpected: true },
+    { ...validDetails, authorization_id: "different-request" },
+    { redirect_url: "javascript:alert(1)" },
+    {
+      redirect_url: "https://chat.openai.com/aip/callback?code=ok",
+      extra: true,
+    },
+  ];
+  let fetches = 0;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      fetches += 1;
+      return new Response(JSON.stringify(responses.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    assert.throws(
+      () => api.oauthAuthorization("unsafe/request"),
+      (error) => error instanceof RangeError,
+    );
+    assert.equal(fetches, 0);
+
+    for (const operation of [
+      () => api.oauthAuthorization(authorizationId),
+      () => api.oauthAuthorization(authorizationId),
+      () => api.approveOAuthAuthorization(authorizationId),
+      () => api.denyOAuthAuthorization(authorizationId),
+    ]) {
+      await assert.rejects(
+        operation(),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.cause instanceof TypeError
+          && error.cause.message.includes("OAuth authorization"),
+      );
+    }
+    assert.equal(fetches, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("GPT Action disconnect sends an authenticated empty POST and strictly decodes success", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const ownerId = "00000000-0000-4000-8000-00000000000a";
+  const responses = [
+    { disconnected: true },
+    { disconnected: false },
+    { disconnected: true, unexpected: true },
+    null,
+  ];
+  const calls = [];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", ownerId) },
+      error: null,
+    });
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify(responses.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    assert.deepEqual(
+      await api.revokeAllOAuthActionGrants({ expectedOwnerId: ownerId }),
+      { disconnected: true },
+    );
+
+    const first = calls[0];
+    const headers = new Headers(first.init.headers);
+    assert.equal(
+      new URL(first.url).pathname,
+      "/functions/v1/api/api/v1/oauth/grants/revoke",
+    );
+    assert.equal(first.init.method, "POST");
+    assert.equal(Object.hasOwn(first.init, "body"), false);
+    assert.equal(headers.get("content-type"), null);
+    assert.equal(headers.get("authorization"), "Bearer access-token");
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await assert.rejects(
+        api.revokeAllOAuthActionGrants({ expectedOwnerId: ownerId }),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.cause instanceof TypeError
+          && error.cause.message.includes("OAuth Action grant revocation"),
+      );
+    }
+    assert.equal(calls.length, 4);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
