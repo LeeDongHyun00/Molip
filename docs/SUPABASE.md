@@ -131,12 +131,27 @@ lineage 검사를 통과하지 못한 API 응답을 버립니다. 구형 저장�
 
 Dashboard의 **Authentication → URL Configuration**에서 설정합니다.
 
-- **Site URL:** 현재 Sites production URL 또는 production custom domain
-- **Redirect URLs:** 로그인과 이메일 링크가 실제로 돌아올 HTTPS URL만 등록
-- 로컬 검증이 필요하면 `http://localhost:3000/**`를 별도로 등록
+- **Site URL:** `https://www.molip.app`
+- **Redirect URLs:** 현재 프런트엔드가 `redirectTo=window.location.origin`을
+  사용하므로 `https://www.molip.app`을 정확히 등록
+- 로컬 redirect OAuth 검증이 필요할 때만 `http://localhost:3000`과
+  `http://127.0.0.1:3000`을 별도로 등록
 
 서로 다른 Sites deployment URL과 custom domain은 서로 다른 origin입니다.
-불필요하게 넓은 wildcard는 사용하지 않습니다.
+불필요하게 넓은 wildcard는 사용하지 않습니다. `https://molip.app`과
+`https://www.molip.app`도 서로 다른 origin이므로 non-www가 www로 이동하는지만
+호스팅 계층에서 검사하고 Auth의 canonical origin은 www 하나로 유지합니다.
+
+Supabase의 로그인 후 redirect와 Google provider callback은 서로 다른 값입니다.
+
+| 용도 | 등록 위치 | 운영 값 |
+| --- | --- | --- |
+| 로그인 완료 뒤 앱으로 복귀 | Supabase URL Configuration | `https://www.molip.app` |
+| Google이 Supabase로 돌려보내는 callback | Google Authorized redirect URIs | `https://ttxlbrejhfgiqqdgmfpp.supabase.co/auth/v1/callback` |
+| 브라우저에서 Google Identity Services 실행 | Google Authorized JavaScript origins | `https://www.molip.app` |
+
+origin에는 path와 trailing slash를 넣지 않고 callback은 위 전체 경로를 정확히
+등록합니다.
 
 ### Google 로그인
 
@@ -146,24 +161,69 @@ fallback합니다.
 
 Google Auth Platform에서 다음을 설정합니다.
 
-- production Sites origin과 `http://localhost:3000`을 필요한 범위에서
-  Authorized JavaScript origins에 등록
+- 운영 Web client의 Authorized JavaScript origins에는
+  `https://www.molip.app`을 등록
+- 운영 Web client의 Authorized redirect URIs에는 Dashboard의 Google provider가
+  보여 주는 callback인
+  `https://ttxlbrejhfgiqqdgmfpp.supabase.co/auth/v1/callback`을 정확히 등록
 - 앱 이름, 로고, 홈페이지, 개인정보처리방침을 브랜딩에 등록
-- redirect OAuth를 사용할 경우 Supabase callback URL을 provider 설정에 등록
+- 로컬 Google 검증은 별도 OAuth client를 권장합니다. 해당 client에
+  `http://localhost:3000` origin과
+  `http://127.0.0.1:54321/auth/v1/callback` redirect URI를 등록합니다
+
+Hosted Supabase Dashboard에서 다음 provider 계약을 유지합니다.
+
+1. **Authentication → General Configuration**의 **Allow new users to sign
+   up**을 켭니다. 이 전역 값을 끄면 Google을 처음 사용하는 사람도 생성되지
+   않습니다.
+2. **Authentication → Sign In / Providers → Google**을 켜고 운영 Web client의
+   Client ID와 Client Secret을 저장합니다.
+3. **Authentication → Sign In / Providers → Email**의 **Enable Email
+   provider**를 끕니다. 이메일 가입뿐 아니라 비밀번호 로그인, OTP, magic link,
+   비밀번호 복구를 운영 진입점에서 함께 제거합니다.
+4. Anonymous sign-in과 manual linking은 계속 끕니다.
+
+Dashboard 또는 Management API로 확인할 때 기대 상태는
+`disable_signup=false`, `external_google_enabled=true`,
+`external_email_enabled=false`입니다.
+
+#### www 인증 설정 검증
+
+1. Supabase URL Configuration의 Site URL과 redirect allowlist가 모두
+   `https://www.molip.app`인지 확인합니다.
+2. Google Auth Platform의 운영 Web client에서 JavaScript origin이
+   `https://www.molip.app`, redirect URI가 Supabase Dashboard에 표시된 hosted
+   callback과 글자 단위로 같은지 확인합니다.
+3. Sites의 `VITE_GOOGLE_CLIENT_ID`가 같은 운영 Web client의 ID인지 확인하고
+   Edge Function의 `ALLOWED_ORIGINS`에 `https://www.molip.app`이 있는지 확인합니다.
+4. 로그아웃된 시크릿 창에서 `https://www.molip.app`을 직접 열고 한 번도 Molip을
+   사용하지 않은 Google 계정으로 로그인합니다.
+5. 완료 뒤 `window.location.origin`이 `https://www.molip.app`인지, Supabase
+   **Authentication → Users**의 새 사용자 identity provider가 `google`인지
+   확인합니다.
+6. `https://molip.app` 직접 접근은 로그인 UI를 렌더링하기 전에 www로 이동하고,
+   email/password·OTP·magic link·recovery 요청은 제공되지 않는지 확인합니다.
 
 Supabase project domain 대신 소유한 auth domain을 표시하려면 Supabase Custom
 Domain과 Google OAuth callback을 함께 변경해야 합니다.
 
 ### 이메일·SMTP
 
-Dashboard의 **Authentication → Sign In / Providers → Email**에서 이메일
-로그인을 설정합니다. `supabase/config.toml`의
-`enable_confirmations=false`는 로컬 개발용입니다. 공개 운영에서는 확인 메일
-정책을 결정하고 실제 주소로 회원가입부터 로그인까지 검사합니다.
+운영은 Google-only이므로 Email provider를 비활성화하고 custom SMTP를 구성하지
+않습니다. Supabase 기본 메일 발송 제한을 늘려 우회하지 않으며 이메일 확인,
+magic link와 비밀번호 복구를 제품 기능으로 제공하지 않습니다. Google 가입은
+Auth 메일을 발송하지 않으므로 이 제한의 영향을 받지 않습니다.
+기본 제한은 생성 가능한 계정 수가 아니라 Auth 메일 발송 rate limit입니다.
 
-공개 사용자를 받기 전 **Authentication → Emails → SMTP Settings**에서 custom
-SMTP와 SPF, DKIM, DMARC를 설정하고 Auth rate limit을 검토합니다. SMTP 자격
-증명은 Dashboard secret으로만 관리합니다.
+`supabase/config.toml`의 `auth.email.enable_signup=true`와
+`enable_confirmations=false`는 로컬 Edge E2E 전용입니다. 로컬 Mailpit이 메시지를
+가로채므로 외부로 메일을 발송하지 않습니다. 이 값을 hosted 설정과 동기화하거나
+운영 정책의 증거로 사용하지 않습니다.
+
+향후 이메일 기반 Auth를 다시 도입한다면 별도 보안 변경으로 처리하고 Email
+provider를 켜기 전에 custom SMTP, SPF, DKIM, DMARC, 발신자 평판, link tracking,
+Auth rate limit과 비밀번호 복구 시나리오를 검증합니다. SMTP 자격 증명은
+Dashboard secret으로만 관리합니다.
 
 ## 4. Edge Function 인증과 RLS
 
@@ -173,12 +233,17 @@ Edge gateway의 legacy JWT verifier 대신 함수가 모든 보호 경로에서 
 
 1. `Authorization: Bearer <JWT>`를 읽습니다.
 2. `auth.getClaims(token)`으로 JWT claims를 검증하고 `sub`를 확인합니다.
-3. 같은 caller JWT를 가진 Supabase client로 RPC와 query를 실행합니다.
-4. Postgres RLS가 JWT의 사용자 소유 행만 허용합니다.
+3. `app_metadata.provider=google`이고 `providers=[google]`인 Google-only
+   identity인지 확인하며 기존 email 또는 혼합 provider 세션은 401로 폐기합니다.
+4. 같은 caller JWT를 가진 Supabase client로 RPC와 query를 실행합니다.
+5. Postgres RLS가 JWT의 사용자 소유 행만 허용합니다.
 
 함수는 `service_role`로 사용자 데이터 접근을 우회하지 않습니다. 인증 서비스의
 일시 장애는 503, 유효하지 않은 자격 증명은 401로 구분합니다. `getClaims()`와
 RLS 중 하나만으로 보호된다고 가정하지 말고 두 계층을 함께 유지합니다.
+로컬 Edge E2E는 우회 헤더나 운영 예외를 두지 않고, service role로 disposable
+fixture의 `app_metadata`만 Google-only 형태로 설정한 뒤 새 JWT를 발급해 같은
+provider 검사를 통과시킵니다.
 
 ## 5. CORS와 Function secret
 
@@ -287,6 +352,11 @@ npx supabase status
 Studio `54323`, SMTP inbox `54324`입니다. 실제 secret을 담은 `.env.local`이나
 `supabase/functions/.env`는 커밋하지 않습니다.
 
+로컬 Auth는 운영과 의도적으로 다릅니다. `edge_e2e.mjs`가 disposable
+email/password 사용자를 생성하므로 `[auth] enable_signup=true`와
+`[auth.email] enable_signup=true`를 유지합니다. 운영 Google-only 정책을
+재현한다는 이유로 이 값을 끄면 Auth·Edge·Realtime 통합 검사가 깨집니다.
+
 Database 검사는 제품 schema인 `public`만 lint하고 pgTAP으로 행위 계약을
 검사합니다. `focus_states` 변경은 빈 DB뿐 아니라 기존 활성 timer가 있는
 이전 schema 위에도 적용해 backfill과 trigger 설치를 확인합니다.
@@ -316,25 +386,29 @@ npx -y deno@2.5.6 test --allow-env \
 
 ## 8. 배포 후 확인
 
-1. 회원가입, 확인 메일 정책, 로그인, 로그아웃
-2. 사용자 A와 B의 프로젝트·task·timer·report 데이터 격리
-3. task CRUD, 검색·필터, `has_more`를 넘는 다중 페이지 조회
-4. 종료 시각 입력과 duration 입력의 동일한 저장 결과
-5. 알림 설정 저장·해제와 잘못된 날짜/시각 조합 거부
-6. 반복 task 완료 시 다음 occurrence 1회 생성과 종료 조건
-7. 동일 task를 두 탭에서 수정했을 때 stale `base_version` conflict와 복구
-8. 같은 `Idempotency-Key` 재시도의 동일 응답과 다른 payload 재사용 거부
-9. 실행 중 task 완료 시 timer의 원자적 종료와 누적 시간 반영
-10. 완료·삭제 task에 timer 시작·재개 거부
-11. 같은 계정의 모바일·데스크톱에서 start/pause/resume/stop이 Realtime으로
+1. www origin에서 새 Google 계정의 첫 가입, 재로그인, 로그아웃
+2. 로그인 완료 뒤 `https://www.molip.app`으로 복귀하고 non-www 또는 preview
+   origin으로 이동하지 않는지
+3. Supabase 사용자 identity가 Google이고 이메일·비밀번호, OTP, magic link,
+   비밀번호 복구 진입점이 비활성화됐는지
+4. 사용자 A와 B의 프로젝트·task·timer·report 데이터 격리
+5. task CRUD, 검색·필터, `has_more`를 넘는 다중 페이지 조회
+6. 종료 시각 입력과 duration 입력의 동일한 저장 결과
+7. 알림 설정 저장·해제와 잘못된 날짜/시각 조합 거부
+8. 반복 task 완료 시 다음 occurrence 1회 생성과 종료 조건
+9. 동일 task를 두 탭에서 수정했을 때 stale `base_version` conflict와 복구
+10. 같은 `Idempotency-Key` 재시도의 동일 응답과 다른 payload 재사용 거부
+11. 실행 중 task 완료 시 timer의 원자적 종료와 누적 시간 반영
+12. 완료·삭제 task에 timer 시작·재개 거부
+13. 같은 계정의 모바일·데스크톱에서 start/pause/resume/stop이 Realtime으로
     반영되고, 재연결·화면 복귀 뒤 canonical revision으로 수렴하는지
-12. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
+14. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
     timer를 중단하지 못하는지
-13. 빠른 pause→resume→stop에서 서버 처리 지연과 관계없이 클릭 시각의 segment
+15. 빠른 pause→resume→stop에서 서버 처리 지연과 관계없이 클릭 시각의 segment
     경계와 화면 경과 시간이 보존되는지
-14. 사용자 시간대의 일·주간 경계와 report 집계
-15. Function log에 secret, JWT, 개인정보가 기록되지 않는지
-16. Database Security Advisor의 RLS와 권한 관련 경고
+16. 사용자 시간대의 일·주간 경계와 report 집계
+17. Function log에 secret, JWT, 개인정보가 기록되지 않는지
+18. Database Security Advisor의 RLS와 권한 관련 경고
 
 공식 참고:
 

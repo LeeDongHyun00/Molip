@@ -1,42 +1,40 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { useI18n } from "../i18n";
 
-const INTRO_STORY_BEAT_COUNT = 6;
-const INTRO_STORY_HYSTERESIS = 0.08;
+const INTRO_STORY_SCENE_COUNT = 4;
 
 type StoryCase = "moving" | "exam";
-type StoryPhase = "request" | "roadmap" | "today";
 
-interface StoryBeat {
-  id: string;
-  case: StoryCase;
-  phase: StoryPhase;
-  marker: string;
-  eyebrow: string;
-  title: string;
-  detail: string;
-  glyph: string;
+export function introStoryProgressFromCenters(
+  viewportCenter: number,
+  centers: readonly number[],
+): number {
+  if (centers.length < 2 || viewportCenter <= centers[0]) return 0;
+  const lastIndex = centers.length - 1;
+  if (viewportCenter >= centers[lastIndex]) return lastIndex;
+
+  for (let index = 0; index < lastIndex; index += 1) {
+    const start = centers[index];
+    const end = centers[index + 1];
+    if (viewportCenter <= end) {
+      const span = Math.max(1, end - start);
+      return index + (viewportCenter - start) / span;
+    }
+  }
+
+  return lastIndex;
 }
 
-export function introStoryIndexFromRatios(
-  current: number,
-  ratios: readonly number[],
-  hysteresis = INTRO_STORY_HYSTERESIS,
-): number {
-  let candidate = current;
-  let candidateRatio = ratios[current] ?? 0;
-
-  ratios.forEach((ratio, index) => {
-    if (ratio > candidateRatio) {
-      candidate = index;
-      candidateRatio = ratio;
-    }
-  });
-
-  if (candidateRatio <= 0 || candidate === current) return current;
-  const currentRatio = ratios[current] ?? 0;
-  return candidateRatio - currentRatio > hysteresis ? candidate : current;
+function OpenAiMark({ className = "" }: { className?: string }) {
+  return (
+    <img
+      className={className}
+      src="/assets/brand/openai-mark.svg"
+      alt=""
+      draggable={false}
+    />
+  );
 }
 
 function ProgressBar({
@@ -65,280 +63,419 @@ function ProgressBar({
   );
 }
 
-export function IntroRoadmapExamples({ onContinue }: { onContinue(): void }) {
+function MolipToolCard({ kind }: { kind: StoryCase }) {
   const { t } = useI18n();
-  const [activeBeat, setActiveBeat] = useState(0);
-  const beatElements = useRef<Array<HTMLDivElement | null>>([]);
-  const beatRatios = useRef<number[]>(
-    Array.from({ length: INTRO_STORY_BEAT_COUNT }, () => 0),
-  );
+  const moving = kind === "moving";
 
-  const storyBeats: StoryBeat[] = [
-    {
-      id: "moving-request",
-      case: "moving",
-      phase: "request",
-      marker: "01",
-      eyebrow: t("이사 · 요청"),
-      title: t("1주일 뒤에 이사를 가는데, 완벽하게 마칠 수 있도록 계획해줘."),
-      detail: t("로드맵 사용 예시"),
-      glyph: "⌂",
-    },
-    {
-      id: "moving-roadmap",
-      case: "moving",
-      phase: "roadmap",
-      marker: "02",
-      eyebrow: t("이사 · 로드맵"),
-      title: t("7일을 5단계로"),
-      detail: t("확정 · 비우기 · 포장 · 점검 · 이동"),
-      glyph: "↗",
-    },
-    {
-      id: "moving-today",
-      case: "moving",
-      phase: "today",
-      marker: "03",
-      eyebrow: t("이사 · 오늘"),
-      title: t("큰 가구 치수 확인"),
-      detail: t("오늘은 이것만 · 30분 집중"),
-      glyph: "✓",
-    },
-    {
-      id: "exam-request",
-      case: "exam",
-      phase: "request",
-      marker: "04",
-      eyebrow: t("시험 · 요청"),
-      title: t("3주 뒤 XX 자격증 시험이 있어. 합격할 수 있도록 로드맵을 설계해줘."),
-      detail: t("로드맵 사용 예시"),
-      glyph: "A+",
-    },
-    {
-      id: "exam-roadmap",
-      case: "exam",
-      phase: "roadmap",
-      marker: "05",
-      eyebrow: t("시험 · 로드맵"),
-      title: t("21일을 3주 보드로"),
-      detail: t("진단 · 개념 · 기출 · 실전 · 정리"),
-      glyph: "▦",
-    },
-    {
-      id: "exam-today",
-      case: "exam",
-      phase: "today",
-      marker: "06",
-      eyebrow: t("시험 · 오늘"),
-      title: t("취약 영역 진단 20문제"),
-      detail: t("오늘은 이것만 · 50분 집중"),
-      glyph: "✓",
-    },
+  return (
+    <section className="intro-chatgpt-tool" aria-label={t("Molip 로드맵 결과")}>
+      <header>
+        <span><img src="/assets/figma/brand-mark.svg" alt="" /></span>
+        <strong>Molip</strong>
+      </header>
+      <div>
+        <h3>{moving ? t("이사 준비") : t("XX 자격증 준비")}</h3>
+        <p>{moving ? t("5단계 15개 할 일") : t("3단계 15개 할 일")}</p>
+      </div>
+      <ol aria-hidden="true">
+        {(moving ? [1, 2, 3, 4, 5] : [1, 2, 3]).map((step) => <li key={step} />)}
+      </ol>
+      <button type="button" tabIndex={-1}>{t("Molip에서 열기")}<span>↗</span></button>
+    </section>
+  );
+}
+
+function ChatGptScene({ kind }: { kind: StoryCase }) {
+  const { t } = useI18n();
+  const moving = kind === "moving";
+
+  return (
+    <article
+      className={`intro-chatgpt-scene is-${kind}`}
+      aria-label={moving ? t("ChatGPT에서 이사 로드맵 만들기") : t("ChatGPT에서 자격증 로드맵 만들기")}
+    >
+      <header className="intro-chatgpt-bar">
+        <span aria-label="ChatGPT"><OpenAiMark /></span>
+        <strong>ChatGPT</strong>
+        <i aria-hidden="true">•••</i>
+      </header>
+
+      <div className="intro-chatgpt-conversation">
+        <p className="intro-chatgpt-user">
+          {moving
+            ? t("1주일 뒤에 이사해 혼자 준비할 수 있도록 빠뜨리는 일 없이 계획해줘")
+            : t("3주 뒤 XX 자격증 시험에 합격할 수 있도록 공부 로드맵을 만들어줘")}
+        </p>
+        <div className="intro-chatgpt-answer">
+          <span aria-hidden="true"><OpenAiMark /></span>
+          <div>
+            <p>
+              {moving
+                ? t("좋아요 이사 당일까지 필요한 일을 순서대로 나눴어요")
+                : t("좋아요 남은 21일을 진단 학습 실전으로 나눴어요")}
+            </p>
+            <MolipToolCard kind={kind} />
+          </div>
+        </div>
+      </div>
+
+      <div className="intro-chatgpt-composer" aria-hidden="true">
+        <span>＋</span><i /><i />
+      </div>
+    </article>
+  );
+}
+
+function TodayTask({ title, duration }: { title: string; duration: string }) {
+  return (
+    <div className="intro-example-task">
+      <i aria-hidden="true" />
+      <strong>{title}</strong>
+      <span>{duration}</span>
+    </div>
+  );
+}
+
+function TodayHandoff({ kind }: { kind: StoryCase }) {
+  const { t } = useI18n();
+  const moving = kind === "moving";
+
+  return (
+    <section className="intro-example-today" aria-label={t("오늘 할 일로 이어짐")}>
+      <header>
+        <span><img src="/assets/figma/nav-today.svg" alt="" /></span>
+        <strong>{t("오늘 할 일")}</strong>
+        <em>{moving ? "45m" : "60m"}</em>
+      </header>
+      <TodayTask
+        title={moving ? t("이사업체 시간 확인") : t("취약 영역 진단 20문제")}
+        duration={moving ? "15m" : "50m"}
+      />
+      <TodayTask
+        title={moving ? t("큰 가구 치수 확인") : t("오답 기준 만들기")}
+        duration={moving ? "30m" : "10m"}
+      />
+    </section>
+  );
+}
+
+function MovingPlan() {
+  const { t } = useI18n();
+  const stages = [
+    ["D−7", t("예약 확인")],
+    ["D−5", t("비우기")],
+    ["D−3", t("방별 포장")],
+    ["D−1", t("주소 변경")],
+    ["D−day", t("최종 점검")],
+  ];
+
+  return (
+    <div className="intro-example-plan intro-moving-plan">
+      <header>
+        <span className="intro-example-plan-icon"><img src="/assets/figma/nav-roadmap.svg" alt="" /></span>
+        <strong>{t("이사 준비")}</strong>
+      </header>
+      <ProgressBar value={0} total={15} label={t("이사 로드맵 완료도")} />
+      <ol className="intro-moving-path">
+        {stages.map(([date, label], index) => (
+          <li key={date}>
+            <span>{index + 1}</span>
+            <b>{date}</b>
+            <small>{label}</small>
+          </li>
+        ))}
+      </ol>
+      <TodayHandoff kind="moving" />
+    </div>
+  );
+}
+
+function ExamPlan() {
+  const { t } = useI18n();
+  const weeks = [
+    [t("1주차"), [t("진단 20문제"), t("출제 범위 확인"), t("취약 영역 3개 선정")]],
+    [t("2주차"), [t("기출 2회"), t("오답 유형 분류"), t("취약 영역 보강")]],
+    [t("3주차"), [t("모의고사 2회"), t("시간 배분 점검"), t("전날 준비")]],
+  ] as const;
+
+  return (
+    <div className="intro-example-plan intro-exam-plan">
+      <header>
+        <span className="intro-example-plan-icon"><img src="/assets/figma/nav-roadmap.svg" alt="" /></span>
+        <strong>{t("XX 자격증 준비")}</strong>
+      </header>
+      <ProgressBar value={0} total={15} label={t("자격증 로드맵 완료도")} />
+      <div className="intro-exam-board">
+        {weeks.map(([week, tasks]) => (
+          <section key={week}>
+            <header><b>{week}</b></header>
+            {tasks.map((task) => <p key={task}><i />{task}</p>)}
+          </section>
+        ))}
+      </div>
+      <TodayHandoff kind="exam" />
+    </div>
+  );
+}
+
+function ProductScene({ kind }: { kind: StoryCase }) {
+  const { t } = useI18n();
+  return (
+    <article
+      className={`intro-product-scene is-${kind}`}
+      aria-label={kind === "moving" ? t("이사 로드맵 예시") : t("자격증 로드맵 예시")}
+    >
+      <div className="intro-product-bar">
+        <span><img src="/assets/figma/brand-mark.svg" alt="" /></span>
+        <strong>Molip</strong>
+        <i aria-hidden="true" />
+      </div>
+      {kind === "moving" ? <MovingPlan /> : <ExamPlan />}
+    </article>
+  );
+}
+
+export function IntroRoadmapExamples({ onContinue }: { onContinue(): void }) {
+  const { locale, t } = useI18n();
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const stepElements = useRef<Array<HTMLDivElement | null>>([]);
+  const layerElements = useRef<Array<HTMLDivElement | null>>([]);
+  const activeIndex = useRef(0);
+
+  const storyLines = [
+    t("1주일 뒤 이사를 빠뜨림 없이 준비할 계획을 만들어줘"),
+    t("다섯 단계의 이사 계획이 오늘 할 일로 이어져요"),
+    t("3주 뒤 자격증 시험에 합격할 공부 계획을 만들어줘"),
+    t("세 주의 공부 계획이 오늘 할 일로 이어져요"),
   ];
 
   useEffect(() => {
-    if (typeof window === "undefined" || !("IntersectionObserver" in window)) {
-      return undefined;
-    }
+    if (typeof window === "undefined") return undefined;
 
-    const observer = new window.IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        const index = Number((entry.target as HTMLElement).dataset.storyIndex);
-        if (!Number.isInteger(index)) return;
-        beatRatios.current[index] = entry.isIntersecting
-          ? entry.intersectionRatio
-          : 0;
+    const desktopMedia = window.matchMedia("(min-width: 901px)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let centers: number[] = [];
+    let frame = 0;
+    let trackVisible = true;
+
+    const clearDesktopStyles = () => {
+      layerElements.current.forEach((layer) => {
+        if (!layer) return;
+        layer.style.removeProperty("opacity");
+        layer.style.removeProperty("transform");
+        layer.classList.remove("is-active");
+        layer.removeAttribute("aria-hidden");
       });
-      setActiveBeat((current) =>
-        introStoryIndexFromRatios(current, beatRatios.current)
+      stepElements.current.forEach((step) => step?.classList.remove("is-active"));
+      trackRef.current?.style.removeProperty("--story-progress");
+    };
+
+    const measure = () => {
+      centers = stepElements.current.flatMap((step) => {
+        if (!step) return [];
+        const rect = step.getBoundingClientRect();
+        return rect.top + window.scrollY + rect.height / 2;
+      });
+    };
+
+    const renderDesktopStory = () => {
+      frame = 0;
+      if (!desktopMedia.matches || reducedMotion.matches || !trackVisible || centers.length < 2) return;
+
+      const progress = introStoryProgressFromCenters(
+        window.scrollY + window.innerHeight / 2,
+        centers,
       );
-    }, {
-      rootMargin: "-24% 0px -24% 0px",
-      threshold: [0, 0.12, 0.24, 0.36, 0.48, 0.6],
+      const nextActiveIndex = Math.max(
+        0,
+        Math.min(INTRO_STORY_SCENE_COUNT - 1, Math.round(progress)),
+      );
+
+      trackRef.current?.style.setProperty("--story-progress", progress.toFixed(4));
+      layerElements.current.forEach((layer, index) => {
+        if (!layer) return;
+        const distance = Math.abs(progress - index);
+        const proximity = Math.max(0, Math.min(1, 1 - distance));
+        const opacity = proximity ** 3;
+        const translate = Math.max(-56, Math.min(56, (index - progress) * 56));
+        layer.style.opacity = opacity.toFixed(3);
+        layer.style.transform = `translate3d(0, ${translate.toFixed(2)}px, 0)`;
+      });
+
+      if (activeIndex.current !== nextActiveIndex) {
+        activeIndex.current = nextActiveIndex;
+      }
+      layerElements.current.forEach((layer, index) => {
+        const active = index === nextActiveIndex;
+        layer?.classList.toggle("is-active", active);
+        layer?.setAttribute("aria-hidden", String(!active));
+      });
+      stepElements.current.forEach((step, index) => {
+        const active = index === nextActiveIndex;
+        step?.classList.toggle("is-active", active);
+        step?.querySelector("button")?.setAttribute("aria-current", active ? "step" : "false");
+      });
+    };
+
+    const requestRender = () => {
+      if (!frame) frame = window.requestAnimationFrame(renderDesktopStory);
+    };
+
+    const configureLayout = () => {
+      if (desktopMedia.matches && !reducedMotion.matches) {
+        layerElements.current.forEach((layer) => layer?.classList.remove("is-revealed"));
+        measure();
+        requestRender();
+      } else {
+        if (frame) window.cancelAnimationFrame(frame);
+        frame = 0;
+        clearDesktopStyles();
+        if (reducedMotion.matches) {
+          layerElements.current.forEach((layer) => layer?.classList.add("is-revealed"));
+        } else {
+          layerElements.current.forEach((layer) => {
+            if (!layer) return;
+            const rect = layer.getBoundingClientRect();
+            if (rect.top < window.innerHeight * 0.92 && rect.bottom > 0) {
+              layer.classList.add("is-revealed");
+            }
+          });
+        }
+      }
+    };
+
+    const trackObserver = new window.IntersectionObserver(([entry]) => {
+      trackVisible = Boolean(entry?.isIntersecting);
+      if (trackVisible) requestRender();
+    }, { rootMargin: "280px 0px", threshold: 0 });
+
+    const revealObserver = new window.IntersectionObserver((entries) => {
+      if (desktopMedia.matches || reducedMotion.matches) return;
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-revealed");
+        revealObserver.unobserve(entry.target);
+      });
+    }, { rootMargin: "0px 0px -8%", threshold: 0.16 });
+
+    if (trackRef.current) trackObserver.observe(trackRef.current);
+    layerElements.current.forEach((layer) => {
+      if (layer) revealObserver.observe(layer);
     });
 
-    beatElements.current.forEach((element) => {
-      if (element) observer.observe(element);
+    const resizeObserver = new window.ResizeObserver(() => {
+      measure();
+      requestRender();
     });
-    return () => observer.disconnect();
+    if (trackRef.current) resizeObserver.observe(trackRef.current);
+
+    window.addEventListener("scroll", requestRender, { passive: true });
+    window.addEventListener("resize", configureLayout, { passive: true });
+    desktopMedia.addEventListener("change", configureLayout);
+    reducedMotion.addEventListener("change", configureLayout);
+    void document.fonts?.ready.then(() => {
+      measure();
+      requestRender();
+    });
+    configureLayout();
+
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", requestRender);
+      window.removeEventListener("resize", configureLayout);
+      desktopMedia.removeEventListener("change", configureLayout);
+      reducedMotion.removeEventListener("change", configureLayout);
+      trackObserver.disconnect();
+      revealObserver.disconnect();
+      resizeObserver.disconnect();
+    };
   }, []);
 
-  const activeStory = storyBeats[activeBeat] ?? storyBeats[0];
-  const movingProgress = activeStory.case === "moving"
-    && activeStory.phase === "today" ? 1 : 0;
-  const examProgress = activeStory.case === "exam"
-    && activeStory.phase === "today" ? 1 : 0;
+  const selectScene = (index: number) => {
+    const step = stepElements.current[index];
+    if (!step) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    step.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+  };
 
   return (
     <section
       id="roadmap-examples"
-      className="intro-examples"
+      className={`intro-examples locale-${locale}`}
       aria-labelledby="intro-examples-title"
     >
       <header className="intro-examples-heading">
-        <span className="intro-examples-kicker">
-          <img src="/assets/figma/nav-roadmap.svg" alt="" />
-          {t("로드맵 사용 예시")}
+        <span className="intro-examples-kicker" aria-label="ChatGPT">
+          <OpenAiMark />
         </span>
         <h2 id="intro-examples-title">
-          <span>{t("목표만 말하면,")}</span>
-          <em>{t("오늘 할 일까지.")}</em>
+          <span>{t("ChatGPT에서 계획하고")}</span>
+          <em>{t("Molip에서 오늘 시작해요")}</em>
         </h2>
+        <p>{t("준비 중인 연결 사용 예시")}</p>
       </header>
 
-      <div className="intro-examples-scroll">
+      <div ref={trackRef} className="intro-examples-scroll">
         <div className="intro-example-steps">
-          {storyBeats.map((beat, index) => (
+          {storyLines.map((line, index) => (
             <div
-              key={beat.id}
-              ref={(element) => {
-                beatElements.current[index] = element;
-              }}
-              className={`intro-example-step ${activeBeat === index ? "is-active" : ""}`}
-              data-story-index={index}
+              key={line}
+              ref={(element) => { stepElements.current[index] = element; }}
+              className={`intro-example-step ${index === 0 ? "is-active" : ""}`}
             >
               <button
                 type="button"
-                aria-pressed={activeBeat === index}
-                onClick={() => setActiveBeat(index)}
+                aria-current={index === 0 ? "step" : "false"}
+                onClick={() => selectScene(index)}
               >
-                <span className="intro-example-step-topline">
-                  <i>{beat.marker}</i>
-                  <b>{beat.eyebrow}</b>
-                  <em aria-hidden="true">{beat.glyph}</em>
-                </span>
-                <strong>{beat.title}</strong>
-                <small>{beat.detail}</small>
+                <strong>{line}</strong>
               </button>
             </div>
           ))}
         </div>
 
         <div className="intro-example-stage-rail">
-          <div
-            className={`intro-example-stage is-${activeStory.case} is-phase-${activeStory.phase}`}
-          >
-            <div className="intro-example-orbit" aria-hidden="true"><i /><i /><i /></div>
-
-            <article
-              className={`intro-example-scene intro-moving-scene ${activeStory.case === "moving" ? "is-active" : ""}`}
-              aria-hidden={activeStory.case !== "moving"}
-              aria-label={t("이사 로드맵 예시")}
-            >
-              <div className="intro-example-request">
-                <span><i aria-hidden="true">⌂</i>{t("예시")}</span>
-                <p>{t("1주일 뒤에 이사를 가는데, 완벽하게 마칠 수 있도록 계획해줘.")}</p>
-                <b aria-hidden="true">✦</b>
+          <div className="intro-example-stage">
+            <div className="intro-example-stage-scenes">
+              <div
+                ref={(element) => { layerElements.current[0] = element; }}
+                className="intro-example-stage-layer is-active"
+              >
+                <ChatGptScene kind="moving" />
               </div>
-
-              <div className="intro-example-plan intro-moving-plan">
-                <header>
-                  <span className="intro-example-plan-icon" aria-hidden="true">⌂</span>
-                  <div>
-                    <small>{t("누락을 줄이는 7일 계획")}</small>
-                    <strong>{t("이사 준비")}</strong>
-                  </div>
-                  <em>D−7</em>
-                </header>
-                <ProgressBar
-                  value={movingProgress}
-                  total={15}
-                  label={t("이사 로드맵 완료도")}
-                />
-                <ol className="intro-moving-path">
-                  {[
-                    ["D−7", t("확정")],
-                    ["D−5", t("비우기")],
-                    ["D−3", t("포장")],
-                    ["D−1", t("점검")],
-                    ["D−day", t("이동")],
-                  ].map(([date, label], index) => (
-                    <li key={date}>
-                      <span>{index + 1}</span>
-                      <b>{date}</b>
-                      <small>{label}</small>
-                    </li>
-                  ))}
-                </ol>
-                <div className="intro-example-task">
-                  <i>{movingProgress ? "✓" : ""}</i>
-                  <strong>{t("큰 가구 치수 확인")}</strong>
-                  <span>30m</span>
-                </div>
-                <div className="intro-example-today">
-                  <span><img src="/assets/figma/nav-today.svg" alt="" /></span>
-                  <div><small>{t("오늘")}</small><strong>{t("큰 가구 치수 확인")}</strong></div>
-                  <span className="intro-example-focus-button" aria-hidden="true">
-                    <img src="/assets/figma/icon-play-white.svg" alt="" />
-                  </span>
-                </div>
+              <div
+                ref={(element) => { layerElements.current[1] = element; }}
+                className="intro-example-stage-layer"
+                aria-hidden="true"
+              >
+                <ProductScene kind="moving" />
               </div>
-            </article>
-
-            <article
-              className={`intro-example-scene intro-exam-scene ${activeStory.case === "exam" ? "is-active" : ""}`}
-              aria-hidden={activeStory.case !== "exam"}
-              aria-label={t("자격증 로드맵 예시")}
-            >
-              <div className="intro-example-request">
-                <span><i aria-hidden="true">A+</i>{t("예시")}</span>
-                <p>{t("3주 뒤 XX 자격증 시험이 있어. 합격할 수 있도록 로드맵을 설계해줘.")}</p>
-                <b aria-hidden="true">✦</b>
+              <div
+                ref={(element) => { layerElements.current[2] = element; }}
+                className="intro-example-stage-layer"
+                aria-hidden="true"
+              >
+                <ChatGptScene kind="exam" />
               </div>
-
-              <div className="intro-example-plan intro-exam-plan">
-                <header>
-                  <span className="intro-example-plan-icon" aria-hidden="true">A+</span>
-                  <div>
-                    <small>{t("합격 기준을 안정적으로 넘기기 위한 3주 계획")}</small>
-                    <strong>{t("XX 자격증 준비")}</strong>
-                  </div>
-                  <em>D−21</em>
-                </header>
-                <ProgressBar
-                  value={examProgress}
-                  total={15}
-                  label={t("자격증 로드맵 완료도")}
-                />
-                <div className="intro-exam-board">
-                  <section>
-                    <header><b>{t("1주차")}</b><span>01–07</span></header>
-                    <p><i />{t("범위 확인")}</p>
-                    <p><i />{t("핵심 개념")}</p>
-                  </section>
-                  <section>
-                    <header><b>{t("2주차")}</b><span>08–14</span></header>
-                    <p><i />{t("기출 풀이")}</p>
-                    <p><i />{t("오답 반복")}</p>
-                  </section>
-                  <section>
-                    <header><b>{t("3주차")}</b><span>15–21</span></header>
-                    <p><i />{t("모의고사")}</p>
-                    <p><i />{t("시험 준비")}</p>
-                  </section>
-                </div>
-                <div className="intro-example-today">
-                  <span><img src="/assets/figma/nav-today.svg" alt="" /></span>
-                  <div><small>{t("오늘")}</small><strong>{t("취약 영역 진단 20문제")}</strong></div>
-                  <span className="intro-example-focus-button" aria-hidden="true">
-                    <img src="/assets/figma/icon-play-white.svg" alt="" />
-                  </span>
-                </div>
+              <div
+                ref={(element) => { layerElements.current[3] = element; }}
+                className="intro-example-stage-layer"
+                aria-hidden="true"
+              >
+                <ProductScene kind="exam" />
               </div>
-            </article>
+            </div>
           </div>
         </div>
       </div>
 
       <footer className="intro-examples-cta">
         <div aria-hidden="true">
-          <span><img src="/assets/figma/icon-add-dark.svg" alt="" /></span>
-          <i />
+          <span className="intro-examples-cta-gpt"><OpenAiMark /></span>
           <span><img src="/assets/figma/nav-roadmap.svg" alt="" /></span>
-          <i />
-          <span><img src="/assets/figma/nav-focus.svg" alt="" /></span>
+          <span><img src="/assets/figma/nav-today.svg" alt="" /></span>
         </div>
-        <h2>{t("당신의 목표도, 오늘 시작할 수 있게.")}</h2>
+        <h2>{t("당신의 목표를 오늘 시작할 수 있게")}</h2>
         <button type="button" onClick={onContinue}>
           {t("내 로드맵 시작하기")}
           <span aria-hidden="true">↗</span>

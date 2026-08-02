@@ -11,6 +11,10 @@ import {
 } from "../_shared/database.ts";
 import { databaseError } from "../_shared/database-error.ts";
 import {
+  hasGoogleOnlyProvider,
+  requireGoogleOnlyAuthProvider,
+} from "../_shared/auth-provider.ts";
+import {
   dateValue,
   drainRequestBody,
   idempotencyKey,
@@ -50,6 +54,54 @@ function assertApiError(
   }
   throw new Error("expected callback to throw");
 }
+
+function providerClaims(
+  provider: unknown,
+  providers: unknown,
+): Record<string, unknown> {
+  return { app_metadata: { provider, providers } };
+}
+
+Deno.test("Auth provider policy accepts only a Google-only identity", () => {
+  assert(hasGoogleOnlyProvider(providerClaims("google", ["google"])));
+
+  for (
+    const claims of [
+      providerClaims("email", ["email"]),
+      providerClaims("google", ["email"]),
+      providerClaims("google", ["google", "email"]),
+      providerClaims("email", ["email", "google"]),
+      providerClaims("google", []),
+      providerClaims("google", "google"),
+      { app_metadata: { provider: "google" } },
+      { app_metadata: null },
+      {},
+      null,
+    ]
+  ) {
+    assert(!hasGoogleOnlyProvider(claims));
+  }
+});
+
+Deno.test("Auth provider policy rejects legacy email and linked identities", () => {
+  for (
+    const claims of [
+      providerClaims("email", ["email"]),
+      providerClaims("email", ["email", "google"]),
+      providerClaims("google", ["google", "email"]),
+    ]
+  ) {
+    assertApiError(
+      () => requireGoogleOnlyAuthProvider(claims),
+      401,
+      "authentication_provider_not_allowed",
+    );
+  }
+});
+
+Deno.test("Auth provider policy accepts a Google-only identity", () => {
+  requireGoogleOnlyAuthProvider(providerClaims("google", ["google"]));
+});
 
 Deno.test("UUID, date, timestamp, and timezone validation accepts contract values", () => {
   assert(

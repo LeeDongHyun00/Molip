@@ -36,7 +36,7 @@ select throws_ok(
 select throws_ok(
     $$
         select public.api_record_current_consent(
-            '2026-07-30',
+            '2026-08-01',
             'ko',
             false,
             true,
@@ -50,7 +50,7 @@ select throws_ok(
 
 select is(
     (public.api_record_current_consent(
-        '2026-07-30',
+        '2026-08-01',
         'ko',
         true,
         true,
@@ -69,13 +69,13 @@ select lives_ok(
 
 select is(
     (public.api_record_current_consent(
-        '2026-07-30',
+        '2026-08-01',
         'en',
         true,
         true,
         true
     ) ->> 'consent_version'),
-    '2026-07-30',
+    '2026-08-01',
     'replaying acceptance is idempotent'
 );
 
