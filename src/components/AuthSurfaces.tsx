@@ -9,7 +9,6 @@ import {
   hasGoogleIdentityClient,
   renderGoogleIdentityButton,
 } from "../googleIdentity";
-import { isValidTimeZone } from "../domain.js";
 import {
   supportedLocales,
   translate as translateMessage,
@@ -26,12 +25,6 @@ interface AuthScreenProps {
   initialError: string;
   authStorageUpgradeNotice?: boolean;
   onBack(): void;
-  onAuthenticate(
-    mode: "login" | "register",
-    email: string,
-    password: string,
-    timezone: string,
-  ): Promise<void>;
   onGoogleCredential(token: string, nonce: string): Promise<void>;
   onGoogle(): Promise<void>;
 }
@@ -60,21 +53,12 @@ export function AuthScreen({
   initialError,
   authStorageUpgradeNotice = false,
   onBack,
-  onAuthenticate,
   onGoogleCredential,
   onGoogle,
 }: AuthScreenProps) {
   const { locale, setLocale, t } = useI18n();
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [registrationConsent, setRegistrationConsent] = useState(false);
   const [googleConsent, setGoogleConsent] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [timezone, setTimezone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Seoul",
-  );
   const [error, setError] = useState(initialError);
-  const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleIdentityUnavailable, setGoogleIdentityUnavailable] =
     useState(false);
@@ -85,15 +69,7 @@ export function AuthScreen({
     googleConsent
     && hasGoogleIdentityClient()
     && !googleIdentityUnavailable;
-  const registrationConsentMissing =
-    mode === "register" && !registrationConsent;
   const googleConsentMissing = !googleConsent;
-
-  const selectMode = (nextMode: "login" | "register") => {
-    setMode(nextMode);
-    setRegistrationConsent(false);
-    setGoogleConsent(false);
-  };
 
   const beginAuthOperation = () => {
     if (authOperationInFlight.current) return false;
@@ -150,27 +126,6 @@ export function AuthScreen({
     useGoogleIdentity,
   ]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (registrationConsentMissing) return;
-    if (!beginAuthOperation()) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (mode === "register" && !isValidTimeZone(timezone.trim())) {
-        throw new Error(
-          t("올바른 IANA 시간대를 입력하세요. 예: Asia/Seoul"),
-        );
-      }
-      await onAuthenticate(mode, email.trim(), password, timezone.trim());
-    } catch (nextError) {
-      setError(errorMessage(nextError));
-    } finally {
-      finishAuthOperation();
-      setBusy(false);
-    }
-  }
-
   return (
     <main className="auth-shell auth-shell-login">
       <section className="auth-panel auth-login-panel" aria-labelledby="auth-title">
@@ -209,7 +164,7 @@ export function AuthScreen({
           <span>몰입 <i>Molip</i></span>
         </div>
         <h1 id="auth-title" ref={authTitle} tabIndex={-1}>
-          {mode === "login" ? t("로그인") : t("계정 만들기")}
+          {t("로그인")}
         </h1>
         {authStorageUpgradeNotice ? (
           <p className="auth-session-notice" role="status">
@@ -223,7 +178,7 @@ export function AuthScreen({
             type="checkbox"
             required
             checked={googleConsent}
-            disabled={busy || googleBusy}
+            disabled={googleBusy}
             onChange={(event) =>
               setGoogleConsent(event.currentTarget.checked)
             }
@@ -245,10 +200,10 @@ export function AuthScreen({
             ref={googleButton}
             aria-label={t("Google로 계속하기")}
             aria-busy={googleBusy}
-            aria-disabled={busy || googleBusy || googleConsentMissing}
+            aria-disabled={googleBusy || googleConsentMissing}
             style={{
               pointerEvents:
-                busy || googleBusy || googleConsentMissing
+                googleBusy || googleConsentMissing
                   ? "none"
                   : undefined,
             }}
@@ -259,7 +214,7 @@ export function AuthScreen({
           <button
             className="google-button"
             type="button"
-            disabled={busy || googleBusy || googleConsentMissing}
+            disabled={googleBusy || googleConsentMissing}
             aria-busy={googleBusy}
             onClick={() => {
               if (googleConsentMissing) return;
@@ -280,106 +235,7 @@ export function AuthScreen({
               : t("Google로 계속하기")}
           </button>
         )}
-        <div className="auth-divider">
-          <span>{t("또는 이메일로")}</span>
-        </div>
-        <div
-          className="auth-tabs"
-          role="group"
-          aria-label={t("계정 동작 선택")}
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "login"}
-            onClick={() => selectMode("login")}
-          >
-            {t("로그인")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "register"}
-            onClick={() => selectMode("register")}
-          >
-            {t("계정 만들기")}
-          </button>
-        </div>
         {error ? <p role="alert" className="error">{t(error)}</p> : null}
-        <form onSubmit={submit} aria-busy={busy}>
-          <label>
-            {t("이메일")}
-            <input
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </label>
-          <label>
-            {t("비밀번호")}
-            <input
-              type="password"
-              autoComplete={
-                mode === "login" ? "current-password" : "new-password"
-              }
-              minLength={12}
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
-          {mode === "register" ? (
-            <>
-              <label>
-                {t("시간대 (IANA 이름)")}
-                <input
-                  required
-                  value={timezone}
-                  onChange={(event) => setTimezone(event.target.value)}
-                  aria-describedby="timezone-help"
-                />
-                <small id="timezone-help">
-                  {t("예: Asia/Seoul. 오늘 및 주간 경계 계산에 사용됩니다.")}
-                </small>
-              </label>
-              <label className="auth-consent">
-                <input
-                  type="checkbox"
-                  required
-                  checked={registrationConsent}
-                  disabled={busy || googleBusy}
-                  onChange={(event) =>
-                    setRegistrationConsent(event.currentTarget.checked)
-                  }
-                />
-                <span>
-                  {t("만 14세 이상이며")}{" "}
-                  <AuthLegalLink
-                    href="/terms"
-                    label={t("서비스 이용약관")}
-                  />
-                  {t("과")}{" "}
-                  <AuthLegalLink
-                    href="/privacy"
-                    label={t("개인정보 처리방침")}
-                  />
-                  {t("에 동의합니다.")}
-                </span>
-              </label>
-            </>
-          ) : null}
-          <button
-            className="primary-button auth-submit"
-            type="submit"
-            disabled={busy || googleBusy || registrationConsentMissing}
-          >
-            {busy
-              ? t("처리 중…")
-              : mode === "login"
-                ? t("로그인")
-                : t("계정 만들기")}
-          </button>
-        </form>
       </section>
     </main>
   );

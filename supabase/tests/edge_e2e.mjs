@@ -93,6 +93,7 @@ function environment() {
 const env = environment();
 const apiBase = `${env.url}/functions/v1/api/api/v1`;
 const createdUserIds = [];
+let verifiedEmailProviderRejection = false;
 const localGateway = ["127.0.0.1", "localhost", "::1"].includes(
   new URL(env.url).hostname,
 );
@@ -272,6 +273,39 @@ async function observeFocusUpdate(
   }
 }
 
+async function stampGoogleOnlyFixtureAndSignIn(supabase, userId, email) {
+  assert.ok(
+    env.secretKey,
+    "Google-only Edge E2E fixtures require the local secret/service-role key",
+  );
+  const admin = client(env.secretKey);
+  const { data: updated, error: updateError } =
+    await admin.auth.admin.updateUserById(userId, {
+      app_metadata: {
+        provider: "google",
+        providers: ["google"],
+        molip_e2e_fixture: true,
+      },
+    });
+  assert.ifError(updateError);
+  assert.equal(updated.user.app_metadata.provider, "google");
+  assert.deepEqual(updated.user.app_metadata.providers, ["google"]);
+
+  const { data: signedIn, error: signInError } =
+    await supabase.auth.signInWithPassword({ email, password: PASSWORD });
+  assert.ifError(signInError);
+  assert.ok(signedIn.session?.access_token);
+
+  const encodedPayload = signedIn.session.access_token.split(".")[1];
+  assert.ok(encodedPayload, "fixture access token must be a JWT");
+  const payload = JSON.parse(
+    Buffer.from(encodedPayload, "base64url").toString("utf8"),
+  );
+  assert.equal(payload.app_metadata?.provider, "google");
+  assert.deepEqual(payload.app_metadata?.providers, ["google"]);
+  return signedIn.session.access_token;
+}
+
 async function signUp(label, timezone, locale = "ko", acceptLegal = true) {
   const suffix = `${Date.now()}-${crypto.randomUUID()}`;
   const email = `molip-e2e-${label}-${suffix}@example.com`;
@@ -288,17 +322,33 @@ async function signUp(label, timezone, locale = "ko", acceptLegal = true) {
   );
   assert.ok(data.user?.id);
   createdUserIds.push(data.user.id);
+  if (!verifiedEmailProviderRejection) {
+    const rejectedEmailSession = await rawRequest(null, "/auth/me", {
+      authorization: data.session.access_token,
+    });
+    expectError(
+      rejectedEmailSession,
+      401,
+      "authentication_provider_not_allowed",
+    );
+    verifiedEmailProviderRejection = true;
+  }
+  const accessToken = await stampGoogleOnlyFixtureAndSignIn(
+    supabase,
+    data.user.id,
+    email,
+  );
   const actor = {
     id: data.user.id,
     email,
-    accessToken: data.session.access_token,
-    db: client(env.publishableKey, data.session.access_token),
+    accessToken,
+    db: client(env.publishableKey, accessToken),
   };
   if (acceptLegal) {
     await request(actor, "/auth/me/consent", {
       method: "POST",
       body: {
-        document_version: "2026-07-30",
+        document_version: "2026-08-01",
         locale,
         age_confirmed_14_plus: true,
         terms_accepted: true,
@@ -324,16 +374,21 @@ async function signUpWithoutPreferences(label) {
   );
   assert.ok(data.user?.id);
   createdUserIds.push(data.user.id);
+  const accessToken = await stampGoogleOnlyFixtureAndSignIn(
+    supabase,
+    data.user.id,
+    email,
+  );
   const actor = {
     id: data.user.id,
     email,
-    accessToken: data.session.access_token,
-    db: client(env.publishableKey, data.session.access_token),
+    accessToken,
+    db: client(env.publishableKey, accessToken),
   };
   await request(actor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: "2026-07-30",
+      document_version: "2026-08-01",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -596,7 +651,7 @@ async function main() {
   const acceptedConsent = await request(consentActor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: "2026-07-30",
+      document_version: "2026-08-01",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -604,7 +659,7 @@ async function main() {
     },
   });
   assert.equal(acceptedConsent.data.user.consent_required, false);
-  assert.equal(acceptedConsent.data.user.consent_version, "2026-07-30");
+  assert.equal(acceptedConsent.data.user.consent_version, "2026-08-01");
   await request(consentActor, "/projects");
 
   const alice = await signUp("alice", "Asia/Seoul");
@@ -626,7 +681,7 @@ async function main() {
     preferences_initialized: true,
   });
   assert.equal(me.data.user.consent_required, false);
-  assert.equal(me.data.user.consent_version, "2026-07-30");
+  assert.equal(me.data.user.consent_version, "2026-08-01");
 
   const profileUpdate = await request(alice, "/auth/me", {
     method: "PATCH",

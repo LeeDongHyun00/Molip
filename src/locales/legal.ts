@@ -51,8 +51,8 @@ export const legalMessages: MessageSegment = {
       "United States and locations where Google operates data centers",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "According to the retention rules for each data type in the Google account and Privacy Policy. Login information received by Molip is deleted when the Molip account is deleted.",
-    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
-      "Processing by Supabase and OpenAI Sites is required to provide the service. Google sign-in is optional and email sign-in is available instead. If you refuse required overseas processing, we cannot provide an account or the service; you can stop the processing by deleting your account in Settings.",
+    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
+      "Processing by Supabase, OpenAI Sites, and Google is required to provide the service. If you decline Google authentication, you cannot register or sign in. You can stop future processing by deleting your Molip account in Settings and disconnecting Molip in your Google Account settings.",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "Data is deleted in a manner designed to make recovery difficult when its retention period ends. Production data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. The operator creates no separate database backups, and any legally retained or security-investigation records are separated from ordinary service data.",
     "서비스 운영자는": "The service operator is",
@@ -77,8 +77,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "Information",
     "목적": "Purpose",
     "계정": "Account",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "Email address; password authentication data handled in protected form by the authentication provider; user ID; sign-in provider; time zone; selected language; and the versions and acceptance time of legal documents. The app and task database do not store plaintext passwords. If you choose Google sign-in, Google may provide the account ID, email, name, profile image, and other basic profile information in the authentication response.",
+    "Google 계정 식별자, 이메일, 이름·프로필 이미지 등 Google 인증 응답의 기본 프로필 정보, Molip 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. Google 계정 인증은 가입과 로그인에 필수이며, Molip은 비밀번호를 수집하거나 저장하지 않습니다.":
+      "Google account ID, email address, name, profile image, and other basic profile information in Google’s authentication response; Molip user ID; sign-in provider; time zone; selected language; and the versions and acceptance time of legal documents. Google account authentication is required for registration and sign-in. Molip does not collect or store passwords.",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "Registration, authentication, account settings, and cross-device sync",
     "할 일": "Tasks",
@@ -141,15 +141,15 @@ export const legalMessages: MessageSegment = {
     "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
       "Web application hosting and delivery: IP, browser, device, and access records",
     "계약 법인·처리 리전": "Contracting entity and processing region",
-    "선택적 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
-      "Optional Google sign-in: account information shown on Google’s consent screen and authentication response",
+    "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
+      "Required Google sign-in: account information shown on Google’s consent screen and authentication response",
     "계약·서비스 법인과 처리 지역":
       "Contracting/service entity and processing location",
     "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
       "Where an international transfer occurs, we disclose the recipient, country, data, purpose, timing and method, retention period, legal basis, and how to object as required by applicable law. Refusing a transfer essential to processing may prevent us from providing the account or feature.",
     "6. 제공, 광고와 AI": "6. Sharing, advertising, and AI",
-    "몰입은 개인정보나 할 일 내용을 판매하지 않으며 맞춤 광고, 이용 행태 분석 또는 AI 모델의 입력·학습에 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "Molip does not sell personal data or task content or use it for targeted advertising, behavioral analytics, or AI model input or training. We do not disclose it to other third parties unless required by law or separately requested or consented to by the user.",
+    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "GPT-based roadmap design is currently a preview on the introduction screen, not an operational service feature. Molip does not transmit personal data or task, roadmap, or focus content to GPT or any other AI model, use it as model input or training data, or use it for targeted advertising or behavioral analytics. We do not disclose it to other third parties unless required by law or separately requested or consented to by the user.",
     "7. 브라우저 저장 정보와 이용자 기기":
       "7. Browser storage and your device",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
@@ -181,14 +181,14 @@ export const legalMessages: MessageSegment = {
     "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
       ". These Terms apply to the Molip web service and its features.",
     "2. 제공하는 서비스": "2. Service",
-    "이메일·비밀번호 또는 선택적 Google 계정 로그인":
-      "Email and password or optional Google account sign-in",
+    "Google 계정을 통한 필수 로그인과 인증":
+      "Required sign-in and authentication with a Google Account",
     "프로젝트, 할 일, 일정, 반복과 알림 설정의 관리·동기화. 현재 웹 버전은 알림을 발송하지 않습니다.":
       "Managing and syncing projects, tasks, schedules, recurrence, and reminder settings. The current web version does not send reminders.",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "Focus timer and daily, weekly, and monthly focus records",
-    "현재 서비스는 무료이며 결제나 AI 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "The service is currently free and offers no payments or AI features. If paid features are introduced, we will not charge you before you agree to the price and terms.",
+    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "The service is currently free and provides no payment features. GPT-based roadmap design on the introduction screen is a preview, not a current service feature. Account, project, task, roadmap, and focus data entered by users is not transmitted to GPT or any other AI model or used as AI input or training data. If paid features are introduced, we will not charge you before you agree to the price and terms.",
     "3. 가입과 계정": "3. Registration and accounts",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "You must be at least 14 and legally able to use the service where you live.",
@@ -288,8 +288,8 @@ export const legalMessages: MessageSegment = {
       "米国およびGoogleがデータセンターを運営する地域",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "Googleアカウントおよびプライバシーポリシーに定めるデータ種類別の保存基準に従います。Molipが受領したログイン情報は、Molipアカウントの削除時に削除します。",
-    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
-      "SupabaseおよびOpenAI Sitesによる処理は、サービス提供に必要です。Googleログインは任意であり、代わりにメールログインを利用できます。必要な国外処理を拒否した場合、アカウントまたはサービスを提供できません。設定からアカウントを削除することで処理を停止できます。",
+    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
+      "Supabase、OpenAI Sites、Googleによる処理はサービス提供に必須です。Google認証を拒否すると、登録またはログインできません。設定からMolipアカウントを削除し、Googleアカウント設定でMolipとの接続を解除することで、その後の処理を停止できます。",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "保存期間が終了したデータは、復元が困難な方法で削除します。運用データは、利用者ごとのアクセス制御、認証トークンと入力の検証、通信の暗号化、最小権限によって保護します。運営者は別途データベースのバックアップを作成せず、法的保存またはセキュリティ調査資料は通常のサービスデータから分離します。",
     "서비스 운영자는": "サービス運営者は",
@@ -313,8 +313,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "情報",
     "목적": "目的",
     "계정": "アカウント",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "メールアドレス、認証事業者が保護された形式で処理するパスワード認証情報、利用者識別子、ログインプロバイダー、タイムゾーン、選択言語、同意した法的文書のバージョンと時刻を取り扱います。アプリとタスクデータベースは平文のパスワードを保存しません。Googleログインを選択すると、Googleアカウント識別子、メールアドレス、氏名・プロフィール画像など、認証応答に含まれる基本プロフィール情報が送信される場合があります。",
+    "Google 계정 식별자, 이메일, 이름·프로필 이미지 등 Google 인증 응답의 기본 프로필 정보, Molip 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. Google 계정 인증은 가입과 로그인에 필수이며, Molip은 비밀번호를 수집하거나 저장하지 않습니다.":
+      "Google認証応答に含まれるGoogleアカウント識別子、メールアドレス、氏名・プロフィール画像などの基本プロフィール情報、Molip利用者識別子、ログインプロバイダー、タイムゾーン、選択言語、同意した法的文書のバージョンと時刻を取り扱います。Googleアカウント認証は登録とログインに必須です。Molipはパスワードを収集または保存しません。",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "登録、認証、アカウント設定、端末間同期",
     "할 일": "タスク",
@@ -376,14 +376,14 @@ export const legalMessages: MessageSegment = {
     "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
       "Webアプリのホスティングと配信：IP、ブラウザ・端末、アクセス記録",
     "계약 법인·처리 리전": "契約法人・処理リージョン",
-    "선택적 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
-      "任意のGoogleログイン：Googleの同意画面に表示されたアカウント情報と認証応答",
+    "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
+      "必須のGoogleログイン：Googleの同意画面に表示されたアカウント情報と認証応答",
     "계약·서비스 법인과 처리 지역": "契約・サービス法人と処理地域",
     "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
       "国外移転が生じる場合、適用法に従い、移転先、国、項目、目的、時期・方法、保存期間、法的根拠、拒否方法を通知します。必須処理の移転を拒否すると、アカウントまたは機能を提供できない場合があります。",
     "6. 제공, 광고와 AI": "6. 提供、広告、AI",
-    "몰입은 개인정보나 할 일 내용을 판매하지 않으며 맞춤 광고, 이용 행태 분석 또는 AI 모델의 입력·학습에 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "Molipは個人情報やタスク内容を販売せず、パーソナライズ広告、行動分析、AIモデルへの入力・学習に使用しません。法令上の義務がある場合、または利用者が別途依頼・同意した場合を除き、他の第三者に提供しません。",
+    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "GPTによるロードマップ設計は現在、紹介画面上のプレビューであり、実際に動作するサービス機能ではありません。Molipは個人情報やタスク・ロードマップ・集中内容をGPTその他のAIモデルへ送信せず、モデルへの入力・学習、パーソナライズ広告、行動分析にも使用しません。法令上の義務がある場合、または利用者が別途依頼・同意した場合を除き、他の第三者に提供しません。",
     "7. 브라우저 저장 정보와 이용자 기기":
       "7. ブラウザ保存情報と利用者の端末",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
@@ -414,14 +414,14 @@ export const legalMessages: MessageSegment = {
     "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
       "です。本規約はMolipのWebサービスとその機能に適用されます。",
     "2. 제공하는 서비스": "2. 提供するサービス",
-    "이메일·비밀번호 또는 선택적 Google 계정 로그인":
-      "メール・パスワードまたは任意のGoogleアカウントログイン",
+    "Google 계정을 통한 필수 로그인과 인증":
+      "Googleアカウントによる必須のログインと認証",
     "프로젝트, 할 일, 일정, 반복과 알림 설정의 관리·동기화. 현재 웹 버전은 알림을 발송하지 않습니다.":
       "プロジェクト、タスク、予定、繰り返し、通知設定の管理・同期。現在のWeb版は通知を送信しません。",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "集中タイマーと日次・週次・月次の集中記録",
-    "현재 서비스는 무료이며 결제나 AI 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "現在のサービスは無料で、決済やAI機能を提供していません。有料機能を導入する場合、価格と条件に同意いただく前に料金を請求しません。",
+    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "現在のサービスは無料で、決済機能を提供していません。紹介画面のGPTによるロードマップ設計はプレビューであり、現在のサービス機能ではありません。利用者が入力したアカウント・プロジェクト・タスク・ロードマップ・集中データはGPTその他のAIモデルへ送信されず、AIへの入力や学習にも使用されません。有料機能を導入する場合、価格と条件に同意いただく前に料金を請求しません。",
     "3. 가입과 계정": "3. 登録とアカウント",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "利用者は14歳以上で、居住地の法律上サービスを利用できる必要があります。",
@@ -520,8 +520,8 @@ export const legalMessages: MessageSegment = {
       "美国及Google运营数据中心的地区",
     "Google 계정과 개인정보 처리방침의 데이터 유형별 보유 기준에 따름. Molip 계정에서 받은 로그인 정보는 계정 삭제 시 삭제":
       "按照Google账户及其隐私政策针对各类数据规定的保存标准处理。Molip收到的登录信息将在Molip账户删除时删除。",
-    "Supabase와 OpenAI Sites의 처리는 서비스 제공에 필수입니다. Google 로그인은 선택 기능이며 이메일 로그인을 대신 사용할 수 있습니다. 필수 국외 처리를 거부하면 계정 또는 서비스를 제공할 수 없으며, 설정에서 계정을 삭제해 처리를 중단할 수 있습니다.":
-      "Supabase与OpenAI Sites的处理是提供服务所必需的。Google登录为可选功能，也可改用邮箱登录。若拒绝必要的境外处理，我们将无法提供账户或服务；您可在设置中删除账户以停止处理。",
+    "Supabase, OpenAI Sites와 Google의 처리는 서비스 제공에 필수입니다. Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. 설정에서 Molip 계정을 삭제하고 Google 계정 설정에서 Molip 연결을 해제하여 이후 처리를 중단할 수 있습니다.":
+      "Supabase、OpenAI Sites与Google的处理是提供服务所必需的。若拒绝Google认证，将无法注册或登录。您可在设置中删除Molip账户，并在Google账户设置中解除Molip连接，以停止后续处理。",
     "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
       "保存期限结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌和输入验证、传输加密及最小权限原则保护。运营者不另行创建数据库备份，依法留存或用于安全调查的资料将与一般服务数据分离。",
     "서비스 운영자는": "服务运营者为",
@@ -545,8 +545,8 @@ export const legalMessages: MessageSegment = {
     "처리 정보": "信息",
     "목적": "目的",
     "계정": "账户",
-    "이메일, 인증 제공자가 보호된 형태로 처리하는 비밀번호 인증 정보, 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. 앱과 할 일 데이터베이스는 원문 비밀번호를 저장하지 않습니다. Google 로그인을 선택하면 Google 계정 식별자, 이메일, 이름·프로필 이미지 등 인증 응답의 기본 프로필 정보가 전달될 수 있습니다.":
-      "我们会处理邮箱、由身份验证服务商以受保护形式处理的密码验证信息、用户标识符、登录服务商、时区、所选语言，以及已同意法律文件的版本与时间。应用和待办数据库不存储明文密码。选择Google登录时，Google可能会传输账户标识符、邮箱、姓名、头像等认证响应中的基本资料。",
+    "Google 계정 식별자, 이메일, 이름·프로필 이미지 등 Google 인증 응답의 기본 프로필 정보, Molip 사용자 식별자, 로그인 제공자, 시간대, 선택한 언어, 동의한 법적 문서 버전과 시각. Google 계정 인증은 가입과 로그인에 필수이며, Molip은 비밀번호를 수집하거나 저장하지 않습니다.":
+      "我们会处理Google认证响应中的Google账户标识符、邮箱、姓名、头像等基本资料，以及Molip用户标识符、登录服务商、时区、所选语言和已同意法律文件的版本与时间。使用Google账户认证是注册和登录的必要条件。Molip不收集或存储密码。",
     "가입, 인증, 계정 설정과 기기 간 동기화":
       "注册、身份验证、账户设置及跨设备同步",
     "할 일": "待办",
@@ -607,14 +607,14 @@ export const legalMessages: MessageSegment = {
     "웹 애플리케이션 호스팅과 전송: IP, 브라우저·기기 및 접속 기록":
       "Web应用托管与传输：IP、浏览器、设备及访问记录",
     "계약 법인·처리 리전": "签约主体与处理区域",
-    "선택적 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
-      "可选Google登录：Google授权页面显示的账户信息与认证响应",
+    "필수 Google 로그인: Google이 승인 화면에 표시한 계정 정보와 인증 응답":
+      "必要的Google登录：Google授权页面显示的账户信息与认证响应",
     "계약·서비스 법인과 처리 지역": "签约/服务主体与处理地区",
     "국외 이전이 발생하면 적용 법률에 따라 이전받는 자, 국가, 항목, 목적, 시기·방법, 보유 기간, 법적 근거와 거부 방법을 알립니다. 필수 처리의 이전을 거부하면 계정 또는 해당 기능을 제공하지 못할 수 있습니다.":
       "发生跨境传输时，我们会依适用法律告知接收方、国家、信息项目、目的、时间与方式、保存期限、法律依据及拒绝方式。拒绝必要处理所需的传输，可能导致无法提供账户或相关功能。",
     "6. 제공, 광고와 AI": "6. 提供、广告与AI",
-    "몰입은 개인정보나 할 일 내용을 판매하지 않으며 맞춤 광고, 이용 행태 분석 또는 AI 모델의 입력·학습에 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
-      "Molip不出售个人信息或待办内容，也不会将其用于定向广告、行为分析或AI模型输入与训练。除法律要求或用户另行请求、同意外，我们不会向其他第三方提供。",
+    "GPT 기반 로드맵 설계는 현재 소개 화면의 미리보기이며 작동하는 서비스 기능이 아닙니다. 몰입은 개인정보나 할 일·로드맵·집중 내용을 GPT 또는 다른 AI 모델로 전송하거나 입력·학습에 사용하지 않고, 맞춤 광고나 이용 행태 분석을 위해서도 사용하지 않습니다. 법률상 의무가 있거나 이용자가 별도로 요청·동의한 경우를 제외하고 다른 제3자에게 제공하지 않습니다.":
+      "基于GPT的路线图设计目前只是介绍页面中的预览，并非可实际使用的服务功能。Molip不会把个人信息或待办、路线图、专注内容传输给GPT或其他AI模型，也不会将其用于模型输入、训练、定向广告或行为分析。除法律要求或用户另行请求、同意外，我们不会向其他第三方提供。",
     "7. 브라우저 저장 정보와 이용자 기기": "7. 浏览器存储与用户设备",
     "브라우저에는 로그인 유지를 위한 인증 세션, 선택 언어와 저장 전 할 일 복구본이 저장될 수 있습니다. 사이트 데이터를 삭제하면 로그아웃되거나 저장 전 변경을 복구하지 못할 수 있습니다. 현재 광고·분석 쿠키는 사용하지 않습니다.":
       "浏览器可能保存用于保持登录的认证会话、所选语言及未保存待办的恢复副本。清除网站数据可能会退出登录或无法恢复未保存的更改。目前不使用广告或分析Cookie。",
@@ -644,14 +644,14 @@ export const legalMessages: MessageSegment = {
     "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.":
       "。本条款适用于Molip Web服务及其提供的功能。",
     "2. 제공하는 서비스": "2. 服务内容",
-    "이메일·비밀번호 또는 선택적 Google 계정 로그인":
-      "邮箱和密码，或可选的Google账户登录",
+    "Google 계정을 통한 필수 로그인과 인증":
+      "通过Google账户进行必要的登录与认证",
     "프로젝트, 할 일, 일정, 반복과 알림 설정의 관리·동기화. 현재 웹 버전은 알림을 발송하지 않습니다.":
       "管理与同步项目、待办、日程、重复及提醒设置。当前 Web 版本不发送提醒。",
     "집중 타이머와 일간·주간·월간 집중 기록":
       "专注计时器与每日、每周、每月专注记录",
-    "현재 서비스는 무료이며 결제나 AI 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
-      "当前服务免费，不提供支付或AI功能。如引入付费功能，在用户同意价格与条件前不会收费。",
+    "현재 서비스는 무료이며 결제 기능을 제공하지 않습니다. 소개 화면의 GPT 기반 로드맵 설계는 미리보기이며 현재 서비스 기능이 아닙니다. 이용자가 입력한 계정·프로젝트·할 일·로드맵·집중 데이터는 GPT 또는 다른 AI 모델로 전송되지 않고 AI 입력·학습에 사용되지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "当前服务免费，不提供支付功能。介绍页面中基于GPT的路线图设计只是预览，并非当前服务功能。用户输入的账户、项目、待办、路线图和专注数据不会传输给GPT或其他AI模型，也不会用于AI输入或训练。如引入付费功能，在用户同意价格与条件前不会收费。",
     "3. 가입과 계정": "3. 注册与账户",
     "이용자는 만 14세 이상이며 거주지 법률상 서비스를 이용할 수 있어야 합니다.":
       "用户须年满14周岁，并依据居住地法律具备使用本服务的资格。",

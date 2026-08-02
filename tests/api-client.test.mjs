@@ -1103,90 +1103,22 @@ test("terminal profile cleanup preserves a newer same-owner login", async () => 
   }
 });
 
-test("sign up stores timezone metadata and explains email confirmation", async () => {
-  const { vite, client, api } = await apiHarness();
-  let credentials;
+test("the public auth client exposes Google entry points without email-password methods", async () => {
+  const { vite, api } = await apiHarness();
 
   try {
-    client.auth.signUp = async (input) => {
-      credentials = input;
-      return {
-        data: {
-          user: { id: "user-id" },
-          session: null,
-        },
-        error: null,
-      };
-    };
-
-    await assert.rejects(
-      api.register(
-        "me@example.com",
-        "long-enough-password",
-        "Asia/Seoul",
-        "ja",
-      ),
-      /확인 링크를 누른 뒤 로그인/,
+    const source = await readFile(
+      new URL("../src/api.ts", import.meta.url),
+      "utf8",
     );
-    assert.equal(credentials.email, "me@example.com");
-    assert.equal(credentials.options.data.timezone, "Asia/Seoul");
-    assert.equal(credentials.options.data.locale, "ja");
+
+    assert.equal(api.login, undefined);
+    assert.equal(api.register, undefined);
+    assert.equal(typeof api.loginWithGoogle, "function");
+    assert.equal(typeof api.loginWithGoogleIdToken, "function");
+    assert.doesNotMatch(source, /\.auth\.signInWithPassword\s*\(/);
+    assert.doesNotMatch(source, /\.auth\.signUp\s*\(/);
   } finally {
-    await vite.close();
-  }
-});
-
-test("login and logout use Supabase Auth before profile loading", async () => {
-  const { vite, client, api } = await apiHarness();
-  const originalFetch = globalThis.fetch;
-  const authCalls = [];
-  const activeSession = session("login-token");
-
-  try {
-    client.auth.signInWithPassword = async (input) => {
-      authCalls.push(["login", input]);
-      return {
-        data: { user: { id: "user-id" }, session: activeSession },
-        error: null,
-      };
-    };
-    client.auth.getSession = async () => ({
-      data: { session: activeSession },
-      error: null,
-    });
-    client.auth.admin.signOut = async (accessToken, scope) => {
-      authCalls.push(["revoke", accessToken, scope]);
-      return { data: null, error: null };
-    };
-    client.auth.signOut = async (options) => {
-      authCalls.push(["logout", options]);
-      return { error: null };
-    };
-    globalThis.fetch = async () =>
-      new Response(
-        JSON.stringify({
-          user: {
-            id: "user-id",
-            email: "me@example.com",
-            timezone: "Asia/Seoul",
-          },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-
-    const response = await api.login("me@example.com", "password");
-    await api.logout();
-
-    assert.equal(response.user.timezone, "Asia/Seoul");
-    assert.deepEqual(authCalls, [
-      [
-        "login",
-        { email: "me@example.com", password: "password" },
-      ],
-      ["revoke", "login-token", "local"],
-    ]);
-  } finally {
-    globalThis.fetch = originalFetch;
     await vite.close();
   }
 });
@@ -1263,7 +1195,7 @@ test("profile responses use rolling-deploy defaults and reject malformed users",
     assert.equal(legacyProfile.user.preferences_initialized, true);
     assert.equal(legacyProfile.user.consent_required, false);
     assert.equal(legacyProfile.user.consent_version, null);
-    assert.equal(legacyProfile.user.required_consent_version, "2026-07-30");
+    assert.equal(legacyProfile.user.required_consent_version, "2026-08-01");
 
     const updated = await api.updateLocale("en");
     assert.equal(updated.user.locale, "en");
@@ -1314,9 +1246,9 @@ test("current legal consent sends the exact version and decodes server status", 
           locale: "ja",
           preferences_initialized: true,
           consent_required: false,
-          consent_version: "2026-07-30",
-          required_consent_version: "2026-07-30",
-          consent_accepted_at: "2026-07-30T03:00:00.000Z",
+          consent_version: "2026-08-01",
+          required_consent_version: "2026-08-01",
+          consent_accepted_at: "2026-08-01T03:00:00.000Z",
         },
       }), {
         status: 200,
@@ -1334,14 +1266,14 @@ test("current legal consent sends the exact version and decodes server status", 
     );
     assert.equal(request.method, "POST");
     assert.deepEqual(request.body, {
-      document_version: "2026-07-30",
+      document_version: "2026-08-01",
       locale: "ja",
       age_confirmed_14_plus: true,
       terms_accepted: true,
       privacy_acknowledged: true,
     });
     assert.equal(response.user.consent_required, false);
-    assert.equal(response.user.consent_version, "2026-07-30");
+    assert.equal(response.user.consent_version, "2026-08-01");
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
@@ -1926,7 +1858,7 @@ test("Supabase Auth fetches abort instead of leaving initialization pending", as
   }
 });
 
-test("login distinguishes a successful Auth session from an unreachable product API", async () => {
+test("Google login distinguishes a successful Auth session from an unreachable product API", async () => {
   const { vite, client, api } = await apiHarness();
   const originalFetch = globalThis.fetch;
   const originalWindow = globalThis.window;
@@ -1936,7 +1868,7 @@ test("login distinguishes a successful Auth session from an unreachable product 
       location: { origin: "https://preview.example" },
     };
     const activeSession = session("login-token");
-    client.auth.signInWithPassword = async () => ({
+    client.auth.signInWithIdToken = async () => ({
       data: { user: { id: "user-id" }, session: activeSession },
       error: null,
     });
@@ -1949,7 +1881,11 @@ test("login distinguishes a successful Auth session from an unreachable product 
     };
 
     await assert.rejects(
-      api.login("me@example.com", "password"),
+      api.loginWithGoogleIdToken(
+        "google-id-token",
+        "raw-nonce",
+        { timezone: "Asia/Seoul", locale: "ko" },
+      ),
       /로그인은 완료됐지만 앱 서버에 연결하지 못했습니다.*https:\/\/preview\.example.*서버 허용 목록/,
     );
   } finally {
@@ -1963,10 +1899,12 @@ test("Google login starts Supabase OAuth with the current origin", async () => {
   const { vite, client, api } = await apiHarness();
   const originalWindow = globalThis.window;
   let oauthInput;
+  const sessionStorage = memoryLocalStorage();
 
   try {
     globalThis.window = {
       location: { origin: "https://molip.example" },
+      sessionStorage: sessionStorage.storage,
     };
     client.auth.signInWithOAuth = async (input) => {
       oauthInput = input;
@@ -1979,13 +1917,40 @@ test("Google login starts Supabase OAuth with the current origin", async () => {
       };
     };
 
-    const result = await api.loginWithGoogle();
+    const result = await api.loginWithGoogle("ja");
 
     assert.deepEqual(oauthInput, {
       provider: "google",
       options: { redirectTo: "https://molip.example" },
     });
     assert.equal(result.provider, "google");
+    assert.equal(api.pendingGoogleOAuthConsentLocale(), "ja");
+    api.clearGoogleOAuthConsentIntent();
+    assert.equal(api.pendingGoogleOAuthConsentLocale(), null);
+  } finally {
+    globalThis.window = originalWindow;
+    await vite.close();
+  }
+});
+
+test("Google OAuth consent intent expires and is cleared before it can be recorded", async () => {
+  const { vite, api } = await apiHarness();
+  const originalWindow = globalThis.window;
+  const sessionStorage = memoryLocalStorage();
+
+  try {
+    globalThis.window = { sessionStorage: sessionStorage.storage };
+    sessionStorage.storage.setItem(
+      "molip.google-oauth-consent.v1",
+      JSON.stringify({
+        createdAt: Date.now() - 16 * 60 * 1_000,
+        locale: "ko",
+        version: "2026-08-01",
+      }),
+    );
+
+    assert.equal(api.pendingGoogleOAuthConsentLocale(), null);
+    assert.equal(sessionStorage.storage.length, 0);
   } finally {
     globalThis.window = originalWindow;
     await vite.close();
@@ -2113,7 +2078,7 @@ test("Auth failures use stable localized messages without provider error text", 
     for (const item of localizedCases) {
       i18nRuntime.setI18nRuntimeLocale(item.locale);
       await assert.rejects(
-        api.loginWithGoogle(),
+        api.loginWithGoogle(item.locale),
         (error) =>
           error instanceof Error
           && error.message === item.message
@@ -2132,45 +2097,6 @@ test("Auth error codes and statuses map to bounded public categories", async () 
   const providerMessage = "raw-provider-message-must-not-be-public";
 
   try {
-    client.auth.signInWithPassword = async () => ({
-      data: { user: null, session: null },
-      error: {
-        code: "invalid_credentials",
-        message: providerMessage,
-        status: 400,
-      },
-    });
-    await assert.rejects(
-      api.login("me@example.com", "password"),
-      (error) =>
-        error instanceof Error
-        && error.message
-          === "로그인하지 못했습니다: 입력한 내용을 확인해 주세요."
-        && !error.message.includes(providerMessage),
-    );
-
-    client.auth.signUp = async () => ({
-      data: { user: null, session: null },
-      error: {
-        code: "over_email_send_rate_limit",
-        message: providerMessage,
-        status: 400,
-      },
-    });
-    await assert.rejects(
-      api.register(
-        "me@example.com",
-        "long-enough-password",
-        "Asia/Seoul",
-        "ko",
-      ),
-      (error) =>
-        error instanceof Error
-        && error.message
-          === "계정을 만들지 못했습니다: 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
-        && !error.message.includes(providerMessage),
-    );
-
     client.auth.signInWithIdToken = async () => ({
       data: { user: null, session: null },
       error: {

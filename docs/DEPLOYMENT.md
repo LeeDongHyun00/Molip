@@ -48,12 +48,18 @@ Supabase Dashboard GitHub Integration은 끕니다. 동일 main SHA의 Sites ver
 - [ ] main HEAD와 동일한 source로 undeployed Sites saved version 준비
 - [ ] saved version ID와 full main SHA를 release 입력값으로 대조
 - [ ] Sites에 production build 환경 변수 설정
-- [ ] hosted Auth Site URL과 정확한 Redirect URL 설정
-- [ ] production 이메일 확인 정책 결정
-- [ ] 공개 서비스 전 custom SMTP와 rate limit 설정
+- [ ] hosted Auth의 전역 **Allow new users to sign up** 활성화
+- [ ] Google provider 활성화와 운영 Client ID·Client Secret 저장
+- [ ] Email provider 자체 비활성화와 anonymous·manual linking 비활성화
+- [ ] Auth Site URL과 Redirect URL을 `https://www.molip.app`으로 설정
+- [ ] Google Authorized JavaScript origin을 `https://www.molip.app`으로 설정
+- [ ] Google Authorized redirect URI를 hosted Supabase callback과 정확히 대조
+- [ ] Google-only 정책에서는 custom SMTP를 사용하지 않음을 확인
 - [ ] Edge Function secret `ALLOWED_ORIGINS` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_URL` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_PUBLISHABLE_KEY` 설정
+- [ ] 프런트 호스트에 운영 OAuth client의 `VITE_GOOGLE_CLIENT_ID` 설정
+- [ ] 기존 이메일 전용 테스트 사용자의 데이터 필요 여부 확인 후 Auth user 삭제
 - [ ] Docker 환경에서 public schema lint, pgTAP, Auth·Edge·Realtime E2E 통과
 - [ ] workflow 배포 뒤 migration/Edge deployment history와 commit SHA 대조
 
@@ -190,36 +196,46 @@ full SHA와 opaque saved version ID를 그대로 입력합니다. handoff artifa
 
 ## Auth와 CORS
 
-- Auth Site URL은 production 프런트 URL이어야 합니다.
-- redirect allowlist에는 실제 필요한 HTTPS URL만 넣습니다.
-- Google Identity Services를 사용할 production과 localhost origin은 Google
-  OAuth Web client의 Authorized JavaScript origins에도 등록합니다.
+- Auth Site URL과 앱 복귀 Redirect URL은 `https://www.molip.app`입니다.
+- 운영 전역 signup은 켜 Google 첫 로그인이 사용자를 만들 수 있게 합니다.
+- Google provider만 켜고 Email provider, anonymous sign-in, manual linking은
+  끕니다. Google-only 운영에는 custom SMTP를 설정하지 않습니다.
+- Google 운영 Web client의 Authorized JavaScript origins에는
+  `https://www.molip.app`을 등록합니다.
+- Google Authorized redirect URIs에는
+  `https://ttxlbrejhfgiqqdgmfpp.supabase.co/auth/v1/callback`을 정확히 등록합니다.
+- Supabase 로그인 후 앱 복귀 URL과 Google이 Supabase로 보내는 provider callback을
+  서로 혼동하지 않습니다.
 - `ALLOWED_ORIGINS`는 `scheme://host[:port]` 형식의 정확한 origin 목록입니다.
+- Production `ALLOWED_ORIGINS`에는 `https://www.molip.app`을 포함하고 non-www,
+  preview URL은 실제로 별도 지원할 때만 명시적으로 추가합니다.
 - Edge Function은 `OPTIONS` preflight를 처리하고 `Authorization`, `apikey`, `Content-Type`, `Idempotency-Key` 등 실제 요청 헤더를 허용해야 합니다.
 - allow-origin `*`와 인증 요청을 조합하지 않습니다.
 - publishable key는 공개 가능하지만 사용자 데이터 권한을 부여하지 않습니다. JWT와 RLS가 반드시 함께 적용되어야 합니다.
 
 ## 배포 후 기능 점검
 
-1. 회원가입·로그인·로그아웃
-2. 두 사용자 데이터 격리
-3. 프로젝트와 할 일 CRUD·완료 취소
-4. 종료 시각과 duration 입력의 계획 시각·예상 시간 일관성
-5. 알림 필요 여부·오프셋 저장과 잘못된 조합 거부
-6. 반복 일정 완료 시 다음 task 1회 생성과 종료 조건
-7. 두 탭 동시 수정의 stale `base_version` 충돌과 복구
-8. mutation 재시도의 `Idempotency-Key` 멱등성과 잘못된 재사용 거부
-9. 100개를 넘는 task 목록의 `has_more`·`next_offset` 페이지 수집
-10. 실행 중 task 완료 시 timer segment·누적 시간·stop의 원자적 반영
-11. 완료·삭제 task에 timer 시작·재개 거부
-12. 오늘 보기와 IANA 시간대 날짜 경계
-13. 중요 업무 Top 4 후보·정렬
-14. 동시 타이머 시작 경쟁
-15. countdown, pause/resume/stop 누적 시간과 탭 제목
-16. 새로고침·백그라운드 후 타이머 복구
-17. 일간·주간·월간 집계
-18. HTTPS Chrome/Edge Document PiP
-19. Safari/Firefox 페이지 내 펫 fallback
+1. 시크릿 창의 www origin에서 새 Google 사용자의 첫 가입·로그인·로그아웃
+2. 로그인 뒤 www origin으로 복귀하고 Google identity로 저장되는지
+3. 이메일·비밀번호, OTP, magic link와 비밀번호 복구가 비활성화됐는지
+4. 두 사용자 데이터 격리
+5. 프로젝트와 할 일 CRUD·완료 취소
+6. 종료 시각과 duration 입력의 계획 시각·예상 시간 일관성
+7. 알림 필요 여부·오프셋 저장과 잘못된 조합 거부
+8. 반복 일정 완료 시 다음 task 1회 생성과 종료 조건
+9. 두 탭 동시 수정의 stale `base_version` 충돌과 복구
+10. mutation 재시도의 `Idempotency-Key` 멱등성과 잘못된 재사용 거부
+11. 100개를 넘는 task 목록의 `has_more`·`next_offset` 페이지 수집
+12. 실행 중 task 완료 시 timer segment·누적 시간·stop의 원자적 반영
+13. 완료·삭제 task에 timer 시작·재개 거부
+14. 오늘 보기와 IANA 시간대 날짜 경계
+15. 중요 업무 Top 4 후보·정렬
+16. 동시 타이머 시작 경쟁
+17. countdown, pause/resume/stop 누적 시간과 탭 제목
+18. 새로고침·백그라운드 후 타이머 복구
+19. 일간·주간·월간 집계
+20. HTTPS Chrome/Edge Document PiP
+21. Safari/Firefox 페이지 내 펫 fallback
 
 ## 롤백과 운영
 
@@ -232,4 +248,6 @@ full SHA와 opaque saved version ID를 그대로 입력합니다. handoff artifa
   않으며, 준비한 current Sites version을 배포해 maintenance window를 닫습니다.
 - 파괴적 migration 전 백업과 복원 시험을 준비합니다.
 - Supabase Auth logs, Edge Function logs, Postgres logs, Security Advisor를 확인하되 JWT·키·개인정보를 로그에 남기지 않습니다.
-- 공개 운영 전 custom SMTP, Auth/Function rate limit, 예산 알림, 백업 보존 정책을 확인합니다.
+- Google-only 동안 Email provider와 custom SMTP를 계속 끄고, 이메일 Auth를
+  재도입하는 변경에서만 SMTP·발신 도메인·Auth email rate limit을 함께 검토합니다.
+- Auth/Function rate limit, 예산 알림, 백업 보존 정책을 확인합니다.

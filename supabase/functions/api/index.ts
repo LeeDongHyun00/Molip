@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 import { databaseError } from "../_shared/database-error.ts";
+import { requireGoogleOnlyAuthProvider } from "../_shared/auth-provider.ts";
 import {
   ApiError,
   createRequestContext,
@@ -221,6 +222,7 @@ async function authenticate(request: Request): Promise<AuthContext> {
   if (typeof subject !== "string" || !AUTH_USER_ID_PATTERN.test(subject)) {
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
+  requireGoogleOnlyAuthProvider(data.claims);
   return {
     client,
     user: {

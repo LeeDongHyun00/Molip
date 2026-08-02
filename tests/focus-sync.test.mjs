@@ -1507,7 +1507,7 @@ test("App brackets mutations and immediately reconciles known conflicts", async 
   );
   assert.match(
     source,
-    /async function authenticate\([\s\S]*?const attempt: AuthenticationAttemptState[\s\S]*?await api\.login[\s\S]*?finishAuthentication\(response\.user, attempt\)[\s\S]*?async function currentAuthenticatedUser[\s\S]*?before\.data\.session\.user\.id !== expectedOwnerId[\s\S]*?api\.me\(\{ expectedOwnerId \}\)[\s\S]*?after\.data\.session\.access_token !== accessToken[\s\S]*?async function finishAuthentication[\s\S]*?authenticationAttemptIsCurrent\(attempt[\s\S]*?currentAuthenticatedUser\(nextUser\.id\)[\s\S]*?const authGeneration = authEventGeneration\.current[\s\S]*?const accountGeneration = accountStateGeneration\.current[\s\S]*?authenticationIsCurrent[\s\S]*?if \(authenticationIsCurrent\(\)\) \{[\s\S]*?setSession\("authenticated"\)/,
+    /async function currentAuthenticatedUser[\s\S]*?before\.data\.session\.user\.id !== expectedOwnerId[\s\S]*?api\.me\(\{ expectedOwnerId \}\)[\s\S]*?after\.data\.session\.access_token !== accessToken[\s\S]*?async function finishAuthentication[\s\S]*?authenticationAttemptIsCurrent\(attempt[\s\S]*?currentAuthenticatedUser\(nextUser\.id\)[\s\S]*?const authGeneration = authEventGeneration\.current[\s\S]*?const accountGeneration = accountStateGeneration\.current[\s\S]*?authenticationIsCurrent[\s\S]*?if \(authenticationIsCurrent\(\)\) \{[\s\S]*?setSession\("authenticated"\)[\s\S]*?async function authenticateGoogle[\s\S]*?const attempt: AuthenticationAttemptState[\s\S]*?api\.loginWithGoogleIdToken[\s\S]*?finishAuthentication\(response\.user, attempt\)/,
     "same-owner authentication ABA must not expose a stale dashboard bootstrap",
   );
   assert.match(

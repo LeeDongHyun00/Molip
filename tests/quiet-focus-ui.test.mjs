@@ -68,43 +68,46 @@ test("Molip UI keeps the product shell, local assets, and product views", async 
   assert.doesNotMatch(css, /fonts\.(?:googleapis|gstatic)\.com/i);
 });
 
-test("authentication surfaces serialize email and Google operations", async () => {
+test("authentication surface serializes Google-only operations", async () => {
   const source = await readFile(
     new URL("../src/components/AuthSurfaces.tsx", import.meta.url),
     "utf8",
   );
+  const loginSource = source.slice(
+    source.indexOf("interface AuthScreenProps"),
+    source.indexOf("export function ConsentScreen"),
+  );
 
-  assert.match(source, /const authOperationInFlight = useRef\(false\)/);
+  assert.match(loginSource, /const authOperationInFlight = useRef\(false\)/);
   assert.match(
-    source,
+    loginSource,
     /const beginAuthOperation[\s\S]*?if \(authOperationInFlight\.current\) return false[\s\S]*?authOperationInFlight\.current = true/,
   );
   assert.match(
-    source,
+    loginSource,
     /renderGoogleIdentityButton[\s\S]*?if \(googleConsentMissing\) return[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?setGoogleConsent\(false\)[\s\S]*?onGoogleCredential/,
   );
   assert.match(
-    source,
-    /async function submit[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onAuthenticate/,
-  );
-  assert.match(
-    source,
+    loginSource,
     /const googleConsentMissing = !googleConsent[\s\S]*?className="auth-consent auth-google-consent"[\s\S]*?checked=\{googleConsent\}/,
   );
   assert.match(
-    source,
+    loginSource,
     /const useGoogleIdentity =[\s\S]*?googleConsent[\s\S]*?hasGoogleIdentityClient\(\)[\s\S]*?useEffect\([\s\S]*?renderGoogleIdentityButton/,
     "Google Identity must not load before the user opts into the Google continuation",
   );
   assert.match(
-    source,
-    /aria-disabled=\{busy \|\| googleBusy \|\| googleConsentMissing\}/,
+    loginSource,
+    /aria-disabled=\{[^}]*googleBusy[^}]*googleConsentMissing[^}]*\}/,
   );
   assert.match(
-    source,
-    /className="primary-button auth-submit"[\s\S]*?disabled=\{busy \|\| googleBusy \|\| registrationConsentMissing\}/,
-    "ordinary email login must not be blocked by the Google confirmation",
+    loginSource,
+    /className="google-button"[\s\S]*?if \(googleConsentMissing\) return[\s\S]*?if \(!beginAuthOperation\(\)\) return[\s\S]*?onGoogle\(\)/,
+    "the redirect fallback must share the same consent and in-flight guards",
   );
+  assert.doesNotMatch(loginSource, /onAuthenticate|registrationConsent/);
+  assert.doesNotMatch(loginSource, /type="email"|type="password"/);
+  assert.doesNotMatch(loginSource, /auth-divider|auth-tabs|auth-submit/);
 });
 
 test("task composer heading and title field use distinct IDs", async () => {

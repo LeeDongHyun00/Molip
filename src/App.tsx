@@ -2060,28 +2060,6 @@ export default function App() {
     }
   }, [clearRetry, executeTaskMutation]);
 
-  async function authenticate(
-    mode: "login" | "register",
-    email: string,
-    password: string,
-    timezone: string,
-  ) {
-    const attempt: AuthenticationAttemptState = {
-      authGeneration: authEventGeneration.current,
-      accountGeneration: accountStateGeneration.current,
-      ownerId: focusOwnerRef.current,
-    };
-    let response = mode === "login"
-      ? await api.login(email, password)
-      : await api.register(email, password, timezone, locale);
-    if (mode === "register" && response.user.consent_required) {
-      response = await api.acceptCurrentConsent(locale, {
-        expectedOwnerId: response.user.id,
-      });
-    }
-    await finishAuthentication(response.user, attempt);
-  }
-
   async function currentAuthenticatedUser(
     expectedOwnerId: string,
   ): Promise<User | null> {
@@ -2699,6 +2677,15 @@ export default function App() {
               },
               { expectedOwnerId: ownerId },
             );
+          }
+          if (response.user.consent_required) {
+            const consentLocale = api.pendingGoogleOAuthConsentLocale();
+            if (consentLocale) {
+              response = await api.acceptCurrentConsent(consentLocale, {
+                expectedOwnerId: ownerId,
+              });
+              api.clearGoogleOAuthConsentIntent();
+            }
           }
         } catch (nextError) {
           if (
@@ -3810,10 +3797,9 @@ export default function App() {
           setSessionError("");
           navigateAnonymousSurface("intro", "replace");
         }}
-        onAuthenticate={authenticate}
         onGoogleCredential={authenticateGoogle}
         onGoogle={async () => {
-          await api.loginWithGoogle();
+          await api.loginWithGoogle(locale);
         }}
       />
     );

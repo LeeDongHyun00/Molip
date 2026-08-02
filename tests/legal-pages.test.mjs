@@ -69,6 +69,9 @@ test("privacy and terms pages render complete documents in all supported languag
         fingerprint: "일방향 요청 지문\\(해시\\)",
         contentRemoved: "프로젝트 이름·색상 또는 할 일 내용은 즉시 제거",
         replayMarker: "내용 없는 재실행 표식",
+        googleSignIn: "Google",
+        obsoleteAuthCopy:
+          /선택적 Google|Google 로그인은 선택|이메일 로그인을 대신|이메일·비밀번호/,
       },
       {
         locale: "en",
@@ -82,6 +85,9 @@ test("privacy and terms pages render complete documents in all supported languag
         contentRemoved:
           "project name and color or task content is removed immediately",
         replayMarker: "content-free replay marker",
+        googleSignIn: "Google",
+        obsoleteAuthCopy:
+          /optional Google|Google sign-in is optional|email sign-in is available instead|Email and password/i,
       },
       {
         locale: "ja",
@@ -95,6 +101,9 @@ test("privacy and terms pages render complete documents in all supported languag
         contentRemoved:
           "プロジェクト名・色またはタスク内容は直ちに削除",
         replayMarker: "内容を含まないリプレイマーカー",
+        googleSignIn: "Google",
+        obsoleteAuthCopy:
+          /任意のGoogle|Googleログインは任意|代わりにメールログイン|メール・パスワード/,
       },
       {
         locale: "zh-CN",
@@ -107,6 +116,9 @@ test("privacy and terms pages render complete documents in all supported languag
         fingerprint: "单向请求指纹（哈希）",
         contentRemoved: "项目名称和颜色或待办内容会立即移除",
         replayMarker: "不含内容的重放标记",
+        googleSignIn: "Google",
+        obsoleteAuthCopy:
+          /可选Google|Google登录为可选|也可改用邮箱登录|邮箱和密码/,
       },
     ];
 
@@ -139,6 +151,9 @@ test("privacy and terms pages render complete documents in all supported languag
         new RegExp(`<h1 id="terms-title">${item.termsTitle}</h1>`),
       );
       assert.match(terms, new RegExp(item.termsTimer));
+      const legalCopy = `${privacy}\n${terms}`;
+      assert.match(legalCopy, new RegExp(item.googleSignIn, "i"));
+      assert.doesNotMatch(legalCopy, item.obsoleteAuthCopy);
 
       for (const markup of [privacy, terms]) {
         assert.match(markup, /<main class="legal-page" id="main-content"/);
@@ -296,7 +311,7 @@ test("the application entry selects legal pages before mounting the app", async 
     authSurfaces,
     /aria-label=\{t\("\{label\}, 새 탭에서 열림", \{ label \}\)\}/,
   );
-  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 6);
+  assert.equal(authSurfaces.match(/<AuthLegalLink/g)?.length, 4);
 });
 
 test("OpenAI Sites metadata is preserved by the SPA build", async () => {
