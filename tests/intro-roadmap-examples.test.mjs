@@ -26,7 +26,7 @@ function visibleCopy(markup) {
   return markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
-test("roadmap examples select the clearest visible story without edge flicker", async () => {
+test("roadmap story progress stays continuous and monotonic between scene centers", async () => {
   const vite = await createServer({
     appType: "custom",
     logLevel: "silent",
@@ -34,31 +34,21 @@ test("roadmap examples select the clearest visible story without edge flicker", 
   });
 
   try {
-    const { introStoryIndexFromRatios } = await vite.ssrLoadModule(
+    const { introStoryProgressFromCenters } = await vite.ssrLoadModule(
       "/src/components/IntroRoadmapExamples.tsx",
     );
+    const centers = [100, 300, 500, 700];
+    assert.equal(introStoryProgressFromCenters(0, centers), 0);
+    assert.equal(introStoryProgressFromCenters(100, centers), 0);
+    assert.equal(introStoryProgressFromCenters(200, centers), 0.5);
+    assert.equal(introStoryProgressFromCenters(300, centers), 1);
+    assert.equal(introStoryProgressFromCenters(600, centers), 2.5);
+    assert.equal(introStoryProgressFromCenters(800, centers), 3);
 
-    assert.equal(introStoryIndexFromRatios(0, [0.1, 0.7, 0, 0, 0, 0]), 1);
-    assert.equal(introStoryIndexFromRatios(0, [0.44, 0.5, 0, 0, 0, 0]), 0);
-    assert.equal(introStoryIndexFromRatios(2, [0, 0.54, 0.2, 0, 0, 0]), 1);
-    assert.equal(introStoryIndexFromRatios(4, [0, 0, 0, 0, 0, 0]), 4);
-
-    let active = 0;
-    for (const ratios of [
-      [0.46, 0.51],
-      [0.43, 0.5],
-      [0.48, 0.52],
-      [0.45, 0.49],
-    ]) {
-      active = introStoryIndexFromRatios(active, ratios);
-      assert.equal(active, 0, "near-equal intersections must not oscillate");
-    }
-    active = introStoryIndexFromRatios(active, [0.26, 0.56]);
-    assert.equal(active, 1, "a clearly dominant story should become active");
-    for (const ratios of [[0.52, 0.55], [0.49, 0.53], [0.5, 0.54]]) {
-      active = introStoryIndexFromRatios(active, ratios);
-      assert.equal(active, 1, "the new story must remain stable at its edge");
-    }
+    const samples = [100, 180, 260, 340, 420, 500, 580, 660, 740]
+      .map((position) => introStoryProgressFromCenters(position, centers));
+    assert.deepEqual(samples, samples.toSorted((a, b) => a - b));
+    assert.ok(samples.every((progress) => progress >= 0 && progress <= 3));
   } finally {
     await vite.close();
   }
@@ -85,13 +75,14 @@ test("roadmap examples render both realistic plans in the initial HTML", async (
     assert.match(markup, /id="roadmap-examples"/);
     assert.match(copy, /1주일|일주일/);
     assert.match(copy, /3주 뒤 XX 자격증 시험/);
-    assert.match(copy, /GPT/);
+    assert.match(copy, /ChatGPT/);
     assert.match(copy, /(?:미리보기|준비 중|연결 예정)/);
-    assert.match(copy, /(?:계획 초안|로드맵 제안)/);
-    assert.match(
-      copy,
-      /(?:검토|확인)[^.!?。！？]{0,24}(?:적용|반영)|직접 수정 가능/,
+    assert.match(copy, /Molip에서 열기/);
+    assert.ok(
+      markup.indexOf("intro-chatgpt-scene") < markup.indexOf("intro-product-scene"),
+      "the ChatGPT conversation must appear before the in-app example",
     );
+    assert.match(markup, /\/assets\/brand\/openai-mark\.svg/);
     assert.match(markup, /intro-moving-path/);
     assert.match(markup, /intro-exam-board/);
     assert.match(markup, /큰 가구 치수 확인/);
@@ -101,6 +92,10 @@ test("roadmap examples render both realistic plans in the initial HTML", async (
       "both examples expose task-based completion",
     );
     assert.doesNotMatch(copy, /자동(?:으로)? 적용|합격 보장|완벽 보장/);
+    assert.doesNotMatch(
+      copy,
+      /GPT 연결 미리보기|GPT 계획 초안|GPT에 요청|이사 ·|시험 ·|\b0[1-6]\b/,
+    );
   } finally {
     await vite.close();
   }
@@ -134,53 +129,43 @@ test("scroll storytelling is native, responsive, overlap-free, and motion-safe",
       marker: match[0],
       css: cssBlock(exampleCss, match[0]),
     }))
-    .find(({ css: mediaCss }) => {
-      if (!mediaCss.includes(".intro-examples-scroll")) return false;
-      return /display:\s*none/.test(
-        cssBlock(mediaCss, ".intro-examples-scroll"),
-      );
-    });
-  assert.ok(compactLayout, "compact layouts must replace the sticky story");
+    .find(({ breakpoint }) => breakpoint === 900);
+  assert.ok(compactLayout, "compact layouts must define the mobile story");
   const mobileCss = compactLayout.css;
   const mobileScroll = cssBlock(mobileCss, ".intro-examples-scroll");
-  if (/display:\s*none/.test(mobileScroll)) {
-    const mobileCases = cssBlock(mobileCss, ".intro-example-mobile-cases");
-    assert.match(mobileCases, /display:\s*(?:block|flex|grid)/);
-  } else {
-    const mobileRail = cssBlock(mobileCss, ".intro-example-stage-rail");
-    const mobileSteps = cssBlock(mobileCss, ".intro-example-steps");
-    const mobileStep = cssBlock(mobileCss, ".intro-example-step");
-    assert.match(mobileRail, /position:\s*(?:relative|static)/);
-    assert.match(mobileRail, /top:\s*auto/);
-    assert.doesNotMatch(mobileSteps, /margin\s*:\s*-/);
-    assert.match(mobileStep, /min-height:\s*auto/);
-  }
+  assert.match(mobileScroll, /display:\s*block/);
+  const mobileRail = cssBlock(mobileCss, ".intro-example-stage-rail");
+  const mobileSteps = cssBlock(mobileCss, ".intro-example-steps");
+  const mobileLayer = cssBlock(mobileCss, ".intro-example-stage-layer,");
+  assert.match(mobileRail, /position:\s*relative/);
+  assert.match(mobileRail, /top:\s*auto/);
+  assert.match(mobileSteps, /display:\s*none/);
+  assert.match(mobileLayer, /opacity:\s*0/);
+  assert.match(mobileLayer, /transform:\s*translate3d/);
+  assert.match(mobileLayer, /transition:[^;]*opacity[^;]*transform/);
+  assert.match(mobileCss, /\.intro-example-stage-layer\.is-revealed\s*\{/);
 
   assert.doesNotMatch(
     exampleCss,
     /\.intro-example-step(?:\.is-active)? button::after/,
   );
-  const stepCardCss = [
+  const stepCopyCss = [
     cssBlock(exampleCss, ".intro-example-step button"),
     cssBlock(exampleCss, ".intro-example-step.is-active button"),
   ].join("\n");
-  assert.match(stepCardCss, /box-shadow\s*:/);
+  assert.doesNotMatch(stepCopyCss, /box-shadow|background-color|border-color|filter\s*:/);
+  assert.match(stepCopyCss, /transition:[^;]*opacity[^;]*transform/);
 
   assert.match(source, /new window\.IntersectionObserver/);
-  assert.match(
-    source,
-    new RegExp(
-      `matchMedia\\("\\(min-width: ${compactLayout.breakpoint + 1}px\\)"\\)`
-        + "[\\s\\S]*?const connectObserver"
-        + "[\\s\\S]*?if \\(!desktopMedia\\.matches\\) \\{"
-        + "[\\s\\S]*?setActiveBeat\\(0\\)"
-        + "[\\s\\S]*?return;"
-        + "[\\s\\S]*?desktopMedia\\.addEventListener\\(\"change\", connectObserver\\)"
-        + "[\\s\\S]*?desktopMedia\\.removeEventListener\\(\"change\", connectObserver\\)",
-    ),
-  );
-  assert.match(source, /className="intro-example-mobile-cases"/);
-  assert.match(source, /observer\?\.disconnect\(\)/);
+  assert.match(source, /matchMedia\("\(min-width: 901px\)"\)/);
+  assert.match(source, /window\.addEventListener\("scroll", requestRender, \{ passive: true \}\)/);
+  assert.match(source, /window\.requestAnimationFrame\(renderDesktopStory\)/);
+  assert.match(source, /window\.cancelAnimationFrame\(frame\)/);
+  assert.match(source, /new window\.ResizeObserver/);
+  assert.match(source, /classList\.add\("is-revealed"\)/);
+  assert.match(source, /trackObserver\.disconnect\(\)/);
+  assert.match(source, /revealObserver\.disconnect\(\)/);
+  assert.doesNotMatch(source, /useState|setActiveBeat/);
   assert.doesNotMatch(source, /wheel|preventDefault\(\)/);
   assert.match(introSource, /heroVisible/);
   assert.match(introSource, /requestAnimationFrame/);

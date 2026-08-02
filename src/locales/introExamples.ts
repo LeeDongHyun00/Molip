@@ -2,6 +2,31 @@ import type { MessageSegment } from "./types";
 
 export const introExampleMessages: MessageSegment = {
   en: {
+    "ChatGPT에서 계획하고": "Plan in ChatGPT",
+    "Molip에서 오늘 시작해요": "Start today in Molip",
+    "준비 중인 연결 사용 예시": "A preview of the connection now in development",
+    "Molip 로드맵 결과": "Molip roadmap result",
+    "5단계 15개 할 일": "5 stages and 15 tasks",
+    "3단계 15개 할 일": "3 stages and 15 tasks",
+    "Molip에서 열기": "Open in Molip",
+    "ChatGPT에서 이사 로드맵 만들기": "Create a moving roadmap in ChatGPT",
+    "ChatGPT에서 자격증 로드맵 만들기": "Create a certification roadmap in ChatGPT",
+    "1주일 뒤에 이사해 혼자 준비할 수 있도록 빠뜨리는 일 없이 계획해줘":
+      "I am moving in one week so make a complete plan I can prepare on my own",
+    "3주 뒤 XX 자격증 시험에 합격할 수 있도록 공부 로드맵을 만들어줘":
+      "Create a study roadmap so I can pass my XX certification exam in three weeks",
+    "좋아요 이사 당일까지 필요한 일을 순서대로 나눴어요":
+      "Great I organized everything you need in order through moving day",
+    "좋아요 남은 21일을 진단 학습 실전으로 나눴어요":
+      "Great I divided the remaining 21 days into assessment learning and practice",
+    "1주일 뒤 이사를 빠뜨림 없이 준비할 계획을 만들어줘":
+      "Make a complete plan for my move in one week",
+    "다섯 단계의 이사 계획이 오늘 할 일로 이어져요":
+      "A five-stage moving plan flows into what to do today",
+    "3주 뒤 자격증 시험에 합격할 공부 계획을 만들어줘":
+      "Make a study plan for my certification exam in three weeks",
+    "세 주의 공부 계획이 오늘 할 일로 이어져요":
+      "A three-week study plan flows into what to do today",
     "GPT 연결 미리보기": "GPT connection preview",
     "목표를 말하면": "Describe the goal",
     "오늘 할 일까지": "See what to do today",
@@ -84,6 +109,31 @@ export const introExampleMessages: MessageSegment = {
     "내 로드맵 시작하기": "Start my roadmap",
   },
   ja: {
+    "ChatGPT에서 계획하고": "ChatGPTで計画して",
+    "Molip에서 오늘 시작해요": "Molipで今日から始める",
+    "준비 중인 연결 사용 예시": "準備中の連携の使用イメージ",
+    "Molip 로드맵 결과": "Molipロードマップの結果",
+    "5단계 15개 할 일": "5段階 15件のタスク",
+    "3단계 15개 할 일": "3段階 15件のタスク",
+    "Molip에서 열기": "Molipで開く",
+    "ChatGPT에서 이사 로드맵 만들기": "ChatGPTで引っ越しロードマップを作る",
+    "ChatGPT에서 자격증 로드맵 만들기": "ChatGPTで資格ロードマップを作る",
+    "1주일 뒤에 이사해 혼자 준비할 수 있도록 빠뜨리는 일 없이 계획해줘":
+      "1週間後に引っ越すので一人で準備できるよう漏れなく計画して",
+    "3주 뒤 XX 자격증 시험에 합격할 수 있도록 공부 로드맵을 만들어줘":
+      "3週間後のXX資格試験に合格できる学習ロードマップを作って",
+    "좋아요 이사 당일까지 필요한 일을 순서대로 나눴어요":
+      "引っ越し当日までに必要なことを順番に分けました",
+    "좋아요 남은 21일을 진단 학습 실전으로 나눴어요":
+      "残り21日を診断と学習と実践に分けました",
+    "1주일 뒤 이사를 빠뜨림 없이 준비할 계획을 만들어줘":
+      "1週間後の引っ越しを漏れなく準備する計画を作って",
+    "다섯 단계의 이사 계획이 오늘 할 일로 이어져요":
+      "5段階の引っ越し計画が今日のタスクにつながる",
+    "3주 뒤 자격증 시험에 합격할 공부 계획을 만들어줘":
+      "3週間後の資格試験に合格する学習計画を作って",
+    "세 주의 공부 계획이 오늘 할 일로 이어져요":
+      "3週間の学習計画が今日のタスクにつながる",
     "GPT 연결 미리보기": "GPT連携プレビュー",
     "목표를 말하면": "目標を伝えると",
     "오늘 할 일까지": "今日やることまで",
@@ -166,6 +216,31 @@ export const introExampleMessages: MessageSegment = {
     "내 로드맵 시작하기": "自分のロードマップを始める",
   },
   "zh-CN": {
+    "ChatGPT에서 계획하고": "在ChatGPT中规划",
+    "Molip에서 오늘 시작해요": "在Molip中从今天开始",
+    "준비 중인 연결 사용 예시": "正在开发的连接使用预览",
+    "Molip 로드맵 결과": "Molip路线图结果",
+    "5단계 15개 할 일": "5个阶段 15项任务",
+    "3단계 15개 할 일": "3个阶段 15项任务",
+    "Molip에서 열기": "在Molip中打开",
+    "ChatGPT에서 이사 로드맵 만들기": "在ChatGPT中创建搬家路线图",
+    "ChatGPT에서 자격증 로드맵 만들기": "在ChatGPT中创建资格考试路线图",
+    "1주일 뒤에 이사해 혼자 준비할 수 있도록 빠뜨리는 일 없이 계획해줘":
+      "我一周后搬家请制定一份可以独自准备且不遗漏事项的计划",
+    "3주 뒤 XX 자격증 시험에 합격할 수 있도록 공부 로드맵을 만들어줘":
+      "请制定学习路线图让我通过三周后的XX资格考试",
+    "좋아요 이사 당일까지 필요한 일을 순서대로 나눴어요":
+      "好的我已按顺序整理好搬家当天前需要完成的事项",
+    "좋아요 남은 21일을 진단 학습 실전으로 나눴어요":
+      "好的我已将剩余21天分为诊断学习和实战",
+    "1주일 뒤 이사를 빠뜨림 없이 준비할 계획을 만들어줘":
+      "请制定一份不遗漏事项的一周搬家准备计划",
+    "다섯 단계의 이사 계획이 오늘 할 일로 이어져요":
+      "五阶段搬家计划会衔接到今天的任务",
+    "3주 뒤 자격증 시험에 합격할 공부 계획을 만들어줘":
+      "请制定通过三周后资格考试的学习计划",
+    "세 주의 공부 계획이 오늘 할 일로 이어져요":
+      "三周学习计划会衔接到今天的任务",
     "GPT 연결 미리보기": "GPT连接预览",
     "목표를 말하면": "说出目标",
     "오늘 할 일까지": "看到今天该做什么",
