@@ -236,6 +236,46 @@ export const legalMessages: MessageSegment = {
     "네 언어 문서는 같은 의미로 관리합니다. 해석 차이가 있으면 한국어본을 참고하되, 그로 인해 적용 법률상 이용자의 권리가 제한되지는 않습니다. 중국어 문서 제공은 중국 본토에서의 별도 출시를 의미하지 않습니다.":
       "We maintain the four language versions with the same meaning. The Korean version may be consulted if interpretations differ, but this does not limit rights under applicable law. Providing Chinese documents does not represent a separate launch in mainland China.",
     "개인정보 처리방침 보기": "View Privacy Policy",
+    "고객지원 · 몰입": "Support · Molip",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
+      "Learn how to get support for the Molip web service and Molip Roadmap plugin.",
+    "고객지원": "Support",
+    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmap plugin",
+    "Molip Roadmap 조항 시행일": "Effective date for the Molip Roadmap terms",
+    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
+      "Molip Roadmap is a skills-only plugin that runs inside ChatGPT. The plugin does not operate an MCP server or any other external Molip processing server.",
+    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molip does not receive the prompts or resources users provide to the plugin in ChatGPT, or the roadmaps and Todo lists it generates.",
+    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "Within ChatGPT, content the user explicitly provides is used only to create the requested roadmap and Todo list.",
+    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "Because Molip does not receive plugin inputs or outputs, Molip does not disclose them to third parties or retain them.",
+    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "ChatGPT processing and retention are governed by OpenAI's applicable terms, privacy policy, user settings, and data controls. Users choose what to share and may stop using or remove the plugin.",
+    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "Send plugin privacy questions to the support email. Do not send passwords, authentication codes, API keys, or unnecessary sensitive information.",
+    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
+      ". These Terms apply to the Molip web service and the published Molip Roadmap plugin.",
+    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "The current Molip web app is free and provides no payment feature. If paid features are introduced, no charge will be made before the user agrees to the price and conditions.",
+    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmap plugin",
+    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "Molip Roadmap is a skills-only planning aid that creates draft plans from user input in ChatGPT. It does not save tasks to a Molip account, create reminders or calendar events, or access external accounts. Generated plans are not professional medical, legal, financial, or other advice and must be reviewed by the user for accuracy and suitability. OpenAI's applicable terms and policies also govern use of the plugin.",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "We accept requests for help, bug reports, and privacy or terms questions about the Molip web service and Molip Roadmap plugin.",
+    "1. 연락 방법": "1. Contact",
+    "2. 지원 범위": "2. Support scope",
+    "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
+      "Registration, accounts, tasks, and focus features in the Molip web service",
+    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
+      "Installation, usage, and result errors for the Molip Roadmap plugin",
+    "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
+      "Privacy-rights requests and questions about the Privacy Policy or Terms",
+    "접근성 문제, 보안 우려와 서비스 오류 제보":
+      "Accessibility issues, security concerns, and service bug reports",
+    "3. 안전하게 문의하기": "3. Contact us safely",
+    "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
+      "Send the product name, environment, time of occurrence, steps to reproduce, and a screen description with sensitive information removed. Do not send passwords, one-time authentication codes, API keys, payment information, government ID numbers, or full ChatGPT conversations. We review inquiries and respond where reasonably possible.",
     "본문으로 건너뛰기": "Skip to main content",
   },
   ja: {
@@ -468,6 +508,46 @@ export const legalMessages: MessageSegment = {
     "네 언어 문서는 같은 의미로 관리합니다. 해석 차이가 있으면 한국어본을 참고하되, 그로 인해 적용 법률상 이용자의 권리가 제한되지는 않습니다. 중국어 문서 제공은 중국 본토에서의 별도 출시를 의미하지 않습니다.":
       "4言語の文書は同じ意味になるよう管理します。解釈に差がある場合は韓国語版を参照しますが、適用法上の利用者の権利を制限しません。中国語文書の提供は、中国本土での別途リリースを意味しません。",
     "개인정보 처리방침 보기": "プライバシーポリシーを見る",
+    "고객지원 · 몰입": "サポート · Molip",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
+      "MolipのWebサービスとMolip Roadmapプラグインのサポート方法をご案内します。",
+    "고객지원": "サポート",
+    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmapプラグイン",
+    "Molip Roadmap 조항 시행일": "Molip Roadmap条項の施行日",
+    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
+      "Molip RoadmapはChatGPT内で動作するskills-onlyプラグインです。このプラグインはMCPサーバーその他のMolip外部処理サーバーを運営しません。",
+    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molipは、利用者がChatGPTでプラグインに提供するプロンプトや資料、生成されたロードマップやTodoリストを受信しません。",
+    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "ChatGPT内で利用者が明示的に提供した内容は、依頼されたロードマップとTodoリストを作成する目的にのみ使用されます。",
+    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "Molipはプラグインの入力と出力を受信しないため、第三者への提供や保存を行いません。",
+    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "ChatGPTでの処理と保存には、OpenAIの適用される規約、プライバシーポリシー、利用者設定、データ管理が適用されます。利用者は共有内容を選択し、プラグインの利用を停止または削除できます。",
+    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "プラグインのプライバシーに関するお問い合わせはサポートメールで受け付けます。パスワード、認証コード、APIキー、不要な機微情報は送信しないでください。",
+    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
+      "です。本規約はMolipのWebサービスおよび公開されたMolip Roadmapプラグインに適用されます。",
+    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "現在のMolip Webアプリは無料で、決済機能を提供していません。有料機能を導入する場合、価格と条件への同意前に請求することはありません。",
+    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmapプラグイン",
+    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "Molip Roadmapは、ChatGPTで利用者の入力に基づく計画案を作成するskills-onlyの補助ツールです。Molipアカウントへのタスク保存、通知やカレンダー予定の作成、外部アカウントへのアクセスは行いません。生成された計画は医療・法律・金融その他の専門助言ではなく、利用者が正確性と適合性を確認して使用する必要があります。プラグインの利用にはOpenAIの適用される規約とポリシーも適用されます。",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "MolipのWebサービスとMolip Roadmapプラグインに関するサポート、バグ報告、プライバシーおよび規約の問い合わせを受け付けます。",
+    "1. 연락 방법": "1. 連絡方法",
+    "2. 지원 범위": "2. サポート範囲",
+    "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
+      "Molip Webサービスの登録、アカウント、タスク、集中機能",
+    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
+      "Molip Roadmapプラグインのインストール、利用方法、結果の不具合",
+    "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
+      "個人情報の権利請求、プライバシーポリシーおよび利用規約の問い合わせ",
+    "접근성 문제, 보안 우려와 서비스 오류 제보":
+      "アクセシビリティ問題、セキュリティ上の懸念、サービス不具合の報告",
+    "3. 안전하게 문의하기": "3. 安全な問い合わせ方法",
+    "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
+      "製品名、利用環境、発生時刻、再現手順、機微情報を除いた画面説明をお送りください。パスワード、ワンタイム認証コード、APIキー、決済情報、公的身分証番号、ChatGPTの会話全文は送信しないでください。内容を確認し、可能な範囲で回答します。",
     "본문으로 건너뛰기": "本文へスキップ",
   },
   "zh-CN": {
@@ -697,6 +777,46 @@ export const legalMessages: MessageSegment = {
     "네 언어 문서는 같은 의미로 관리합니다. 해석 차이가 있으면 한국어본을 참고하되, 그로 인해 적용 법률상 이용자의 권리가 제한되지는 않습니다. 중국어 문서 제공은 중국 본토에서의 별도 출시를 의미하지 않습니다.":
       "四种语言文件保持含义一致。如有解释差异，可参考韩语版本，但不因此限制适用法律赋予用户的权利。提供中文文件不代表在中国大陆单独上线。",
     "개인정보 처리방침 보기": "查看隐私政策",
+    "고객지원 · 몰입": "支持 · Molip",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.":
+      "说明如何获得Molip Web服务和Molip Roadmap插件的支持。",
+    "고객지원": "支持",
+    "6-1. Molip Roadmap 플러그인": "6-1. Molip Roadmap插件",
+    "Molip Roadmap 조항 시행일": "Molip Roadmap条款生效日期",
+    "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.":
+      "Molip Roadmap是在ChatGPT内运行的skills-only插件。该插件不运营MCP服务器或其他Molip外部处理服务器。",
+    "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.":
+      "Molip不会接收用户在ChatGPT中向插件提供的提示词、资料或生成的路线图与待办清单。",
+    "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.":
+      "在ChatGPT内，用户明确提供的内容仅用于生成所请求的路线图和待办清单。",
+    "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.":
+      "由于Molip不接收插件输入或输出，因此不会向第三方提供或保存这些内容。",
+    "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.":
+      "ChatGPT的处理与保存受OpenAI适用条款、隐私政策、用户设置和数据控制约束。用户可选择分享内容，并可停止使用或移除插件。",
+    "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.":
+      "插件隐私问题请发送至客服邮箱。请勿发送密码、验证码、API密钥或不必要的敏感信息。",
+    "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.":
+      "。本条款适用于Molip Web服务和已公开的Molip Roadmap插件。",
+    "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.":
+      "当前Molip Web应用免费且不提供支付功能。如引入付费功能，在用户同意价格和条件前不会收费。",
+    "2-1. Molip Roadmap 플러그인": "2-1. Molip Roadmap插件",
+    "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.":
+      "Molip Roadmap是在ChatGPT中根据用户输入生成计划草案的skills-only辅助工具。它不会把任务保存到Molip账户，不会创建提醒或日历事件，也不会访问外部账户。生成的计划不构成医疗、法律、金融或其他专业建议，用户应在使用前审查其准确性和适用性。插件使用还受OpenAI适用条款和政策约束。",
+    "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.":
+      "我们受理Molip Web服务和Molip Roadmap插件的帮助请求、错误报告以及隐私和条款咨询。",
+    "1. 연락 방법": "1. 联系方式",
+    "2. 지원 범위": "2. 支持范围",
+    "몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능":
+      "Molip Web服务的注册、账户、待办和专注功能",
+    "Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류":
+      "Molip Roadmap插件的安装、使用方法和结果错误",
+    "개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의":
+      "个人信息权利请求以及隐私政策和使用条款咨询",
+    "접근성 문제, 보안 우려와 서비스 오류 제보":
+      "无障碍问题、安全疑虑和服务错误报告",
+    "3. 안전하게 문의하기": "3. 安全咨询",
+    "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.":
+      "请提供产品名称、使用环境、发生时间、复现步骤，以及已移除敏感信息的页面说明。请勿发送密码、一次性验证码、API密钥、支付信息、身份证件号码或完整ChatGPT对话。我们会审核咨询并在合理可行范围内回复。",
     "본문으로 건너뛰기": "跳到主要内容",
   },
 };

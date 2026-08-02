@@ -22,6 +22,8 @@ test("legal route resolver accepts canonical and trailing-slash paths", async ()
     assert.equal(resolveLegalPage("/privacy/"), "privacy");
     assert.equal(resolveLegalPage("/terms"), "terms");
     assert.equal(resolveLegalPage("/terms///"), "terms");
+    assert.equal(resolveLegalPage("/support"), "support");
+    assert.equal(resolveLegalPage("/support/"), "support");
     assert.equal(resolveLegalPage("/"), null);
     assert.equal(resolveLegalPage("/unknown"), null);
     assert.equal(resolveLegalPage("/Privacy"), null);
@@ -45,7 +47,7 @@ test("Vercel sends direct legal-page requests through the SPA entry", async () =
   assert.equal(config.cleanUrls, undefined);
 });
 
-test("privacy and terms pages render complete documents in all supported languages", async () => {
+test("privacy, terms, and support pages render complete documents in all supported languages", async () => {
   const vite = await createServer({
     appType: "custom",
     logLevel: "silent",
@@ -64,6 +66,8 @@ test("privacy and terms pages render complete documents in all supported languag
         privacyRetention: "보유 및 파기 기간",
         termsTitle: "서비스 이용약관",
         termsTimer: "타이머와 알림 설정의 한계",
+        supportTitle: "고객지원",
+        pluginHeading: "Molip Roadmap 플러그인",
         languageLabel: "문서 언어 선택",
         metaTitle: "개인정보 처리방침 · 몰입",
         fingerprint: "일방향 요청 지문\\(해시\\)",
@@ -76,6 +80,8 @@ test("privacy and terms pages render complete documents in all supported languag
         privacyRetention: "Retention and deletion",
         termsTitle: "Terms of Service",
         termsTimer: "Timer and reminder-setting limitations",
+        supportTitle: "Support",
+        pluginHeading: "Molip Roadmap plugin",
         languageLabel: "Select document language",
         metaTitle: "Privacy Policy · Molip",
         fingerprint: "one-way request fingerprint \\(hash\\)",
@@ -89,6 +95,8 @@ test("privacy and terms pages render complete documents in all supported languag
         privacyRetention: "保存・削除期間",
         termsTitle: "サービス利用規約",
         termsTimer: "タイマーと通知設定の制限",
+        supportTitle: "サポート",
+        pluginHeading: "Molip Roadmapプラグイン",
         languageLabel: "文書の言語を選択",
         metaTitle: "プライバシーポリシー · Molip",
         fingerprint: "一方向のリクエストフィンガープリント（ハッシュ）",
@@ -102,6 +110,8 @@ test("privacy and terms pages render complete documents in all supported languag
         privacyRetention: "保存与删除期限",
         termsTitle: "服务条款",
         termsTimer: "计时器与提醒设置的限制",
+        supportTitle: "支持",
+        pluginHeading: "Molip Roadmap插件",
         languageLabel: "选择文件语言",
         metaTitle: "隐私政策 · Molip",
         fingerprint: "单向请求指纹（哈希）",
@@ -123,8 +133,15 @@ test("privacy and terms pages render complete documents in all supported languag
           locale: item.locale,
         }),
       );
+      const support = renderToStaticMarkup(
+        React.createElement(LegalPage, {
+          kind: "support",
+          locale: item.locale,
+        }),
+      );
       const privacyMeta = getLegalPageMeta("privacy", item.locale);
       const termsMeta = getLegalPageMeta("terms", item.locale);
+      const supportMeta = getLegalPageMeta("support", item.locale);
 
       assert.match(
         privacy,
@@ -139,8 +156,14 @@ test("privacy and terms pages render complete documents in all supported languag
         new RegExp(`<h1 id="terms-title">${item.termsTitle}</h1>`),
       );
       assert.match(terms, new RegExp(item.termsTimer));
+      assert.match(privacy, new RegExp(item.pluginHeading));
+      assert.match(terms, new RegExp(item.pluginHeading));
+      assert.match(
+        support,
+        new RegExp(`<h1 id="support-title">${item.supportTitle}</h1>`),
+      );
 
-      for (const markup of [privacy, terms]) {
+      for (const markup of [privacy, terms, support]) {
         assert.match(markup, /<main class="legal-page" id="main-content"/);
         assert.match(
           markup,
@@ -176,6 +199,8 @@ test("privacy and terms pages render complete documents in all supported languag
 
       assert.match(privacy, /href="\/terms"/);
       assert.match(terms, /href="\/privacy"/);
+      assert.match(support, /href="\/privacy"/);
+      assert.match(support, /href="\/terms"/);
       assert.equal(
         privacy.match(
           /class="legal-table-wrap" role="region" aria-labelledby="privacy-(?:data|retention|processors)" tabindex="0"/g,
@@ -186,6 +211,8 @@ test("privacy and terms pages render complete documents in all supported languag
       assert.ok(privacyMeta.description.length > 20);
       assert.ok(termsMeta.title.length > 10);
       assert.ok(termsMeta.description.length > 20);
+      assert.ok(supportMeta.title.length > 8);
+      assert.ok(supportMeta.description.length > 20);
     }
   } finally {
     await vite.close();

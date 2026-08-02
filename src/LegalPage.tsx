@@ -15,12 +15,13 @@ import {
 import { legalMessages } from "./locales/legal";
 import { currentLegalVersion } from "./legal";
 
-export type LegalPageKind = "privacy" | "terms";
+export type LegalPageKind = "privacy" | "terms" | "support";
 
 export { currentLegalVersion };
 const operatorName = "이동현";
 const contactEmail = "molipmain@gmail.com";
 const serviceDomain = "https://www.molip.app";
+const pluginLegalVersion = "2026-08-02";
 const LegalLocaleOverride = createContext<SupportedLocale | null>(null);
 
 function legalTranslate(locale: SupportedLocale, source: string): string {
@@ -49,25 +50,35 @@ export function getLegalPageMeta(
   locale: SupportedLocale,
 ): { title: string; description: string } {
   const translate = (source: string) => legalTranslate(locale, source);
-  return kind === "privacy"
-    ? {
-        title: translate("개인정보 처리방침 · 몰입"),
-        description: translate(
-          "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.",
-        ),
-      }
-    : {
-        title: translate("서비스 이용약관 · 몰입"),
-        description: translate(
-          "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.",
-        ),
-      };
+  if (kind === "privacy") {
+    return {
+      title: translate("개인정보 처리방침 · 몰입"),
+      description: translate(
+        "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.",
+      ),
+    };
+  }
+  if (kind === "terms") {
+    return {
+      title: translate("서비스 이용약관 · 몰입"),
+      description: translate(
+        "몰입 무료 서비스의 이용 조건과 운영 원칙을 안내합니다.",
+      ),
+    };
+  }
+  return {
+    title: translate("고객지원 · 몰입"),
+    description: translate(
+      "몰입 웹 서비스와 Molip Roadmap 플러그인의 지원 방법을 안내합니다.",
+    ),
+  };
 }
 
 export function resolveLegalPage(pathname: string): LegalPageKind | null {
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   if (normalizedPath === "/privacy") return "privacy";
   if (normalizedPath === "/terms") return "terms";
+  if (normalizedPath === "/support") return "support";
   return null;
 }
 
@@ -101,6 +112,12 @@ function LegalHeader({ active }: { active: LegalPageKind }) {
             aria-current={active === "terms" ? "page" : undefined}
           >
             {translate("이용약관")}
+          </a>
+          <a
+            href="/support"
+            aria-current={active === "support" ? "page" : undefined}
+          >
+            {translate("고객지원")}
           </a>
         </nav>
         <label className="legal-language">
@@ -143,20 +160,20 @@ function LegalFooter() {
   );
 }
 
-function DocumentMeta() {
+function DocumentMeta({ version = currentLegalVersion }: { version?: string }) {
   const { t: translate } = useLegalI18n();
   return (
     <dl className="legal-document-meta">
       <div>
         <dt>{translate("최종 수정일")}</dt>
         <dd>
-          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
+          <time dateTime={version}>{version}</time>
         </dd>
       </div>
       <div>
         <dt>{translate("시행일")}</dt>
         <dd>
-          <time dateTime={currentLegalVersion}>{currentLegalVersion}</time>
+          <time dateTime={version}>{version}</time>
         </dd>
       </div>
     </dl>
@@ -488,6 +505,48 @@ function PrivacyPolicy() {
         </p>
       </section>
 
+      <section aria-labelledby="privacy-roadmap-plugin">
+        <h2 id="privacy-roadmap-plugin">
+          {translate("6-1. Molip Roadmap 플러그인")}
+        </h2>
+        <p>
+          {translate(
+            "Molip Roadmap은 ChatGPT 안에서 동작하는 skills-only 플러그인입니다. 이 플러그인은 MCP 서버나 그 밖의 Molip 외부 처리 서버를 운영하지 않습니다.",
+          )}
+        </p>
+        <p className="legal-callout">
+          {translate("Molip Roadmap 조항 시행일")}: {" "}
+          <time dateTime={pluginLegalVersion}>{pluginLegalVersion}</time>
+        </p>
+        <ul>
+          <li>
+            {translate(
+              "Molip은 이용자가 ChatGPT에서 플러그인에 제공하는 프롬프트·자료 또는 생성된 로드맵과 할 일 목록을 수신하지 않습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "ChatGPT 안에서 이용자가 명시적으로 제공한 내용은 요청한 로드맵과 할 일 목록을 만드는 목적으로만 사용됩니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "Molip은 플러그인 입력과 출력을 수신하지 않으므로 이를 제3자에게 제공하거나 보관하지 않습니다.",
+            )}
+          </li>
+          <li>
+            {translate(
+              "ChatGPT의 처리와 보유에는 OpenAI의 적용되는 약관, 개인정보 처리방침, 이용자 설정과 데이터 제어가 적용됩니다. 이용자는 공유할 내용을 선택하고 플러그인 사용을 중단하거나 제거할 수 있습니다.",
+            )}
+          </li>
+        </ul>
+        <p>
+          {translate(
+            "플러그인 개인정보 문의는 고객지원 이메일로 접수합니다. 비밀번호, 인증 코드, API 키나 불필요한 민감정보를 보내지 마세요.",
+          )}
+        </p>
+      </section>
+
       <section aria-labelledby="privacy-device">
         <h2 id="privacy-device">
           {translate("7. 브라우저 저장 정보와 이용자 기기")}
@@ -581,7 +640,7 @@ function TermsOfService() {
           {" "}
           <a href={serviceDomain}>{serviceDomain}</a>
           {translate(
-            "입니다. 이 약관은 몰입 웹 서비스와 그 안에서 제공하는 기능에 적용됩니다.",
+            "입니다. 이 약관은 몰입 웹 서비스와 공개된 Molip Roadmap 플러그인에 적용됩니다.",
           )}
         </p>
       </section>
@@ -603,8 +662,23 @@ function TermsOfService() {
         </ul>
         <p>
           {translate(
-            "현재 서비스는 무료이며 결제나 AI 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.",
+            "현재 몰입 웹 앱은 무료이며 결제 기능을 제공하지 않습니다. 유료 기능을 도입하는 경우 가격과 조건에 동의받기 전에는 비용을 청구하지 않습니다.",
           )}
+        </p>
+      </section>
+
+      <section aria-labelledby="terms-roadmap-plugin">
+        <h2 id="terms-roadmap-plugin">
+          {translate("2-1. Molip Roadmap 플러그인")}
+        </h2>
+        <p>
+          {translate(
+            "Molip Roadmap은 ChatGPT에서 이용자의 입력을 바탕으로 계획 초안을 만드는 skills-only 보조 도구입니다. Molip 계정에 할 일을 저장하거나, 알림·캘린더 일정을 만들거나, 외부 계정에 접근하지 않습니다. 생성된 계획은 의료·법률·금융 등 전문 자문이 아니며 이용자가 정확성과 적합성을 검토한 뒤 사용해야 합니다. 플러그인 사용에는 OpenAI의 적용되는 약관과 정책도 함께 적용됩니다.",
+          )}
+        </p>
+        <p className="legal-callout">
+          {translate("Molip Roadmap 조항 시행일")}: {" "}
+          <time dateTime={pluginLegalVersion}>{pluginLegalVersion}</time>
         </p>
       </section>
 
@@ -747,6 +821,74 @@ function TermsOfService() {
   );
 }
 
+function SupportPage() {
+  const { t: translate } = useLegalI18n();
+  return (
+    <article className="legal-document" aria-labelledby="support-title">
+      <header className="legal-document-heading">
+        <p>Support</p>
+        <h1 id="support-title">{translate("고객지원")}</h1>
+        <p>
+          {translate(
+            "몰입 웹 서비스와 Molip Roadmap 플러그인에 관한 도움, 오류 제보, 개인정보와 약관 문의를 접수합니다.",
+          )}
+        </p>
+        <DocumentMeta version={pluginLegalVersion} />
+      </header>
+
+      <section aria-labelledby="support-contact">
+        <h2 id="support-contact">{translate("1. 연락 방법")}</h2>
+        <dl className="legal-facts">
+          <div>
+            <dt>{translate("운영자")}</dt>
+            <dd>{operatorName}</dd>
+          </div>
+          <div>
+            <dt>{translate("고객지원 이메일")}</dt>
+            <dd>
+              <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
+            </dd>
+          </div>
+          <div>
+            <dt>{translate("공식 서비스")}</dt>
+            <dd>
+              <a href={serviceDomain}>{serviceDomain}</a>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="support-scope">
+        <h2 id="support-scope">{translate("2. 지원 범위")}</h2>
+        <ul>
+          <li>{translate("몰입 웹 서비스의 가입, 계정, 할 일과 집중 기능")}</li>
+          <li>{translate("Molip Roadmap 플러그인의 설치, 사용 방법과 결과 오류")}</li>
+          <li>{translate("개인정보 권리 요청, 개인정보 처리방침과 이용약관 문의")}</li>
+          <li>{translate("접근성 문제, 보안 우려와 서비스 오류 제보")}</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="support-safe-reporting">
+        <h2 id="support-safe-reporting">{translate("3. 안전하게 문의하기")}</h2>
+        <p>
+          {translate(
+            "제품 이름, 사용 환경, 발생 시각, 문제를 재현하는 단계와 민감정보를 제거한 화면 설명을 보내 주세요. 비밀번호, 일회용 인증 코드, API 키, 결제 정보, 신분증 번호 또는 전체 ChatGPT 대화 내용을 보내지 마세요. 문의는 확인 후 가능한 범위에서 답변합니다.",
+          )}
+        </p>
+      </section>
+
+      <nav
+        className="legal-next-document"
+        aria-label={translate("다른 법적 문서")}
+      >
+        <span>{translate("함께 확인해 주세요")}</span>
+        <a href="/privacy">{translate("개인정보 처리방침")}</a>
+        <a href="/terms">{translate("이용약관")}</a>
+      </nav>
+    </article>
+  );
+}
+
 function LegalPageContent({ kind }: { kind: LegalPageKind }) {
   const { locale, t: translate } = useLegalI18n();
 
@@ -761,7 +903,11 @@ function LegalPageContent({ kind }: { kind: LegalPageKind }) {
       </a>
       <LegalHeader active={kind} />
       <main className="legal-page" id="main-content" tabIndex={-1}>
-        {kind === "privacy" ? <PrivacyPolicy /> : <TermsOfService />}
+        {kind === "privacy"
+          ? <PrivacyPolicy />
+          : kind === "terms"
+            ? <TermsOfService />
+            : <SupportPage />}
       </main>
       <LegalFooter />
     </div>
