@@ -236,7 +236,7 @@ function ProductScene({ kind }: { kind: StoryCase }) {
 }
 
 export function IntroRoadmapExamples({ onContinue }: { onContinue(): void }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const stepElements = useRef<Array<HTMLDivElement | null>>([]);
   const layerElements = useRef<Array<HTMLDivElement | null>>([]);
@@ -399,7 +399,11 @@ export function IntroRoadmapExamples({ onContinue }: { onContinue(): void }) {
   };
 
   return (
-    <section id="roadmap-examples" className="intro-examples" aria-labelledby="intro-examples-title">
+    <section
+      id="roadmap-examples"
+      className={`intro-examples locale-${locale}`}
+      aria-labelledby="intro-examples-title"
+    >
       <header className="intro-examples-heading">
         <span className="intro-examples-kicker" aria-label="ChatGPT">
           <OpenAiMark />

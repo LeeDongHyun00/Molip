@@ -155,6 +155,70 @@
   word-break: keep-all;
 }
 
+/* CJK copy should break at natural character boundaries. The story used to
+   inherit keep-all from the Korean layout, which made Japanese and Chinese
+   prompts stretch past their visual columns instead of reflowing gracefully. */
+.intro-examples.locale-ja,
+.intro-examples.locale-zh-CN {
+  --intro-cjk-tracking: -0.028em;
+  line-break: strict;
+}
+
+.intro-examples.locale-zh-CN {
+  line-break: auto;
+}
+
+.intro-examples.locale-ja .intro-examples-heading h2,
+.intro-examples.locale-zh-CN .intro-examples-heading h2,
+.intro-examples.locale-ja .intro-example-step button strong,
+.intro-examples.locale-zh-CN .intro-example-step button strong {
+  word-break: normal;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  letter-spacing: var(--intro-cjk-tracking);
+}
+
+.intro-examples.locale-ja .intro-examples-heading h2,
+.intro-examples.locale-zh-CN .intro-examples-heading h2 {
+  line-height: 1.04;
+}
+
+.intro-examples.locale-ja .intro-example-step button strong,
+.intro-examples.locale-zh-CN .intro-example-step button strong {
+  line-height: 1.24;
+}
+
+.intro-examples.locale-ja .intro-chatgpt-user,
+.intro-examples.locale-zh-CN .intro-chatgpt-user,
+.intro-examples.locale-ja .intro-chatgpt-answer > div > p,
+.intro-examples.locale-zh-CN .intro-chatgpt-answer > div > p,
+.intro-examples.locale-ja .intro-chatgpt-tool > div h3,
+.intro-examples.locale-zh-CN .intro-chatgpt-tool > div h3,
+.intro-examples.locale-ja .intro-example-plan > header strong,
+.intro-examples.locale-zh-CN .intro-example-plan > header strong,
+.intro-examples.locale-ja .intro-examples-cta h2,
+.intro-examples.locale-zh-CN .intro-examples-cta h2 {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.intro-examples.locale-ja .intro-chatgpt-user,
+.intro-examples.locale-zh-CN .intro-chatgpt-user,
+.intro-examples.locale-ja .intro-chatgpt-answer > div > p,
+.intro-examples.locale-zh-CN .intro-chatgpt-answer > div > p {
+  line-break: inherit;
+}
+
+.intro-examples.locale-ja .intro-moving-path li > small,
+.intro-examples.locale-zh-CN .intro-moving-path li > small,
+.intro-examples.locale-ja .intro-example-task > strong,
+.intro-examples.locale-zh-CN .intro-example-task > strong {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .intro-example-stage-rail {
   position: sticky;
   z-index: 1;

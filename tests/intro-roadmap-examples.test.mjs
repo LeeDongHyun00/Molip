@@ -163,10 +163,16 @@ test("scroll storytelling is native, responsive, overlap-free, and motion-safe",
   assert.match(source, /window\.cancelAnimationFrame\(frame\)/);
   assert.match(source, /new window\.ResizeObserver/);
   assert.match(source, /classList\.add\("is-revealed"\)/);
+  assert.match(source, /locale-\$\{locale\}/);
   assert.match(source, /trackObserver\.disconnect\(\)/);
   assert.match(source, /revealObserver\.disconnect\(\)/);
   assert.doesNotMatch(source, /useState|setActiveBeat/);
   assert.doesNotMatch(source, /wheel|preventDefault\(\)/);
+  assert.match(exampleCss, /\.intro-examples\.locale-ja/);
+  assert.match(exampleCss, /\.intro-examples\.locale-zh-CN/);
+  assert.match(exampleCss, /word-break:\s*normal/);
+  assert.match(exampleCss, /line-break:\s*strict/);
+  assert.match(exampleCss, /line-break:\s*auto/);
   assert.match(introSource, /heroVisible/);
   assert.match(introSource, /requestAnimationFrame/);
 });
