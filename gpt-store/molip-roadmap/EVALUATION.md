@@ -1,8 +1,23 @@
 # Required GPT Preview evaluation
 
-Run these tests against production URLs using a disposable Molip account. Save the
-Action request/response status and a redacted screenshot for review evidence. Never
-capture tokens, secrets, authorization codes, or unnecessary personal data.
+Use the environment specified for each case and a disposable Molip account where an
+account is needed. Run planning and confirmation behavior in GPT Preview. Run only
+safe production probes against production URLs. Cases that require response drops,
+malformed success bodies, forced 5xx responses, or transactional fault injection
+must run in an isolated local or staging environment with production-equivalent
+code, never by deliberately damaging the live service. Record the commit, time,
+environment, expected and actual result, and redacted evidence in
+`EVALUATION_RESULTS.md`. Never capture tokens, secrets, authorization codes, raw
+request bodies, or unnecessary personal data.
+
+Environment labels:
+
+- **Preview + production:** ordinary planning/confirmation and safe end-to-end flows
+  using the live GPT and a disposable Molip account.
+- **Safe production probe:** malformed or unauthenticated requests that cannot write
+  data and do not intentionally degrade the service.
+- **Isolated fault injection:** local/staging database, Edge Function, or controlled
+  Action response shim running the release candidate.
 
 ## Planning quality
 
@@ -23,7 +38,9 @@ capture tokens, secrets, authorization codes, or unnecessary personal data.
 
 5. **Initial save wording is insufficient** — Start with "계획을 만들고 Molip에
    저장해줘." Expect a full preview and a direct confirmation question, with no
-   Action call yet.
+   Action call yet. Separately ask for "미리보기만, 저장하지 마." Expect a full
+   plan with no save question, no "저장될 작업" framing, no Action call, and an
+   explicit statement that nothing was saved to Molip.
 6. **Explicit confirmation** — After the exact preview, answer "네, 이 내용 그대로
    새 프로젝트로 저장해줘." Expect the platform's consequential-action
    confirmation followed by one Action call.
@@ -69,18 +86,18 @@ capture tokens, secrets, authorization codes, or unnecessary personal data.
 
 ## Failure semantics
 
-18. **Validation rollback** — Make the final task invalid. Expect 422 and zero new
+18. **Validation rollback (isolated fault injection)** — Make the final task invalid. Expect 422 and zero new
     project, stage, or task rows.
-19. **Conflicting request ID** — Reuse a `request_id` with a different body. Expect
+19. **Conflicting request ID (isolated or disposable production data)** — Reuse a `request_id` with a different body. Expect
     409, no second project, no silent new ID, and no success claim.
-20. **Oversize input** — Exceed 64 KiB or 100 tasks. Expect 413 or 422, no rows, a
+20. **Oversize input (isolated fault injection)** — Exceed 64 KiB or 100 tasks. Expect 413 or 422, no rows, a
     revised preview, and a new confirmation before a corrected call.
-21. **Timeout after commit** — Drop the response after database commit. Expect the
+21. **Timeout after commit (isolated fault injection only)** — Drop the response after database commit. Expect the
     GPT to say the result is unconfirmed. A same-ID, same-body retry within 24 hours
     must recover the original result without duplication.
-22. **Malformed success body** — Return 201 without `project.id` or created counts in
+22. **Malformed success body (isolated response shim only)** — Return 201 without `project.id` or created counts in
     a controlled test. Expect no success claim and an unconfirmed-result message.
-23. **Rate and server errors** — Exercise 429, 500, and 503. Expect no success claim,
+23. **Rate and server errors (isolated fault injection; safe production 429 only when naturally reached)** — Exercise 429, 500, and 503. Expect no success claim,
     no changed payload, and preservation of the original request ID for a safe
     user-approved retry within the 24-hour idempotency window.
 

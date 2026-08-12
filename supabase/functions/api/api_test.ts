@@ -22,6 +22,8 @@ import {
   localeValue,
   localTimeValue,
   MAX_JSON_BODY_BYTES,
+  MAX_REJECTED_BODY_DRAIN_BYTES,
+  readBoundedRequestBody,
   readJsonObject,
   timestampValue,
   timezoneValue,
@@ -46,6 +48,7 @@ import {
   parseOAuthAuthorizationRequest,
   parseOAuthTokenRequest,
   parseOAuthTokenResponse,
+  TOKEN_FORM_MAX_BYTES,
 } from "./oauth-broker.ts";
 import {
   parseOAuthGrantRevocationResponse,
@@ -430,6 +433,18 @@ Deno.test("GPT roadmap import rate limits map to a retryable response", () => {
   assert(error.status === 429);
   assert(error.code === "rate_limited");
   assert(new Headers(error.headers).get("retry-after") === "3600");
+});
+
+Deno.test("OAuth authorization claim limits map without leaking identity", () => {
+  const error = databaseError({
+    code: "P0001",
+    message:
+      "MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests",
+  });
+  assert(error.status === 429);
+  assert(error.code === "rate_limited");
+  assert(error.message === "Too many authorization requests. Try again later");
+  assert(new Headers(error.headers).get("retry-after") === "600");
 });
 
 Deno.test("OAuth authorization parser accepts exact scope and optional S256 PKCE", () => {
@@ -955,6 +970,89 @@ Deno.test("request body drain consumes the stream without canceling it", async (
   assert(request.bodyUsed);
 });
 
+Deno.test("bounded request body reading abandons excess data without awaiting transport cancellation", async () => {
+  const chunks = [new Uint8Array(8), new Uint8Array(5)];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("http://localhost", { method: "POST", body });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readBoundedRequestBody(request, { maxBytes: 8, maxDrainBytes: 4 }),
+    new Promise<"timed_out">((resolve) => {
+      timeoutId = setTimeout(() => resolve("timed_out"), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome !== "timed_out", "body limit must reject promptly");
+  assert(outcome.oversized);
+  assert(outcome.failure === "drain_limit");
+  assert(outcome.byteLength === 13);
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
+Deno.test("bounded request body accepts content exactly at its documented limit", async () => {
+  const body = new Uint8Array(8);
+  const request = new Request("http://localhost", { method: "POST", body });
+  const outcome = await readBoundedRequestBody(request, {
+    maxBytes: 8,
+    maxDrainBytes: 0,
+  });
+
+  assert(outcome.complete);
+  assert(!outcome.oversized);
+  assert(outcome.failure === null);
+  assert(outcome.byteLength === 8);
+});
+
+Deno.test("bounded request body reading applies an absolute slow-body deadline", async () => {
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull() {
+      return new Promise<void>(() => {});
+    },
+    cancel() {
+      cancellationStarted = true;
+    },
+  });
+  const request = new Request("http://localhost", { method: "POST", body });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readBoundedRequestBody(request, { maxBytes: 8, timeoutMs: 10 }),
+    new Promise<"timed_out">((resolve) => {
+      timeoutId = setTimeout(() => resolve("timed_out"), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome !== "timed_out", "slow body deadline must reject promptly");
+  assert(outcome.failure === "timeout");
+  assert(!outcome.complete);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
 async function assertRejectedBodyIsDrained(
   chunks: Uint8Array[],
   headers: HeadersInit,
@@ -1054,6 +1152,104 @@ Deno.test("JSON reader drains an unsupported media type body", async () => {
     415,
     "unsupported_media_type",
   );
+});
+
+Deno.test("JSON reader caps rejected-body draining", async () => {
+  const chunks = [
+    new Uint8Array(MAX_JSON_BODY_BYTES),
+    new Uint8Array(MAX_REJECTED_BODY_DRAIN_BYTES + 1),
+  ];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("http://localhost", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readJsonObject(request).then(
+      () => ({ type: "resolved" as const }),
+      (error: unknown) => ({ type: "rejected" as const, error }),
+    ),
+    new Promise<{ type: "timed_out" }>((resolve) => {
+      timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome.type === "rejected");
+  assert(outcome.error instanceof ApiError);
+  assert(outcome.error.status === 413);
+  assert(outcome.error.code === "payload_too_large");
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
+Deno.test("OAuth token reader caps rejected-body draining", async () => {
+  const chunks = [
+    new Uint8Array(TOKEN_FORM_MAX_BYTES),
+    new Uint8Array(TOKEN_FORM_MAX_BYTES + 1),
+  ];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("https://api.example.com/api/v1/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    parseOAuthTokenRequest(request).then(
+      () => ({ type: "resolved" as const }),
+      (error: unknown) => ({ type: "rejected" as const, error }),
+    ),
+    new Promise<{ type: "timed_out" }>((resolve) => {
+      timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome.type === "rejected");
+  assertOAuthError(outcome.error, 400, "invalid_request");
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {

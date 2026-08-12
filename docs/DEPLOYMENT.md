@@ -12,13 +12,15 @@ GitHub PR ──→ Web + Edge + Database + cross-device integration quality gat
 
 GitHub main HEAD
   └─ exact source로 미승격 Vercel deployment 준비
-       └─ Controlled Backend Release 수동 실행
+       └─ backend_handoff 수동 실행
             └─ exact-SHA quality gates
                  └─ production reviewer 승인
                       └─ Supabase Postgres migration
                            └─ Supabase api Edge Function
                                 └─ Vercel handoff 확인
                                      └─ 준비한 deployment만 www로 승격
+                                          └─ post_promotion_smoke 수동 실행
+                                               └─ public JSON failure gate
 
 Browser ──→ Supabase Auth
 Browser ──→ /functions/v1/api/api/v1/... ──→ Postgres (user JWT + RLS)
@@ -30,7 +32,8 @@ ChatGPT ──→ Molip OAuth broker ──→ opaque token ──→ /api/v1/gp
 Supabase Dashboard GitHub Integration과 Vercel의 `main` 자동 production 승격은
 끕니다. 동일 main SHA의 Vercel deployment를 먼저 준비하되 www로 승격하지 않고,
 승인된 workflow의 DB → Function 단계가 성공한 직후 그 deployment만 수동
-승격합니다.
+승격합니다. 같은 SHA와 deployment ID로 post-promotion 단계를 다시 dispatch하고
+public www smoke artifact가 생성되어야 release를 완료로 봅니다.
 
 이번 포커스 동기화 릴리스는 인증 저장소 키도 버전 분리합니다. 구형 탭의
 토큰 갱신이나 로그아웃이 신형 탭의 세션을 덮어쓰지 못하게 하기 위한 조치이며,
@@ -74,6 +77,8 @@ Supabase Dashboard GitHub Integration과 Vercel의 `main` 자동 production 승�
 - [ ] 기존 이메일 전용 테스트 사용자의 데이터 필요 여부 확인 후 Auth user 삭제
 - [ ] Docker 환경에서 public schema lint, pgTAP, Auth·Edge·Realtime E2E 통과
 - [ ] workflow 배포 뒤 migration/Edge deployment history와 commit SHA 대조
+- [ ] www 승격 뒤 같은 SHA·deployment ID로 `post_promotion_smoke` 통과 및
+      `production-smoke-<commit SHA>` artifact 확인
 
 각 Dashboard 클릭 경로와 값 형식은 [SUPABASE.md](SUPABASE.md)를 따릅니다.
 체크 상태는 환경마다 다르므로 저장소 문서에 배포 완료를 미리 표시하지 않습니다.
@@ -133,10 +138,14 @@ npx -y deno@2.5.6 test --allow-env \
 ## GitHub Actions backend release
 
 main HEAD를 확정한 뒤 그 exact SHA로 Vercel deployment를 만들되 www에는 아직
-승격하지 않습니다. 그 다음 Actions에서 `Controlled Backend Release and Vercel
-Handoff`를 수동 실행하며 `release_commit`에는 현재 main의 full SHA,
-`vercel_deployment_id`에는 준비한 `dpl_...` ID를 입력합니다. workflow는 SHA가
-현재 main HEAD와 정확히 일치하는지 확인하고 quality gate를 실행합니다.
+승격하지 않습니다. 그 다음 Actions에서 `Controlled Backend Release, Vercel
+Handoff, and Smoke`를 main ref로 수동 실행합니다. 첫 dispatch의 `release_phase`는
+`backend_handoff`, `release_commit`은 현재 main의 full SHA,
+`vercel_deployment_id`는 준비한 `dpl_...` ID이며 `promotion_confirmation`은
+비워 두고 `handoff_run_id`도 비워 둡니다. workflow는 SHA가 현재 main HEAD와
+정확히 일치하는지 확인하고 quality gate를 실행합니다. dispatch와 재실행 actor도
+repository owner와 정확히 같아야 하며 main 이외의 workflow ref는 시작 단계에서
+거부됩니다.
 production environment reviewer가 Vercel deployment의 Source commit·ID·미승격
 상태를 직접 대조해 승인하기 전에는 migration이 시작되지 않습니다. 세 Supabase
 secret 중 하나라도 없으면 적용 전에 실패합니다.
@@ -151,7 +160,22 @@ workflow의 직렬 순서:
 6. `api` Edge Function 배포
 7. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
 8. 준비한 deployment만 Vercel에서 production으로 승격
-9. smoke test와 구버전 탭 새로고침 확인 — maintenance window 종료
+9. 같은 workflow를 `post_promotion_smoke`, 같은 SHA·ID, 성공한
+   `backend_handoff`의 workflow run ID,
+   `promotion_confirmation="PROMOTED <같은 dpl_...>"`로 다시 dispatch
+10. 해당 run의 `vercel-handoff-<commit SHA>` artifact를 내려받아 provider·SHA·
+    deployment ID가 입력과 같은지 자동 대조
+11. 무자격 GPT 저장 401 JSON, malformed authorize 4xx JSON, malformed token 4xx
+    JSON과 `no-store`·`nosniff`를 자동 확인
+12. `production-smoke-<commit SHA>` artifact와 구버전 탭 새로고침 확인 —
+    maintenance window 종료
+
+post-promotion job은 고정된 공개 실패 요청만 전송합니다. Authorization, Cookie,
+사용자 식별자·입력, OAuth client 정보나 secret을 보내지 않고 body도 `{}` 또는
+`grant_type=invalid`뿐입니다. redirect는 따라가지 않으며 200 HTML, 3xx, 5xx,
+JSON이 아닌 SPA shell, 기대한 오류 code가 아닌 응답은 모두 release 실패입니다.
+로컬에서 같은 public 경계를 확인하려면 `node scripts/smoke-public-gpt-api.mjs`를
+실행합니다.
 
 migration은 5-argument CAS RPC를 추가하는 동시에 기존
 `api_timer_action(text, uuid, text)`를 replay-only로 바꿉니다. 24시간 안의
@@ -170,10 +194,11 @@ deployment 승격 사이에는
 1. migration history에 해당 커밋의 새 migration이 기록됨
 2. Edge Functions의 `api` deployment가 해당 release 시각에 생성됨
 3. `vercel-handoff-<commit SHA>` gate artifact가 Edge Function 이후 생성됨
-4. 함수 endpoint가 `https://<project-ref>.supabase.co/functions/v1/api`
-5. 함수 설정의 legacy JWT verification이 꺼져 있음
-6. 함수 내부 인증 실패가 제품 API 형식의 401을 반환함
-7. Function secret에 exact `ALLOWED_ORIGINS`가 있음
+4. `production-smoke-<commit SHA>` artifact가 www 승격 이후 생성됨
+5. 함수 endpoint가 `https://<project-ref>.supabase.co/functions/v1/api`
+6. 함수 설정의 legacy JWT verification이 꺼져 있음
+7. 함수 내부 인증 실패가 제품 API 형식의 401을 반환함
+8. Function secret에 exact `ALLOWED_ORIGINS`가 있음
 
 `verify_jwt=false`는 gateway의 legacy 검사를 끄는 설정일 뿐입니다. 함수는 보호
 경로마다 Supabase Auth `getClaims()`로 JWT claims를 검증하고, 같은 caller
@@ -291,6 +316,18 @@ Edge Function은 hosted Supabase가 예약 환경 변수로 제공하는
 `SUPABASE_SERVICE_ROLE_KEY`를 broker RPC에만 사용합니다. 이를 별도의 Vercel
 변수, `VITE_*`, GitHub secret, GPT Builder, 로그에 복사하지 않습니다. 일반 웹
 경로는 사용자 JWT와 RLS를 유지하며, broker 토큰 원문은 로그에 남기지 않습니다.
+비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 GPT Builder와
+동일한 Molip Roadmap GPT confidential client ID를 가리켜야 합니다. Action import는
+토큰의 발급 client와 이 binding이 일치할 때만 허용하므로, 동일 scope를 가진 다른
+client 토큰도 거부됩니다.
+
+`/oauth/authorize`는 pre-login 경로라 공개 client ID와 exact callback만으로 접근할
+수 있습니다. 출처 IP나 `X-Forwarded-For`를 사용자 identity로 신뢰하지 않습니다.
+대신 client별 미청구 pending 요청을 최대 100개로 유지하고, 초과 시 가장 오래된
+미청구 요청만 새 요청으로 교체합니다. 로그인 사용자가 이미 연 요청과 승인·거부·
+사용된 요청은 anonymous traffic으로 제거하지 않습니다. signed-in Google 사용자가
+처음 consent 요청을 여는 동작은 client별 사용자당 10분에 10회로 제한하며, 같은
+요청의 새로고침은 추가 횟수를 소비하지 않습니다.
 Supabase 자체 OAuth Server는 이 구성에서 사용하지 않고 비활성 상태로 둡니다.
 
 Molip 서버는 OpenAI API를 호출하지 않으므로 이 기능에 OpenAI API key나 별도
@@ -334,8 +371,15 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
 - release가 DB 또는 Edge 단계 이후 실패하면 원인 수정 후 같은 workflow를
   재실행하거나 forward-fix합니다. DB push는 이미 적용된 migration을 다시 만들지
   않으며, 준비한 current Vercel deployment를 승격해 maintenance window를 닫습니다.
+- post-promotion smoke가 실패해도 이전 Vercel/Edge로 되돌리지 않습니다. 먼저 www
+  alias가 handoff의 exact deployment를 가리키는지 확인하고, 같은 current deployment
+  재승격 또는 새 forward-fix를 거친 뒤 smoke phase를 같은 값으로 다시 실행합니다.
 - 파괴적 migration 전 백업과 복원 시험을 준비합니다.
 - Supabase Auth logs, Edge Function logs, Postgres logs, Security Advisor를 확인하되 JWT·키·개인정보를 로그에 남기지 않습니다.
+- OAuth abuse 모니터링은 원문 `state`, authorization ID, client secret, IP를 수집하지
+  않고 `/oauth/authorize` 요청량·미청구 queue 교체율과 authenticated consent claim의
+  429 비율만 집계합니다. queue 교체율 또는 사용자별 429가 급증하면 client 비활성화,
+  Edge/CDN의 platform-native volumetric protection, incident review 순서로 대응합니다.
 - Google-only 동안 Email provider와 custom SMTP를 계속 끄고, 이메일 Auth를
   재도입하는 변경에서만 SMTP·발신 도메인·Auth email rate limit을 함께 검토합니다.
 - Auth/Function rate limit, 예산 알림, 백업 보존 정책을 확인합니다.

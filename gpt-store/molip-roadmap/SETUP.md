@@ -67,6 +67,10 @@ following:
   it never accepts a user ID, email, owner ID, or organization ID in the body.
 - A Supabase session JWT, Google token, token issued to another client, expired
   token, revoked grant, or disabled client cannot call the Action.
+- The private `oauth_action_endpoint_clients` audience binding selects the exact
+  live client ID entered in the GPT editor for endpoint `gpt.roadmaps.create`.
+  The import RPC accepts only a token issued to that client; a token issued to any
+  other enabled client fails closed.
 - `request_id` is 8–200 visible ASCII characters and is the idempotency key. For
   24 hours after the first call, the same ID and same normalized body return the
   original 201 result; the same ID with a different body returns 409. After that
@@ -123,6 +127,13 @@ only for this registration response; Molip persists only its hash. Never insert 
 chosen raw secret into the table and never place either credential in the schema,
 instructions, knowledge files, repository, screenshots, or logs.
 
+Bind the returned client ID to endpoint `gpt.roadmaps.create` in the private
+`oauth_action_endpoint_clients` table. The migration automatically binds the newest
+enabled client whose exact name is `Molip Roadmap GPT` on an existing production
+installation; verify that row explicitly. For a client rotation, update this binding
+in the same maintenance window after updating the GPT editor, then disable the old
+client. Never expose this private table through the public API.
+
 If the callback changes or the secret must rotate, register a new client, update
 the private GPT configuration, complete a fresh connection test, and then disable
 the old row. Disabling a client is the emergency stop for its authorization,
@@ -132,8 +143,10 @@ refresh, and save flows.
 
 Enter these values in the GPT editor:
 
-- Builder profile: verified individual `이동현` and verified domain
-  `www.molip.app`.
+- Builder profile: display the verified website `molip.app` from verified domain
+  `www.molip.app`. The public legal and support pages must separately name
+  `이동현` as the legal operator, while OAuth consent displays the registered
+  client name `Molip Roadmap GPT`. Do not imply a separate incorporated entity.
 - Profile image: upload the existing 1024×1024 RGBA asset at
   `plugins/molip-roadmap/assets/icon.png`; do not use a screenshot or an image
   that implies background sync, reminders, or existing-project updates.

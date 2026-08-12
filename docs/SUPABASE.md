@@ -22,10 +22,11 @@ ChatGPT GPT Action
 
 GitHub main HEAD
   └─ exact-SHA 미승격 Vercel deployment 준비
-       └─ Controlled Backend Release 수동 실행
+       └─ backend_handoff 수동 실행
             └─ quality gates → production 승인
                  └─ DB push → Edge Function deploy
                       └─ prepared Vercel deployment handoff
+                           └─ 수동 www 승격 → post_promotion_smoke
 ```
 
 - Supabase project ref: `ttxlbrejhfgiqqdgmfpp`
@@ -47,8 +48,10 @@ Integration**은 비활성화합니다. Dashboard integration과 GitHub Actions�
 사용하면 같은 migration과 함수를 중복 배포하거나 의도한 DB → Function →
 frontend 순서를 우회할 수 있습니다.
 
-GitHub 저장소에서 **Settings → Environments → production**을 만들고, 가능하면
-required reviewer와 `main` branch 제한을 설정합니다. 다음 environment secret
+GitHub 저장소에서 **Settings → Environments → production**을 만들고,
+required reviewer와 `main` branch 제한을 반드시 설정합니다. 보호 규칙이 비어
+있으면 backend와 post-promotion job이 승인 없이 실행될 수 있으므로 release를
+시작하지 않습니다. 다음 environment secret
 세 개를 등록합니다.
 
 | Secret | 얻는 곳 |
@@ -59,9 +62,12 @@ required reviewer와 `main` branch 제한을 설정합니다. 다음 environment
 
 `.github/workflows/supabase.yml`은 merge로 자동 실행되지 않습니다. main HEAD와
 동일한 source로 미승격 Vercel deployment를 먼저 만든 다음, Actions의
-`Controlled Backend Release and Vercel Handoff`를 수동 실행합니다.
-`release_commit`에는 current main full SHA, `vercel_deployment_id`에는 준비한
-`dpl_...` ID를 그대로 입력합니다.
+`Controlled Backend Release, Vercel Handoff, and Smoke`를 main ref에서 수동
+실행합니다. 먼저 `release_phase=backend_handoff`를 고르고, `release_commit`에는
+current main full SHA, `vercel_deployment_id`에는 준비한 `dpl_...` ID를 그대로
+입력하며 `handoff_run_id`와 `promotion_confirmation`은 비워 둡니다. workflow는
+dispatch actor와 재실행 actor가 모두 repository owner인지, 선택한 ref가 main인지
+먼저 검증합니다.
 
 1. reviewer가 Vercel deployment ID, Source commit, exact SHA, 미승격 상태를
    Vercel에서 직접 확인
@@ -73,13 +79,25 @@ required reviewer와 `main` branch 제한을 설정합니다. 다음 environment
 6. migration 적용과 RPC·테이블 경계의 legacy timer command fail-closed
 7. `api` Edge Function 배포
 8. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
-9. 준비한 deployment 자체를 Vercel production으로 승격하고 smoke test
+9. 준비한 deployment 자체를 Vercel production으로 승격
+10. `release_phase=post_promotion_smoke`, 같은 SHA·ID, 성공한 backend handoff의
+    workflow run ID,
+    `promotion_confirmation="PROMOTED <같은 dpl_...>"`로 다시 dispatch
+11. 해당 run의 handoff artifact 값이 같은지 자동 대조
+12. 세 공개 API의 credential-free JSON failure smoke와 evidence artifact 확인
 
 세 secret 중 하나라도 없으면 backend release는 성공으로 건너뛰지 않고 배포
-전에 실패합니다. DB 적용부터 prepared Vercel deployment 승격까지는 구버전 timer
-조작이 409로 실패하는 maintenance window입니다. Dashboard에서 migration이나
-함수를 수동 변경하거나 이전 Edge/web로 rollback하지 말고 current v2를 재배포하거나
-새 forward migration/코드로 복구합니다.
+전에 실패합니다. DB 적용부터 prepared Vercel deployment 승격과 smoke 완료까지는
+구버전 timer 조작이 409로 실패하는 maintenance window입니다. Dashboard에서
+migration이나 함수를 수동 변경하거나 이전 Edge/web로 rollback하지 말고 current
+v2를 재배포하거나 새 forward migration/코드로 복구합니다.
+
+post-promotion smoke는 `https://www.molip.app`만 대상으로 하며 인증 정보 없이
+`POST /api/v1/gpt/roadmaps`의 401 JSON, malformed `/oauth/authorize`와
+`/oauth/token`의 4xx JSON을 확인합니다. 세 응답 모두 `Cache-Control: no-store`와
+`X-Content-Type-Options: nosniff`가 있어야 하고 redirect나 SPA HTML은 실패입니다.
+실패 시 이전 release로 rollback하지 않고 www alias와 handoff ID를 재대조한 뒤
+current release 재승격 또는 forward-fix 후 smoke를 재실행합니다.
 
 ## 2. Vercel 프런트엔드와 Sites 구성
 
@@ -273,6 +291,12 @@ upstream의 `no-store` 응답을 보존합니다. Supabase upstream URL은 deplo
    `scope=roadmap.write`를 검증합니다. GPT가 PKCE를 제공하면 S256만 허용하고 token
    교환에서 verifier를 검증합니다. PKCE 유무와 관계없이 confidential client
    secret은 항상 검증합니다.
+   공개 authorize 요청은 IP/proxy header를 신뢰해 식별하지 않습니다. client별
+   미청구 pending queue는 100개로 제한하고 초과 시 가장 오래된 미청구 요청만
+   교체하므로, 공개 client metadata를 아는 공격자가 client 전체를 429로 잠그지
+   못합니다. 로그인 사용자가 처음 요청을 claim하는 동작은 Google 사용자/client
+   단위 10회/10분이며 같은 요청 재조회는 멱등입니다. 운영에서는 원문 state·토큰·
+   authorization ID·IP 없이 queue 교체율과 claim 429 비율만 모니터링합니다.
 5. 사용자는 www 동의 화면에서 Google Molip 계정, 요청 client, scope, callback을
    확인하고 허용 또는 거부합니다. 승인 code는 한 번만 사용할 수 있습니다.
 6. access/refresh token은 충분한 엔트로피의 opaque 값이며 DB에는 SHA-256 hash만
@@ -357,6 +381,10 @@ Hosted Edge Function에는 `SUPABASE_URL`, 공개 키와 예약
 값을 admin-only OAuth RPC에만 읽습니다. 별도의 service-role 값을 생성하거나
 Vercel, `VITE_*`, GitHub secret, GPT Builder, 저장소, 로그에 복사하지 않습니다.
 로컬 `supabase functions serve`도 CLI가 제공하는 로컬 값만 사용합니다.
+비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 실제 GPT
+Builder에 등록한 confidential client ID를 가리켜야 합니다. 저장 RPC가 access token
+grant의 client audience를 이 binding과 비교하므로 다른 `roadmap.write` client의
+토큰은 사용할 수 없습니다.
 
 ## 6. 현재 task API와 DB 계약
 
@@ -477,29 +505,31 @@ npx -y deno@2.5.6 test --allow-env \
 
 ## 8. 배포 후 확인
 
-1. www origin에서 새 Google 계정의 첫 가입, 재로그인, 로그아웃
-2. 로그인 완료 뒤 `https://www.molip.app`으로 복귀하고 non-www 또는 preview
+1. `production-smoke-<commit SHA>` artifact가 exact Vercel deployment 승격 뒤
+   생성됐는지
+2. www origin에서 새 Google 계정의 첫 가입, 재로그인, 로그아웃
+3. 로그인 완료 뒤 `https://www.molip.app`으로 복귀하고 non-www 또는 preview
    origin으로 이동하지 않는지
-3. Supabase 사용자 identity가 Google이고 이메일·비밀번호, OTP, magic link,
+4. Supabase 사용자 identity가 Google이고 이메일·비밀번호, OTP, magic link,
    비밀번호 복구 진입점이 비활성화됐는지
-4. 사용자 A와 B의 프로젝트·task·timer·report 데이터 격리
-5. task CRUD, 검색·필터, `has_more`를 넘는 다중 페이지 조회
-6. 종료 시각 입력과 duration 입력의 동일한 저장 결과
-7. 알림 설정 저장·해제와 잘못된 날짜/시각 조합 거부
-8. 반복 task 완료 시 다음 occurrence 1회 생성과 종료 조건
-9. 동일 task를 두 탭에서 수정했을 때 stale `base_version` conflict와 복구
-10. 같은 `Idempotency-Key` 재시도의 동일 응답과 다른 payload 재사용 거부
-11. 실행 중 task 완료 시 timer의 원자적 종료와 누적 시간 반영
-12. 완료·삭제 task에 timer 시작·재개 거부
-13. 같은 계정의 모바일·데스크톱에서 start/pause/resume/stop이 Realtime으로
+5. 사용자 A와 B의 프로젝트·task·timer·report 데이터 격리
+6. task CRUD, 검색·필터, `has_more`를 넘는 다중 페이지 조회
+7. 종료 시각 입력과 duration 입력의 동일한 저장 결과
+8. 알림 설정 저장·해제와 잘못된 날짜/시각 조합 거부
+9. 반복 task 완료 시 다음 occurrence 1회 생성과 종료 조건
+10. 동일 task를 두 탭에서 수정했을 때 stale `base_version` conflict와 복구
+11. 같은 `Idempotency-Key` 재시도의 동일 응답과 다른 payload 재사용 거부
+12. 실행 중 task 완료 시 timer의 원자적 종료와 누적 시간 반영
+13. 완료·삭제 task에 timer 시작·재개 거부
+14. 같은 계정의 모바일·데스크톱에서 start/pause/resume/stop이 Realtime으로
     반영되고, 재연결·화면 복귀 뒤 canonical revision으로 수렴하는지
-14. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
+15. 두 기기의 동시 start 중 하나만 성공하고, 이전 timer의 stale stop이 새
     timer를 중단하지 못하는지
-15. 빠른 pause→resume→stop에서 서버 처리 지연과 관계없이 클릭 시각의 segment
+16. 빠른 pause→resume→stop에서 서버 처리 지연과 관계없이 클릭 시각의 segment
     경계와 화면 경과 시간이 보존되는지
-16. 사용자 시간대의 일·주간 경계와 report 집계
-17. Function log에 secret, JWT, 개인정보가 기록되지 않는지
-18. Database Security Advisor의 RLS와 권한 관련 경고
+17. 사용자 시간대의 일·주간 경계와 report 집계
+18. Function log에 secret, JWT, 개인정보가 기록되지 않는지
+19. Database Security Advisor의 RLS와 권한 관련 경고
 
 공식 참고:
 

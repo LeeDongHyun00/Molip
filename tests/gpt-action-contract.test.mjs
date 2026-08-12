@@ -52,7 +52,10 @@ test("GPT Action schema matches the atomic Molip import boundary", async () => {
   assert.equal(importSchema.properties.request_id.minLength, 8);
   assert.equal(importSchema.properties.request_id.maxLength, 200);
   assert.equal(importSchema.properties.request_id.pattern, "^[!-~]+$");
+  assert.ok(operation.description.length <= 300);
   assert.match(operation.description, /within 24 hours/i);
+  assert.match(operation.description, /same request_id/i);
+  assert.match(operation.description, /identical body/i);
   assert.match(importSchema.properties.request_id.description, /within 24 hours/i);
   assert.equal(importSchema.properties.stages.minItems, 1);
   assert.equal(importSchema.properties.stages.maxItems, 12);
@@ -78,6 +81,7 @@ test("GPT instructions require preview and post-preview confirmation", async () 
     path.join(projectRoot, "gpt-store/molip-roadmap/GPT_INSTRUCTIONS.md"),
     "utf8",
   );
+  assert.ok(instructions.length <= 8_000, "GPT instructions exceed 8,000 chars");
   assert.match(instructions, /complete preview/i);
   assert.match(
     instructions,
@@ -85,6 +89,11 @@ test("GPT instructions require preview and post-preview confirmation", async () 
   );
   assert.match(instructions, /x-openai-isConsequential|Platform-level confirmation/i);
   assert.match(instructions, /same save[\s\S]*identical body[\s\S]*request_id/i);
+  assert.match(
+    instructions,
+    /planning only[\s\S]*preview only[\s\S]*not to save[\s\S]*do not ask whether to save/i,
+  );
+  assert.match(instructions, /This plan was\s+not saved to Molip/i);
   assert.match(instructions, /within\s+24 hours[\s\S]*inspect\s+Molip/i);
   assert.match(instructions, /Report "saved" only when/);
   assert.match(instructions, /cannot list or read existing Molip projects/i);
@@ -121,7 +130,10 @@ test("GPT bundle pins the confidential Molip OAuth broker contract", async () =>
   );
   assert.match(setup, /Authorization URL:[\s\S]*https:\/\/www\.molip\.app\/api\/v1\/oauth\/authorize/i);
   assert.match(setup, /Token URL:[\s\S]*https:\/\/www\.molip\.app\/api\/v1\/oauth\/token/i);
-  assert.match(setup, /verified individual `이동현`[\s\S]*verified domain[\s\S]*`www\.molip\.app`/i);
+  assert.match(
+    setup,
+    /verified website `molip\.app`[\s\S]*verified domain[\s\S]*`www\.molip\.app`[\s\S]*`이동현` as the legal operator[\s\S]*`Molip Roadmap GPT`/i,
+  );
   assert.match(setup, /client_name => 'Molip Roadmap GPT'/);
   assert.match(setup, /Any `200 text\/html`[\s\S]*SPA fallback captured the API path/i);
   assert.match(setup, /Do not enable Apps[\s\S]*Apps or[\s\S]*Actions, but not both/i);
@@ -168,4 +180,35 @@ test("GPT bundle pins the confidential Molip OAuth broker contract", async () =>
         "https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1/gpt/roadmaps",
     },
   ]);
+});
+
+test("GPT roadmap import is bound to one designated OAuth client audience", async () => {
+  const [migration, setup] = await Promise.all([
+    readFile(
+      path.join(
+        projectRoot,
+        "supabase/migrations/20260812010000_gpt_action_client_audience.sql",
+      ),
+      "utf8",
+    ),
+    readFile(
+      path.join(projectRoot, "gpt-store/molip-roadmap/SETUP.md"),
+      "utf8",
+    ),
+  ]);
+
+  assert.match(migration, /create table public\.oauth_action_endpoint_clients/i);
+  assert.match(migration, /endpoint = 'gpt\.roadmaps\.create'/i);
+  assert.match(
+    migration,
+    /join public\.oauth_action_endpoint_clients[\s\S]*endpoint_client\.client_id = grant_row\.client_id/i,
+  );
+  assert.match(
+    migration,
+    /revoke all on table public\.oauth_action_endpoint_clients[\s\S]*public, anon, authenticated/i,
+  );
+  assert.match(
+    setup,
+    /token issued to any\s+other enabled client fails closed/i,
+  );
 });

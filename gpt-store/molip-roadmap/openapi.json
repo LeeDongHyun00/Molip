@@ -33,7 +33,7 @@
       "post": {
         "operationId": "saveMolipRoadmap",
         "summary": "Save a user-confirmed roadmap to Molip",
-        "description": "Atomically creates one project with its stages and tasks for the OAuth-authenticated Molip user. Call only after the user reviews the complete preview and explicitly confirms it in a later message. Report success only from the documented 201 response.",
+        "description": "Creates one Molip project atomically after the user reviews the complete preview and explicitly confirms in a later message. Retry an uncertain result only within 24 hours using the same request_id and identical body. Report success only from the documented 201 response.",
         "tags": [
           "Roadmaps"
         ],

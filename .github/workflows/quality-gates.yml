@@ -96,6 +96,11 @@ jobs:
           ref: ${{ inputs.release_commit || github.sha }}
           persist-credentials: false
 
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.13.0
+
       - name: Install Supabase CLI
         uses: supabase/setup-cli@b60b5899c73b63a2d2d651b1e90db8d4c9392f51 # v1.6.0
         with:
@@ -135,6 +140,11 @@ jobs:
 
       - name: Run pgTAP tests
         run: supabase test db
+
+      - name: Run OAuth and Action concurrency tests
+        env:
+          MOLIP_TEST_DB_CONTAINER: supabase_db_molip
+        run: node supabase/tests/oauth_action_concurrency.mjs
 
       - name: Stop local services
         if: always()
