@@ -1,4 +1,5 @@
 import {
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -61,6 +62,10 @@ import {
 } from "./reportCache.js";
 import { reportClientError } from "./observability";
 import {
+  createBusyOperationRegistry,
+  type BusyOperationRegistry,
+} from "./operationState";
+import {
   getSupabaseClient,
   hasLegacyAuthRetirementNotice,
 } from "./supabase";
@@ -97,11 +102,7 @@ import {
   type UseFocusSessionSyncResult,
 } from "./useFocusSessionSync";
 import { useTaskDraftSync } from "./useTaskDraftSync";
-import {
-  AppLoading,
-  AuthScreen,
-  ConsentScreen,
-} from "./components/AuthSurfaces";
+import AppLoading from "./components/AppLoading";
 import { IntroScreen } from "./components/IntroSurface";
 import {
   AppSidebar,
@@ -144,6 +145,17 @@ import {
   anonymousSurfacePath,
   type AnonymousSurface,
 } from "./publicEntryRoute";
+
+const AuthScreen = lazy(() =>
+  import("./components/AuthSurfaces").then((module) => ({
+    default: module.AuthScreen,
+  }))
+);
+const ConsentScreen = lazy(() =>
+  import("./components/AuthSurfaces").then((module) => ({
+    default: module.ConsentScreen,
+  }))
+);
 
 const ACTIVE_TASK_QUERY = "active";
 const FOCUS_TASK_QUERY = "focus";
@@ -528,6 +540,10 @@ export default function App() {
   const focusSessionSyncRef = useRef<UseFocusSessionSyncResult | null>(null);
   const authEventGeneration = useRef(0);
   const accountStateGeneration = useRef(0);
+  const busyOperationsRef = useRef<BusyOperationRegistry | null>(null);
+  if (busyOperationsRef.current === null) {
+    busyOperationsRef.current = createBusyOperationRegistry();
+  }
   const invalidateReportsRef = useRef<() => void>(() => {});
   const detachAllDraftsRef = useRef<() => void>(() => {});
   timerUiRef.current = timer;
@@ -1949,9 +1965,23 @@ export default function App() {
     });
   }
 
+  const beginBusyOperation = useCallback(() => {
+    const token = busyOperationsRef.current!.begin();
+    setBusy(true);
+    return token;
+  }, []);
+
+  const finishBusyOperation = useCallback((
+    token: symbol,
+    generation: number,
+  ) => {
+    if (generation !== accountStateGeneration.current) return;
+    setBusy(busyOperationsRef.current!.finish(token));
+  }, []);
+
   const perform = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
-    setBusy(true);
+    const busyToken = beginBusyOperation();
     setError("");
     clearRetry();
     try {
@@ -1960,13 +1990,13 @@ export default function App() {
       if (nextError instanceof AccountStateChangedError) return;
       setError(errorMessage(nextError));
     } finally {
-      if (generation === accountStateGeneration.current) setBusy(false);
+      finishBusyOperation(busyToken, generation);
     }
-  }, [clearRetry]);
+  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
 
   const performRead = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
-    setBusy(true);
+    const busyToken = beginBusyOperation();
     setError("");
     clearRetry();
     try {
@@ -1975,16 +2005,21 @@ export default function App() {
       if (nextError instanceof AccountStateChangedError) return;
       showRetryableError(errorMessage(nextError), action);
     } finally {
-      if (generation === accountStateGeneration.current) setBusy(false);
+      finishBusyOperation(busyToken, generation);
     }
-  }, [clearRetry, showRetryableError]);
+  }, [
+    beginBusyOperation,
+    clearRetry,
+    finishBusyOperation,
+    showRetryableError,
+  ]);
 
   const performCreate = useCallback(async (
     action: () => Promise<void>,
     recover?: (error: unknown) => boolean | Promise<boolean>,
   ) => {
     const generation = accountStateGeneration.current;
-    setBusy(true);
+    const busyToken = beginBusyOperation();
     setError("");
     clearRetry();
     try {
@@ -1996,9 +2031,9 @@ export default function App() {
       setError(errorMessage(nextError));
       return false;
     } finally {
-      if (generation === accountStateGeneration.current) setBusy(false);
+      finishBusyOperation(busyToken, generation);
     }
-  }, [clearRetry]);
+  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
 
   const runForCurrentAccount = useCallback(async <Result,>(
     action: (ownerId: string) => Promise<Result>,
@@ -2105,6 +2140,8 @@ export default function App() {
     }
     authEventGeneration.current += 1;
     accountStateGeneration.current += 1;
+    busyOperationsRef.current!.clear();
+    setBusy(false);
     const authGeneration = authEventGeneration.current;
     const accountGeneration = accountStateGeneration.current;
     const authenticationIsCurrent = () =>
@@ -2490,6 +2527,7 @@ export default function App() {
   ) => {
     authEventGeneration.current += 1;
     accountStateGeneration.current += 1;
+    busyOperationsRef.current!.clear();
     dashboardRequest.current += 1;
     taskRequest.current += 1;
     taskDataGeneration.current += 1;

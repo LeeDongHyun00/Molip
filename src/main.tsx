@@ -1,15 +1,39 @@
-import { StrictMode } from "react";
+import {
+  lazy,
+  StrictMode,
+  Suspense,
+} from "react";
 import { createRoot } from "react-dom/client";
 
-import App from "./App";
 import ErrorBoundary from "./ErrorBoundary";
-import { I18nProvider } from "./i18n";
-import LegalPage, { resolveLegalPage } from "./LegalPage";
+import { I18nProvider, useI18n } from "./i18n";
+import { resolveLegalPage } from "./legal";
 import { installGlobalErrorReporting } from "./observability";
-import OAuthConsentPage from "./OAuthConsentPage";
 import { isOAuthConsentPath } from "./oauthConsent";
 import "./styles.css";
 import "./legal.css";
+
+const App = lazy(() => import("./App"));
+const LegalPage = lazy(() => import("./LegalPage"));
+const OAuthConsentPage = lazy(() => import("./OAuthConsentPage"));
+
+function RouteLoading() {
+  const { t } = useI18n();
+
+  return (
+    <main className="app-loading" aria-busy="true">
+      <div className="loading-brand" aria-hidden="true">
+        <span className="brand-mark">
+          <img src="/assets/figma/brand-mark.svg" alt="" />
+        </span>
+        <strong>{t("몰입")}</strong>
+      </div>
+      <span className="visually-hidden" role="status">
+        {t("앱 불러오는 중")}
+      </span>
+    </main>
+  );
+}
 
 const rootElement = document.getElementById("root");
 
@@ -25,9 +49,11 @@ createRoot(rootElement).render(
   <StrictMode>
     <I18nProvider>
       <ErrorBoundary>
-        {oauthConsentPage
-          ? <OAuthConsentPage />
-          : legalPage ? <LegalPage kind={legalPage} /> : <App />}
+        <Suspense fallback={<RouteLoading />}>
+          {oauthConsentPage
+            ? <OAuthConsentPage />
+            : legalPage ? <LegalPage kind={legalPage} /> : <App />}
+        </Suspense>
       </ErrorBoundary>
     </I18nProvider>
   </StrictMode>,

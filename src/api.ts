@@ -657,6 +657,71 @@ function isLegacyTasksForDateRoutingError(error: unknown): boolean {
     );
 }
 
+interface TaskPaginationTraversal {
+  cursor: string | null;
+  offset: number;
+  useOffset: boolean;
+  seenCursors: Set<string>;
+}
+
+/**
+ * Advances one complete Task traversal across rolling server deployments that
+ * can switch from keyset cursors back to the legacy offset contract. Mutating
+ * one small state object keeps the all-Task and legacy day fallback paths from
+ * drifting apart.
+ */
+function advanceTaskPagination(
+  traversal: TaskPaginationTraversal,
+  page: TaskPage,
+  pageSize: number,
+): boolean {
+  const hasMore = page.has_more ?? page.tasks.length === pageSize;
+  if (!hasMore) return false;
+  if (page.tasks.length === 0) {
+    throw new ApiInvalidResponseError(
+      200,
+      new Error("task pagination did not advance"),
+    );
+  }
+
+  if (page.next_cursor) {
+    if (traversal.seenCursors.has(page.next_cursor)) {
+      throw new ApiInvalidResponseError(
+        200,
+        new Error("task cursor pagination did not advance"),
+      );
+    }
+    traversal.seenCursors.add(page.next_cursor);
+    traversal.cursor = page.next_cursor;
+    traversal.useOffset = false;
+    return true;
+  }
+
+  // An offset response can safely infer its next position from the number of
+  // returned rows. A cursor response cannot: its absolute position is opaque,
+  // so switching contracts requires the server to advertise next_offset.
+  const nextOffset = page.next_offset
+    ?? (traversal.cursor === null
+      ? traversal.offset + page.tasks.length
+      : null);
+  if (nextOffset === null) {
+    throw new ApiInvalidResponseError(
+      200,
+      new Error("task pagination transition did not provide an offset"),
+    );
+  }
+  if (nextOffset <= traversal.offset) {
+    throw new ApiInvalidResponseError(
+      200,
+      new Error("task pagination did not advance"),
+    );
+  }
+  traversal.cursor = null;
+  traversal.offset = nextOffset;
+  traversal.useOffset = true;
+  return true;
+}
+
 function isoDateInTimeZone(value: string, timezone: string): string | null {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
@@ -681,14 +746,17 @@ async function legacyTasksForDate(
 ): Promise<{ date: string; tasks: Task[] }> {
   const tasksById = new Map<string, Task>();
   const pageSize = 100;
-  let cursor: string | null = null;
-  let offset = 0;
-  const seenCursors = new Set<string>();
+  const traversal: TaskPaginationTraversal = {
+    cursor: null,
+    offset: 0,
+    useOffset: true,
+    seenCursors: new Set(),
+  };
 
   for (;;) {
-    const pagination: string = cursor === null
-      ? `offset=${offset}`
-      : `cursor=${encodeURIComponent(cursor)}`;
+    const pagination: string = traversal.cursor === null
+      ? `offset=${traversal.offset}`
+      : `cursor=${encodeURIComponent(traversal.cursor)}`;
     const response: TaskPage = await request<TaskPage>(
       `/tasks?limit=${pageSize}&${pagination}`,
       {},
@@ -701,21 +769,7 @@ async function legacyTasksForDate(
         tasksById.set(task.id, task);
       }
     }
-    if (!(response.has_more ?? response.tasks.length === pageSize)) break;
-    if (response.next_cursor) {
-      if (seenCursors.has(response.next_cursor)) {
-        throw new ApiInvalidResponseError(
-          200,
-          new Error("task cursor pagination did not advance"),
-        );
-      }
-      seenCursors.add(response.next_cursor);
-      cursor = response.next_cursor;
-      continue;
-    }
-    const nextOffset = response.next_offset ?? offset + response.tasks.length;
-    if (nextOffset <= offset) break;
-    offset = nextOffset;
+    if (!advanceTaskPagination(traversal, response, pageSize)) break;
   }
 
   return {
@@ -2565,13 +2619,14 @@ export const api = {
     options: ApiRequestOptions = {},
   ): Promise<TaskPage> {
     const pageSize = Math.min(100, Math.max(1, filters.limit ?? 100));
-    let offset = Math.max(0, filters.offset ?? 0);
-    let cursor: string | null = filters.cursor ?? null;
-    let useOffset = cursor === null && filters.offset !== undefined;
+    const initialCursor = filters.cursor ?? null;
+    const traversal: TaskPaginationTraversal = {
+      offset: Math.max(0, filters.offset ?? 0),
+      cursor: initialCursor,
+      useOffset: initialCursor === null && filters.offset !== undefined,
+      seenCursors: new Set(initialCursor === null ? [] : [initialCursor]),
+    };
     const tasksById = new Map<string, Task>();
-    const seenCursors = new Set<string>(
-      cursor === null ? [] : [cursor],
-    );
     const traversalDeadline = options.deadline
       ?? Date.now() + (options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
     const pageOptions = { ...options, deadline: traversalDeadline };
@@ -2581,11 +2636,11 @@ export const api = {
         ...filters,
         limit: pageSize,
       };
-      if (cursor !== null) {
-        pageFilters.cursor = cursor;
+      if (traversal.cursor !== null) {
+        pageFilters.cursor = traversal.cursor;
         delete pageFilters.offset;
-      } else if (useOffset) {
-        pageFilters.offset = offset;
+      } else if (traversal.useOffset) {
+        pageFilters.offset = traversal.offset;
         delete pageFilters.cursor;
       } else {
         delete pageFilters.cursor;
@@ -2603,30 +2658,7 @@ export const api = {
           tasksById.set(task.id, task);
         }
       }
-
-      const hasMore = page.has_more ?? page.tasks.length === pageSize;
-      if (!hasMore) break;
-      if (page.next_cursor) {
-        if (seenCursors.has(page.next_cursor)) {
-          throw new ApiInvalidResponseError(
-            200,
-            new Error("task cursor pagination did not advance"),
-          );
-        }
-        seenCursors.add(page.next_cursor);
-        cursor = page.next_cursor;
-        useOffset = false;
-        continue;
-      }
-      const nextOffset = page.next_offset ?? offset + page.tasks.length;
-      if (nextOffset <= offset || page.tasks.length === 0) {
-        throw new ApiInvalidResponseError(
-          200,
-          new Error("task pagination did not advance"),
-        );
-      }
-      offset = nextOffset;
-      useOffset = true;
+      if (!advanceTaskPagination(traversal, page, pageSize)) break;
     }
 
     return {

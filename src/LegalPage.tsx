@@ -13,11 +13,14 @@ import {
   type SupportedLocale,
 } from "./i18n";
 import { legalMessages } from "./locales/legal";
-import { currentLegalVersion } from "./legal";
+import {
+  currentLegalVersion,
+  resolveLegalPage,
+  type LegalPageKind,
+} from "./legal";
 
-export type LegalPageKind = "privacy" | "terms" | "support";
-
-export { currentLegalVersion };
+export { currentLegalVersion, resolveLegalPage };
+export type { LegalPageKind };
 const operatorName = "이동현";
 const contactEmail = "molipmain@gmail.com";
 const serviceDomain = "https://www.molip.app";
@@ -72,14 +75,6 @@ export function getLegalPageMeta(
       "몰입 웹 서비스, Molip Roadmap Codex 플러그인과 GPT Store Action의 지원 방법을 안내합니다.",
     ),
   };
-}
-
-export function resolveLegalPage(pathname: string): LegalPageKind | null {
-  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
-  if (normalizedPath === "/privacy") return "privacy";
-  if (normalizedPath === "/terms") return "terms";
-  if (normalizedPath === "/support") return "support";
-  return null;
 }
 
 function LegalHeader({ active }: { active: LegalPageKind }) {

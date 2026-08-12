@@ -493,6 +493,12 @@ test("the application entry selects legal pages before mounting the app", async 
     entry,
     /legalPage \? <LegalPage kind=\{legalPage\} \/> : <App \/>/,
   );
+  assert.match(entry, /lazy\(\(\) => import\("\.\/App"\)\)/);
+  assert.match(entry, /lazy\(\(\) => import\("\.\/LegalPage"\)\)/);
+  assert.match(entry, /lazy\(\(\) => import\("\.\/OAuthConsentPage"\)\)/);
+  assert.doesNotMatch(entry, /import App from "\.\/App"/);
+  assert.doesNotMatch(entry, /import LegalPage[^;]+from "\.\/LegalPage"/);
+  assert.doesNotMatch(entry, /import OAuthConsentPage from "\.\/OAuthConsentPage"/);
   assert.match(authSurfaces, /href="\/terms"/);
   assert.match(authSurfaces, /href="\/privacy"/);
   assert.match(authSurfaces, /target="_blank"/);

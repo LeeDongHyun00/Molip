@@ -107,6 +107,7 @@ test("roadmap periods surface context on Today and progress counts completed tas
   try {
     const {
       activeRoadmapProjects,
+      buildRoadmapViewModel,
       isRoadmapLoadAbort,
       roadmapOverallProgress,
       roadmapProgress,
@@ -200,6 +201,107 @@ test("roadmap periods surface context on Today and progress counts completed tas
       roadmap_position: position,
       completed_at: completedAt,
     });
+    const viewModelSnapshot = {
+      project: projectA,
+      stages: [
+        stage("stage-v1", projectA.id, "Discover", 1, "2026-07-20", "2026-07-31"),
+        stage("stage-v2", projectA.id, "Deliver", 2, "2026-08-01", "2026-08-10"),
+      ],
+      tasks: [
+        {
+          ...task("task-v2", projectA.id, "stage-v1", 2),
+          scheduled_date: "2026-07-30",
+          end_day_offset: 1,
+        },
+        {
+          ...task(
+            "task-v1",
+            projectA.id,
+            "stage-v1",
+            1,
+            "2026-07-28T10:00:00.000Z",
+          ),
+          scheduled_date: "2026-07-28",
+          end_day_offset: 0,
+        },
+        {
+          ...task(
+            "task-v3",
+            projectA.id,
+            "stage-v2",
+            1,
+            "2026-08-02T10:00:00.000Z",
+          ),
+          scheduled_date: null,
+          end_day_offset: 0,
+        },
+        {
+          ...task(
+            "task-unassigned",
+            projectA.id,
+            null,
+            1,
+            "2026-07-30T11:00:00.000Z",
+          ),
+          scheduled_date: null,
+          end_day_offset: 0,
+        },
+      ],
+    };
+    const viewModel = buildRoadmapViewModel(viewModelSnapshot);
+    assert.deepEqual(viewModel.stages.map((item) => item.id), [
+      "stage-v1",
+      "stage-v2",
+    ]);
+    assert.deepEqual(
+      viewModel.tasksByStage.get("stage-v1").map((item) => item.id),
+      ["task-v1", "task-v2"],
+    );
+    assert.deepEqual(viewModel.progressByStage.get("stage-v1"), {
+      completed: 1,
+      total: 2,
+      percent: 50,
+    });
+    assert.deepEqual(viewModel.allProgress, {
+      completed: 2,
+      total: 3,
+      percent: 67,
+    });
+    assert.equal(viewModel.activeStageId, "stage-v1");
+    assert.equal(viewModel.activeStageIndex, 0);
+    assert.equal(viewModel.completedStagePrefix, 0);
+    assert.deepEqual(viewModel.unassignedTasks.map((item) => item.id), [
+      "task-unassigned",
+    ]);
+
+    let classificationReads = 0;
+    const countedTasks = Array.from({ length: 500 }, (_, index) => {
+      const countedTask = {
+        id: `task-counted-${index}`,
+        completed_at: null,
+        roadmap_position: index,
+        scheduled_date: null,
+        end_day_offset: 0,
+      };
+      Object.defineProperty(countedTask, "roadmap_stage_id", {
+        enumerable: true,
+        get() {
+          classificationReads += 1;
+          return index % 2 ? "stage-v1" : "stage-v2";
+        },
+      });
+      return countedTask;
+    });
+    buildRoadmapViewModel({
+      project: projectA,
+      stages: viewModelSnapshot.stages,
+      tasks: countedTasks,
+    });
+    assert.equal(
+      classificationReads,
+      countedTasks.length,
+      "each task should be classified into a stage exactly once",
+    );
     const grouped = activeRoadmapProjects([{
       project: projectA,
       stages: [

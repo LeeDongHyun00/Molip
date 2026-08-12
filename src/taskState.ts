@@ -625,15 +625,22 @@ interface MutationBatch<Result> {
   changes: TaskPatch;
   baseVersion: TaskVersion;
   waiters: MutationWaiter<Result>[];
+  settled: boolean;
+}
+
+interface MutationIdleWaiter {
+  resolve: () => void;
+  reject: (error: unknown) => void;
 }
 
 interface MutationEntry<Result> {
   pending: MutationBatch<Result> | null;
+  activeBatch: MutationBatch<Result> | null;
   running: boolean;
   scheduled: boolean;
   latestVersion: TaskVersion;
   controller: AbortController | null;
-  idleWaiters: Array<() => void>;
+  idleWaiters: MutationIdleWaiter[];
 }
 
 function disposedError(reason?: unknown): Error {
@@ -656,14 +663,25 @@ export function createTaskMutationQueue<Result>(
   const settleIdle = (taskId: string, entry: MutationEntry<Result>) => {
     if (entry.running || entry.pending || entry.scheduled) return;
     entries.delete(taskId);
-    for (const resolve of entry.idleWaiters.splice(0)) resolve();
+    for (const waiter of entry.idleWaiters.splice(0)) waiter.resolve();
   };
 
   const rejectBatch = (
     batch: MutationBatch<Result> | null,
     error: unknown,
   ) => {
-    for (const waiter of batch?.waiters ?? []) waiter.reject(error);
+    if (!batch || batch.settled) return;
+    batch.settled = true;
+    for (const waiter of batch.waiters.splice(0)) waiter.reject(error);
+  };
+
+  const resolveBatch = (
+    batch: MutationBatch<Result>,
+    result: Result,
+  ) => {
+    if (batch.settled) return;
+    batch.settled = true;
+    for (const waiter of batch.waiters.splice(0)) waiter.resolve(result);
   };
 
   const run = async (taskId: string, entry: MutationEntry<Result>) => {
@@ -674,6 +692,7 @@ export function createTaskMutationQueue<Result>(
     while (entry.pending && !disposed) {
       const batch = entry.pending;
       entry.pending = null;
+      entry.activeBatch = batch;
       const controller = new AbortController();
       entry.controller = controller;
 
@@ -682,15 +701,20 @@ export function createTaskMutationQueue<Result>(
           baseVersion: entry.latestVersion ?? batch.baseVersion,
           signal: controller.signal,
         });
-        const nextVersion = options.versionOf?.(result) ?? null;
-        if (nextVersion !== null) entry.latestVersion = nextVersion;
-        for (const waiter of batch.waiters) waiter.resolve(result);
+        if (!disposed && entry.activeBatch === batch && !batch.settled) {
+          const nextVersion = options.versionOf?.(result) ?? null;
+          if (nextVersion !== null) entry.latestVersion = nextVersion;
+          resolveBatch(batch, result);
+        }
       } catch (error) {
         rejectBatch(batch, error);
-        rejectBatch(entry.pending, error);
-        entry.pending = null;
+        if (!disposed) {
+          rejectBatch(entry.pending, error);
+          entry.pending = null;
+        }
       } finally {
-        entry.controller = null;
+        if (entry.controller === controller) entry.controller = null;
+        if (entry.activeBatch === batch) entry.activeBatch = null;
       }
     }
 
@@ -722,6 +746,7 @@ export function createTaskMutationQueue<Result>(
       if (!entry) {
         entry = {
           pending: null,
+          activeBatch: null,
           running: false,
           scheduled: false,
           latestVersion: baseVersion,
@@ -744,6 +769,7 @@ export function createTaskMutationQueue<Result>(
             changes: { ...changes },
             baseVersion,
             waiters: [{ resolve, reject }],
+            settled: false,
           };
         }
         if (entry) scheduleRun(taskId, entry);
@@ -751,6 +777,7 @@ export function createTaskMutationQueue<Result>(
     },
 
     async flush(taskId) {
+      if (disposed) throw disposedError(disposeReason);
       const targets = taskId
         ? [[taskId, entries.get(taskId)] as const]
         : [...entries.entries()];
@@ -759,8 +786,8 @@ export function createTaskMutationQueue<Result>(
           if (!entry || (!entry.running && !entry.pending && !entry.scheduled)) {
             return Promise.resolve();
           }
-          return new Promise<void>((resolve) => {
-            entry.idleWaiters.push(resolve);
+          return new Promise<void>((resolve, reject) => {
+            entry.idleWaiters.push({ resolve, reject });
             scheduleRun(id, entry);
           });
         }),
@@ -786,11 +813,17 @@ export function createTaskMutationQueue<Result>(
       const error = disposedError(reason);
       for (const [taskId, entry] of entries) {
         entry.controller?.abort(error);
+        entry.controller = null;
+        rejectBatch(entry.activeBatch, error);
         rejectBatch(entry.pending, error);
+        entry.activeBatch = null;
         entry.pending = null;
         entry.scheduled = false;
         entry.running = false;
-        settleIdle(taskId, entry);
+        for (const waiter of entry.idleWaiters.splice(0)) {
+          waiter.reject(error);
+        }
+        entries.delete(taskId);
       }
     },
   };

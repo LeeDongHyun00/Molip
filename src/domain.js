@@ -327,17 +327,18 @@ export function importantTasksTop4(tasks, timeZone, nowMs = Date.now()) {
   const referenceMs = Number.isFinite(nowMs) ? nowMs : 0;
 
   return tasks
+    .filter((task) => {
+      const priority = Number(task.priority);
+      return task.completed_at === null
+        && Number.isFinite(priority)
+        && priority > 2;
+    })
     .map((task, index) => ({
       task,
       index,
       priority: Number(task.priority),
       scheduleMs: importantTaskScheduleMs(task, timeZone),
     }))
-    .filter(({ task, priority }) =>
-      task.completed_at === null
-      && Number.isFinite(priority)
-      && priority > 2
-    )
     .sort((left, right) => {
       if (left.priority !== right.priority) {
         return right.priority - left.priority;

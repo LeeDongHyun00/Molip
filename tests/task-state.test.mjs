@@ -472,6 +472,51 @@ test("allows unrelated Tasks to save in parallel", async () => {
   await Promise.all([first, second]);
 });
 
+test("dispose rejects running and flush waiters when execute ignores abort", async () => {
+  let releaseExecution;
+  let executionSignal;
+  let versionReads = 0;
+  const ignoredExecution = new Promise((resolve) => {
+    releaseExecution = resolve;
+  });
+  const queue = state.createTaskMutationQueue({
+    execute: (_taskId, _changes, context) => {
+      executionSignal = context.signal;
+      return ignoredExecution;
+    },
+    versionOf: (result) => {
+      versionReads += 1;
+      return state.taskVersion(result);
+    },
+  });
+
+  const running = queue.enqueue("task-1", { title: "Running" }, 1);
+  await Promise.resolve();
+  assert.equal(executionSignal?.aborted, false);
+
+  const queued = queue.enqueue("task-1", { notes: "Queued" }, 1);
+  const flushed = queue.flush("task-1");
+  const reason = new Error("Task draft owner changed");
+  const rejected = [running, queued, flushed].map((promise) =>
+    assert.rejects(promise, (error) => error === reason)
+  );
+
+  queue.dispose(reason);
+
+  await Promise.all(rejected);
+  assert.equal(executionSignal.aborted, true);
+  assert.equal(queue.hasPending(), false);
+  await assert.rejects(
+    queue.flush(),
+    (error) => error === reason,
+  );
+
+  releaseExecution(task({ title: "Late result", version: 2 }));
+  await ignoredExecution;
+  await Promise.resolve();
+  assert.equal(versionReads, 0, "a late execute result must be ignored");
+});
+
 class FakeClock {
   now = 0;
   nextHandle = 1;

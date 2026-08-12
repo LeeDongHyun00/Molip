@@ -330,26 +330,6 @@ export function confirmTimerCommand(
   };
 }
 
-export function discardTimerCommand(
-  state: TimerCommandState,
-  sequence: number,
-  canonical?: TimerSnapshot,
-): TimerCommandState {
-  if (!state.inFlight || state.inFlight.sequence !== sequence) return state;
-  return {
-    ...state,
-    canonical:
-      canonical
-      && (
-        !state.canonical
-        || canonical.revision >= state.canonical.revision
-      )
-        ? canonical
-        : state.canonical,
-    inFlight: null,
-  };
-}
-
 /**
  * Observe canonical server state without attributing it to the local command.
  * Realtime and conflict snapshots can describe the same visible outcome after
