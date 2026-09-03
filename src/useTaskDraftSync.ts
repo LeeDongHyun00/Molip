@@ -2,7 +2,7 @@ import {
   useCallback,
   useEffect,
   useRef,
-  useState,
+  useSyncExternalStore,
 } from "react";
 
 import type { Task } from "./api";
@@ -287,7 +287,14 @@ export interface RegisterTaskOptions {
 }
 
 export interface UseTaskDraftSyncResult {
-  draftsById: Readonly<Record<string, TaskDraft>>;
+  /**
+   * Drafts live in an external store so a keystroke re-renders only the
+   * components that subscribe through `useTaskDraft`/`useTaskDraftSelector`,
+   * not the owner of this hook.
+   */
+  subscribe: (listener: () => void) => () => void;
+  getDraft: (taskId: string) => TaskDraft | undefined;
+  getDrafts: () => Readonly<Record<string, TaskDraft>>;
   registerTask: (
     task: Task,
     options?: RegisterTaskOptions,
@@ -361,8 +368,8 @@ export function useTaskDraftSync(
   options: UseTaskDraftSyncOptions,
 ): UseTaskDraftSyncResult {
   const autoSaveEnabled = options.autoSave !== false;
-  const [draftsById, setDraftsById] = useState<Record<string, TaskDraft>>({});
-  const draftsRef = useRef(draftsById);
+  const draftsRef = useRef<Record<string, TaskDraft>>({});
+  const listenersRef = useRef(new Set<() => void>());
   const mountedRef = useRef(false);
   const saveTaskRef = useRef(options.saveTask);
   const canFlushRef = useRef(options.canFlush);
@@ -389,6 +396,21 @@ export function useTaskDraftSync(
   conflictRef.current = options.isConflict ?? defaultIsConflict;
   onSaveErrorRef.current = options.onSaveError;
   safetyStoreRef.current = options.safetyStore;
+
+  const notifyDraftListeners = useCallback(() => {
+    for (const listener of listenersRef.current) listener();
+  }, []);
+  const subscribe = useCallback((listener: () => void) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
+  }, []);
+  const getDraft = useCallback(
+    (taskId: string): TaskDraft | undefined => draftsRef.current[taskId],
+    [],
+  );
+  const getDrafts = useCallback(() => draftsRef.current, []);
 
   const persistSafetyDraft = useCallback((draft: TaskDraft) => {
     const safetyStore = safetyStoreRef.current;
@@ -419,7 +441,7 @@ export function useTaskDraftSync(
       if (nextDraft) next[taskId] = nextDraft;
       else delete next[taskId];
       draftsRef.current = next;
-      if (mountedRef.current) setDraftsById(next);
+      notifyDraftListeners();
 
       if (nextDraft) {
         persistSafetyDraft(nextDraft);
@@ -435,7 +457,7 @@ export function useTaskDraftSync(
       }
       return nextDraft;
     },
-    [persistSafetyDraft],
+    [notifyDraftListeners, persistSafetyDraft],
   );
 
   const createMutationQueue = useCallback(
@@ -717,8 +739,8 @@ export function useTaskDraftSync(
     queueRef.current = createMutationQueue();
     staleQueue?.dispose(new Error("Task draft owner changed"));
     draftsRef.current = {};
-    if (mountedRef.current) setDraftsById({});
-  }, [createMutationQueue]);
+    notifyDraftListeners();
+  }, [createMutationQueue, notifyDraftListeners]);
 
   const resolveConflict = useCallback(
     (
@@ -781,7 +803,7 @@ export function useTaskDraftSync(
   useEffect(() => {
     mountedRef.current = true;
     ensureMutationQueue();
-    setDraftsById(draftsRef.current);
+    notifyDraftListeners();
     const disposeLifecycle = bindTaskDraftSyncLifecycle({
       isAutoSaveEnabled: () => autoSaveRef.current,
       flushAll,
@@ -797,10 +819,12 @@ export function useTaskDraftSync(
       queueRef.current = null;
       staleQueue?.dispose(new Error("Task draft sync unmounted"));
     };
-  }, [ensureMutationQueue, flushAll]);
+  }, [ensureMutationQueue, flushAll, notifyDraftListeners]);
 
   return {
-    draftsById,
+    subscribe,
+    getDraft,
+    getDrafts,
     registerTask,
     mergeServerTask,
     updateDraft,
@@ -813,4 +837,29 @@ export function useTaskDraftSync(
     resolveConflict,
     hasPendingSave,
   };
+}
+
+type TaskDraftStore = Pick<UseTaskDraftSyncResult, "subscribe" | "getDraft">;
+
+/** Re-renders the caller only when the selected value changes (Object.is). */
+export function useTaskDraftSelector<Value>(
+  store: TaskDraftStore,
+  select: () => Value,
+): Value {
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const read = useCallback(() => selectRef.current(), []);
+  return useSyncExternalStore(store.subscribe, read, read);
+}
+
+/** Subscribes to one task's draft; re-renders on every change to that draft. */
+export function useTaskDraft(
+  store: TaskDraftStore,
+  taskId: string | null | undefined,
+): TaskDraft | undefined {
+  const read = useCallback(
+    () => (taskId ? store.getDraft(taskId) : undefined),
+    [store, taskId],
+  );
+  return useSyncExternalStore(store.subscribe, read, read);
 }

@@ -8,8 +8,10 @@ import {
   emptyResponse,
   errorResponse,
   jsonResponse,
+  logSlowRequest,
   optionsResponse,
   type RequestContext,
+  requestLogPath,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
 import {
@@ -124,6 +126,9 @@ function fallbackContext(request: Request): RequestContext {
     requestId: crypto.randomUUID(),
     origin: request.headers.get("origin"),
     allowedOrigin: null,
+    method: request.method,
+    path: requestLogPath(request.url),
+    startedAt: performance.now(),
   };
 }
 
@@ -1162,8 +1167,14 @@ function parseTaskFields(
   return payload;
 }
 
-function parseTaskFilters(url: URL): Record<string, unknown> {
-  assertAllowedQueryKeys(url.searchParams, TASK_FILTER_FIELDS);
+function parseTaskFilters(
+  url: URL,
+  extraAllowedKeys: readonly string[] = [],
+): Record<string, unknown> {
+  assertAllowedQueryKeys(url.searchParams, [
+    ...TASK_FILTER_FIELDS,
+    ...extraAllowedKeys,
+  ]);
   const filters: Record<string, unknown> = {};
 
   const today = queryBoolean(
@@ -1303,6 +1314,40 @@ async function handleTasks(
     );
   }
   return jsonResponse(context, taskList);
+}
+
+async function handleBootstrap(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  url: URL,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const filters = parseTaskFilters(url, ["date"]);
+  const date = singleQueryValue(url.searchParams, "date");
+  if (date === undefined) throw validationError("date is required");
+  const response = ensureObject(
+    await rpc(
+      auth.client,
+      "api_bootstrap",
+      { target_date: dateValue(date, "date"), filters },
+      "Task",
+    ),
+  );
+  if (
+    !Array.isArray(response.projects) ||
+    !Array.isArray(response.days) ||
+    !isJsonObject(response.timer) ||
+    !isJsonObject(response.tasks) ||
+    !Array.isArray(response.tasks.tasks)
+  ) {
+    throw new ApiError(
+      500,
+      "internal_error",
+      "The request could not be completed",
+    );
+  }
+  return jsonResponse(context, response);
 }
 
 async function handleTasksForDate(
@@ -1720,6 +1765,10 @@ async function route(
         gpt_roadmap_import: true,
         // OAuth credentials are brokered as opaque, revocable tokens.
         oauth_broker: true,
+        // GET /bootstrap composes projects, timer, tasks, and the three-day
+        // plan window in one RPC. Web clients fall back to the individual
+        // routes when this flag or the route is missing.
+        bootstrap: true,
       },
     });
   }
@@ -1815,6 +1864,9 @@ async function route(
   if (projectMatch) {
     return handleProject(request, context, auth, projectMatch[1]);
   }
+  if (path === "/bootstrap") {
+    return handleBootstrap(request, context, auth, url);
+  }
   if (path === "/tasks") {
     return handleTasks(request, context, auth, url);
   }
@@ -1856,10 +1908,13 @@ async function route(
 
 Deno.serve(async (request) => {
   let context = fallbackContext(request);
+  let response: Response;
   try {
     context = createRequestContext(request);
-    return await route(request, context);
+    response = await route(request, context);
   } catch (error) {
-    return errorResponse(context, error);
+    response = errorResponse(context, error);
   }
+  logSlowRequest(context, response.status);
+  return response;
 });

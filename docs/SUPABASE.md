@@ -43,22 +43,25 @@ Edge Function deployment history와 Vercel deployment의 Source commit에서 확
 
 ## 1. 단일 backend 배포 경로
 
-Supabase Dashboard의 **Project Settings → Integrations → GitHub
-Integration**은 비활성화합니다. Dashboard integration과 GitHub Actions를 함께
-사용하면 같은 migration과 함수를 중복 배포하거나 의도한 DB → Function →
-frontend 순서를 우회할 수 있습니다.
+Supabase Dashboard의 **Project Settings → Integrations → GitHub Integration**은
+비활성화합니다. Dashboard integration과 GitHub Actions를 함께 사용하면 같은
+migration과 함수를 중복 배포하거나 의도한 DB → Function → frontend 순서를 우회할
+수 있습니다.
 
-GitHub 저장소에서 **Settings → Environments → production**을 만들고,
-required reviewer와 `main` branch 제한을 반드시 설정합니다. 보호 규칙이 비어
-있으면 backend와 post-promotion job이 승인 없이 실행될 수 있으므로 release를
-시작하지 않습니다. 다음 environment secret
-세 개를 등록합니다.
+GitHub 저장소에서 **Settings → Environments → production**을 만들고, required
+reviewer와 `main` branch 제한을 반드시 설정합니다. 보호 규칙이 비어 있으면
+backend와 post-promotion job이 승인 없이 실행될 수 있으므로 release를 시작하지
+않습니다. 다음 required environment secret 다섯 개와, team project인 경우 선택
+secret 한 개를 등록합니다.
 
 | Secret | 얻는 곳 |
 | --- | --- |
 | `SUPABASE_ACCESS_TOKEN` | Supabase Account → Access Tokens |
 | `SUPABASE_PROJECT_ID` | Dashboard URL의 project ref |
 | `SUPABASE_DB_PASSWORD` | 프로젝트 생성 때 저장한 database password |
+| `VERCEL_ACCESS_TOKEN` | Vercel Account → Access Tokens |
+| `VERCEL_PROJECT_ID` | Vercel project ID |
+| `VERCEL_TEAM_ID` (team project만) | Vercel team ID |
 
 `.github/workflows/supabase.yml`은 merge로 자동 실행되지 않습니다. main HEAD와
 동일한 source로 미승격 Vercel deployment를 먼저 만든 다음, Actions의
@@ -69,24 +72,26 @@ current main full SHA, `vercel_deployment_id`에는 준비한 `dpl_...` ID를 �
 dispatch actor와 재실행 actor가 모두 repository owner인지, 선택한 ref가 main인지
 먼저 검증합니다.
 
-1. reviewer가 Vercel deployment ID, Source commit, exact SHA, 미승격 상태를
-   Vercel에서 직접 확인
-2. workflow가 입력 SHA와 current main HEAD 일치 검증
-3. exact SHA의 Web·Edge Function·Database·Cross-device Focus Integration
-   quality gate
-4. production environment 승인
-5. production project link와 pending migration dry-run
-6. migration 적용과 RPC·테이블 경계의 legacy timer command fail-closed
-7. `api` Edge Function 배포
-8. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
-9. 준비한 deployment 자체를 Vercel production으로 승격
-10. `release_phase=post_promotion_smoke`, 같은 SHA·ID, 성공한 backend handoff의
-    workflow run ID,
-    `promotion_confirmation="PROMOTED <같은 dpl_...>"`로 다시 dispatch
-11. 해당 run의 handoff artifact 값이 같은지 자동 대조
-12. 세 공개 API의 credential-free JSON failure smoke와 evidence artifact 확인
+1. workflow가 입력 SHA와 current main HEAD 일치를 검증하고 exact SHA의 Web·Edge
+   Function·Database·Cross-device Focus Integration quality gate 실행
+2. reviewer가 Vercel deployment ID, Source commit, exact SHA, 미승격 상태를
+   Vercel에서 직접 확인한 뒤 production environment 승인
+3. protected environment secret으로 fixed
+   `api.vercel.com/v13/deployments/{id}`를 조회해 ID, configured project,
+   `READY`, `gitSource.sha`, exact main SHA 검증
+4. production project link와 pending migration dry-run
+5. migration 적용과 RPC·테이블 경계의 legacy timer command fail-closed
+6. `api` Edge Function 배포
+7. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
+8. 준비한 deployment 자체를 Vercel production으로 승격
+9. `release_phase=post_promotion_smoke`, 같은 SHA·ID, 성공한 backend handoff의
+   workflow run ID, `promotion_confirmation="PROMOTED <같은 dpl_...>"`로 다시
+   dispatch
+10. 해당 run의 handoff artifact 값이 같은지 자동 대조하고 fixed v13 lookup으로
+    `www.molip.app`이 exact ID/project/`gitSource.sha`로 해석되는지 검증
+11. 세 공개 API의 credential-free JSON failure smoke와 evidence artifact 확인
 
-세 secret 중 하나라도 없으면 backend release는 성공으로 건너뛰지 않고 배포
+required secret 중 하나라도 없으면 backend release는 성공으로 건너뛰지 않고 배포
 전에 실패합니다. DB 적용부터 prepared Vercel deployment 승격과 smoke 완료까지는
 구버전 timer 조작이 409로 실패하는 maintenance window입니다. Dashboard에서
 migration이나 함수를 수동 변경하거나 이전 Edge/web로 rollback하지 말고 current
@@ -288,15 +293,16 @@ upstream의 `no-store` 응답을 보존합니다. Supabase upstream URL은 deplo
    `VITE_*`, SQL seed, 이슈, 채팅, 로그에 복사하지 않습니다. 분실하면 기존 client를
    `enabled=false`로 폐기하고 새 client를 등록합니다.
 4. broker는 등록된 exact HTTPS callback, `response_type=code`, state,
-   `scope=roadmap.write`를 검증합니다. GPT가 PKCE를 제공하면 S256만 허용하고 token
-   교환에서 verifier를 검증합니다. PKCE 유무와 관계없이 confidential client
-   secret은 항상 검증합니다.
-   공개 authorize 요청은 IP/proxy header를 신뢰해 식별하지 않습니다. client별
-   미청구 pending queue는 100개로 제한하고 초과 시 가장 오래된 미청구 요청만
-   교체하므로, 공개 client metadata를 아는 공격자가 client 전체를 429로 잠그지
-   못합니다. 로그인 사용자가 처음 요청을 claim하는 동작은 Google 사용자/client
-   단위 10회/10분이며 같은 요청 재조회는 멱등입니다. 운영에서는 원문 state·토큰·
-   authorization ID·IP 없이 queue 교체율과 claim 429 비율만 모니터링합니다.
+   `scope=roadmap.write`를 검증합니다. GPT가 PKCE를 제공하면 S256만 허용하고
+   token 교환에서 verifier를 검증합니다. PKCE 유무와 관계없이 confidential
+   client secret은 항상 검증합니다. 공개 authorize 요청은 IP/proxy header를
+   신뢰해 식별하지 않습니다. client별 미청구 pending queue는 100개로 제한하고
+   초과 시 가장 오래된 미청구 요청만 교체하므로, 공개 client metadata를 아는
+   공격자가 client 전체를 429로 잠그지 못합니다. 로그인 사용자가 처음 요청을
+   claim하는 동작은 details 조회와 approve/deny 직접 호출 모두 Google
+   사용자/client 단위 10회/10분이며 같은 요청 details 재조회는 멱등입니다.
+   운영에서는 원문 state·토큰· authorization ID·IP 없이 queue 교체율과 claim 429
+   비율만 모니터링합니다.
 5. 사용자는 www 동의 화면에서 Google Molip 계정, 요청 client, scope, callback을
    확인하고 허용 또는 거부합니다. 승인 code는 한 번만 사용할 수 있습니다.
 6. access/refresh token은 충분한 엔트로피의 opaque 값이며 DB에는 SHA-256 hash만
@@ -332,6 +338,26 @@ Auth rate limit과 비밀번호 복구 시나리오를 검증합니다. SMTP 자
 Dashboard secret으로만 관리합니다.
 
 ## 4. Edge Function 인증과 RLS
+
+## 브라우저 오류 리포팅
+
+`src/observability.ts`는 SDK 없이 Sentry envelope 또는 임의의 HTTPS 엔드포인트로
+클라이언트 오류를 보냅니다. 아래 Vite 변수를 비워 두면 오류는 브라우저 콘솔에만
+남고 네트워크 요청은 발생하지 않습니다.
+
+| 변수 | 값 | 비고 |
+| --- | --- | --- |
+| `VITE_SENTRY_DSN` | Sentry 프로젝트 DSN | 공개 키만 포함하며 secret이 아닙니다 |
+| `VITE_ERROR_REPORT_URL` | 리포트를 받을 HTTPS 엔드포인트 | Sentry 대신 또는 함께 사용 |
+| `VITE_APP_RELEASE` | 릴리스 식별자(예: git SHA) | 리포트에 태그로 붙습니다 |
+
+리포트에는 오류 이름·메시지·스택 프레임·`source` 태그·쿼리를 제거한 경로만
+담습니다. `extra`의 원시값이 아닌 값은 타입 이름으로 치환하고 문자열은 200자로
+자르므로 할 일 제목이나 메모 같은 사용자 내용은 전송되지 않습니다. 세션당 전송
+상한과 중복 억제 창이 있어 오류 루프가 사용자 네트워크를 소모하지 않습니다.
+
+새 host를 쓰려면 `vercel.json`의 `Content-Security-Policy-Report-Only`
+`connect-src`에 그 origin을 함께 추가합니다.
 
 `[functions.api] verify_jwt=false`는 보호 API를 익명 공개한다는 뜻이 아닙니다.
 Edge gateway의 legacy JWT verifier 대신 함수가 모든 보호 경로에서 다음

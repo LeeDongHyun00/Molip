@@ -308,6 +308,21 @@ export interface TaskPage {
   next_offset: number | null;
 }
 
+export interface TaskDay {
+  date: string;
+  tasks: Task[];
+}
+
+/** One-shot first-screen read served by GET /bootstrap. */
+export interface BootstrapResponse {
+  date: string;
+  timezone: string;
+  projects: Project[];
+  timer: TimerSnapshot;
+  tasks: TaskPage;
+  days: TaskDay[];
+}
+
 export interface ApiRequestOptions {
   /** Cancels this logical request, including a retry after token refresh. */
   signal?: AbortSignal;
@@ -646,6 +661,16 @@ function compareProductTaskOrder(left: Task, right: Task): number {
   }
 
   return right.priority - left.priority;
+}
+
+/**
+ * True when the deployed API predates a route. Callers use it to fall back to
+ * the individual endpoints during a DB -> Edge -> web release window.
+ */
+export function isMissingEndpointError(error: unknown): boolean {
+  return error instanceof ApiError
+    && error.status === 404
+    && error.code === "not_found";
 }
 
 function isLegacyTasksForDateRoutingError(error: unknown): boolean {
@@ -1558,10 +1583,48 @@ function decodeTaskPage(value: unknown, status: number): TaskPage {
   } as TaskPage;
 }
 
+function decodeProject(value: unknown, status: number): Project {
+  if (!isObject(value)) invalidResponse(status, "project must be an object");
+  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+    invalidResponse(status, "project.id must be a UUID");
+  }
+  if (typeof value.name !== "string") {
+    invalidResponse(status, "project.name must be a string");
+  }
+  if (value.color !== null && typeof value.color !== "string") {
+    invalidResponse(status, "project.color must be a string or null");
+  }
+  return { id: value.id, name: value.name, color: value.color };
+}
+
+function decodeBootstrap(value: unknown, status: number): BootstrapResponse {
+  if (!isObject(value)) invalidResponse(status, "bootstrap must be an object");
+  if (typeof value.date !== "string" || !isoDatePattern.test(value.date)) {
+    invalidResponse(status, "bootstrap.date must be an ISO date");
+  }
+  if (typeof value.timezone !== "string" || !value.timezone) {
+    invalidResponse(status, "bootstrap.timezone must be a string");
+  }
+  if (!Array.isArray(value.projects)) {
+    invalidResponse(status, "bootstrap.projects must be an array");
+  }
+  if (!Array.isArray(value.days) || value.days.length !== 3) {
+    invalidResponse(status, "bootstrap.days must list three days");
+  }
+  return {
+    date: value.date,
+    timezone: value.timezone,
+    projects: value.projects.map((project) => decodeProject(project, status)),
+    timer: decodeTimerSnapshot(value.timer, status),
+    tasks: decodeTaskPage(value.tasks, status),
+    days: value.days.map((day) => decodeTaskDay(day, status)),
+  };
+}
+
 function decodeTaskDay(
   value: unknown,
   status: number,
-): { date: string; tasks: Task[] } {
+): TaskDay {
   if (!isObject(value)) invalidTaskResponse(status, "task day must be an object");
   if (typeof value.date !== "string" || !isoDatePattern.test(value.date)) {
     invalidTaskResponse(status, "task day date must be an ISO date");
@@ -2609,6 +2672,25 @@ export const api = {
     );
   },
 
+  /**
+   * Projects, timer, the filtered task page, and the yesterday/today/tomorrow
+   * plans in one round trip. Callers fall back to the individual reads when
+   * `isMissingEndpointError` reports an older deployment.
+   */
+  bootstrap: (
+    date: string,
+    filters: TaskFilters = {},
+    options: ApiRequestOptions = {},
+  ) => {
+    const query = new URLSearchParams(taskQuery(filters).replace(/^\?/, ""));
+    query.set("date", date);
+    return request<BootstrapResponse>(
+      `/bootstrap?${query.toString()}`,
+      {},
+      options,
+      decodeBootstrap,
+    );
+  },
   tasks: (
     filters: TaskFilters | string = {},
     options: ApiRequestOptions = {},

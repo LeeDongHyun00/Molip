@@ -1383,6 +1383,35 @@ async function main() {
     [bobCalendarTask.id],
   );
 
+  const bootstrap = await request(alice, `/bootstrap?date=${today}&today=true`);
+  assert.equal(bootstrap.data.date, today);
+  assert.equal(bootstrap.data.timezone, "Asia/Seoul");
+  assert.ok(Array.isArray(bootstrap.data.projects));
+  assert.equal(typeof bootstrap.data.tasks.has_more, "boolean");
+  assert.equal(typeof bootstrap.data.timer.revision, "number");
+  assert.equal(bootstrap.data.days.length, 3);
+  assert.equal(bootstrap.data.days[1].date, today);
+  assert.deepEqual(
+    bootstrap.data.days[1].tasks.map(({ id }) => id).sort(),
+    tasksForToday.data.tasks.map(({ id }) => id).sort(),
+    "the bootstrap day plan must equal the date endpoint",
+  );
+  assert.deepEqual(
+    bootstrap.data.tasks.tasks.map(({ id }) => id).sort(),
+    allToday.data.tasks.map(({ id }) => id).sort(),
+    "the bootstrap task page must equal the filtered list endpoint",
+  );
+  assert.ok(
+    bootstrap.data.days[1].tasks.every((task) => "roadmap_stage_id" in task),
+    "bootstrap day tasks carry the full public task shape",
+  );
+  expectError(await rawRequest(alice, "/bootstrap"), 422, "validation_error");
+  expectError(
+    await rawRequest(alice, `/bootstrap?date=${today}&unknown=1`),
+    422,
+    "validation_error",
+  );
+
   for (const period of ["day", "week", "month"]) {
     const activity = await request(
       alice,

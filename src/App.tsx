@@ -13,16 +13,20 @@ import {
   ApiError,
   ApiTimeoutError,
   api,
+  isMissingEndpointError,
   newIdempotencyKey,
   timerSnapshotFromConflict,
+  type BootstrapResponse,
   type Project,
   type RoadmapStage,
   type Report,
   type ReportPeriod,
   type Task,
   type TaskActivityReport,
+  type TaskDay,
   type TaskFilters,
   type TaskInput,
+  type TaskPage,
   type TaskPatch,
   type Timer,
   type TimerSnapshot,
@@ -34,6 +38,11 @@ import {
   readAuthSessionWithin,
   type AuthenticationAttemptState,
 } from "./authSessionSync";
+import {
+  appRouteForPath,
+  pathForAppRoute,
+  type AppRoute,
+} from "./appRoute";
 import { createFocusTaskRefreshQueue } from "./focusTaskRefreshQueue";
 import {
   addIsoDate,
@@ -101,7 +110,10 @@ import {
   type FocusTimerTransition,
   type UseFocusSessionSyncResult,
 } from "./useFocusSessionSync";
-import { useTaskDraftSync } from "./useTaskDraftSync";
+import {
+  useTaskDraftSelector,
+  useTaskDraftSync,
+} from "./useTaskDraftSync";
 import AppLoading from "./components/AppLoading";
 import { IntroScreen } from "./components/IntroSurface";
 import {
@@ -520,6 +532,14 @@ export default function App() {
   const pendingTaskIdsRef = useRef(new Set<string>());
   const dayPlanRequest = useRef(0);
   const dayPlanAbortController = useRef<AbortController | null>(null);
+  // Day plans fetched by the bootstrap read, consumed once by loadDayPlans so
+  // the Today screen does not repeat the three per-day requests on first paint.
+  const seededDayPlansRef = useRef<{
+    ownerId: string;
+    baseDate: string;
+    generation: number;
+    responses: TaskDay[];
+  } | null>(null);
   const activityRequest = useRef(0);
   const activityCache = useRef(new Map<string, CachedActivityBundle>());
   const activityInFlight = useRef(new Map<string, Promise<CachedActivityBundle>>());
@@ -555,6 +575,10 @@ export default function App() {
     () => {},
   );
   const focusOwnerRef = useRef<string | null>(user?.id ?? null);
+  // The workspace path currently written to the address bar. It is also the
+  // guard that keeps a back/forward navigation from pushing a duplicate entry.
+  const appRoutePathRef = useRef<string | null>(null);
+  const applyAppRouteRef = useRef<(route: AppRoute) => void>(() => {});
 
   const navigateAnonymousSurface = useCallback((
     nextSurface: AnonymousSurface,
@@ -589,15 +613,63 @@ export default function App() {
   useEffect(() => {
     if (session === "anonymous" && sessionError) {
       navigateAnonymousSurface("login", "replace");
-      return;
-    }
-    if (
-      session === "authenticated"
-      && anonymousSurfaceForPath(window.location.pathname) === "login"
-    ) {
-      navigateAnonymousSurface("intro", "replace");
     }
   }, [navigateAnonymousSurface, session, sessionError]);
+
+  // Signed-in views own the address bar, so refresh, back, forward, and a
+  // shared roadmap link all resolve to the same screen.
+  const appRoutePath = pathForAppRoute({
+    view: activeView,
+    projectId: activeView === "roadmap" ? roadmapProjectId : null,
+  });
+
+  useEffect(() => {
+    if (session !== "authenticated") {
+      appRoutePathRef.current = null;
+      return;
+    }
+    const writeHistory = (path: string, mode: "push" | "replace") => {
+      appRoutePathRef.current = path;
+      const nextState = {
+        ...(window.history.state ?? {}),
+        molipAppRoute: path,
+      };
+      const nextUrl = `${path}${window.location.search}`;
+      if (mode === "replace") window.history.replaceState(nextState, "", nextUrl);
+      else window.history.pushState(nextState, "", nextUrl);
+    };
+
+    if (appRoutePathRef.current === null) {
+      // First authenticated render: adopt a deep link when the address bar
+      // already names a view, otherwise name the current view in place.
+      const entryRoute = appRouteForPath(window.location.pathname);
+      if (entryRoute) {
+        writeHistory(pathForAppRoute(entryRoute), "replace");
+        applyAppRouteRef.current(entryRoute);
+        return;
+      }
+      writeHistory(appRoutePath, "replace");
+      return;
+    }
+    if (appRoutePathRef.current === appRoutePath) return;
+    writeHistory(appRoutePath, "push");
+  }, [appRoutePath, session]);
+
+  useEffect(() => {
+    if (session !== "authenticated") return;
+    const handleWorkspaceNavigation = () => {
+      const route = appRouteForPath(window.location.pathname);
+      if (!route) return;
+      // Claim the path before applying it so the sync effect above treats this
+      // as an already-written entry instead of pushing a duplicate.
+      appRoutePathRef.current = pathForAppRoute(route);
+      applyAppRouteRef.current(route);
+    };
+    window.addEventListener("popstate", handleWorkspaceNavigation);
+    return () => {
+      window.removeEventListener("popstate", handleWorkspaceNavigation);
+    };
+  }, [session]);
 
   const selectOnlyTask = useCallback((taskId: string | null) => {
     setTaskSelection(
@@ -1293,18 +1365,30 @@ export default function App() {
     try {
       for (;;) {
         const observedTaskDataGeneration = taskDataGeneration.current;
-        const responses = await Promise.all(
-          ([-1, 0, 1] as DayOffset[]).map((offset) =>
-            api.tasksForDate(
-              dates[offset],
-              user?.timezone ?? "UTC",
-              {
-                signal: controller.signal,
-                expectedOwnerId: ownerId,
-              },
-            )
-          ),
-        );
+        const seeded = seededDayPlansRef.current;
+        seededDayPlansRef.current = null;
+        let responses: TaskDay[];
+        if (
+          seeded
+          && seeded.ownerId === ownerId
+          && seeded.baseDate === baseDate
+          && seeded.generation === taskDataGeneration.current
+        ) {
+          responses = seeded.responses;
+        } else {
+          responses = await Promise.all(
+            ([-1, 0, 1] as DayOffset[]).map((offset) =>
+              api.tasksForDate(
+                dates[offset],
+                user?.timezone ?? "UTC",
+                {
+                  signal: controller.signal,
+                  expectedOwnerId: ownerId,
+                },
+              )
+            ),
+          );
+        }
         if (requestNumber !== dayPlanRequest.current) return;
         if (
           observedTaskDataGeneration !== taskDataGeneration.current
@@ -1593,11 +1677,46 @@ export default function App() {
   const loadDashboard = useCallback(async (
     nextFilters: Filters,
     ownerId: string,
+    timezone: string,
   ) => {
     const requestNumber = ++dashboardRequest.current;
     let observedTaskDataGeneration = taskDataGeneration.current;
-    const [projectResult, taskResult, timerResult] =
-      await Promise.allSettled([
+    const today = todayInTimeZone(timezone);
+    // One bootstrap read replaces the projects/tasks/timer trio and also seeds
+    // the yesterday/today/tomorrow plans. Deployments without the route (or a
+    // task page too large for one call) use the individual reads as before.
+    let bootstrap: BootstrapResponse | null = null;
+    let bootstrapFailure: unknown = null;
+    try {
+      bootstrap = await api.bootstrap(
+        today,
+        apiFilters(nextFilters),
+        { expectedOwnerId: ownerId },
+      );
+    } catch (nextError) {
+      if (!isMissingEndpointError(nextError)) bootstrapFailure = nextError;
+    }
+    if (
+      requestNumber !== dashboardRequest.current
+      || focusOwnerRef.current !== ownerId
+    ) {
+      return;
+    }
+    if (bootstrapFailure !== null) throw bootstrapFailure;
+
+    let projectResult: PromiseSettledResult<{ projects: Project[] }>;
+    let taskResult: PromiseSettledResult<TaskPage>;
+    let timerResult: PromiseSettledResult<TimerSnapshot>;
+    if (bootstrap && !bootstrap.tasks.has_more) {
+      projectResult = {
+        status: "fulfilled",
+        value: { projects: bootstrap.projects },
+      };
+      taskResult = { status: "fulfilled", value: bootstrap.tasks };
+      timerResult = { status: "fulfilled", value: bootstrap.timer };
+    } else {
+      bootstrap = null;
+      [projectResult, taskResult, timerResult] = await Promise.allSettled([
         api.projects({ expectedOwnerId: ownerId }),
         api.allTasks(
           apiFilters(nextFilters),
@@ -1605,12 +1724,12 @@ export default function App() {
         ),
         api.timer({ expectedOwnerId: ownerId }),
       ]);
-
-    if (
-      requestNumber !== dashboardRequest.current
-      || focusOwnerRef.current !== ownerId
-    ) {
-      return;
+      if (
+        requestNumber !== dashboardRequest.current
+        || focusOwnerRef.current !== ownerId
+      ) {
+        return;
+      }
     }
     if (projectResult.status === "fulfilled") {
       setProjects(projectResult.value.projects);
@@ -1649,6 +1768,14 @@ export default function App() {
       taskDataGeneration.current += 1;
       setTasks(taskPage.tasks);
       rememberTasks(taskPage.tasks);
+    }
+    if (bootstrap && taskPage) {
+      seededDayPlansRef.current = {
+        ownerId,
+        baseDate: today,
+        generation: taskDataGeneration.current,
+        responses: bootstrap.days,
+      };
     }
     if (timerResult.status === "fulfilled") {
       focusSessionSync.applyCanonical(timerResult.value);
@@ -2161,14 +2288,22 @@ export default function App() {
       return;
     }
     try {
-      await loadDashboard(initialFilters, authenticatedUser.id);
+      await loadDashboard(
+        initialFilters,
+        authenticatedUser.id,
+        authenticatedUser.timezone,
+      );
     } catch (nextError) {
       if (!authenticationIsCurrent()) return;
       showRetryableError(
         t("로그인했지만 일부 데이터를 불러오지 못했습니다. {message}", {
           message: errorMessage(nextError),
         }),
-        () => loadDashboard(initialFilters, authenticatedUser.id),
+        () => loadDashboard(
+        initialFilters,
+        authenticatedUser.id,
+        authenticatedUser.timezone,
+      ),
       );
     } finally {
       if (authenticationIsCurrent()) {
@@ -2568,6 +2703,7 @@ export default function App() {
     setPendingTaskIds(new Set());
     setFilters(initialFilters);
     setDayOffset(0);
+    seededDayPlansRef.current = null;
     setReportPeriod("month");
     setReportAnchor("");
     setLocalToday("");
@@ -2777,8 +2913,9 @@ export default function App() {
           setSession("authenticated");
           return;
         }
+        const timezone = response.user.timezone;
         try {
-          await loadDashboard(initialFilters, ownerId);
+          await loadDashboard(initialFilters, ownerId, timezone);
         } catch (nextError) {
           if (
             await reconcileBootstrapFailure(
@@ -2794,7 +2931,7 @@ export default function App() {
             t("로그인했지만 일부 데이터를 불러오지 못했습니다. {message}", {
               message: errorMessage(nextError),
             }),
-            () => loadDashboard(initialFilters, ownerId),
+            () => loadDashboard(initialFilters, ownerId, timezone),
           );
         }
         if (bootstrapIsCurrent(ownerId, generation)) {
@@ -3649,18 +3786,14 @@ export default function App() {
     }
     await runTimerMutation("start", task);
   };
-  const selectedDraft = editableTask
-    ? taskDraftSync.draftsById[editableTask.id]
-    : undefined;
-  const selectedTaskSavePending = Boolean(
-    editableTask
-    && (
-      pendingTaskIds.has(editableTask.id)
-      || taskDraftSync.hasPendingSave(editableTask.id)
-    ),
-  );
-  const selectedDraftStartBlocked = selectedTaskSavePending
-    || Boolean(
+  const editableTaskId = editableTask?.id ?? null;
+  // Every keystroke changes the draft object, but App only needs this boolean.
+  // Subscribing to the derived value keeps the workspace from re-rendering
+  // while a person types in the quick edit panel.
+  const selectedDraftBlocked = useTaskDraftSelector(taskDraftSync, () => {
+    if (!editableTaskId) return false;
+    const selectedDraft = taskDraftSync.getDraft(editableTaskId);
+    return Boolean(
       selectedDraft
       && (
         selectedDraft.status === "saving"
@@ -3670,6 +3803,16 @@ export default function App() {
         || !validateTaskScheduleInput(selectedDraft.values).valid
       ),
     );
+  });
+  const selectedTaskSavePending = Boolean(
+    editableTask
+    && (
+      pendingTaskIds.has(editableTask.id)
+      || taskDraftSync.hasPendingSave(editableTask.id)
+    ),
+  );
+  const selectedDraftStartBlocked = selectedTaskSavePending
+    || selectedDraftBlocked;
 
   async function startTaskFromSavedState(task: Task) {
     if (
@@ -3679,7 +3822,7 @@ export default function App() {
       setError(t("변경 저장이 끝난 뒤 집중을 시작해 주세요."));
       return;
     }
-    const draft = taskDraftSync.draftsById[task.id];
+    const draft = taskDraftSync.getDraft(task.id);
     if (!draft) {
       await startTimer(task);
       return;
@@ -3815,6 +3958,16 @@ export default function App() {
     setActiveView("roadmap");
   }
 
+  // Assigned every render so history navigation always runs the current
+  // closures rather than the ones captured when the listener was bound.
+  applyAppRouteRef.current = (route: AppRoute) => {
+    if (route.view === "roadmap" && route.projectId) {
+      openProject(route.projectId);
+      return;
+    }
+    navigateTo(route.view);
+  };
+
   if (session === "checking") {
     return (
       <AppLoading
@@ -3860,7 +4013,11 @@ export default function App() {
           const response = await runForCurrentAccount((ownerId) =>
             api.acceptCurrentConsent(locale, { expectedOwnerId: ownerId })
           );
-          await loadDashboard(initialFilters, response.user.id);
+          await loadDashboard(
+            initialFilters,
+            response.user.id,
+            response.user.timezone,
+          );
           setLocale(normalizeLocale(response.user.locale, locale));
           setUser(response.user);
           setFilters(initialFilters);

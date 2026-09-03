@@ -36,6 +36,11 @@ stateDiagram-v2
 ```
 
 - 입력 이벤트마다 요청하지 않습니다.
+- 현재 빠른 편집 패널은 자동 저장을 끄고(`autoSave: false`) 사용자가 `변경 저장`을
+  누를 때만 flush합니다. 위 상태도의 debounce 경로는 자동 저장을 켠 구성에서의
+  계약이며, 두 방식 모두 같은 draft·conflict 규칙을 씁니다.
+- draft는 외부 store에 있고 화면은 `useTaskDraft`/`useTaskDraftSelector`로
+  구독합니다. 키 입력 한 번이 편집 패널 밖의 화면을 다시 그리지 않습니다.
 - Task별 queue는 직렬이고 서로 다른 Task는 병렬로 저장할 수 있습니다.
 - 같은 Task에서 요청 전까지 발생한 변경은 하나의 최소 PATCH로 합칩니다.
 - 저장 중 같은 필드를 다시 입력해도 이전 요청의 성공 응답을 원격 충돌로
@@ -45,6 +50,10 @@ stateDiagram-v2
   다음 진입 때 복구합니다.
 
 ## mutation과 cache
+
+첫 화면은 `GET /api/v1/bootstrap` 한 번으로 프로젝트, 타이머 snapshot, 필터가
+적용된 Task page, 어제·오늘·내일 계획을 함께 받습니다. 라우트가 없는 이전 배포나
+Task page가 한 번에 담기지 않는 계정에서는 기존 개별 조회로 자동 되돌아갑니다.
 
 | 동작 | 즉시 반영 | 추가 조회 |
 | --- | --- | --- |

@@ -3,6 +3,8 @@ import {
   createRequestContext,
   errorResponse,
   jsonResponse,
+  logSlowRequest,
+  redactedStackFrames,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
 import {
@@ -1470,4 +1472,91 @@ Deno.test({
       else Deno.env.set("ALLOWED_ORIGINS", previous);
     }
   },
+});
+
+Deno.test("server error logs carry method, path, latency, and frames only", () => {
+  const sensitive = "PRIVATE_TASK_TITLE_DO_NOT_LOG";
+  const records: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+
+  try {
+    const context = createRequestContext(
+      new Request(
+        "https://example.test/functions/v1/api/api/v1/tasks?q=" +
+          sensitive,
+        { method: "PATCH" },
+      ),
+    );
+    const error = new Error(
+      `${sensitive}\n    at fake (file:///x.ts?token=${sensitive}:1:1)`,
+    );
+    errorResponse(context, error);
+    assert(records.length === 1);
+    const record = JSON.parse(records[0]);
+    assert(!records[0].includes(sensitive));
+    assert(record.method === "PATCH");
+    assert(record.path === "/functions/v1/api/api/v1/tasks");
+    assert(record.status === 500);
+    assert(record.code === "internal_error");
+    assert(record.error_name === "Error");
+    assert(typeof record.duration_ms === "number");
+    assert(Array.isArray(record.stack));
+    assert(record.stack.length > 0);
+    assert(record.stack.every((frame: string) => frame.startsWith("at ")));
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("stack redaction keeps frame lines and drops query strings", () => {
+  const frames = redactedStackFrames(
+    [
+      "Error: PRIVATE_MESSAGE",
+      "    at handler (file:///srv/index.ts?secret=1:10:5)",
+      "    at async route (file:///srv/index.ts:20:3)",
+      "unrelated line",
+    ].join("\n"),
+  );
+  assert(frames.length === 2);
+  assert(frames[0] === "at handler (file:///srv/index.ts:10:5)");
+  assert(frames[1] === "at async route (file:///srv/index.ts:20:3)");
+  assert(redactedStackFrames(undefined).length === 0);
+});
+
+Deno.test("slow request logging is silent below the threshold", () => {
+  const records: string[] = [];
+  const recorded = () => records.length;
+  const original = console.warn;
+  console.warn = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+  try {
+    const fast = createRequestContext(
+      new Request("https://example.test/api/v1/health"),
+    );
+    logSlowRequest(fast, 200);
+    assert(recorded() === 0);
+
+    logSlowRequest(
+      { ...fast, startedAt: performance.now() - 10_000 },
+      200,
+    );
+    assert(recorded() === 1);
+    const record = JSON.parse(records[0]);
+    assert(record.slow === true);
+    assert(record.status === 200);
+    assert(record.path === "/api/v1/health");
+    assert(record.duration_ms >= 10_000);
+
+    logSlowRequest(
+      { requestId: "no-timing", origin: null, allowedOrigin: null },
+      500,
+    );
+    assert(recorded() === 1);
+  } finally {
+    console.warn = original;
+  }
 });
