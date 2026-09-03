@@ -1,0 +1,4 @@
+interface:
+  display_name: "Roadmap & Todo Planner"
+  short_description: "Turn goals into practical roadmaps and Todo lists"
+  default_prompt: "Use $plan-roadmap-todos to turn my goal into a realistic roadmap and prioritized Todo list."
