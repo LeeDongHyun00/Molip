@@ -46,8 +46,10 @@ public www smoke artifact가 생성되어야 release를 완료로 봅니다.
 - [ ] Dashboard에서 실제 Region이 Singapore인지 확인
 - [ ] Supabase Dashboard GitHub Integration 비활성화
 - [ ] GitHub `production` environment에 required reviewer와 `main` 제한 설정
-- [ ] `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID`,
-      `SUPABASE_DB_PASSWORD` secret 설정
+- [ ] `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID`, `SUPABASE_DB_PASSWORD`
+      secret 설정
+- [ ] GitHub Actions secret `VERCEL_ACCESS_TOKEN`, `VERCEL_PROJECT_ID` 설정 및
+      team 소유 project면 `VERCEL_TEAM_ID`도 설정
 - [ ] Branch protection에서 PR의 모든 CI check를 required로 설정
 - [ ] Vercel의 `main` 자동 production 승격을 비활성화하고 수동 승격 경로 확인
 - [ ] main HEAD와 동일한 source로 미승격 Vercel deployment 준비
@@ -138,21 +140,28 @@ npx -y deno@2.5.6 test --allow-env \
 ## GitHub Actions backend release
 
 main HEAD를 확정한 뒤 그 exact SHA로 Vercel deployment를 만들되 www에는 아직
-승격하지 않습니다. 그 다음 Actions에서 `Controlled Backend Release, Vercel
-Handoff, and Smoke`를 main ref로 수동 실행합니다. 첫 dispatch의 `release_phase`는
-`backend_handoff`, `release_commit`은 현재 main의 full SHA,
-`vercel_deployment_id`는 준비한 `dpl_...` ID이며 `promotion_confirmation`은
-비워 두고 `handoff_run_id`도 비워 둡니다. workflow는 SHA가 현재 main HEAD와
-정확히 일치하는지 확인하고 quality gate를 실행합니다. dispatch와 재실행 actor도
-repository owner와 정확히 같아야 하며 main 이외의 workflow ref는 시작 단계에서
-거부됩니다.
-production environment reviewer가 Vercel deployment의 Source commit·ID·미승격
-상태를 직접 대조해 승인하기 전에는 migration이 시작되지 않습니다. 세 Supabase
-secret 중 하나라도 없으면 적용 전에 실패합니다.
+승격하지 않습니다. 그 다음 Actions에서
+`Controlled Backend Release, Vercel
+Handoff, and Smoke`를 main ref로 수동
+실행합니다. 첫 dispatch의 `release_phase`는 `backend_handoff`,
+`release_commit`은 현재 main의 full SHA, `vercel_deployment_id`는 준비한
+`dpl_...` ID이며 `promotion_confirmation`은 비워 두고 `handoff_run_id`도 비워
+둡니다. workflow는 SHA가 현재 main HEAD와 정확히 일치하는지 확인하고 quality
+gate를 실행합니다. dispatch와 재실행 actor도 repository owner와 정확히 같아야
+하며 main 이외의 workflow ref는 시작 단계에서 거부됩니다. production environment
+reviewer가 Vercel deployment의 Source commit·ID·미승격 상태를 직접 대조해
+승인하기 전에는 migration이 시작되지 않습니다. workflow도 고정된
+`https://api.vercel.com/v13/deployments/{id}` API를 Bearer token으로 조회해
+deployment ID, `VERCEL_PROJECT_ID`, `READY`, `gitSource.sha`가 입력 SHA와 모두
+일치하는지 확인합니다. team 소유 project는 `VERCEL_TEAM_ID` query parameter가
+필요합니다. API token이나 응답 원문은 출력·artifact에 기록하지 않습니다. 세
+Supabase secret 또는 필요한 Vercel secret 중 하나라도 없으면 적용 전에
+실패합니다.
 
 workflow의 직렬 순서:
 
-1. exact main SHA와 준비된 Vercel deployment ID 형식 검증
+1. exact main SHA와 준비된 Vercel deployment ID 형식·official API의
+   project/READY/source-SHA 검증
 2. exact SHA의 quality gate
 3. reviewer가 Vercel Source commit과 exact SHA를 대조한 뒤 production 승인
 4. production project link와 pending migration dry-run
@@ -165,17 +174,21 @@ workflow의 직렬 순서:
    `promotion_confirmation="PROMOTED <같은 dpl_...>"`로 다시 dispatch
 10. 해당 run의 `vercel-handoff-<commit SHA>` artifact를 내려받아 provider·SHA·
     deployment ID가 입력과 같은지 자동 대조
-11. 무자격 GPT 저장 401 JSON, malformed authorize 4xx JSON, malformed token 4xx
-    JSON과 `no-store`·`nosniff`를 자동 확인
+11. fixed Vercel API로 `www.molip.app`이 exact deployment ID·project·source
+    SHA로 해석되는지 검증한 뒤 무자격 GPT 저장 401 JSON, malformed authorize 4xx
+    JSON, malformed token 4xx JSON과 `no-store`·`nosniff`를 자동 확인
 12. `production-smoke-<commit SHA>` artifact와 구버전 탭 새로고침 확인 —
     maintenance window 종료
 
-post-promotion job은 고정된 공개 실패 요청만 전송합니다. Authorization, Cookie,
-사용자 식별자·입력, OAuth client 정보나 secret을 보내지 않고 body도 `{}` 또는
-`grant_type=invalid`뿐입니다. redirect는 따라가지 않으며 200 HTML, 3xx, 5xx,
-JSON이 아닌 SPA shell, 기대한 오류 code가 아닌 응답은 모두 release 실패입니다.
-로컬에서 같은 public 경계를 확인하려면 `node scripts/smoke-public-gpt-api.mjs`를
-실행합니다.
+post-promotion job은 smoke 전에 고정된 Vercel API v13 deployment lookup으로
+`www.molip.app` alias가 handoff deployment ID, configured project, `READY`,
+exact `gitSource.sha`를 가리키는지 다시 확인합니다. 이 lookup은 redirect를
+허용하지 않고 Vercel access token을 로그·artifact에 남기지 않습니다. 이어지는
+공개 probe는 Authorization, Cookie, 사용자 식별자·입력, OAuth client 정보나
+secret을 보내지 않고 body도 `{}` 또는 `grant_type=invalid`뿐입니다. redirect는
+따라가지 않으며 200 HTML, 3xx, 5xx, JSON이 아닌 SPA shell, 기대한 오류 code가
+아닌 응답은 모두 release 실패입니다. 로컬에서 같은 public 경계를 확인하려면
+`node scripts/smoke-public-gpt-api.mjs`를 실행합니다.
 
 migration은 5-argument CAS RPC를 추가하는 동시에 기존
 `api_timer_action(text, uuid, text)`를 replay-only로 바꿉니다. 24시간 안의
@@ -316,18 +329,19 @@ Edge Function은 hosted Supabase가 예약 환경 변수로 제공하는
 `SUPABASE_SERVICE_ROLE_KEY`를 broker RPC에만 사용합니다. 이를 별도의 Vercel
 변수, `VITE_*`, GitHub secret, GPT Builder, 로그에 복사하지 않습니다. 일반 웹
 경로는 사용자 JWT와 RLS를 유지하며, broker 토큰 원문은 로그에 남기지 않습니다.
-비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 GPT Builder와
-동일한 Molip Roadmap GPT confidential client ID를 가리켜야 합니다. Action import는
-토큰의 발급 client와 이 binding이 일치할 때만 허용하므로, 동일 scope를 가진 다른
-client 토큰도 거부됩니다.
+비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 GPT
+Builder와 동일한 Molip Roadmap GPT confidential client ID를 가리켜야 합니다.
+Action import는 토큰의 발급 client와 이 binding이 일치할 때만 허용하므로, 동일
+scope를 가진 다른 client 토큰도 거부됩니다.
 
-`/oauth/authorize`는 pre-login 경로라 공개 client ID와 exact callback만으로 접근할
-수 있습니다. 출처 IP나 `X-Forwarded-For`를 사용자 identity로 신뢰하지 않습니다.
-대신 client별 미청구 pending 요청을 최대 100개로 유지하고, 초과 시 가장 오래된
-미청구 요청만 새 요청으로 교체합니다. 로그인 사용자가 이미 연 요청과 승인·거부·
-사용된 요청은 anonymous traffic으로 제거하지 않습니다. signed-in Google 사용자가
-처음 consent 요청을 여는 동작은 client별 사용자당 10분에 10회로 제한하며, 같은
-요청의 새로고침은 추가 횟수를 소비하지 않습니다.
+`/oauth/authorize`는 pre-login 경로라 공개 client ID와 exact callback만으로
+접근할 수 있습니다. 출처 IP나 `X-Forwarded-For`를 사용자 identity로 신뢰하지
+않습니다. 대신 client별 미청구 pending 요청을 최대 100개로 유지하고, 초과 시
+가장 오래된 미청구 요청만 새 요청으로 교체합니다. 로그인 사용자가 이미 연 요청과
+승인·거부· 사용된 요청은 anonymous traffic으로 제거하지 않습니다. signed-in
+Google 사용자가 처음 consent 요청을 claim하는 동작은 details 조회뿐 아니라
+approve/deny RPC를 직접 호출하는 경우에도 client별 사용자당 10분에 10회로
+제한하며, 이미 claim한 요청의 details 재조회는 추가 횟수를 소비하지 않습니다.
 Supabase 자체 OAuth Server는 이 구성에서 사용하지 않고 비활성 상태로 둡니다.
 
 Molip 서버는 OpenAI API를 호출하지 않으므로 이 기능에 OpenAI API key나 별도
@@ -374,7 +388,20 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
 - post-promotion smoke가 실패해도 이전 Vercel/Edge로 되돌리지 않습니다. 먼저 www
   alias가 handoff의 exact deployment를 가리키는지 확인하고, 같은 current deployment
   재승격 또는 새 forward-fix를 거친 뒤 smoke phase를 같은 값으로 다시 실행합니다.
-- 파괴적 migration 전 백업과 복원 시험을 준비합니다.
+- 운영 플랜에는 자동 백업과 PITR이 없습니다. 대신 release job이 migration 직전
+  schema·role snapshot(`schema-before-<commit>` artifact, 30일 보관)을 남기므로,
+  함수·정책·권한이 깨진 경우 그 파일로 복구 SQL을 만들 수 있습니다. 이 snapshot은
+  행 데이터를 포함하지 않습니다.
+- 기존 행을 바꾸거나 지우는 migration을 배포하기 전에는 운영자가 직접 데이터
+  export를 뜨고 복원까지 시험합니다. artifact에는 개인정보를 올리지 않으므로
+  데이터 dump는 운영자 관리 기기에 보관하고, 데이터 보유·파기 기준
+  (`docs/DATA_RETENTION.md`)에 맞춰 시험이 끝나면 삭제합니다.
+
+  ```bash
+  supabase link --project-ref "$SUPABASE_PROJECT_ID"
+  supabase db dump --linked --data-only -f molip-data-$(date +%Y%m%dT%H%M%SZ).sql
+  ```
+
 - Supabase Auth logs, Edge Function logs, Postgres logs, Security Advisor를 확인하되 JWT·키·개인정보를 로그에 남기지 않습니다.
 - OAuth abuse 모니터링은 원문 `state`, authorization ID, client secret, IP를 수집하지
   않고 `/oauth/authorize` 요청량·미청구 queue 교체율과 authenticated consent claim의

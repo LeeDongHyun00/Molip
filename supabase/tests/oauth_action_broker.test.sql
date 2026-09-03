@@ -1267,7 +1267,43 @@ select lives_ok(
     'refreshing an already claimed request does not consume another allowance'
 );
 
+select throws_ok(
+    format(
+        'select public.api_oauth_approve_authorization(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_unclaimed_id')
+    ),
+    'P0001',
+    'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests',
+    'direct approval cannot bypass the first-claim quota'
+);
+
+select throws_ok(
+    format(
+        'select public.api_oauth_deny_authorization(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_unclaimed_id')
+    ),
+    'P0001',
+    'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests',
+    'direct denial cannot bypass the first-claim quota'
+);
+
+-- The broker tables are RPC-only: `authenticated` holds no SELECT grant, so the
+-- state check below reads them outside that role, as the other blocks do.
 reset role;
+
+select ok(
+    exists (
+        select 1
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.authorization_id = (
+             select value::uuid from pg_temp.oauth_broker_fixtures
+              where name = 'user_rate_unclaimed_id'
+         )
+           and auth_request.user_id is null
+           and auth_request.status = 'pending'
+    ),
+    'a rate-limited direct decision leaves the request unclaimed and pending'
+);
 
 -- PKCE is supported when ChatGPT sends it, but the confidential-client flow
 -- remains compatible with builders that authenticate only with the client

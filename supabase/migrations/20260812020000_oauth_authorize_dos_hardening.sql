@@ -270,4 +270,203 @@ comment on function public.api_oauth_create_authorization_request(
 comment on function public.api_oauth_authorization_details(uuid) is
     'Claims a pending OAuth request for the signed-in Google user. First claims are limited per user and client; repeat reads of the same claimed request are idempotent.';
 
+-- Approval and denial are public authenticated RPCs too, so callers must not
+-- be able to bypass the first-claim quota by skipping the details screen.
+-- Keep their lock order identical to authorization_details: client queue lock,
+-- row lock, then client/user claim lock.
+create or replace function public.api_oauth_approve_authorization(
+    authorization_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+    c_user_client_claim_limit constant integer := 10;
+    v_user uuid := public._molip_require_google_web_user();
+    v_authorization record;
+    v_code text := public._molip_oauth_random_token('molip_code_');
+begin
+    if not exists (
+        select 1
+          from public.account_consents as consent
+         where consent.user_id = v_user
+           and consent.terms_version = '2026-08-02'
+           and consent.privacy_version = '2026-08-02'
+    ) then
+        raise exception using
+            errcode = 'P0001',
+            message = 'MOLIP_CONSENT_REQUIRED: Current legal documents must be accepted';
+    end if;
+
+    select client.client_id
+      into v_authorization
+      from public.oauth_action_authorizations as auth_request
+      join public.oauth_action_clients as client
+        on client.client_id = auth_request.client_id
+       and client.enabled
+     where auth_request.authorization_id = api_oauth_approve_authorization.authorization_id
+       and auth_request.status = 'pending'
+       and auth_request.expires_at > clock_timestamp()
+       and (auth_request.user_id is null or auth_request.user_id = v_user);
+    if not found then
+        raise exception using
+            errcode = 'P0002',
+            message = 'MOLIP_NOT_FOUND: OAuth authorization request';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext(v_authorization.client_id),
+        2
+    );
+
+    select auth_request.authorization_id,
+           auth_request.redirect_uri,
+           auth_request.state,
+           auth_request.user_id,
+           client.client_id
+      into v_authorization
+      from public.oauth_action_authorizations as auth_request
+      join public.oauth_action_clients as client
+        on client.client_id = auth_request.client_id
+       and client.enabled
+     where auth_request.authorization_id = api_oauth_approve_authorization.authorization_id
+       and auth_request.status = 'pending'
+       and auth_request.expires_at > clock_timestamp()
+       and (auth_request.user_id is null or auth_request.user_id = v_user)
+     for update of auth_request;
+    if not found then
+        raise exception using
+            errcode = 'P0002',
+            message = 'MOLIP_NOT_FOUND: OAuth authorization request';
+    end if;
+
+    if v_authorization.user_id is null then
+        perform pg_catalog.pg_advisory_xact_lock(
+            pg_catalog.hashtext(v_authorization.client_id),
+            pg_catalog.hashtext(v_user::text)
+        );
+        if (
+            select count(*)
+              from public.oauth_action_authorizations as auth_request
+             where auth_request.client_id = v_authorization.client_id
+               and auth_request.user_id = v_user
+               and auth_request.created_at > clock_timestamp() - interval '10 minutes'
+        ) >= c_user_client_claim_limit then
+            raise exception using
+                errcode = 'P0001',
+                message = 'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests';
+        end if;
+    end if;
+
+    update public.oauth_action_authorizations as auth_request
+       set user_id = v_user,
+           status = 'approved',
+           authorization_code_hash = public._molip_oauth_hash(v_code),
+           decided_at = clock_timestamp(),
+           code_expires_at = least(
+               auth_request.expires_at,
+               clock_timestamp() + interval '5 minutes'
+           )
+     where auth_request.authorization_id = v_authorization.authorization_id;
+
+    return jsonb_build_object(
+        'redirect_uri', v_authorization.redirect_uri,
+        'code', v_code,
+        'state', v_authorization.state
+    );
+end;
+$$;
+
+create or replace function public.api_oauth_deny_authorization(
+    authorization_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+    c_user_client_claim_limit constant integer := 10;
+    v_user uuid := public._molip_require_google_web_user();
+    v_authorization record;
+begin
+    select client.client_id
+      into v_authorization
+      from public.oauth_action_authorizations as auth_request
+      join public.oauth_action_clients as client
+        on client.client_id = auth_request.client_id
+       and client.enabled
+     where auth_request.authorization_id = api_oauth_deny_authorization.authorization_id
+       and auth_request.status = 'pending'
+       and auth_request.expires_at > clock_timestamp()
+       and (auth_request.user_id is null or auth_request.user_id = v_user);
+    if not found then
+        raise exception using
+            errcode = 'P0002',
+            message = 'MOLIP_NOT_FOUND: OAuth authorization request';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext(v_authorization.client_id),
+        2
+    );
+
+    select auth_request.authorization_id,
+           auth_request.redirect_uri,
+           auth_request.state,
+           auth_request.user_id,
+           client.client_id
+      into v_authorization
+      from public.oauth_action_authorizations as auth_request
+      join public.oauth_action_clients as client
+        on client.client_id = auth_request.client_id
+       and client.enabled
+     where auth_request.authorization_id = api_oauth_deny_authorization.authorization_id
+       and auth_request.status = 'pending'
+       and auth_request.expires_at > clock_timestamp()
+       and (auth_request.user_id is null or auth_request.user_id = v_user)
+     for update of auth_request;
+    if not found then
+        raise exception using
+            errcode = 'P0002',
+            message = 'MOLIP_NOT_FOUND: OAuth authorization request';
+    end if;
+
+    if v_authorization.user_id is null then
+        perform pg_catalog.pg_advisory_xact_lock(
+            pg_catalog.hashtext(v_authorization.client_id),
+            pg_catalog.hashtext(v_user::text)
+        );
+        if (
+            select count(*)
+              from public.oauth_action_authorizations as auth_request
+             where auth_request.client_id = v_authorization.client_id
+               and auth_request.user_id = v_user
+               and auth_request.created_at > clock_timestamp() - interval '10 minutes'
+        ) >= c_user_client_claim_limit then
+            raise exception using
+                errcode = 'P0001',
+                message = 'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests';
+        end if;
+    end if;
+
+    update public.oauth_action_authorizations as auth_request
+       set user_id = v_user,
+           status = 'denied',
+           decided_at = clock_timestamp()
+     where auth_request.authorization_id = v_authorization.authorization_id;
+
+    return jsonb_build_object(
+        'redirect_uri', v_authorization.redirect_uri,
+        'state', v_authorization.state
+    );
+end;
+$$;
+
+comment on function public.api_oauth_approve_authorization(uuid) is
+    'Approves a pending OAuth request for the signed-in Google user. First claims are limited per user and client; a direct RPC call cannot bypass the consent-details quota.';
+
+comment on function public.api_oauth_deny_authorization(uuid) is
+    'Denies a pending OAuth request for the signed-in Google user. First claims are limited per user and client; a direct RPC call cannot bypass the consent-details quota.';
+
 commit;

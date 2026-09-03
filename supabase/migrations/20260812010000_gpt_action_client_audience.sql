@@ -25,15 +25,34 @@ before update on public.oauth_action_endpoint_clients
 for each row execute function public._molip_touch_updated_at();
 
 -- Existing production installs already registered the live client under this
--- exact consent-screen name. Fresh databases remain unbound until an operator
--- or test fixture explicitly selects a client and therefore fail closed.
-insert into public.oauth_action_endpoint_clients(endpoint, client_id)
-select 'gpt.roadmaps.create', client.client_id
-  from public.oauth_action_clients as client
- where client.client_name = 'Molip Roadmap GPT'
-   and client.enabled
- order by client.created_at desc
- limit 1;
+-- exact consent-screen name. A display name is not an identifier: bind only
+-- when it identifies exactly one enabled client. Fresh databases remain
+-- unbound until an operator or test fixture explicitly selects a client and
+-- therefore fail closed; ambiguous production data aborts the migration
+-- rather than silently choosing a client by creation time.
+do $migration$
+declare
+    v_candidate_count integer;
+    v_client_id text;
+begin
+    select count(*)::integer, min(client.client_id)
+      into v_candidate_count, v_client_id
+      from public.oauth_action_clients as client
+     where client.client_name = 'Molip Roadmap GPT'
+       and client.enabled;
+
+    if v_candidate_count > 1 then
+        raise exception using
+            errcode = 'P0001',
+            message = 'MOLIP_OAUTH_AUDIENCE_BINDING_AMBIGUOUS: Multiple enabled clients share the Molip Roadmap GPT display name';
+    end if;
+
+    if v_candidate_count = 1 then
+        insert into public.oauth_action_endpoint_clients(endpoint, client_id)
+        values ('gpt.roadmaps.create', v_client_id);
+    end if;
+end;
+$migration$;
 
 create or replace function public.api_import_gpt_roadmap_oauth(
     access_token text,

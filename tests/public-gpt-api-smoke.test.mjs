@@ -24,25 +24,34 @@ const responseHeaders = {
 function expectedResponse(url) {
   const path = new URL(url).pathname;
   if (path.endsWith("/gpt/roadmaps")) {
-    return new Response(JSON.stringify({
-      error: {
-        code: "invalid_token",
-        message: "A valid OAuth access token is required",
-      },
-    }), { status: 401, headers: responseHeaders });
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: "invalid_token",
+          message: "A valid OAuth access token is required",
+        },
+      }),
+      { status: 401, headers: responseHeaders },
+    );
   }
   if (path.endsWith("/oauth/authorize")) {
-    return new Response(JSON.stringify({
-      error: {
-        code: "validation_error",
-        message: "response_type must be code",
-      },
-    }), { status: 422, headers: responseHeaders });
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: "validation_error",
+          message: "response_type must be code",
+        },
+      }),
+      { status: 422, headers: responseHeaders },
+    );
   }
-  return new Response(JSON.stringify({
-    error: "invalid_client",
-    error_description: "Client authentication failed",
-  }), { status: 401, headers: responseHeaders });
+  return new Response(
+    JSON.stringify({
+      error: "invalid_client",
+      error_description: "Client authentication failed",
+    }),
+    { status: 401, headers: responseHeaders },
+  );
 }
 
 test("public GPT API smoke sends only fixed, credential-free failure probes", async () => {
@@ -114,9 +123,18 @@ test("controlled release keeps backend handoff and post-promotion smoke separate
     readFile(path.join(projectRoot, "docs/DEPLOYMENT.md"), "utf8"),
   ]);
 
-  assert.match(workflow, /release_phase:[\s\S]*backend_handoff[\s\S]*post_promotion_smoke/);
-  assert.match(workflow, /handoff_run_id:[\s\S]*successful backend_handoff workflow run ID/);
-  assert.match(workflow, /WORKFLOW_REF:[\s\S]*github\.ref[\s\S]*refs\/heads\/main/);
+  assert.match(
+    workflow,
+    /release_phase:[\s\S]*backend_handoff[\s\S]*post_promotion_smoke/,
+  );
+  assert.match(
+    workflow,
+    /handoff_run_id:[\s\S]*successful backend_handoff workflow run ID/,
+  );
+  assert.match(
+    workflow,
+    /WORKFLOW_REF:[\s\S]*github\.ref[\s\S]*refs\/heads\/main/,
+  );
   assert.match(
     workflow,
     /WORKFLOW_ACTOR:[\s\S]*github\.actor[\s\S]*WORKFLOW_TRIGGERING_ACTOR:[\s\S]*github\.triggering_actor[\s\S]*REPOSITORY_OWNER:[\s\S]*github\.repository_owner/,
@@ -136,16 +154,35 @@ test("controlled release keeps backend handoff and post-promotion smoke separate
   );
 
   const smokeJob = workflow.slice(workflow.indexOf("  production-smoke:"));
-  assert.match(smokeJob, /if: needs\.prepare\.outputs\.release_phase == 'post_promotion_smoke'/);
+  assert.match(
+    smokeJob,
+    /if: needs\.prepare\.outputs\.release_phase == 'post_promotion_smoke'/,
+  );
   assert.match(smokeJob, /environment: production/);
   assert.match(smokeJob, /actions\/download-artifact@[0-9a-f]{40}/);
-  assert.match(smokeJob, /vercel-handoff-\$\{\{ needs\.prepare\.outputs\.release_commit \}\}/);
+  assert.match(
+    smokeJob,
+    /vercel-handoff-\$\{\{ needs\.prepare\.outputs\.release_commit \}\}/,
+  );
   assert.match(smokeJob, /run-id: \$\{\{ inputs\.handoff_run_id \}\}/);
-  assert.match(smokeJob, /handoff evidence does not match the requested release commit and deployment ID/);
+  assert.match(
+    smokeJob,
+    /handoff evidence does not match the requested release commit and deployment ID/,
+  );
+  assert.match(
+    smokeJob,
+    /VERCEL_ACCESS_TOKEN: \$\{\{ secrets\.VERCEL_ACCESS_TOKEN \}\}/,
+  );
+  assert.match(
+    smokeJob,
+    /run: node scripts\/verify-vercel-deployment\.mjs production-domain/,
+  );
   assert.match(smokeJob, /node scripts\/smoke-public-gpt-api\.mjs/);
-  assert.doesNotMatch(smokeJob, /\$\{\{\s*secrets\./);
   assert.doesNotMatch(workflow, /\bvercel\s+(?:promote|alias)\b/i);
 
-  assert.match(deploymentGuide, /post-promotion smoke가 실패해도 이전 Vercel\/Edge로 되돌리지 않습니다/);
+  assert.match(
+    deploymentGuide,
+    /post-promotion smoke가 실패해도 이전 Vercel\/Edge로 되돌리지 않습니다/,
+  );
   assert.match(deploymentGuide, /current deployment[\s\S]*forward-fix/);
 });

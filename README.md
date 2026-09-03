@@ -165,12 +165,14 @@ npx -y deno@2.5.6 test --allow-env \
   supabase/functions/api/api_test.ts
 ```
 
-GitHub의 `.github/workflows/quality-gates.yml`은 같은 검사를 세 묶음으로
+GitHub의 `.github/workflows/quality-gates.yml`은 같은 검사를 네 job으로
 실행합니다.
 
 - Web: `npm ci` 후 lint, test, production build
 - Edge Function: Deno format, lint, type-check, unit test
-- Database: 빈 로컬 Postgres에 migration 적용, schema lint, pgTAP
+- Database: 운영 fixture 기반 upgrade 리허설, 빈 로컬 Postgres에 migration
+  적용, schema lint, pgTAP, OAuth 동시성 테스트
+- Cross-device Focus Integration: 로컬 Supabase에 대한 Auth·Edge·Realtime E2E
 
 PR과 `main`이 아닌 branch push는 `.github/workflows/ci.yml`에서 이 게이트를
 실행합니다. `main`의 production 코드 변경은 release workflow가 동일한 게이트를
@@ -198,15 +200,24 @@ Production backend 자동 배포의 단일 진입점은
 - `SUPABASE_ACCESS_TOKEN`
 - `SUPABASE_PROJECT_ID` — 프로젝트 URL에 보이는 project ref
 - `SUPABASE_DB_PASSWORD`
+- `VERCEL_ACCESS_TOKEN`
+- `VERCEL_PROJECT_ID`
 
-workflow는 production 데이터를 바꾸기 전에 세 secret을 모두 검사하며, 하나라도
+workflow는 production 데이터를 바꾸기 전에 이 secret을 모두 검사하며, 하나라도
 없으면 성공으로 건너뛰지 않고 명시적으로 실패합니다.
-검증 후에는 다음 순서를 한 job 안에서 직렬 실행합니다.
+검증 후 `release` job은 다음 순서를 직렬 실행합니다.
 
-1. linked DB migration dry-run
-2. DB migration 적용
-3. `api` Edge Function 배포
-4. 같은 commit의 Vercel deployment promotion gate 생성
+1. 준비된 Vercel deployment를 Vercel API로 증명하고 `main`이 움직이지 않았는지 재확인
+2. linked DB migration dry-run
+3. 마이그레이션 직전 schema·role snapshot을 artifact로 보관(운영 플랜에 자동
+   백업과 PITR이 없으므로 릴리스마다 복원 기준을 남깁니다. 행 데이터는 포함하지
+   않습니다.)
+4. DB migration 적용
+5. `api` Edge Function 배포
+6. 배포된 `/health` capability 계약 확인
+
+이어지는 `vercel-handoff` job이 같은 commit의 Vercel deployment promotion
+gate를 만들고, 승격 후 두 번째 dispatch가 `post_promotion_smoke`를 실행합니다.
 
 Vercel production 승격은 backend release와 handoff job이 모두 성공한 exact main
 commit의 미승격 deployment만 대상으로 수행합니다. Vercel의 `main` 자동 production

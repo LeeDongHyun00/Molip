@@ -138,11 +138,15 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          VERCEL_ACCESS_TOKEN: ${{ secrets.VERCEL_ACCESS_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
           missing=()
           [[ -n "$SUPABASE_ACCESS_TOKEN" ]] || missing+=("SUPABASE_ACCESS_TOKEN")
           [[ -n "$SUPABASE_PROJECT_ID" ]] || missing+=("SUPABASE_PROJECT_ID")
           [[ -n "$SUPABASE_DB_PASSWORD" ]] || missing+=("SUPABASE_DB_PASSWORD")
+          [[ -n "$VERCEL_ACCESS_TOKEN" ]] || missing+=("VERCEL_ACCESS_TOKEN")
+          [[ -n "$VERCEL_PROJECT_ID" ]] || missing+=("VERCEL_PROJECT_ID")
 
           if (( ${#missing[@]} > 0 )); then
             echo "::error::Production release is not configured. Missing secrets: ${missing[*]}"
@@ -159,6 +163,16 @@ jobs:
         uses: supabase/setup-cli@b60b5899c73b63a2d2d651b1e90db8d4c9392f51 # v1.6.0
         with:
           version: 2.109.1
+
+      - name: Prove prepared Vercel deployment via official API
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.release_commit }}
+          VERCEL_DEPLOYMENT_ID: ${{ inputs.vercel_deployment_id }}
+          VERCEL_ACCESS_TOKEN: ${{ secrets.VERCEL_ACCESS_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+        run: node scripts/verify-vercel-deployment.mjs prepared
 
       - name: Reconfirm main has not moved
         shell: bash
@@ -186,6 +200,36 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase db push --linked --dry-run
+
+      # The production plan has no automated backup or PITR, so a release keeps
+      # its own restore reference. This dump is schema, policies, and grants
+      # only: it never leaves production row data on a runner or in an
+      # artifact. A migration that touches existing rows still needs a manual
+      # data export first, as documented in docs/DEPLOYMENT.md.
+      - name: Capture pre-migration schema snapshot
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          mkdir -p release-evidence
+          supabase db dump --linked -f release-evidence/schema-before.sql
+          supabase db dump --linked --role-only \
+            -f release-evidence/roles-before.sql
+          if grep -qiE '^(INSERT INTO|COPY) ' release-evidence/schema-before.sql
+          then
+            echo "::error::the schema snapshot unexpectedly contains row data; refusing to upload it."
+            exit 1
+          fi
+          wc -l release-evidence/schema-before.sql release-evidence/roles-before.sql
+
+      - name: Upload pre-migration schema snapshot
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: schema-before-${{ needs.prepare.outputs.release_commit }}
+          path: release-evidence/
+          retention-days: 30
+          if-no-files-found: error
 
       # DB deploys before Edge in an approved maintenance window. Unsafe legacy
       # Timer writes fail closed until the prepared current Vercel deployment
@@ -226,6 +270,7 @@ jobs:
               || value.capabilities?.roadmap_stage_update !== true
               || value.capabilities?.gpt_roadmap_import !== true
               || value.capabilities?.oauth_broker !== true
+              || value.capabilities?.bootstrap !== true
             ) {
               throw new Error("deployed API does not advertise the complete Roadmap and GPT import contract");
             }
@@ -330,9 +375,20 @@ jobs:
             exit 1
           fi
 
-      # This probe runs only after an operator promotes the exact handoff
+      # The Vercel proof runs only after an operator promotes the exact handoff
       # deployment and confirms that event in a separate workflow dispatch.
-      # It deliberately sends no credential, identifier, or user content.
+      # The following public smoke probe deliberately sends no credential,
+      # identifier, or user content.
+      - name: Prove www resolves to the promoted Vercel deployment
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.release_commit }}
+          VERCEL_DEPLOYMENT_ID: ${{ inputs.vercel_deployment_id }}
+          VERCEL_ACCESS_TOKEN: ${{ secrets.VERCEL_ACCESS_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+        run: node scripts/verify-vercel-deployment.mjs production-domain
+
       - name: Verify public API failures are JSON, not the SPA shell
         env:
           MOLIP_PUBLIC_ORIGIN: https://www.molip.app

@@ -118,21 +118,45 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
       destination: "/index.html",
     },
   ]);
-  assert.deepEqual(config.headers, [
-    {
-      source: "/(.*)",
-      headers: [
-        {
-          key: "Content-Security-Policy",
-          value: "frame-ancestors 'none'",
-        },
-        {
-          key: "X-Frame-Options",
-          value: "DENY",
-        },
-      ],
-    },
-  ]);
+  // Hashed build assets are immutable, so a return visit must not revalidate
+  // them. Everything else, including the SPA shell, stays revalidated.
+  assert.deepEqual(config.headers[0], {
+    source: "/assets/(.*)",
+    headers: [
+      {
+        key: "Cache-Control",
+        value: "public, max-age=31536000, immutable",
+      },
+    ],
+  });
+
+  const siteHeaders = config.headers.at(-1);
+  assert.equal(siteHeaders.source, "/(.*)");
+  const headerValue = (key) =>
+    siteHeaders.headers.find((header) => header.key === key)?.value;
+  assert.equal(headerValue("Content-Security-Policy"), "frame-ancestors 'none'");
+  assert.equal(headerValue("X-Frame-Options"), "DENY");
+  assert.equal(headerValue("X-Content-Type-Options"), "nosniff");
+  assert.equal(headerValue("Referrer-Policy"), "no-referrer");
+  assert.match(headerValue("Permissions-Policy"), /geolocation=\(\)/);
+
+  // The reporting policy is the rehearsal for an enforced script-src. It must
+  // stay in report-only until the console shows a clean run, and it must allow
+  // exactly the origins the app talks to.
+  const reportOnly = headerValue("Content-Security-Policy-Report-Only");
+  assert.match(reportOnly, /script-src 'self' https:\/\/accounts\.google\.com/);
+  assert.match(reportOnly, /object-src 'none'/);
+  assert.match(reportOnly, /base-uri 'self'/);
+  assert.match(
+    reportOnly,
+    /connect-src[^;]*https:\/\/ttxlbrejhfgiqqdgmfpp\.supabase\.co/,
+  );
+  assert.match(
+    reportOnly,
+    /connect-src[^;]*wss:\/\/ttxlbrejhfgiqqdgmfpp\.supabase\.co/,
+  );
+  assert.doesNotMatch(reportOnly, /'unsafe-eval'/);
+  assert.doesNotMatch(reportOnly, /script-src[^;]*'unsafe-inline'/);
   assert.equal(config.cleanUrls, undefined);
 });
 
