@@ -6,7 +6,15 @@ request bodies, complete chats, or unnecessary personal data.
 
 Release candidate commit: `UNASSIGNED — NO-GO`. Replace this with the immutable
 implementation SHA in the release evidence artifact before any row can be
-promoted to final `PASS`. Evidence date: `2026-08-12`
+promoted to final `PASS`. Evidence date: `2026-09-03`
+
+Automated gates below were verified against implementation commit `7b6b118`, the
+tree CI run `33723264537` tested. That SHA is evidence of what ran, not the
+release candidate: the release candidate is the `main` commit the controlled
+release workflow is dispatched with, and it cannot be written into this file
+because a commit cannot contain its own SHA. The workflow records it instead in
+the `vercel-handoff-<sha>` artifact as `frontend-release-commit.txt`, and that
+artifact is the release evidence this line refers to.
 
 Status meanings:
 
@@ -54,15 +62,15 @@ instructions, Action schema, or backend contract changed.
 
 | Check | Status | Command / evidence |
 | --- | --- | --- |
-| Web unit and contract tests | PASS | `npm test`: 270/270; dedicated GPT contract 4/4, Codex contract 3/3, public API/release contract 4/4, and Vercel deployment proof 3/3 are included. Run completed at `2026-08-12T04:28Z`. |
+| Web unit and contract tests | PASS | `npm test`: 284/284; dedicated GPT contract 4/4, Codex contract 3/3, public API/release contract 4/4, and Vercel deployment proof 3/3 are included. CI run `33723264537`, completed `2026-09-03T06:28Z`. |
 | Lint | PASS | `npm run lint` completed without findings. |
 | Production build and legal prerender | PASS | `npm run build` completed; privacy, terms, and support prerendered 3/3. |
-| Edge format/lint/type/unit tests | PASS | `deno fmt --check`, `deno lint`, and `deno check` passed; Deno tests 42/42, including exact-limit, bounded slow/oversized body handling, and OAuth authorization-rate mapping. |
-| Database lint and pgTAP | RERUN REQUIRED | The earlier fresh isolated run passed lint, 498/498 pgTAP assertions, and concurrency 5/5, but it predates the final audience-ambiguity and direct approve/deny quota fixes. A fresh migration, full pgTAP, and concurrency rerun against the final tree are release-blocking. |
+| Edge format/lint/type/unit tests | PASS | `deno fmt --check`, `deno lint`, and `deno check` passed; Deno tests 45/45, including exact-limit, bounded slow/oversized body handling, and OAuth authorization-rate mapping. CI run `33723264537`, completed `2026-09-03T06:27Z`. |
+| Database lint and pgTAP | PASS | Fresh isolated run against the final tree in CI run `33723264537`, completed `2026-09-03T06:30Z`: migrations reapplied to an empty database, the pre-focus fixture upgrade passed 19/19, `supabase db lint --level warning --fail-on warning` reported nothing, pgTAP passed 526/526 across 14 files, and OAuth/Action concurrency passed 5/5. This run postdates the audience-ambiguity and direct approve/deny quota fixes that invalidated the earlier 498/498 evidence. |
 | Codex plugin manifest validation | PASS | Official plugin validator passed the source plugin bundle. This does not replace GPT Store review. |
-| Public legal URLs | PASS | On 2026-08-12, `/privacy`, `/terms`, and `/support` each returned `200 text/html`; no public draft marker was found, and operator `이동현`, support email, and GPT-specific scope were present. |
-| Public OAuth/API negative probes | PASS | Redacted production probes on 2026-08-12: no-auth roadmap POST → `401 application/json` `invalid_token`; malformed authorize → `422 application/json` `validation_error`; malformed token → `401 application/json` `invalid_client`. No secret values were recorded. |
-| OAuth authorization abuse resistance | RERUN REQUIRED | Static contracts now require the same 10-per-10-minute first-claim quota in details, direct approve, and direct deny, and ambiguous display-name audience discovery aborts. The updated pgTAP direct-RPC assertions require a fresh isolated DB run before release. |
+| Public legal URLs | PASS | Re-verified 2026-09-03: `/privacy`, `/terms`, and `/support` each returned `200 text/html`; operator `이동현` appears on all three, the privacy page describes the GPT Store Action grant, code/token hashing, and its 1-hour/30-day expiry, and the built bundle's review-draft check passed. |
+| Public OAuth/API negative probes | PASS | Redacted production probes re-run 2026-09-03: no-auth roadmap POST → `401 application/json` `invalid_token`; malformed authorize → `422 application/json` `validation_error`; malformed token → `401 application/json` `invalid_client`. No `200 text/html` SPA shell was returned on any API path and no secret values were recorded. |
+| OAuth authorization abuse resistance | PASS | Static contracts require the same 10-per-10-minute first-claim quota in details, direct approve, and direct deny, and ambiguous display-name audience discovery aborts. The updated pgTAP direct-RPC assertions ran in the fresh isolated database of CI run `33723264537` as part of the 526/526 result above. |
 | Public smoke and Vercel proof automation | PARTIAL | Credential-free fixed-origin smoke and Vercel proof unit/contract tests pass; the workflow now verifies prepared deployment ID/project/READY/source SHA and resolves `www.molip.app` through Vercel's API before smoke. Live proof for the final SHA/deployment and its evidence artifact remain pending. |
 
 ## Release decision
