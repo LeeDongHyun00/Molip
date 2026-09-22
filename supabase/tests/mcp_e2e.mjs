@@ -88,7 +88,7 @@ try {
 
   const verifier = randomUUID().replaceAll("-", "").repeat(2);
   const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const authFields = { client_id: clients[0], redirect_uri: callback, response_type: "code", state: "mcp-fixture-state", scope: "roadmap.write", resource, code_challenge: challenge, code_challenge_method: "S256" };
+  const authFields = { client_id: clients[0], redirect_uri: callback, response_type: "code", state: "mcp-fixture-state", scope: "roadmap.write", resource, code_challenge: challenge, code_challenge_method: "S256", ui_locales: "ko-KR" };
   for (const [fields, status] of [[{ ...authFields, resource: "https://wrong.example" }, 400], [{ ...authFields, code_challenge: "" }, 400], [authFields, 302]]) {
     const response = await fetch(new URL(`mcp/oauth/authorize?${new URLSearchParams(fields)}`, base), { redirect: "manual" });
     assert.equal(response.status, status); await response.text();

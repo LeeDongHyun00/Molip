@@ -110,7 +110,15 @@ export async function handleMcp(
   }
   // Apply the same bounded body reader as Actions before the SDK parses JSON.
   const message = await readJsonObject(request);
-  const server = new Server({ name: "molip-roadmap", version: "1.0.0" }, {
+  const server = new Server({
+    name: "molip-roadmap",
+    version: "1.0.1",
+    icons: [{
+      src: "https://www.molip.app/assets/brand/molip-mcp-icon.png",
+      mimeType: "image/png",
+      sizes: ["256x256"],
+    }],
+  }, {
     capabilities: { tools: {} },
     instructions:
       "Create new Molip projects only. Preview the complete roadmap, then ask the user to approve the exact contents before save_roadmap. Login is not save approval. Never claim existing-account reads or edits. Preserve the original request ID and payload for one approved retry within 24 hours; after that ask the user to check Molip first.",
