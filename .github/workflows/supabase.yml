@@ -178,9 +178,10 @@ jobs:
         shell: bash
         env:
           EXPECTED_RELEASE_COMMIT: ${{ needs.prepare.outputs.release_commit }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
-          git fetch --no-tags --depth=1 origin refs/heads/main
-          current_main="$(git rev-parse FETCH_HEAD)"
+          current_main="$(gh api "repos/$RELEASE_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
           if [[ "$current_main" != "$EXPECTED_RELEASE_COMMIT" ]]; then
             echo "::error::main moved after the quality gate; prepare a new matching Vercel deployment and restart the release."
             exit 1
