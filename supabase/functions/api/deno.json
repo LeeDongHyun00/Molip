@@ -1,6 +1,9 @@
 {
   "imports": {
-    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.110.8"
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.110.8",
+    "@modelcontextprotocol/sdk/server": "npm:@modelcontextprotocol/sdk@1.30.0/server",
+    "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js": "npm:@modelcontextprotocol/sdk@1.30.0/server/webStandardStreamableHttp.js",
+    "@modelcontextprotocol/sdk/types.js": "npm:@modelcontextprotocol/sdk@1.30.0/types.js"
   },
   "compilerOptions": {
     "lib": ["deno.window", "dom", "dom.iterable"],

@@ -80,9 +80,10 @@ jobs:
           deno check
           supabase/functions/api/index.ts
           supabase/functions/api/api_test.ts
+          supabase/functions/api/mcp_test.ts
 
       - name: Test
-        run: deno test --allow-env supabase/functions/api/api_test.ts
+        run: deno test --allow-env supabase/functions/api/api_test.ts supabase/functions/api/mcp_test.ts
 
   database:
     name: Database
@@ -196,6 +197,12 @@ jobs:
           MOLIP_TEST_DB_CONTAINER: supabase_db_molip
           MOLIP_TEST_API_URL: http://127.0.0.1:54321/functions/v1/api/api/v1/
         run: node supabase/tests/gpt_action_e2e.mjs
+
+      - name: Run MCP protocol, OAuth audience, and persistence tests
+        env:
+          MOLIP_TEST_DB_CONTAINER: supabase_db_molip
+          MOLIP_TEST_API_URL: http://127.0.0.1:54321/functions/v1/api/api/v1/
+        run: node supabase/tests/mcp_e2e.mjs
 
       - name: Stop local services
         if: always()

@@ -1429,7 +1429,7 @@ Deno.test({
       assert(Boolean(response.headers.get("x-request-id")));
       assert(
         response.headers.get("access-control-expose-headers") ===
-          "x-request-id, retry-after",
+          "x-request-id, retry-after, www-authenticate",
       );
 
       const serverToServer = createRequestContext(

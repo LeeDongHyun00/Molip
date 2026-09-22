@@ -61,6 +61,7 @@ import {
   parseOAuthGrantRevocationResponse,
   requireEmptyOAuthGrantRevokeBody,
 } from "./oauth-grant-revoke.ts";
+import { handleMcp, MCP_CHALLENGE, MCP_RESOURCE, mcpMetadata } from "./mcp.ts";
 
 interface AuthContext {
   client: SupabaseClient;
@@ -838,9 +839,14 @@ async function handleOAuthAuthorize(
   request: Request,
   context: RequestContext,
   url: URL,
+  mcp = false,
 ): Promise<Response> {
   requireMethod(request, ["GET"]);
-  const input = parseOAuthAuthorizationRequest(url);
+  const input = parseOAuthAuthorizationRequest(
+    url,
+    mcp ? MCP_RESOURCE : undefined,
+  );
+  await requireOAuthClientBoundary(input.clientId, mcp);
   const authorization = ensureObject(
     await rpc(
       serviceClient(),
@@ -956,10 +962,15 @@ async function oauthAuthorizationDetails(
 async function handleOAuthToken(
   request: Request,
   context: RequestContext,
+  mcp = false,
 ): Promise<Response> {
   requireMethod(request, ["POST"]);
   try {
-    const grant = await parseOAuthTokenRequest(request);
+    const grant = await parseOAuthTokenRequest(
+      request,
+      mcp ? MCP_RESOURCE : undefined,
+    );
+    await requireOAuthClientBoundary(grant.credentials.clientId, mcp);
     const client = serviceClient();
     const token = await executeOAuthTokenGrant(
       grant,
@@ -983,6 +994,30 @@ async function handleOAuthToken(
       }));
     }
     return oauthErrorResponse(context, normalizeOAuthTokenError(error));
+  }
+}
+
+async function requireOAuthClientBoundary(
+  clientId: string,
+  mcp: boolean,
+): Promise<void> {
+  const { data, error } = await serviceClient().from(
+    "oauth_action_endpoint_clients",
+  )
+    .select("endpoint").eq("client_id", clientId).maybeSingle();
+  if (error) {
+    throw new OAuthError(
+      503,
+      "temporarily_unavailable",
+      "OAuth service is temporarily unavailable",
+    );
+  }
+  if ((data?.endpoint === "mcp.roadmaps.create") !== mcp) {
+    throw new OAuthError(
+      401,
+      "invalid_client",
+      "Client is not registered for this connection",
+    );
   }
 }
 
@@ -1765,6 +1800,8 @@ async function route(
         gpt_roadmap_import: true,
         // OAuth credentials are brokered as opaque, revocable tokens.
         oauth_broker: true,
+        // Private ChatGPT MCP connection with a separate OAuth audience.
+        mcp_roadmap_import: true,
         // GET /bootstrap composes projects, timer, tasks, and the three-day
         // plan window in one RPC. Web clients fall back to the individual
         // routes when this flag or the route is missing.
@@ -1774,13 +1811,71 @@ async function route(
   }
 
   if (path === "/oauth/authorize") {
-    return handleOAuthAuthorize(request, context, url);
+    try {
+      return await handleOAuthAuthorize(request, context, url);
+    } catch (error) {
+      if (error instanceof OAuthError) {
+        return oauthErrorResponse(context, error);
+      }
+      throw error;
+    }
   }
   if (path === "/oauth/token") {
     return handleOAuthToken(request, context);
   }
   if (path === "/gpt/roadmaps") {
     return handleGptRoadmaps(request, context);
+  }
+  if (
+    path === "/mcp/resource-metadata" || path === "/mcp/authorization-metadata"
+  ) {
+    requireMethod(request, ["GET"]);
+    return jsonResponse(
+      context,
+      mcpMetadata(
+        path === "/mcp/resource-metadata" ? "resource" : "authorization",
+      ),
+    );
+  }
+  if (path === "/mcp/oauth/authorize") {
+    try {
+      return await handleOAuthAuthorize(request, context, url, true);
+    } catch (error) {
+      if (error instanceof OAuthError) {
+        return oauthErrorResponse(context, error);
+      }
+      throw error;
+    }
+  }
+  if (path === "/mcp/oauth/token") {
+    return handleOAuthToken(request, context, true);
+  }
+  if (path === "/mcp") {
+    const client = serviceClient();
+    let token: string;
+    try {
+      token = opaqueAccessToken(request);
+      const { error } = await client.rpc("_molip_mcp_user", {
+        access_token: token,
+      });
+      if (error) throw mapOAuthAccessDatabaseError(error);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        return jsonResponse(context, { error: "invalid_token" }, 401, {
+          "www-authenticate": MCP_CHALLENGE,
+        });
+      }
+      throw error;
+    }
+    return handleMcp(request, context, async (payload, key) => {
+      const { data, error } = await client.rpc("api_import_mcp_roadmap_oauth", {
+        access_token: token,
+        payload,
+        key,
+      });
+      if (error) throw mapOAuthAccessDatabaseError(error);
+      return data;
+    });
   }
 
   const auth = await authenticate(request);
