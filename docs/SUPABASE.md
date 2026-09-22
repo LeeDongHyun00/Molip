@@ -54,6 +54,11 @@ backend와 post-promotion job이 승인 없이 실행될 수 있으므로 releas
 않습니다. 다음 required environment secret 다섯 개와, team project인 경우 선택
 secret 한 개를 등록합니다.
 
+2026-09-22 릴리스에 한해 소유자가 GitHub 요금제의 required-reviewer 제한을
+확인하고, 대화에서 직접 승인한 뒤 owner-only 수동 workflow로 배포하도록
+승인했습니다. 이 예외에서도 `main` 제한과 나머지 배포 검증은 유지합니다.
+상세 증거는 `gpt-store/molip-roadmap/DEPLOYMENT_2026-09-22.md`를 참조합니다.
+
 | Secret | 얻는 곳 |
 | --- | --- |
 | `SUPABASE_ACCESS_TOKEN` | Supabase Account → Access Tokens |

@@ -5,6 +5,13 @@ Supabase Auth + Postgres + Edge Function으로 구성됩니다. `.openai/hosting
 Sites 프로젝트는 구성된 대체/검증 대상일 뿐 현재 www 공개 호스트가 아닙니다.
 활성 웹 소스는 `src/`와 `supabase/`이며 `apple/`은 별도 프로토타입입니다.
 
+2026-09-22 릴리스 예외: 현재 GitHub 요금제는 environment required reviewer를
+지원하지 않아, 저장소 소유자가 대화에서 직접 배포를 승인했습니다. 이번 릴리스는
+그 승인과 owner-only `workflow_dispatch`를 승인 단계로 사용합니다. `main` 제한,
+필수 CI, exact-SHA 검증, DB → Edge → 웹 수동 승격 및 후속 smoke는 유지합니다.
+이 예외는 GitHub의 required-reviewer 보호가 활성화됐다는 뜻이 아닙니다.
+실행 증거는 `gpt-store/molip-roadmap/DEPLOYMENT_2026-09-22.md`에 기록합니다.
+
 ## 배포 흐름
 
 ```text
@@ -43,7 +50,7 @@ public www smoke artifact가 생성되어야 release를 완료로 봅니다.
 ## 사용자 개입이 필요한 항목
 
 - [ ] Supabase project가 `ttxlbrejhfgiqqdgmfpp`인지 확인
-- [ ] Dashboard에서 실제 Region이 Singapore인지 확인
+- [ ] Dashboard에서 실제 Region이 Tokyo (`ap-northeast-1`)인지 확인
 - [ ] Supabase Dashboard GitHub Integration 비활성화
 - [ ] GitHub `production` environment에 required reviewer와 `main` 제한 설정
 - [ ] `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID`, `SUPABASE_DB_PASSWORD`
