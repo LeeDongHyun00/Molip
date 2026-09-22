@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 // Deliberate fault injection belongs only in an explicitly selected local stack.
 const container = process.env.MOLIP_TEST_DB_CONTAINER;
@@ -275,6 +275,112 @@ try {
     };`,
   );
   await rejected("disabled client", body(), tokens[1], 401);
+  sql(
+    `update public.oauth_action_clients set enabled=true where client_id=${
+      quote(client)
+    };`,
+  );
+  const verifier = tag.repeat(2);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const redirectUri = "https://chat.openai.com/aip/g-qa/oauth/callback";
+  function approvedCode() {
+    const code = `molip_code_${randomUUID().replaceAll("-", "")}${tag}`;
+    sql(
+      `insert into public.oauth_action_authorizations(client_id,redirect_uri,state,scope,code_challenge,code_challenge_method,user_id,status,authorization_code_hash,decided_at,code_expires_at)
+      values (${quote(client)},${
+        quote(redirectUri)
+      },'qa-state','roadmap.write',${quote(challenge)},'S256',${
+        quote(users[0])
+      },'approved',public._molip_oauth_hash(${
+        quote(code)
+      }),now(),now()+interval '5 minutes');`,
+    );
+    return code;
+  }
+  async function exchange(
+    fields,
+    expectedStatus,
+    secret = "local-fixture-secret-only-01234567890123456789",
+  ) {
+    const response = await fetch(new URL("oauth/token", base), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Authorization: `Basic ${
+          Buffer.from(`${client}:${secret}`).toString("base64")
+        }`,
+      },
+      body: new URLSearchParams(fields),
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(response.status, expectedStatus, "OAuth exchange status");
+    assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+    const data = await response.json();
+    if (expectedStatus === 200) {
+      assert.ok(
+        typeof data.access_token === "string" &&
+          data.access_token.startsWith("molip_at_"),
+      );
+      assert.ok(
+        typeof data.refresh_token === "string" &&
+          data.refresh_token.startsWith("molip_rt_"),
+      );
+      assert.equal(data.scope, "roadmap.write");
+    }
+    return data;
+  }
+  const code = approvedCode();
+  const codeFields = {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: verifier,
+  };
+  await exchange(
+    codeFields,
+    401,
+    "incorrect-fixture-secret-01234567890123456789",
+  );
+  console.log("PASS confidential client secret required: HTTP 401");
+  await exchange({ ...codeFields, code_verifier: "z".repeat(64) }, 400);
+  console.log("PASS PKCE mismatch rejected: HTTP 400");
+  const issued = await exchange(codeFields, 200);
+  console.log(
+    "PASS S256 code exchange: opaque access and refresh tokens, narrow scope",
+  );
+  await exchange(codeFields, 400);
+  console.log("PASS authorization code is single-use: HTTP 400");
+  const rotated = await exchange({
+    grant_type: "refresh_token",
+    refresh_token: issued.refresh_token,
+  }, 200);
+  assert.ok(rotated.refresh_token !== issued.refresh_token, "refresh rotates");
+  console.log("PASS HTTP refresh rotation");
+  await exchange({
+    grant_type: "refresh_token",
+    refresh_token: issued.refresh_token,
+  }, 400);
+  await exchange({
+    grant_type: "refresh_token",
+    refresh_token: rotated.refresh_token,
+  }, 400);
+  await rejected(
+    "refresh replay revokes access family",
+    body(),
+    rotated.access_token,
+    401,
+  );
+  const fresh = await exchange({ ...codeFields, code: approvedCode() }, 200);
+  sql(
+    `update public.oauth_action_refresh_tokens set expires_at=now()-interval '1 second' where token_hash=public._molip_oauth_hash(${
+      quote(fresh.refresh_token)
+    });`,
+  );
+  await exchange({
+    grant_type: "refresh_token",
+    refresh_token: fresh.refresh_token,
+  }, 400);
+  console.log("PASS expired refresh token: HTTP 400");
 } finally {
   sql(
     `delete from public.oauth_action_endpoint_clients where client_id=${

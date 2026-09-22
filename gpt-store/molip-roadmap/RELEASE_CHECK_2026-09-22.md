@@ -29,7 +29,7 @@ The release SHA is supplied by the CI/handoff artifacts, not guessed in this fil
 | Existing-data migration / backfill | 19 passed |
 | OAuth and Action concurrency | 5 passed |
 | Authenticated Edge + Realtime E2E | Passed |
-| New Action HTTP regression | 17 passed |
+| New Action and OAuth HTTP regression | 24 passed |
 | Public credential-free API probes | 401 / 422 / 401 JSON, no-store, nosniff |
 
 The HTTP suite exercised missing/forged/other-client/expired/revoked/disabled
@@ -38,6 +38,9 @@ identical replay, conflicting request IDs, user-bound replay, guessed-ID RLS
 isolation, invalid final task, >64 KiB body, >100 tasks, hourly limit, and late
 422/500 transaction failures. Failure cases left no new project; late failures
 also left no replay record. Internal injected error text was not returned.
+OAuth HTTP checks additionally covered confidential-client authentication, S256
+PKCE mismatch and successful exchange, one-use codes, refresh rotation, replay
+family revocation and expired refresh rejection.
 These tests run only against a named local Docker database and loopback API.
 The existing developer databases were not reset. The suite cleans up its own
 users, clients, endpoint mapping and fault trigger.
@@ -59,6 +62,8 @@ users, clients, endpoint mapping and fault trigger.
   the platform Allow/Deny Action confirmation. After approval, it reported
   three stages and three tasks, a project UUID and full URL, with no unsupported
   reminder, update, monitoring or background-saving claims.
+  The production board independently showed all three stages with one 5-minute,
+  undated task each. The clearly marked test project was retained.
 
 ## Operational findings
 
@@ -75,12 +80,15 @@ users, clients, endpoint mapping and fault trigger.
 - GitHub main branch protection and production required-reviewer rules were
   absent at inspection. No release gate was bypassed and no production workflow
   was dispatched during these checks.
+- The new Vercel preview initially rejected the commit's auto-generated local
+  email. The repository-local Git email was corrected to the authenticated
+  GitHub user's numeric-ID noreply address for subsequent commits.
 
 ## Still required before full sign-off
 
 Use EVALUATION.md as the authoritative 23-case checklist. In particular, the
 current checks do not establish ChatGPT's behavior under real response loss,
-malformed 201, 503, expired/revoked refresh, or the >24-hour retry boundary.
+malformed 201, 503, reconnect after expired/revoked refresh, or the >24-hour retry boundary.
 They do not replace two disposable production-account visibility checks or
 current-release live OAuth/consent failure cases. Do not relabel these as PASS
 based on instructions or backend tests alone.
