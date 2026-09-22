@@ -624,6 +624,11 @@ function PrivacyPolicy() {
         </ul>
       </section>
 
+      <section aria-labelledby="privacy-mcp">
+        <h2 id="privacy-mcp">{translate("6-3. ChatGPT MCP 연결")}</h2>
+        <p>{translate("ChatGPT MCP 연결은 위 GPT Action과 같은 저장 항목, OAuth 인증, 보유 기간과 철회 기준을 사용합니다. 미리보기는 저장하지 않으며, 확인한 로드맵만 새 프로젝트로 저장합니다. 기존 프로젝트 조회·수정·삭제 권한은 제공하지 않습니다. Molip 설정의 GPT 연결 해제는 MCP 승인과 토큰도 함께 철회합니다.")}</p>
+      </section>
+
       <section aria-labelledby="privacy-device">
         <h2 id="privacy-device">
           {translate("7. 브라우저 저장 정보와 이용자 기기")}

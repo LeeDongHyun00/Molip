@@ -258,8 +258,21 @@ function requiredQuery(url: URL, field: string): string {
 
 export function parseOAuthAuthorizationRequest(
   url: URL,
+  resource?: string,
 ): OAuthAuthorizationRequest {
-  assertAllowedQueryKeys(url.searchParams, AUTHORIZATION_QUERY_FIELDS);
+  assertAllowedQueryKeys(
+    url.searchParams,
+    resource
+      ? [...AUTHORIZATION_QUERY_FIELDS, "resource"]
+      : AUTHORIZATION_QUERY_FIELDS,
+  );
+  if (resource && singleQueryValue(url.searchParams, "resource") !== resource) {
+    throw new OAuthError(
+      400,
+      "invalid_target",
+      "The requested resource is not supported",
+    );
+  }
   const responseType = requiredQuery(url, "response_type");
   if (responseType !== "code") {
     throw validationError("response_type must be code");
@@ -270,6 +283,9 @@ export function parseOAuthAuthorizationRequest(
     url.searchParams,
     "code_challenge_method",
   );
+  if (resource && (!codeChallenge || codeChallengeMethod !== "S256")) {
+    throw new OAuthError(400, "invalid_request", "S256 PKCE is required");
+  }
   if ((codeChallenge === undefined) !== (codeChallengeMethod === undefined)) {
     throw validationError(
       "code_challenge and code_challenge_method must be provided together",
@@ -309,7 +325,10 @@ export function parseOAuthAuthorizationRequest(
   };
 }
 
-async function readTokenForm(request: Request): Promise<URLSearchParams> {
+async function readTokenForm(
+  request: Request,
+  resource?: string,
+): Promise<URLSearchParams> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0]
     .trim().toLowerCase();
   const invalidContentType =
@@ -351,7 +370,9 @@ async function readTokenForm(request: Request): Promise<URLSearchParams> {
   }
 
   const parameters = new URLSearchParams(body.text);
-  const allowed = new Set<string>(TOKEN_FORM_FIELDS);
+  const allowed = new Set<string>(
+    resource ? [...TOKEN_FORM_FIELDS, "resource"] : TOKEN_FORM_FIELDS,
+  );
   const unexpected = [...new Set(parameters.keys())].filter((field) =>
     !allowed.has(field)
   );
@@ -362,7 +383,7 @@ async function readTokenForm(request: Request): Promise<URLSearchParams> {
       "Token request contains unsupported parameters",
     );
   }
-  for (const field of TOKEN_FORM_FIELDS) {
+  for (const field of allowed) {
     if (parameters.getAll(field).length > 1) {
       throw new OAuthError(
         400,
@@ -370,6 +391,13 @@ async function readTokenForm(request: Request): Promise<URLSearchParams> {
         `${field} must not be repeated`,
       );
     }
+  }
+  if (resource && parameters.get("resource") !== resource) {
+    throw new OAuthError(
+      400,
+      "invalid_target",
+      "The requested resource is not supported",
+    );
   }
   return parameters;
 }
@@ -459,8 +487,9 @@ function clientCredentials(
 
 export async function parseOAuthTokenRequest(
   request: Request,
+  resource?: string,
 ): Promise<OAuthTokenGrant> {
-  const parameters = await readTokenForm(request);
+  const parameters = await readTokenForm(request, resource);
   const credentials = clientCredentials(request, parameters);
   const grantType = formValue(parameters, "grant_type");
 
@@ -476,6 +505,9 @@ export async function parseOAuthTokenRequest(
       );
     }
     const codeVerifier = formValue(parameters, "code_verifier");
+    if (resource && !codeVerifier) {
+      throw new OAuthError(400, "invalid_request", "PKCE verifier is required");
+    }
     if (
       codeVerifier !== undefined && !PKCE_VERIFIER_PATTERN.test(codeVerifier)
     ) {

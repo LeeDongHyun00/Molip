@@ -86,6 +86,16 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
 
   assert.equal(config.$schema, "https://openapi.vercel.sh/vercel.json");
   assert.deepEqual(config.rewrites, [
+    ...[
+      ["/mcp", "/mcp"],
+      ["/.well-known/oauth-protected-resource/mcp", "/mcp/resource-metadata"],
+      ["/.well-known/oauth-authorization-server", "/mcp/authorization-metadata"],
+      ["/api/v1/mcp/oauth/authorize", "/mcp/oauth/authorize"],
+      ["/api/v1/mcp/oauth/token", "/mcp/oauth/token"],
+    ].map(([source, path]) => ({
+      source,
+      destination: `https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1${path}`,
+    })),
     {
       source: "/api/v1/oauth/authorize",
       destination:

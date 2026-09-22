@@ -214,7 +214,9 @@ test("GPT bundle pins the confidential Molip OAuth broker contract", async () =>
   assert.doesNotMatch(publicBundle, /\.supabase\.co/i);
 
   const vercel = JSON.parse(vercelSource);
-  assert.deepEqual(vercel.rewrites.slice(0, 3), [
+  const gptRoutes = new Set(["/api/v1/oauth/authorize", "/api/v1/oauth/token", "/api/v1/gpt/roadmaps"]);
+  assert.ok(vercel.rewrites.findIndex((route) => route.source === "/(.*)") > vercel.rewrites.findIndex((route) => route.source === "/api/v1/gpt/roadmaps"));
+  assert.deepEqual(vercel.rewrites.filter((route) => gptRoutes.has(route.source)), [
     {
       source: "/api/v1/oauth/authorize",
       destination:

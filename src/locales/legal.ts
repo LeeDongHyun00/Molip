@@ -2,6 +2,8 @@ import type { MessageSegment } from "./types";
 
 export const legalMessages: MessageSegment = {
   en: {
+    "6-3. ChatGPT MCP 연결": "6-3. ChatGPT MCP connection",
+    "ChatGPT MCP 연결은 위 GPT Action과 같은 저장 항목, OAuth 인증, 보유 기간과 철회 기준을 사용합니다. 미리보기는 저장하지 않으며, 확인한 로드맵만 새 프로젝트로 저장합니다. 기존 프로젝트 조회·수정·삭제 권한은 제공하지 않습니다. Molip 설정의 GPT 연결 해제는 MCP 승인과 토큰도 함께 철회합니다.": "The ChatGPT MCP connection uses the same saved fields, OAuth authentication, retention periods, and revocation rules as the GPT Action above. Preview does not save data; only an approved roadmap is saved as a new project. Access to read, modify, or delete existing projects is not provided. Disconnecting GPT in Molip settings also revokes MCP grants and tokens.",
     "개인정보 처리방침 · 몰입": "Privacy Policy · Molip",
     "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.":
       "Learn what personal data Molip processes, how long it is retained, and what rights you have.",
@@ -286,6 +288,8 @@ export const legalMessages: MessageSegment = {
     "본문으로 건너뛰기": "Skip to main content",
   },
   ja: {
+    "6-3. ChatGPT MCP 연결": "6-3. ChatGPT MCP連携",
+    "ChatGPT MCP 연결은 위 GPT Action과 같은 저장 항목, OAuth 인증, 보유 기간과 철회 기준을 사용합니다. 미리보기는 저장하지 않으며, 확인한 로드맵만 새 프로젝트로 저장합니다. 기존 프로젝트 조회·수정·삭제 권한은 제공하지 않습니다. Molip 설정의 GPT 연결 해제는 MCP 승인과 토큰도 함께 철회합니다.": "ChatGPT MCP連携には、上記のGPT Actionと同じ保存項目、OAuth認証、保有期間、取り消し基準が適用されます。プレビューは保存せず、承認されたロードマップのみ新規プロジェクトとして保存します。既存プロジェクトの閲覧・変更・削除権限は提供しません。Molip設定のGPT連携解除はMCPの承認とトークンも取り消します。",
     "개인정보 처리방침 · 몰입": "プライバシーポリシー · Molip",
     "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.":
       "Molipが取り扱う個人情報、保存期間、利用者の権利をご案内します。",
@@ -567,6 +571,8 @@ export const legalMessages: MessageSegment = {
     "본문으로 건너뛰기": "本文へスキップ",
   },
   "zh-CN": {
+    "6-3. ChatGPT MCP 연결": "6-3. ChatGPT MCP连接",
+    "ChatGPT MCP 연결은 위 GPT Action과 같은 저장 항목, OAuth 인증, 보유 기간과 철회 기준을 사용합니다. 미리보기는 저장하지 않으며, 확인한 로드맵만 새 프로젝트로 저장합니다. 기존 프로젝트 조회·수정·삭제 권한은 제공하지 않습니다. Molip 설정의 GPT 연결 해제는 MCP 승인과 토큰도 함께 철회합니다.": "ChatGPT MCP连接采用与上述GPT Action相同的保存字段、OAuth认证、保留期限和撤销规则。预览不会保存数据，仅将已确认的路线图保存为新项目。不提供读取、修改或删除现有项目的权限。在Molip设置中解除GPT连接也会撤销MCP授权和令牌。",
     "개인정보 처리방침 · 몰입": "隐私政策 · Molip",
     "몰입이 처리하는 개인정보, 보유 기간과 이용자의 권리를 안내합니다.":
       "说明Molip处理的个人信息、保存期限及用户权利。",

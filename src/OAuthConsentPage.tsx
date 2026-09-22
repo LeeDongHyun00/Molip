@@ -142,7 +142,7 @@ export function OAuthAuthorizationPanel({
           </span>
           <span>Molip</span>
         </div>
-        <p className="eyebrow">GPT Store Action</p>
+        <p className="eyebrow">ChatGPT · Molip</p>
         <h1 id="oauth-consent-title" ref={heading} tabIndex={-1}>
           {t("Molip 연결 승인")}
         </h1>

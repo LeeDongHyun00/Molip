@@ -395,6 +395,9 @@ jobs:
           MOLIP_PUBLIC_ORIGIN: https://www.molip.app
         run: node scripts/smoke-public-gpt-api.mjs
 
+      - name: Verify public MCP discovery and authentication challenge
+        run: node scripts/smoke-public-mcp.mjs
+
       - name: Record verified promotion
         env:
           RELEASE_COMMIT: ${{ needs.prepare.outputs.release_commit }}

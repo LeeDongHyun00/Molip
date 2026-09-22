@@ -167,7 +167,7 @@ function responseHeaders(
     headers.set("access-control-allow-credentials", "true");
     headers.set(
       "access-control-expose-headers",
-      "x-request-id, retry-after",
+      "x-request-id, retry-after, www-authenticate",
     );
   }
 
@@ -201,7 +201,7 @@ export function optionsResponse(context: RequestContext): Response {
   return emptyResponse(context, 204, {
     "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers":
-      "authorization, content-type, idempotency-key, apikey, x-client-info",
+      "authorization, content-type, idempotency-key, apikey, x-client-info, mcp-protocol-version",
     "access-control-max-age": "600",
   });
 }

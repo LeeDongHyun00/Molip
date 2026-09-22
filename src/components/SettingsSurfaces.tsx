@@ -616,7 +616,7 @@ export function AccountSettings({
         <div className="settings-list">
           <div className="settings-row">
             <span className="settings-row-copy">
-              <strong>Molip Roadmap GPT</strong>
+              <strong>Molip Roadmap GPT / MCP</strong>
               <small id="settings-gpt-connection-description">
                 {t(
                   "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.",
