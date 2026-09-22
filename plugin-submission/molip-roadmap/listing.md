@@ -1,5 +1,10 @@
 # Molip Roadmap — public listing
 
+> **Codex-only scope:** This file is exclusively for the separate Codex skills-only
+> plugin submission. Do not upload it to the ChatGPT GPT editor or GPT Store review.
+> The OAuth-connected GPT Action has different authentication, storage, privacy,
+> screenshots, and listing materials under `gpt-store/molip-roadmap`.
+
 ## Submission type
 
 Skills only
@@ -42,7 +47,8 @@ Productivity
 - Prioritized Todo lists
 - Delayed-plan recovery
 - No external accounts or data connections
-- No persistent storage
+- No publisher-operated storage; Molip does not receive or store Codex plugin
+  inputs or outputs
 - No MCP server or custom UI
 
 ## Starter prompts
@@ -73,4 +79,7 @@ Molip Roadmap is a skills-only plugin. It does not operate an MCP server or tran
 
 ## Publisher fields still required in the portal
 
-Select the verified individual identity `이동현`. The manifest, website, support page, privacy policy, and terms all use this publisher identity. If the portal does not offer that exact verified identity, stop and complete individual verification before submission rather than selecting a mismatched name.
+Select the verified individual identity `이동현`. The manifest names `이동현`, and
+the privacy, terms, and support pages on the verified website identify `이동현` as
+the legal operator. If the portal does not offer that exact verified identity, stop
+and complete individual verification rather than selecting a mismatched name.

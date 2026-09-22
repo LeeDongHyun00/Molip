@@ -777,6 +777,131 @@ test("day plans tolerate an older Edge Function that treats day as a task id", a
   }
 });
 
+test("legacy day pagination continues from a cursor to the advertised offset", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const cursor = "legacy-page-2";
+  const first = taskResponse({
+    id: "00000000-0000-4000-8000-000000000001",
+    scheduled_date: "2026-07-27",
+    priority: 3,
+  });
+  const second = taskResponse({
+    id: "00000000-0000-4000-8000-000000000002",
+    scheduled_date: "2026-07-27",
+    priority: 2,
+  });
+  const third = taskResponse({
+    id: "00000000-0000-4000-8000-000000000003",
+    scheduled_date: "2026-07-27",
+    priority: 1,
+  });
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      const requestUrl = String(url);
+      calls.push(requestUrl);
+      if (requestUrl.includes("/tasks/day?")) {
+        return new Response(JSON.stringify({
+          error: {
+            code: "validation_error",
+            message: "task id must be a valid UUID",
+          },
+        }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      const query = new URL(requestUrl).searchParams;
+      const body = query.get("cursor") === cursor
+        ? {
+          tasks: [second],
+          has_more: true,
+          next_offset: 2,
+        }
+        : query.get("offset") === "2"
+          ? {
+            tasks: [third],
+            has_more: false,
+            next_offset: null,
+          }
+          : {
+            tasks: [first],
+            has_more: true,
+            next_cursor: cursor,
+            next_offset: 1,
+          };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const response = await api.tasksForDate("2026-07-27", "UTC");
+
+    assert.deepEqual(
+      response.tasks.map((task) => task.id),
+      [first.id, second.id, third.id],
+    );
+    assert.equal(new URL(calls[1]).searchParams.get("offset"), "0");
+    assert.equal(new URL(calls[2]).searchParams.get("cursor"), cursor);
+    assert.equal(new URL(calls[3]).searchParams.get("offset"), "2");
+    assert.equal(new URL(calls[3]).searchParams.has("cursor"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("legacy day pagination rejects a non-advancing offset", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("/tasks/day?")) {
+        return new Response(JSON.stringify({
+          error: {
+            code: "validation_error",
+            message: "task id must be a valid UUID",
+          },
+        }), {
+          status: 422,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({
+        tasks: [taskResponse({ scheduled_date: "2026-07-27" })],
+        has_more: true,
+        next_offset: 0,
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      api.tasksForDate("2026-07-27", "UTC"),
+      (error) =>
+        error instanceof ApiInvalidResponseError
+        && error.cause?.message === "task pagination did not advance",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("timer action accepts a caller-stable idempotency key", async () => {
   const { vite, client, api } = await apiHarness();
   const originalFetch = globalThis.fetch;
@@ -3175,6 +3300,139 @@ test("allTasks prefers keyset cursors, deduplicates entities, and restores produ
     assert.match(
       calls[1],
       new RegExp(`completed=false&limit=2&cursor=${cursor}$`),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("allTasks continues cursor pagination with offsets and rejects empty progress", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const cursor = "mixed-page-2";
+  let returnEmptyPage = false;
+  const first = taskResponse({
+    id: "00000000-0000-4000-8000-000000000001",
+    priority: 3,
+  });
+  const second = taskResponse({
+    id: "00000000-0000-4000-8000-000000000002",
+    priority: 2,
+  });
+  const third = taskResponse({
+    id: "00000000-0000-4000-8000-000000000003",
+    priority: 1,
+  });
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      const requestUrl = String(url);
+      calls.push(requestUrl);
+      if (returnEmptyPage) {
+        return new Response(JSON.stringify({
+          tasks: [],
+          has_more: true,
+          next_cursor: "empty-page-2",
+          next_offset: 0,
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      const query = new URL(requestUrl).searchParams;
+      const body = query.get("cursor") === cursor
+        ? {
+          tasks: [second],
+          has_more: true,
+          next_offset: 2,
+        }
+        : query.get("offset") === "2"
+          ? {
+            tasks: [third],
+            has_more: false,
+            next_cursor: null,
+            next_offset: null,
+          }
+          : {
+            tasks: [first],
+            has_more: true,
+            next_cursor: cursor,
+            next_offset: 1,
+          };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const page = await api.allTasks({ completed: false, limit: 2 });
+
+    assert.deepEqual(
+      page.tasks.map((task) => task.id),
+      [first.id, second.id, third.id],
+    );
+    assert.equal(new URL(calls[1]).searchParams.get("cursor"), cursor);
+    assert.equal(new URL(calls[2]).searchParams.get("offset"), "2");
+    assert.equal(new URL(calls[2]).searchParams.has("cursor"), false);
+
+    returnEmptyPage = true;
+    await assert.rejects(
+      api.allTasks({ completed: false, limit: 2 }),
+      (error) =>
+        error instanceof ApiInvalidResponseError
+        && error.cause?.message === "task pagination did not advance",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("allTasks rejects a cursor-to-offset transition without an advertised offset", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const cursor = "opaque-page-2";
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (url) => {
+      const isCursorPage = new URL(String(url)).searchParams.get("cursor") === cursor;
+      return new Response(JSON.stringify(isCursorPage
+        ? {
+          tasks: [taskResponse({
+            id: "00000000-0000-4000-8000-000000000002",
+          })],
+          has_more: true,
+          next_cursor: null,
+          next_offset: null,
+        }
+        : {
+          tasks: [taskResponse()],
+          has_more: true,
+          next_cursor: cursor,
+          next_offset: 1,
+        }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      api.allTasks({ completed: false, limit: 1 }),
+      (error) =>
+        error instanceof ApiInvalidResponseError
+        && error.cause?.message
+          === "task pagination transition did not provide an offset",
     );
   } finally {
     globalThis.fetch = originalFetch;

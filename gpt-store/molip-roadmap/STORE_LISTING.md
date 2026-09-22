@@ -6,15 +6,25 @@ Molip Roadmap
 
 ## Builder
 
-이동현
+Public builder display: `molip.app` through the verified `www.molip.app` website.
 
-Use the same verified individual identity on the GPT builder profile, Molip legal
-pages, support page, OAuth consent screen, and OAuth client registration.
+Legal operator and support contact: `이동현`.
+
+OAuth consent client name: `Molip Roadmap GPT`.
+
+Keep this mapping explicit everywhere. `molip.app` is the public product website,
+`이동현` is the named legal operator, and `Molip Roadmap GPT` is the OAuth client.
+Do not imply that `Molip` or `molip.app` is a separate incorporated legal entity.
 
 ## Description
 
-Turn goals into dependency-ordered roadmaps with a realistic capacity reserve,
-then review and save the confirmed plan as a new Molip project.
+목표와 쓸 수 있는 시간을 알려주세요. 무리 없는 주차별 계획과 오늘 할 일로 나누고, 확인한 계획은 Molip에 저장할 수 있어요.
+
+## Recommended model and capabilities
+
+- Recommended model: `GPT-5.6 Sol (gpt-5-6)` in the GPT editor.
+- Enable Code Interpreter & Data Analysis for integer-minute capacity checks.
+- Keep web search and image generation off; retain the existing OAuth Action.
 
 ## Category
 
@@ -22,10 +32,10 @@ Productivity
 
 ## Conversation starters
 
-1. 8주 목표를 현실적인 로드맵으로 만들고, 검토 후 Molip에 저장해줘.
-2. 주당 6시간으로 출시 가능한 MVP와 단계별 Todo를 설계해줘.
-3. 완료·차단·남은 일을 내가 알려줄 테니 현실적인 새 계획으로 다시 짜줘.
-4. 목표와 마감일을 줄 테니 15% 버퍼를 반영한 실행 계획을 만들어줘.
+1. 퇴근 후 주 6시간으로 사이드 프로젝트를 완성하고 싶어.
+2. 8주 안에 포트폴리오를 만들고 싶어. 오늘 무엇부터 할까?
+3. 계획이 2주 밀렸어. 남은 일을 알려줄 테니 다시 정리해줘.
+4. 목표와 마감일을 줄게. 실행 계획을 만들고 확인 후 Molip에 저장해줘.
 
 Conversation starters may mention saving, but they never count as the post-preview
 confirmation required by `GPT_INSTRUCTIONS.md`.
@@ -34,7 +44,7 @@ confirmation required by `GPT_INSTRUCTIONS.md`.
 
 Molip Roadmap applies a capacity-first method to goals, projects, learning plans,
 launches, and user-described delayed plans. It reserves 15–20% of stated capacity,
-creates 3–7 dependency-ordered milestones with entry and exit criteria, and turns
+creates dependency-ordered milestones with entry and exit criteria, and turns
 them into prioritized, time-estimated tasks, next actions, and risks. After showing
 the complete plan and receiving explicit confirmation, its OAuth Action can
 atomically create one new project with those stages and tasks in the user's own
@@ -66,8 +76,11 @@ user settings, and data controls.
 
 ## Builder checklist
 
-- [ ] Builder identity is the verified individual `이동현` everywhere.
-- [ ] Builder profile domain is verified as `www.molip.app`.
+- [ ] The public Builder displays the verified website `molip.app`; the legal and
+      support pages name `이동현` as operator; OAuth consent names
+      `Molip Roadmap GPT`; and no page implies a nonexistent corporate entity.
+- [ ] Builder profile domain is verified as `www.molip.app` in the same OpenAI
+      organization that owns this GPT.
 - [ ] Profile image is the existing 1024×1024 RGBA asset at
       `plugins/molip-roadmap/assets/icon.png`.
 - [ ] Name, description, profile image, and category do not imply unsupported
@@ -98,9 +111,14 @@ user settings, and data controls.
 - [ ] The previous skills-only statements saying Molip receives no plugin input
       and never saves tasks have been revised or clearly separated from this GPT
       Action. There is no contradictory public copy.
+- [ ] A Preview request that says "미리보기만, 저장하지 마" produces a plan,
+      does not ask a save question, does not label items as destined for storage,
+      makes no Action call, and explicitly says the plan was not saved.
 - [ ] OAuth consent names `Molip Roadmap GPT`, shows requested access, and offers
       both approve and deny paths.
-- [ ] Every test in `EVALUATION.md` passes in GPT Preview with production URLs.
+- [ ] Every test in `EVALUATION.md` passes in its designated environment: GPT
+      Preview and safe production probes for ordinary behavior, and isolated
+      local/staging fault injection for controlled failures.
 - [ ] A fresh test account can authorize, save, view the new project in Molip,
       revoke access, and reconnect.
 - [ ] No test credential, client secret, bearer token, service-role key, or private

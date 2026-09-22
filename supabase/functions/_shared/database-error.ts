@@ -32,6 +32,15 @@ export function databaseError(
       "Accept the current legal documents before using the service",
     );
   }
+  if (message.startsWith("MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT:")) {
+    return new ApiError(
+      429,
+      "rate_limited",
+      "Too many authorization requests. Try again later",
+      undefined,
+      { "retry-after": "600" },
+    );
+  }
   if (message.startsWith("MOLIP_RATE_LIMIT:")) {
     return new ApiError(
       429,

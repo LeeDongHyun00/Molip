@@ -1,3 +1,5 @@
+import { isAppRoutePath } from "./appRoute";
+
 export type AnonymousSurface = "intro" | "login";
 
 export function anonymousSurfaceForPath(
@@ -6,7 +8,7 @@ export function anonymousSurfaceForPath(
 ): AnonymousSurface {
   if (hasSessionError) return "login";
   const normalized = pathname.replace(/\/+$/, "") || "/";
-  return normalized === "/login" ? "login" : "intro";
+  return normalized === "/login" || isAppRoutePath(normalized) ? "login" : "intro";
 }
 
 export function anonymousSurfacePath(surface: AnonymousSurface): "/" | "/login" {

@@ -1,4 +1,5 @@
 import {
+  lazy,
   useCallback,
   useEffect,
   useRef,
@@ -10,7 +11,6 @@ import {
   type OAuthAuthorizationDetails,
   type User,
 } from "./api";
-import { AuthScreen, ConsentScreen } from "./components/AuthSurfaces";
 import { normalizeLocale, useI18n } from "./i18n";
 import {
   clearOAuthConsentAuthorization,
@@ -18,6 +18,17 @@ import {
   resolveOAuthConsentRequest,
 } from "./oauthConsent";
 import { getSupabaseClient } from "./supabase";
+
+const AuthScreen = lazy(() =>
+  import("./components/AuthSurfaces").then((module) => ({
+    default: module.AuthScreen,
+  }))
+);
+const ConsentScreen = lazy(() =>
+  import("./components/AuthSurfaces").then((module) => ({
+    default: module.ConsentScreen,
+  }))
+);
 
 type PagePhase =
   | "loading"

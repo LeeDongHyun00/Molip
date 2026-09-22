@@ -65,6 +65,13 @@ select 'client_id', registration.body ->> 'client_id' from registration
 union all
 select 'client_secret', registration.body ->> 'client_secret' from registration;
 
+insert into public.oauth_action_endpoint_clients(endpoint, client_id)
+select
+    'gpt.roadmaps.create',
+    value
+from pg_temp.oauth_broker_fixtures
+where name = 'client_id';
+
 insert into pg_temp.oauth_broker_fixtures(name, value)
 values (
     'pkce_verifier',
@@ -1092,17 +1099,67 @@ select lives_ok(
     end
     $block$
     $rate$,
-    'one hundred authorization requests per client are permitted in ten minutes'
+    'one hundred unclaimed authorization requests fit in the bounded client queue'
 );
 
-select throws_ok(
+insert into pg_temp.oauth_broker_fixtures(name, value)
+select
+    'replacement_authorization_id',
+    public.api_oauth_create_authorization_request(
+            (select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'),
+            'https://chat.openai.com/aip/g-rate-test/oauth/callback',
+            'code',
+            'rate-state-replacement',
+            'roadmap.write',
+            null,
+            null
+        ) ->> 'authorization_id';
+
+select ok(
+    (
+        select count(*) = 100
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.client_id = (
+             select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'
+         )
+           and auth_request.status = 'pending'
+           and auth_request.user_id is null
+    )
+    and exists (
+        select 1
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.authorization_id = (
+             select value::uuid from pg_temp.oauth_broker_fixtures
+              where name = 'replacement_authorization_id'
+         )
+    )
+    and not exists (
+        select 1
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.client_id = (
+             select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'
+         )
+           and auth_request.state = 'rate-state-1'
+    ),
+    'the next anonymous request replaces the oldest unclaimed row instead of locking out the client'
+);
+
+-- Once a signed-in user opens a request, anonymous queue churn cannot evict it.
+update public.oauth_action_authorizations as auth_request
+set user_id = 'b9111111-1111-4111-8111-111111111111'
+where auth_request.authorization_id = (
+    select value::uuid from pg_temp.oauth_broker_fixtures
+    where name = 'replacement_authorization_id'
+);
+
+select lives_ok(
     format(
         $sql$
         select public.api_oauth_create_authorization_request(
             %L,
             'https://chat.openai.com/aip/g-rate-test/oauth/callback',
             'code',
-            'rate-state-blocked',
+            'rate-state-after-claim',
             'roadmap.write',
             null,
             null
@@ -1110,9 +1167,142 @@ select throws_ok(
         $sql$,
         (select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id')
     ),
+    'anonymous queue churn remains available after a request is claimed'
+);
+
+select ok(
+    exists (
+        select 1
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.authorization_id = (
+             select value::uuid from pg_temp.oauth_broker_fixtures
+              where name = 'replacement_authorization_id'
+         )
+           and auth_request.user_id = 'b9111111-1111-4111-8111-111111111111'
+    )
+    and (
+        select count(*) = 101
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.client_id = (
+             select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'
+         )
+    ),
+    'the bounded queue never evicts a request already claimed by a user'
+);
+
+-- Keep subsequent tests independent from this dedicated flood fixture.
+delete from public.oauth_action_authorizations as auth_request
+where auth_request.client_id = (
+    select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'
+);
+
+-- Signed-in claim quotas are keyed to the authenticated database identity,
+-- not to caller-supplied or proxy network headers. Page refreshes of the same
+-- claimed request remain idempotent.
+with claimed_requests as (
+    insert into public.oauth_action_authorizations(
+        client_id,
+        redirect_uri,
+        state,
+        scope,
+        user_id
+    )
+    select
+        (select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'),
+        'https://chat.openai.com/aip/g-rate-test/oauth/callback',
+        'user-rate-history-' || attempt::text,
+        'roadmap.write',
+        'b9222222-2222-4222-8222-222222222222'::uuid
+    from generate_series(1, 10) as attempt
+    returning authorization_id
+)
+select count(*) from claimed_requests;
+
+insert into pg_temp.oauth_broker_fixtures(name, value)
+select
+    'user_rate_unclaimed_id',
+    public.api_oauth_create_authorization_request(
+        (select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'),
+        'https://chat.openai.com/aip/g-rate-test/oauth/callback',
+        'code',
+        'user-rate-unclaimed',
+        'roadmap.write',
+        null,
+        null
+    ) ->> 'authorization_id';
+
+insert into pg_temp.oauth_broker_fixtures(name, value)
+select 'user_rate_claimed_id', authorization_id::text
+  from public.oauth_action_authorizations
+ where client_id = (
+     select value from pg_temp.oauth_broker_fixtures where name = 'rate_client_id'
+ )
+   and user_id = 'b9222222-2222-4222-8222-222222222222'::uuid
+ limit 1;
+
+select set_config('request.jwt.claim.sub', 'b9222222-2222-4222-8222-222222222222', true);
+select set_config('request.jwt.claim.role', 'authenticated', true);
+select set_config(
+    'request.jwt.claims',
+    '{"sub":"b9222222-2222-4222-8222-222222222222","role":"authenticated","app_metadata":{"provider":"google","providers":["google"]}}',
+    true
+);
+set local role authenticated;
+
+select throws_ok(
+    format(
+        'select public.api_oauth_authorization_details(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_unclaimed_id')
+    ),
     'P0001',
-    'MOLIP_RATE_LIMIT: Too many OAuth authorization requests',
-    'the one-hundred-first authorization request is rate-limited'
+    'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests',
+    'the eleventh first claim for one signed-in user and client is rate-limited'
+);
+
+select lives_ok(
+    format(
+        'select public.api_oauth_authorization_details(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_claimed_id')
+    ),
+    'refreshing an already claimed request does not consume another allowance'
+);
+
+select throws_ok(
+    format(
+        'select public.api_oauth_approve_authorization(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_unclaimed_id')
+    ),
+    'P0001',
+    'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests',
+    'direct approval cannot bypass the first-claim quota'
+);
+
+select throws_ok(
+    format(
+        'select public.api_oauth_deny_authorization(%L::uuid)',
+        (select value from pg_temp.oauth_broker_fixtures where name = 'user_rate_unclaimed_id')
+    ),
+    'P0001',
+    'MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests',
+    'direct denial cannot bypass the first-claim quota'
+);
+
+-- The broker tables are RPC-only: `authenticated` holds no SELECT grant, so the
+-- state check below reads them outside that role, as the other blocks do.
+reset role;
+
+select ok(
+    exists (
+        select 1
+          from public.oauth_action_authorizations as auth_request
+         where auth_request.authorization_id = (
+             select value::uuid from pg_temp.oauth_broker_fixtures
+              where name = 'user_rate_unclaimed_id'
+         )
+           and auth_request.user_id is null
+           and auth_request.status = 'pending'
+    ),
+    'a rate-limited direct decision leaves the request unclaimed and pending'
 );
 
 -- PKCE is supported when ChatGPT sends it, but the confidential-client flow

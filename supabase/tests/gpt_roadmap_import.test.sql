@@ -59,6 +59,22 @@ values (
     'https://chat.openai.com/aip/g-test/oauth/callback'
 );
 
+insert into public.oauth_action_endpoint_clients(endpoint, client_id)
+values ('gpt.roadmaps.create', 'gpt-action-import-client');
+
+insert into public.oauth_action_clients(
+    client_id,
+    client_secret_hash,
+    client_name,
+    redirect_uri
+)
+values (
+    'gpt-action-other-client',
+    public._molip_oauth_hash('molip_secret_other_test_012345678901234567890'),
+    'Other enabled Action client',
+    'https://chat.openai.com/aip/g-other-test/oauth/callback'
+);
+
 with primary_grant as (
     insert into public.oauth_action_grants(user_id, client_id)
     values (
@@ -92,6 +108,23 @@ select
     secondary_grant.grant_id,
     clock_timestamp() + interval '1 hour'
 from secondary_grant;
+
+with other_client_grant as (
+    insert into public.oauth_action_grants(user_id, client_id)
+    values (
+        'a8111111-1111-4111-8111-111111111111',
+        'gpt-action-other-client'
+    )
+    returning grant_id
+)
+insert into public.oauth_action_access_tokens(token_hash, grant_id, expires_at)
+select
+    public._molip_oauth_hash(
+        'molip_at_import_other_client_01234567890123456789012345'
+    ),
+    other_client_grant.grant_id,
+    clock_timestamp() + interval '1 hour'
+from other_client_grant;
 
 create temporary table gpt_roadmap_import_fixtures (
     name text primary key,
@@ -166,6 +199,19 @@ select throws_ok(
     '42501',
     'MOLIP_OAUTH_INVALID_TOKEN: Access token is invalid or expired',
     'an unknown opaque access token fails closed'
+);
+
+select throws_ok(
+    $$
+        select public.api_import_gpt_roadmap_oauth(
+            'molip_at_import_other_client_01234567890123456789012345',
+            (select payload from pg_temp.gpt_roadmap_import_fixtures where name = 'minimal'),
+            'gpt-wrong-client-token'
+        )
+    $$,
+    '42501',
+    'MOLIP_OAUTH_INVALID_TOKEN: Access token is invalid or expired',
+    'a valid token from another enabled roadmap.write client fails the endpoint audience check'
 );
 
 select throws_ok(

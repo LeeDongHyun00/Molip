@@ -47,7 +47,10 @@ import {
   shiftScheduleStartPreservingDuration,
 } from "../schedule.js";
 import { validateTaskScheduleInput } from "../taskScheduleValidation";
-import type { UseTaskDraftSyncResult } from "../useTaskDraftSync";
+import {
+  useTaskDraft,
+  type UseTaskDraftSyncResult,
+} from "../useTaskDraftSync";
 
 export type CompletionFilter = "all" | "open" | "done";
 
@@ -1803,7 +1806,7 @@ export function QuickEditPanel({
           ".quiet-task-row.is-selected .task-row-main",
         );
   }, [compact, selectedCount, task?.id]);
-  const draft = task ? draftSync.draftsById[task.id] : undefined;
+  const draft = useTaskDraft(draftSync, task?.id);
   const editing: TaskInput | null = draft?.values
     ?? (task ? taskToInput(task) : null);
   const dirty = Boolean(draft?.dirtyFields.size);

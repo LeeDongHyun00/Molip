@@ -258,7 +258,12 @@ export function TaskComposerDialog({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // <dialog> hands focus to its first control, the close button. People
+      // open this dialog to type a title, so start there instead.
+      dialog.querySelector<HTMLInputElement>("#new-task-title")?.focus();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
 

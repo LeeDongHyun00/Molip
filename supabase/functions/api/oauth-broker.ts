@@ -9,6 +9,7 @@ import {
   integerValue,
   isJsonObject,
   type JsonObject,
+  readBoundedRequestBody,
   singleQueryValue,
   stringValue,
   uuidValue,
@@ -16,7 +17,7 @@ import {
 } from "../_shared/validation.ts";
 
 export const GPT_ROADMAP_SCOPE = "roadmap.write";
-const TOKEN_FORM_MAX_BYTES = 16 * 1024;
+export const TOKEN_FORM_MAX_BYTES = 16 * 1024;
 const VISIBLE_ASCII_PATTERN = /^[\x21-\x7e]+$/;
 const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -314,32 +315,13 @@ async function readTokenForm(request: Request): Promise<URLSearchParams> {
   const invalidContentType =
     contentType !== "application/x-www-form-urlencoded";
   const declaredLength = Number(request.headers.get("content-length"));
-  let oversized = request.headers.has("content-length") &&
+  const declaredOversized = request.headers.has("content-length") &&
     Number.isFinite(declaredLength) && declaredLength > TOKEN_FORM_MAX_BYTES;
-  const reader = request.body?.getReader();
-  const decoder = new TextDecoder();
-  let byteLength = 0;
-  let text = "";
-
-  if (reader) {
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (invalidContentType || oversized) continue;
-        byteLength += value.byteLength;
-        if (byteLength > TOKEN_FORM_MAX_BYTES) {
-          oversized = true;
-          text = "";
-          continue;
-        }
-        text += decoder.decode(value, { stream: true });
-      }
-      if (!oversized && !invalidContentType) text += decoder.decode();
-    } finally {
-      reader.releaseLock();
-    }
-  }
+  const body = await readBoundedRequestBody(request, {
+    maxBytes: TOKEN_FORM_MAX_BYTES,
+    alreadyRejected: invalidContentType || declaredOversized,
+    maxDrainBytes: TOKEN_FORM_MAX_BYTES,
+  });
 
   if (invalidContentType) {
     throw new OAuthError(
@@ -348,11 +330,27 @@ async function readTokenForm(request: Request): Promise<URLSearchParams> {
       "Content-Type must be application/x-www-form-urlencoded",
     );
   }
-  if (oversized) {
+  if (
+    declaredOversized || body.oversized || body.failure === "drain_limit"
+  ) {
     throw new OAuthError(400, "invalid_request", "Token request is too large");
   }
+  if (body.failure === "timeout") {
+    throw new OAuthError(
+      400,
+      "invalid_request",
+      "Token request body was not received in time",
+    );
+  }
+  if (body.failure === "stream_error") {
+    throw new OAuthError(
+      400,
+      "invalid_request",
+      "Token request body could not be read",
+    );
+  }
 
-  const parameters = new URLSearchParams(text);
+  const parameters = new URLSearchParams(body.text);
   const allowed = new Set<string>(TOKEN_FORM_FIELDS);
   const unexpected = [...new Set(parameters.keys())].filter((field) =>
     !allowed.has(field)

@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -149,33 +150,103 @@ export function roadmapStageIsActiveOnDate(
   );
 }
 
-function stageTasks(snapshot: RoadmapSnapshot, stageId: string) {
-  return snapshot.tasks
-    .filter((task) => task.roadmap_stage_id === stageId)
-    .sort((left, right) =>
+type RoadmapProgress = ReturnType<typeof roadmapProgress>;
+
+const EMPTY_ROADMAP_PROGRESS: RoadmapProgress = {
+  completed: 0,
+  total: 0,
+  percent: 0,
+};
+
+function scheduledTaskBounds(tasks: readonly Task[]) {
+  let earliest: string | undefined;
+  let latest: string | undefined;
+
+  for (const task of tasks) {
+    if (!task.scheduled_date) continue;
+    if (!earliest || task.scheduled_date < earliest) {
+      earliest = task.scheduled_date;
+    }
+    const end = addIsoDate(task.scheduled_date, task.end_day_offset);
+    if (end && (!latest || end > latest)) latest = end;
+  }
+
+  return { earliest, latest };
+}
+
+/**
+ * Builds every derived roadmap projection in one pass over tasks. Stage task
+ * ordering is calculated once and shared by board, path, and table views.
+ */
+export function buildRoadmapViewModel(
+  snapshot: RoadmapSnapshot | null,
+) {
+  const snapshotStages = snapshot?.stages ?? [];
+  const stages = [...snapshotStages].sort(compareRoadmapStages);
+  const tasksByStage = new Map<string, Task[]>(
+    stages.map((stage) => [stage.id, []]),
+  );
+  const unassignedTasks: Task[] = [];
+  let assignedTaskCount = 0;
+  let completedAssignedTaskCount = 0;
+
+  for (const task of snapshot?.tasks ?? []) {
+    const stageId = task.roadmap_stage_id;
+    if (stageId === null) {
+      unassignedTasks.push(task);
+      continue;
+    }
+    assignedTaskCount += 1;
+    if (task.completed_at) completedAssignedTaskCount += 1;
+    tasksByStage.get(stageId)?.push(task);
+  }
+
+  const progressByStage = new Map<string, RoadmapProgress>();
+  for (const stage of stages) {
+    const tasks = tasksByStage.get(stage.id) ?? [];
+    tasks.sort((left, right) =>
       (left.roadmap_position ?? Number.MAX_SAFE_INTEGER)
       - (right.roadmap_position ?? Number.MAX_SAFE_INTEGER)
     );
-}
-
-function currentStageId(snapshot: RoadmapSnapshot): string | null {
-  for (const stage of snapshot.stages) {
-    const progress = roadmapProgress(stageTasks(snapshot, stage.id));
-    if (!progress.total || progress.completed < progress.total) return stage.id;
+    progressByStage.set(stage.id, roadmapProgress(tasks));
   }
-  return snapshot.stages.at(-1)?.id ?? null;
-}
 
-function scheduledTaskBounds(tasks: readonly Task[]) {
-  const starts = tasks.flatMap((task) => task.scheduled_date ? [task.scheduled_date] : []);
-  const ends = tasks.flatMap((task) => {
-    if (!task.scheduled_date) return [];
-    const end = addIsoDate(task.scheduled_date, task.end_day_offset);
-    return end ? [end] : [];
+  // Preserve the API's canonical stage traversal used by the previous
+  // currentStageId implementation, even if display sorting differs.
+  const activeStageId = snapshotStages.find((stage) => {
+    const progress = progressByStage.get(stage.id) ?? EMPTY_ROADMAP_PROGRESS;
+    return !progress.total || progress.completed < progress.total;
+  })?.id ?? snapshotStages.at(-1)?.id ?? null;
+
+  const firstIncompleteStageIndex = stages.findIndex((stage) => {
+    const progress = progressByStage.get(stage.id) ?? EMPTY_ROADMAP_PROGRESS;
+    return !progress.total || progress.percent < 100;
   });
+  const completedStagePrefix = firstIncompleteStageIndex < 0
+    ? stages.length
+    : firstIncompleteStageIndex;
   return {
-    earliest: starts.length ? starts.sort()[0] : undefined,
-    latest: ends.length ? ends.sort().at(-1) : undefined,
+    stages,
+    tasksByStage,
+    progressByStage,
+    allProgress: {
+      completed: completedAssignedTaskCount,
+      total: assignedTaskCount,
+      percent: assignedTaskCount
+        ? Math.round(completedAssignedTaskCount / assignedTaskCount * 100)
+        : 0,
+    },
+    unassignedTasks,
+    activeStageId,
+    nextTask: activeStageId
+      ? tasksByStage.get(activeStageId)?.find((task) =>
+          !task.completed_at && !task.id.startsWith("optimistic-")
+        ) ?? null
+      : null,
+    activeStageIndex: activeStageId
+      ? Math.max(0, stages.findIndex((stage) => stage.id === activeStageId))
+      : 0,
+    completedStagePrefix,
   };
 }
 
@@ -888,9 +959,13 @@ export function TodayRoadmapFocus({
                           : t("이 단계에는 아직 할 일이 없습니다.")}</p>
                       ) : null}
                       {unlistedTasks.length > visibleTasks.length ? (
-                        <small className="today-roadmap-more-tasks">{t("할 일 {count}개 더 보기", {
+                        <button
+                          type="button"
+                          className="today-roadmap-more-tasks"
+                          onClick={() => onOpenRoadmap(group.project.id)}
+                        >{t("할 일 {count}개 더 보기", {
                           count: formatNumber(unlistedTasks.length - visibleTasks.length),
-                        })}</small>
+                        })}</button>
                       ) : null}
                     </section>
                   );
@@ -976,6 +1051,14 @@ export function RoadmapView({
   } | null>(null);
   const suppressBoardClickRef = useRef(false);
   selectedProjectIdRef.current = selectedProjectId;
+  const roadmapViewModel = useMemo(
+    () => buildRoadmapViewModel(snapshot),
+    [snapshot],
+  );
+  useEffect(() => {
+    if (selectedStageId || !roadmapViewModel.activeStageId) return;
+    setSelectedStageId(roadmapViewModel.activeStageId);
+  }, [roadmapViewModel.activeStageId, selectedStageId]);
 
   const load = useCallback(async (projectId: string, signal?: AbortSignal) => {
     if (selectedProjectIdRef.current !== projectId) return;
@@ -1012,7 +1095,7 @@ export function RoadmapView({
       setSelectedStageId((current) =>
         current && next.stages.some((stage) => stage.id === current)
           ? current
-          : currentStageId(next)
+          : null
       );
     } catch (error) {
       if (isRoadmapLoadAbort(error) || !isLatestRequest()) return;
@@ -1367,30 +1450,22 @@ export function RoadmapView({
   }
 
   const projectId = selectedProjectId ?? projects[0].id;
-  const stages = [...(snapshot?.stages ?? [])].sort(compareRoadmapStages);
+  const {
+    activeStageId,
+    activeStageIndex,
+    allProgress,
+    nextTask,
+    completedStagePrefix,
+    progressByStage,
+    stages,
+    tasksByStage,
+    unassignedTasks: unassigned,
+  } = roadmapViewModel;
   const selectedStage = stages.find((stage) => stage.id === selectedStageId)
+    ?? stages.find((stage) => stage.id === activeStageId)
     ?? stages[0]
     ?? null;
-  const allProgress = snapshot ? roadmapOverallProgress(snapshot.tasks) : {
-    completed: 0,
-    total: 0,
-    percent: 0,
-  };
-  const unassigned = snapshot?.tasks.filter((task) => !task.roadmap_stage_id) ?? [];
-  const activeStageId = snapshot ? currentStageId(snapshot) : null;
   const activeStage = stages.find((stage) => stage.id === activeStageId) ?? null;
-  const completedStageCount = snapshot
-    ? stages.findIndex((stage) => {
-        const progress = roadmapProgress(stageTasks(snapshot, stage.id));
-        return !progress.total || progress.percent < 100;
-      })
-    : 0;
-  const completedStagePrefix = completedStageCount < 0
-    ? stages.length
-    : completedStageCount;
-  const activeStageIndex = activeStage
-    ? Math.max(0, stages.findIndex((stage) => stage.id === activeStage.id))
-    : 0;
   const pathStyle = {
     "--roadmap-path-done": `${stages.length > 1
       ? Math.max(0, completedStagePrefix - 1) / (stages.length - 1) * 100
@@ -1399,10 +1474,12 @@ export function RoadmapView({
       ? activeStageIndex / (stages.length - 1) * 100
       : 0}%`,
   } as CSSProperties;
-  const selectedPathTasks = snapshot && selectedStage
-    ? stageTasks(snapshot, selectedStage.id)
+  const selectedPathTasks = selectedStage
+    ? tasksByStage.get(selectedStage.id) ?? []
     : [];
-  const selectedPathProgress = roadmapProgress(selectedPathTasks);
+  const selectedPathProgress = selectedStage
+    ? progressByStage.get(selectedStage.id) ?? EMPTY_ROADMAP_PROGRESS
+    : EMPTY_ROADMAP_PROGRESS;
   const selectedPathDetailId = selectedStage
     ? `roadmap-path-stage-${selectedStage.id}`
     : undefined;
@@ -1441,6 +1518,12 @@ export function RoadmapView({
             </div>
           </header>
           <div className="roadmap-path-tasks">
+            {selectedStage.description ? (
+              <details className="roadmap-stage-context">
+                <summary>{t("완료 기준과 메모")}</summary>
+                <p>{selectedStage.description}</p>
+              </details>
+            ) : null}
             {selectedPathTasks.map((task) => (
               <RoadmapTaskCard
                 key={task.id}
@@ -1539,17 +1622,50 @@ export function RoadmapView({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={allProgress.percent}
+          aria-label={t("전체 진행률")}
         >
           <span style={{ width: `${allProgress.percent}%` }} />
         </div>
         <div className="roadmap-summary-current">
           <span>{t("현재 단계")}</span>
-          <strong>{activeStage?.title ?? t("단계를 추가해 주세요")}</strong>
+          <strong>{allProgress.total > 0 && completedStagePrefix === stages.length
+            ? t("계획한 일을 모두 마쳤어요")
+            : activeStage?.title ?? t("단계를 추가해 주세요")}</strong>
           {unassigned.length ? (
             <small>{t("미분류")} {formatNumber(unassigned.length)}</small>
           ) : null}
         </div>
       </div>
+
+      {!loading && !loadError && nextTask && activeStage ? (
+        <section className="roadmap-next-action" aria-labelledby="roadmap-next-title">
+          <div className="roadmap-next-copy">
+            <span>{t("다음 할 일")}</span>
+            <h2 id="roadmap-next-title">{nextTask.title}</h2>
+            <p>
+              {activeStage.title}
+              {nextTask.estimate_minutes
+                ? ` · ${t("예상 {minutes}분", { minutes: formatNumber(nextTask.estimate_minutes) })}`
+                : ""}
+            </p>
+          </div>
+          <div className="roadmap-next-actions">
+            <button type="button" className="roadmap-next-detail"
+              onClick={() => onEditTask(nextTask, activeStage)}>
+              {t("내용 보기")}
+            </button>
+            <button type="button" className="roadmap-next-start"
+              disabled={Boolean(currentTimer && currentTimer.task_id !== nextTask.id)}
+              aria-label={t("{title} 집중 시작", { title: nextTask.title })}
+              onClick={() => void onStartTask(nextTask)}>
+              {t("집중하기")}
+            </button>
+            {currentTimer && currentTimer.task_id !== nextTask.id ? (
+              <small>{t("진행 중인 집중을 마친 뒤 시작할 수 있어요.")}</small>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {loading && !snapshot ? (
         <div className="roadmap-loading" role="status">
@@ -1594,10 +1710,11 @@ export function RoadmapView({
             event.stopPropagation();
           }}
         >
-          {stages.map((stage) => {
-            const tasks = stageTasks(snapshot, stage.id);
-            const progress = roadmapProgress(tasks);
-            const current = currentStageId(snapshot) === stage.id;
+          {stages.map((stage, stageIndex) => {
+            const tasks = tasksByStage.get(stage.id) ?? [];
+            const progress = progressByStage.get(stage.id)
+              ?? EMPTY_ROADMAP_PROGRESS;
+            const current = activeStageId === stage.id;
             return (
               <Fragment key={stage.id}>
                 <div className="roadmap-stage-slot">
@@ -1615,7 +1732,7 @@ export function RoadmapView({
                         className="roadmap-stage-heading"
                         onClick={() => setSelectedStageId(stage.id)}
                       >
-                        <span>{String(stages.indexOf(stage) + 1).padStart(2, "0")}</span>
+                        <span>{String(stageIndex + 1).padStart(2, "0")}</span>
                         <span className="roadmap-stage-heading-copy">
                           <strong>{stage.title}</strong>
                           {roadmapStagePeriod(stage) ? (
@@ -1733,7 +1850,8 @@ export function RoadmapView({
         <div className="roadmap-path">
           <ol className="roadmap-path-rail" style={pathStyle}>
             {stages.map((stage, index) => {
-              const progress = roadmapProgress(stageTasks(snapshot, stage.id));
+              const progress = progressByStage.get(stage.id)
+                ?? EMPTY_ROADMAP_PROGRESS;
               const selected = stage.id === selectedStage?.id;
               const current = stage.id === activeStageId;
               const done = Boolean(progress.total && progress.percent === 100);
@@ -1806,8 +1924,9 @@ export function RoadmapView({
               </tr>
             </thead>
             {stages.map((stage, stageIndex) => {
-                const tasks = stageTasks(snapshot, stage.id);
-                const progress = roadmapProgress(tasks);
+                const tasks = tasksByStage.get(stage.id) ?? [];
+                const progress = progressByStage.get(stage.id)
+                  ?? EMPTY_ROADMAP_PROGRESS;
                 const editing = stageEditDraft?.stageId === stage.id;
                 return (
                   <tbody key={stage.id}>

@@ -1,5 +1,10 @@
 import { ApiError } from "../_shared/http.ts";
-import { validationError } from "../_shared/validation.ts";
+import {
+  readBoundedRequestBody,
+  validationError,
+} from "../_shared/validation.ts";
+
+const OAUTH_GRANT_REVOKE_MAX_DRAIN_BYTES = 16 * 1024;
 
 export interface OAuthGrantRevocationResponse {
   disconnected: true;
@@ -8,21 +13,27 @@ export interface OAuthGrantRevocationResponse {
 export async function requireEmptyOAuthGrantRevokeBody(
   request: Request,
 ): Promise<void> {
-  const reader = request.body?.getReader();
-  if (!reader) return;
+  const body = await readBoundedRequestBody(request, {
+    maxBytes: 0,
+    retainText: false,
+    maxDrainBytes: OAUTH_GRANT_REVOKE_MAX_DRAIN_BYTES,
+  });
 
-  let hasContent = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value.byteLength > 0) hasContent = true;
-    }
-  } finally {
-    reader.releaseLock();
+  if (body.failure === "timeout") {
+    throw new ApiError(
+      408,
+      "request_timeout",
+      "Request body was not received in time",
+    );
   }
-
-  if (hasContent) {
+  if (body.failure === "stream_error") {
+    throw new ApiError(
+      400,
+      "invalid_request_body",
+      "Request body could not be read",
+    );
+  }
+  if (body.byteLength > 0 || body.failure === "drain_limit") {
     throw validationError("Request body must be empty");
   }
 }

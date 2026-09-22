@@ -5,6 +5,11 @@ Molip Roadmap GPT. The Action creates one new Molip project and its roadmap stag
 and tasks in a single, idempotent, all-or-nothing request. It cannot read or modify
 existing Molip projects and does not run as a background sync.
 
+This is the only bundle to use in the ChatGPT GPT editor and GPT Store review. The
+separate `plugin-submission/molip-roadmap` directory describes a Codex skills-only
+plugin with no account connection or storage; never mix that listing, screenshots,
+or data-handling statement into this OAuth-connected GPT submission.
+
 The connection uses Molip's first-party confidential OAuth broker. ChatGPT receives
 only an opaque token scoped to `roadmap.write`; it never receives a Supabase web
 session, Google token, or service-role credential.

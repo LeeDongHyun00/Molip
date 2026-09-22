@@ -172,6 +172,33 @@ test("selects only incomplete high-priority tasks and caps the important list at
   );
 });
 
+test("skips schedule parsing for tasks that cannot enter the important list", () => {
+  const originalDateTimeFormat = Intl.DateTimeFormat;
+  let formatterCalls = 0;
+  Intl.DateTimeFormat = function countedDateTimeFormat(...args) {
+    formatterCalls += 1;
+    return new originalDateTimeFormat(...args);
+  };
+
+  try {
+    const tasks = Array.from({ length: 1_000 }, (_, index) => ({
+      id: `low-priority-${index}`,
+      priority: 2,
+      completed_at: null,
+      scheduled_date: "2026-07-27",
+      start_time: "12:00",
+    }));
+
+    assert.deepEqual(
+      importantTasksTop4(tasks, "Asia/Seoul", Date.parse("2026-07-27T03:00:00Z")),
+      [],
+    );
+    assert.equal(formatterCalls, 0);
+  } finally {
+    Intl.DateTimeFormat = originalDateTimeFormat;
+  }
+});
+
 test("uses due_at over local schedule and breaks equal ranking deterministically", () => {
   const now = Date.parse("2026-07-27T03:00:00.000Z");
   const tasks = [

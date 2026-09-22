@@ -2,6 +2,59 @@ export interface RequestContext {
   requestId: string;
   origin: string | null;
   allowedOrigin: string | null;
+  /** Request method and query-free path, kept for operator logs only. */
+  method?: string;
+  path?: string;
+  /** performance.now() at context creation, for duration logging. */
+  startedAt?: number;
+}
+
+const SLOW_REQUEST_MS = 3_000;
+const MAX_LOGGED_STACK_FRAMES = 12;
+
+export function requestLogPath(url: string): string {
+  try {
+    return new URL(url).pathname.slice(0, 200);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Keeps only stack frame lines. The first line of a V8 stack repeats the error
+ * message, which may quote database or user content, so it is never logged.
+ */
+export function redactedStackFrames(stack: string | undefined): string[] {
+  if (!stack) return [];
+  const frames: string[] = [];
+  for (const line of stack.split("\n")) {
+    if (!/^\s+at\s/.test(line)) continue;
+    // Drop query strings inside frame URLs but keep the trailing line:column.
+    frames.push(
+      line.trim().replace(/\?[^\s)]*?(?=:\d+:\d+\)?$|\)|$)/, ""),
+    );
+    if (frames.length >= MAX_LOGGED_STACK_FRAMES) break;
+  }
+  return frames;
+}
+
+function requestDurationMs(context: RequestContext): number | undefined {
+  if (context.startedAt === undefined) return undefined;
+  return Math.round(performance.now() - context.startedAt);
+}
+
+/** Emits one structured warning for requests that exceed the slow threshold. */
+export function logSlowRequest(context: RequestContext, status: number): void {
+  const durationMs = requestDurationMs(context);
+  if (durationMs === undefined || durationMs < SLOW_REQUEST_MS) return;
+  console.warn(JSON.stringify({
+    request_id: context.requestId,
+    method: context.method ?? "UNKNOWN",
+    path: context.path ?? "",
+    status,
+    duration_ms: durationMs,
+    slow: true,
+  }));
 }
 
 export class ApiError extends Error {
@@ -83,6 +136,9 @@ export function createRequestContext(request: Request): RequestContext {
     requestId: crypto.randomUUID(),
     origin,
     allowedOrigin,
+    method: request.method,
+    path: requestLogPath(request.url),
+    startedAt: performance.now(),
   };
 }
 
@@ -161,14 +217,22 @@ export function errorResponse(
   );
 
   if (!(error instanceof ApiError) || apiError.status >= 500) {
+    // Message text is deliberately absent: it can quote database or user
+    // content. Frames, method, path, and latency are enough to locate a bug.
     console.error(JSON.stringify({
       request_id: context.requestId,
+      method: context.method ?? "UNKNOWN",
+      path: context.path ?? "",
+      status: apiError.status,
       code: apiError.code,
       category: error instanceof ApiError
         ? error.logCategory ?? error.name
         : error instanceof Error
         ? error.name
         : "NonError",
+      error_name: error instanceof Error ? error.name : "NonError",
+      duration_ms: requestDurationMs(context),
+      stack: error instanceof Error ? redactedStackFrames(error.stack) : [],
     }));
   }
 

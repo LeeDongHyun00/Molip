@@ -641,19 +641,6 @@ export interface ScheduleOptionsFieldsProps {
   defaultRecurrenceExpanded?: boolean;
 }
 
-export const DEFAULT_SCHEDULE_OPTIONS_VALUE: Readonly<ScheduleOptionsValue> = {
-  schedule_input_mode: "end_time",
-  duration_minutes: 30,
-  end_day_offset: 0,
-  reminder_enabled: false,
-  reminder_offset_minutes: 10,
-  repeat_frequency: "none",
-  repeat_interval: 1,
-  repeat_end_type: "never",
-  repeat_end_date: null,
-  repeat_end_count: null,
-};
-
 export function mergeScheduleOptionsValue(
   value: Readonly<ScheduleOptionsValue>,
   patch: Partial<ScheduleOptionsValue>,

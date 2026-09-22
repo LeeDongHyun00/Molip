@@ -2,6 +2,13 @@ import type { MessageSegment } from "./types";
 
 export const roadmapMessages: MessageSegment = {
   en: {
+    "완료 기준과 메모": "Success criteria and notes",
+    "계획한 일을 모두 마쳤어요": "You’ve finished the planned work",
+    "다음 할 일": "Next task",
+    "내용 보기": "View details",
+    "집중하기": "Focus",
+    "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "Finish your current focus session to start this task.",
+
     "+ 기간 추가": "+ Add dates",
     "+ 설명": "+ Description",
     "+ 예상 시간": "+ Estimate",
@@ -92,6 +99,13 @@ export const roadmapMessages: MessageSegment = {
     "현재 선택한 단계": "Selected stage",
   },
   ja: {
+    "완료 기준과 메모": "完了条件とメモ",
+    "계획한 일을 모두 마쳤어요": "計画したタスクがすべて完了しました",
+    "다음 할 일": "次のタスク",
+    "내용 보기": "詳細を見る",
+    "집중하기": "集中する",
+    "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "進行中の集中を終了すると開始できます。",
+
     "+ 기간 추가": "+ 期間を追加",
     "+ 설명": "+ 説明",
     "+ 예상 시간": "+ 見積時間",
@@ -182,6 +196,13 @@ export const roadmapMessages: MessageSegment = {
     "현재 선택한 단계": "選択中のステージ",
   },
   "zh-CN": {
+    "완료 기준과 메모": "完成标准和备注",
+    "계획한 일을 모두 마쳤어요": "计划中的任务已全部完成",
+    "다음 할 일": "下一个任务",
+    "내용 보기": "查看详情",
+    "집중하기": "开始专注",
+    "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "结束当前专注后即可开始。",
+
     "+ 기간 추가": "+ 添加日期",
     "+ 설명": "+ 说明",
     "+ 예상 시간": "+ 预计时间",

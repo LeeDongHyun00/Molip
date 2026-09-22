@@ -30,18 +30,23 @@ by its internal service client. Never expose the service-role key in a Vite
 variable, browser response, GPT file, screenshot, or log.
 
 Administrator/health reference only: the reverse proxy's upstream base is
-`https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1`. Operators may
-use that raw origin for protected deployment checks and health diagnosis. Do not
-put it in the GPT editor, OpenAPI schema, Store listing, screenshots, or user-facing
-connection instructions; all ChatGPT traffic must use `https://www.molip.app/api/v1`.
+`https://ttxlbrejhfgiqqdgmfpp.supabase.co/functions/v1/api/api/v1`. Operators
+may use that raw origin for protected deployment checks and health diagnosis. Do
+not put it in the GPT editor, OpenAPI schema, Store listing, screenshots, or
+user-facing connection instructions; all ChatGPT traffic must use
+`https://www.molip.app/api/v1`.
 
-After every Vercel deployment, probe the three public routes before opening GPT
-Preview. A malformed authorization request must return an OAuth/API error rather
-than HTML, a malformed form-encoded token request must return an OAuth JSON error,
-and an Action request without a bearer token must return the documented 401 JSON
-error. Any `200 text/html`, `index.html`, or generic Molip app shell response means
-the SPA fallback captured the API path; stop publication and fix the rewrite order
-or deployment.
+After every Vercel deployment, run only the three credential-free safe
+production probes below before opening GPT Preview. Keep response drops,
+malformed success bodies, forced 5xx responses, and transactional fault
+injection in the isolated local/staging evaluation environment defined by
+`EVALUATION.md`; never induce them against production. A malformed authorization
+request must return an OAuth/API error rather than HTML, a malformed
+form-encoded token request must return an OAuth JSON error, and an Action
+request without a bearer token must return the documented 401 JSON error.
+Any `200 text/html`, `index.html`, or generic Molip app shell response means
+the SPA fallback captured the API path; stop publication and fix the rewrite
+order or deployment.
 
 Before configuring the GPT, verify that production implements all of the
 following:
@@ -67,6 +72,13 @@ following:
   it never accepts a user ID, email, owner ID, or organization ID in the body.
 - A Supabase session JWT, Google token, token issued to another client, expired
   token, revoked grant, or disabled client cannot call the Action.
+- The private `oauth_action_endpoint_clients` audience binding must contain the
+  exact live client ID entered in the GPT editor for endpoint
+  `gpt.roadmaps.create`. Migration discovery binds the legacy display name only
+  when exactly one enabled client has that exact name; zero candidates stay
+  unbound and duplicate candidates abort migration. The import RPC accepts only
+  a token issued to that client; a token issued to any other enabled client fails
+  closed.
 - `request_id` is 8–200 visible ASCII characters and is the idempotency key. For
   24 hours after the first call, the same ID and same normalized body return the
   original 201 result; the same ID with a different body returns 409. After that
@@ -123,6 +135,14 @@ only for this registration response; Molip persists only its hash. Never insert 
 chosen raw secret into the table and never place either credential in the schema,
 instructions, knowledge files, repository, screenshots, or logs.
 
+Bind the returned client ID to endpoint `gpt.roadmaps.create` in the private
+`oauth_action_endpoint_clients` table. On an existing production installation,
+the migration auto-binds the exact `Molip Roadmap GPT` display name only if it
+has one enabled candidate; it leaves no match unbound and aborts on duplicates.
+Verify that row explicitly. For a client rotation, update this binding in the
+same maintenance window after updating the GPT editor, then disable the old
+client. Never expose this private table through the public API.
+
 If the callback changes or the secret must rotate, register a new client, update
 the private GPT configuration, complete a fresh connection test, and then disable
 the old row. Disabling a client is the emergency stop for its authorization,
@@ -132,8 +152,15 @@ refresh, and save flows.
 
 Enter these values in the GPT editor:
 
-- Builder profile: verified individual `이동현` and verified domain
-  `www.molip.app`.
+- Builder profile: verify and display the apex domain `molip.app`. OpenAI
+  verifies a domain through a DNS TXT record, and `www.molip.app` is a CNAME to
+  the hosting provider and therefore cannot carry one, so the
+  `openai-domain-verification` TXT record lives on `molip.app`. Verifying
+  `www.molip.app` in the builder profile will fail; that hostname stays the
+  Action and OAuth origin only. The public legal and support pages must
+  separately name `이동현` as the legal operator, while OAuth consent displays
+  the registered client name `Molip Roadmap GPT`. Do not imply a separate
+  incorporated entity.
 - Profile image: upload the existing 1024×1024 RGBA asset at
   `plugins/molip-roadmap/assets/icon.png`; do not use a screenshot or an image
   that implies background sync, reminders, or existing-project updates.
@@ -215,7 +242,10 @@ contradictory functionality claims.
 
 ## 7. Rollout
 
-1. Run every case in `EVALUATION.md` with a disposable account.
+1. Run every case in the exact environment specified by `EVALUATION.md`. Use a
+   disposable account only for Preview/production cases that require an account;
+   keep response drops, forced errors, malformed success bodies, and transaction
+   fault injection in an isolated production-equivalent environment.
 2. Inspect Edge, database, hosting, and auth logs for secrets, tokens, codes, or
    roadmap text; fix any leak.
 3. Verify atomic rollback and the same-ID/same-body 24-hour replay path.

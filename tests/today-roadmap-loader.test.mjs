@@ -97,6 +97,116 @@ test("Today roadmap fallback is single-flight, priority-first, and concurrency b
   }
 });
 
+test("Today roadmap fallback does not reuse stale project metadata", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { createTodayRoadmapLoader } = await vite.ssrLoadModule(
+      "/src/todayRoadmapLoader.ts",
+    );
+    const initialProject = project(0);
+    let currentProject = initialProject;
+    let roadmapCalls = 0;
+    const loader = createTodayRoadmapLoader({
+      capabilities: async () => ({
+        roadmap: true,
+        roadmap_today: false,
+        roadmap_stage_update: false,
+      }),
+      todayRoadmaps: async () => {
+        throw new Error("canonical route should not be called");
+      },
+      roadmap: async () => {
+        roadmapCalls += 1;
+        return snapshot(currentProject);
+      },
+      now: () => Date.now(),
+    });
+    const base = {
+      userId: "user-a",
+      date: "2026-08-01",
+      projects: [initialProject],
+      revision: 0,
+    };
+
+    const initial = await loader.load(base);
+    assert.equal(initial.snapshots[0].project.name, "Project 0");
+
+    currentProject = {
+      ...initialProject,
+      name: "Renamed project",
+      color: "#123456",
+    };
+    const refreshed = await loader.load({
+      ...base,
+      projects: [currentProject],
+    });
+
+    assert.equal(roadmapCalls, 2);
+    assert.deepEqual(refreshed.snapshots[0].project, currentProject);
+  } finally {
+    await vite.close();
+  }
+});
+
+test("Today roadmap force loads do not join warm non-force cache flights", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { createTodayRoadmapLoader } = await vite.ssrLoadModule(
+      "/src/todayRoadmapLoader.ts",
+    );
+    const projects = [project(0)];
+    let roadmapCalls = 0;
+    const loader = createTodayRoadmapLoader({
+      capabilities: async () => ({
+        roadmap: true,
+        roadmap_today: false,
+        roadmap_stage_update: false,
+      }),
+      todayRoadmaps: async () => {
+        throw new Error("canonical route should not be called");
+      },
+      roadmap: async () => {
+        roadmapCalls += 1;
+        return snapshot({
+          ...projects[0],
+          name: `Server project ${roadmapCalls}`,
+        });
+      },
+      now: () => Date.now(),
+    });
+    const request = {
+      userId: "user-a",
+      date: "2026-08-01",
+      projects,
+      revision: 0,
+    };
+
+    await loader.load(request);
+    const [cached, forced] = await Promise.all([
+      loader.load(request),
+      loader.load({ ...request, force: true }),
+    ]);
+
+    assert.equal(roadmapCalls, 2);
+    assert.equal(cached.cached, true);
+    assert.equal(cached.snapshots[0].project.name, "Server project 1");
+    assert.equal(forced.cached, false);
+    assert.equal(forced.snapshots[0].project.name, "Server project 2");
+  } finally {
+    await vite.close();
+  }
+});
+
 test("Today roadmap canonical responses are cached without crossing user or date keys", async () => {
   const vite = await createServer({
     appType: "custom",

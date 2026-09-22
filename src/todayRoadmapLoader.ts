@@ -76,10 +76,11 @@ function trimOldest<Key, Value>(cache: Map<Key, Value>, maximum: number) {
 }
 
 function projectSignature(projects: readonly RoadmapProject[]) {
-  return [...projects]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map((project) => `${project.id}:${project.name}:${project.color ?? ""}`)
-    .join("|");
+  return JSON.stringify(
+    [...projects]
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((project) => [project.id, project.name, project.color]),
+  );
 }
 
 export function todayRoadmapLoadKey(
@@ -96,8 +97,18 @@ export function todayRoadmapLoadKey(
   ].join("::");
 }
 
-function projectCacheKey(userId: string, revision: number, projectId: string) {
-  return `${userId}::${revision}::${projectId}`;
+function projectCacheKey(
+  userId: string,
+  revision: number,
+  project: RoadmapProject,
+) {
+  return JSON.stringify([
+    userId,
+    revision,
+    project.id,
+    project.name,
+    project.color,
+  ]);
 }
 
 function snapshotsInProjectOrder(
@@ -263,7 +274,7 @@ export function createTodayRoadmapLoader(dependencies: LoaderDependencies) {
       const cacheKey = projectCacheKey(
         request.userId,
         request.revision,
-        project.id,
+        project,
       );
       const cached = projectCache.get(cacheKey);
       if (cached && now - cached.loadedAt <= RESULT_STALE_MS) {
@@ -301,7 +312,7 @@ export function createTodayRoadmapLoader(dependencies: LoaderDependencies) {
           });
           snapshots.set(project.id, snapshot);
           projectCache.set(
-            projectCacheKey(request.userId, request.revision, project.id),
+            projectCacheKey(request.userId, request.revision, project),
             { value: snapshot, loadedAt: dependencies.now() },
           );
           trimOldest(projectCache, MAX_PROJECT_CACHE_ENTRIES);
@@ -348,7 +359,8 @@ export function createTodayRoadmapLoader(dependencies: LoaderDependencies) {
       return Promise.reject(abortError());
     }
     const key = todayRoadmapLoadKey(request);
-    let flight = flights.get(key);
+    const flightKey = `${key}::${request.force ? "force" : "default"}`;
+    let flight = flights.get(flightKey);
     if (!flight) {
       const listeners = new Set<(
         progress: TodayRoadmapLoadProgress,
@@ -357,11 +369,11 @@ export function createTodayRoadmapLoader(dependencies: LoaderDependencies) {
         listeners.forEach((listener) => listener(progress));
       };
       const promise = performLoad(request, emit).finally(() => {
-        flights.delete(key);
+        flights.delete(flightKey);
         listeners.clear();
       });
       flight = { listeners, promise };
-      flights.set(key, flight);
+      flights.set(flightKey, flight);
     }
 
     const listener = (progress: TodayRoadmapLoadProgress) => {

@@ -3,6 +3,8 @@ import {
   createRequestContext,
   errorResponse,
   jsonResponse,
+  logSlowRequest,
+  redactedStackFrames,
   requireAllowedOrigin,
 } from "../_shared/http.ts";
 import {
@@ -22,6 +24,8 @@ import {
   localeValue,
   localTimeValue,
   MAX_JSON_BODY_BYTES,
+  MAX_REJECTED_BODY_DRAIN_BYTES,
+  readBoundedRequestBody,
   readJsonObject,
   timestampValue,
   timezoneValue,
@@ -46,6 +50,7 @@ import {
   parseOAuthAuthorizationRequest,
   parseOAuthTokenRequest,
   parseOAuthTokenResponse,
+  TOKEN_FORM_MAX_BYTES,
 } from "./oauth-broker.ts";
 import {
   parseOAuthGrantRevocationResponse,
@@ -430,6 +435,18 @@ Deno.test("GPT roadmap import rate limits map to a retryable response", () => {
   assert(error.status === 429);
   assert(error.code === "rate_limited");
   assert(new Headers(error.headers).get("retry-after") === "3600");
+});
+
+Deno.test("OAuth authorization claim limits map without leaking identity", () => {
+  const error = databaseError({
+    code: "P0001",
+    message:
+      "MOLIP_OAUTH_AUTHORIZATION_RATE_LIMIT: Too many authorization requests",
+  });
+  assert(error.status === 429);
+  assert(error.code === "rate_limited");
+  assert(error.message === "Too many authorization requests. Try again later");
+  assert(new Headers(error.headers).get("retry-after") === "600");
 });
 
 Deno.test("OAuth authorization parser accepts exact scope and optional S256 PKCE", () => {
@@ -955,6 +972,89 @@ Deno.test("request body drain consumes the stream without canceling it", async (
   assert(request.bodyUsed);
 });
 
+Deno.test("bounded request body reading abandons excess data without awaiting transport cancellation", async () => {
+  const chunks = [new Uint8Array(8), new Uint8Array(5)];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("http://localhost", { method: "POST", body });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readBoundedRequestBody(request, { maxBytes: 8, maxDrainBytes: 4 }),
+    new Promise<"timed_out">((resolve) => {
+      timeoutId = setTimeout(() => resolve("timed_out"), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome !== "timed_out", "body limit must reject promptly");
+  assert(outcome.oversized);
+  assert(outcome.failure === "drain_limit");
+  assert(outcome.byteLength === 13);
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
+Deno.test("bounded request body accepts content exactly at its documented limit", async () => {
+  const body = new Uint8Array(8);
+  const request = new Request("http://localhost", { method: "POST", body });
+  const outcome = await readBoundedRequestBody(request, {
+    maxBytes: 8,
+    maxDrainBytes: 0,
+  });
+
+  assert(outcome.complete);
+  assert(!outcome.oversized);
+  assert(outcome.failure === null);
+  assert(outcome.byteLength === 8);
+});
+
+Deno.test("bounded request body reading applies an absolute slow-body deadline", async () => {
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull() {
+      return new Promise<void>(() => {});
+    },
+    cancel() {
+      cancellationStarted = true;
+    },
+  });
+  const request = new Request("http://localhost", { method: "POST", body });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readBoundedRequestBody(request, { maxBytes: 8, timeoutMs: 10 }),
+    new Promise<"timed_out">((resolve) => {
+      timeoutId = setTimeout(() => resolve("timed_out"), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome !== "timed_out", "slow body deadline must reject promptly");
+  assert(outcome.failure === "timeout");
+  assert(!outcome.complete);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
 async function assertRejectedBodyIsDrained(
   chunks: Uint8Array[],
   headers: HeadersInit,
@@ -1054,6 +1154,104 @@ Deno.test("JSON reader drains an unsupported media type body", async () => {
     415,
     "unsupported_media_type",
   );
+});
+
+Deno.test("JSON reader caps rejected-body draining", async () => {
+  const chunks = [
+    new Uint8Array(MAX_JSON_BODY_BYTES),
+    new Uint8Array(MAX_REJECTED_BODY_DRAIN_BYTES + 1),
+  ];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("http://localhost", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    readJsonObject(request).then(
+      () => ({ type: "resolved" as const }),
+      (error: unknown) => ({ type: "rejected" as const, error }),
+    ),
+    new Promise<{ type: "timed_out" }>((resolve) => {
+      timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome.type === "rejected");
+  assert(outcome.error instanceof ApiError);
+  assert(outcome.error.status === 413);
+  assert(outcome.error.code === "payload_too_large");
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
+});
+
+Deno.test("OAuth token reader caps rejected-body draining", async () => {
+  const chunks = [
+    new Uint8Array(TOKEN_FORM_MAX_BYTES),
+    new Uint8Array(TOKEN_FORM_MAX_BYTES + 1),
+  ];
+  let pullCount = 0;
+  let cancellationStarted = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const request = new Request("https://api.example.com/api/v1/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const outcome = await Promise.race([
+    parseOAuthTokenRequest(request).then(
+      () => ({ type: "resolved" as const }),
+      (error: unknown) => ({ type: "rejected" as const, error }),
+    ),
+    new Promise<{ type: "timed_out" }>((resolve) => {
+      timeoutId = setTimeout(() => resolve({ type: "timed_out" }), 500);
+    }),
+  ]).finally(() => {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  });
+
+  assert(outcome.type === "rejected");
+  assertOAuthError(outcome.error, 400, "invalid_request");
+  assert(pullCount === 2);
+  assert(cancellationStarted);
+  assert(request.bodyUsed);
 });
 
 Deno.test("database messages are public only with an explicit MOLIP prefix", () => {
@@ -1274,4 +1472,91 @@ Deno.test({
       else Deno.env.set("ALLOWED_ORIGINS", previous);
     }
   },
+});
+
+Deno.test("server error logs carry method, path, latency, and frames only", () => {
+  const sensitive = "PRIVATE_TASK_TITLE_DO_NOT_LOG";
+  const records: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+
+  try {
+    const context = createRequestContext(
+      new Request(
+        "https://example.test/functions/v1/api/api/v1/tasks?q=" +
+          sensitive,
+        { method: "PATCH" },
+      ),
+    );
+    const error = new Error(
+      `${sensitive}\n    at fake (file:///x.ts?token=${sensitive}:1:1)`,
+    );
+    errorResponse(context, error);
+    assert(records.length === 1);
+    const record = JSON.parse(records[0]);
+    assert(!records[0].includes(sensitive));
+    assert(record.method === "PATCH");
+    assert(record.path === "/functions/v1/api/api/v1/tasks");
+    assert(record.status === 500);
+    assert(record.code === "internal_error");
+    assert(record.error_name === "Error");
+    assert(typeof record.duration_ms === "number");
+    assert(Array.isArray(record.stack));
+    assert(record.stack.length > 0);
+    assert(record.stack.every((frame: string) => frame.startsWith("at ")));
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("stack redaction keeps frame lines and drops query strings", () => {
+  const frames = redactedStackFrames(
+    [
+      "Error: PRIVATE_MESSAGE",
+      "    at handler (file:///srv/index.ts?secret=1:10:5)",
+      "    at async route (file:///srv/index.ts:20:3)",
+      "unrelated line",
+    ].join("\n"),
+  );
+  assert(frames.length === 2);
+  assert(frames[0] === "at handler (file:///srv/index.ts:10:5)");
+  assert(frames[1] === "at async route (file:///srv/index.ts:20:3)");
+  assert(redactedStackFrames(undefined).length === 0);
+});
+
+Deno.test("slow request logging is silent below the threshold", () => {
+  const records: string[] = [];
+  const recorded = () => records.length;
+  const original = console.warn;
+  console.warn = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+  try {
+    const fast = createRequestContext(
+      new Request("https://example.test/api/v1/health"),
+    );
+    logSlowRequest(fast, 200);
+    assert(recorded() === 0);
+
+    logSlowRequest(
+      { ...fast, startedAt: performance.now() - 10_000 },
+      200,
+    );
+    assert(recorded() === 1);
+    const record = JSON.parse(records[0]);
+    assert(record.slow === true);
+    assert(record.status === 200);
+    assert(record.path === "/api/v1/health");
+    assert(record.duration_ms >= 10_000);
+
+    logSlowRequest(
+      { requestId: "no-timing", origin: null, allowedOrigin: null },
+      500,
+    );
+    assert(recorded() === 1);
+  } finally {
+    console.warn = original;
+  }
 });

@@ -12,21 +12,199 @@ const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 export const SUPPORTED_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 export const MAX_JSON_BODY_BYTES = 64 * 1024;
+// This is an absolute wall-clock deadline, not an inactivity timeout: a client
+// cannot keep the worker alive indefinitely by trickling small chunks.
+export const REQUEST_BODY_READ_TIMEOUT_MS = 3_000;
+// Preserve connection reuse for modest overages, but stop consuming once the
+// rejected-body cleanup budget is exhausted.
+export const MAX_REJECTED_BODY_DRAIN_BYTES = 64 * 1024;
+const MAX_REQUEST_BODY_CHUNKS = 4_096;
+
+export type RequestBodyReadFailure =
+  | "timeout"
+  | "stream_error"
+  | "drain_limit";
+
+export interface RequestBodyReadResult {
+  text: string;
+  byteLength: number;
+  oversized: boolean;
+  complete: boolean;
+  failure: RequestBodyReadFailure | null;
+}
 
 export function validationError(message: string, details?: unknown): ApiError {
   return new ApiError(422, "validation_error", message, details);
 }
 
-export async function drainRequestBody(request: Request): Promise<void> {
-  const reader = request.body?.getReader();
-  if (!reader) return;
+function abandonRequestBody(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  reason: RequestBodyReadFailure,
+): void {
+  // Cancellation may wait on the upstream transport indefinitely. Initiate it
+  // so the connection is not kept alive, but never make the response wait for
+  // the cancellation promise to settle.
   try {
-    while (!(await reader.read()).done) {
-      // Consume every chunk so the upstream transport can finish cleanly.
+    void reader.cancel(reason).catch(() => undefined);
+  } catch {
+    // A transport that is already closed needs no further cleanup.
+  }
+}
+
+async function readBeforeDeadline(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  deadline: number,
+): Promise<
+  | { type: "read"; result: ReadableStreamReadResult<Uint8Array> }
+  | { type: "error" }
+  | { type: "timeout" }
+> {
+  const remainingMs = deadline - performance.now();
+  if (remainingMs <= 0) return { type: "timeout" };
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read().then(
+        (result) => ({ type: "read" as const, result }),
+        () => ({ type: "error" as const }),
+      ),
+      new Promise<{ type: "timeout" }>((resolve) => {
+        timeoutId = setTimeout(
+          () => resolve({ type: "timeout" }),
+          remainingMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
+}
+
+export async function readBoundedRequestBody(
+  request: Request,
+  options: {
+    maxBytes: number;
+    retainText?: boolean;
+    alreadyRejected?: boolean;
+    timeoutMs?: number;
+    maxDrainBytes?: number;
+  },
+): Promise<RequestBodyReadResult> {
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return {
+      text: "",
+      byteLength: 0,
+      oversized: false,
+      complete: true,
+      failure: null,
+    };
+  }
+
+  const maxBytes = Math.max(0, Math.floor(options.maxBytes));
+  const maxDrainBytes = Math.max(
+    0,
+    Math.floor(options.maxDrainBytes ?? MAX_REJECTED_BODY_DRAIN_BYTES),
+  );
+  const timeoutMs = Math.max(
+    1,
+    Math.floor(options.timeoutMs ?? REQUEST_BODY_READ_TIMEOUT_MS),
+  );
+  const alreadyRejected = options.alreadyRejected ?? false;
+  const retainText = options.retainText ?? true;
+  const absoluteByteLimit = alreadyRejected
+    ? maxDrainBytes
+    : maxBytes + maxDrainBytes;
+  const decoder = new TextDecoder();
+  const deadline = performance.now() + timeoutMs;
+  let byteLength = 0;
+  let chunkCount = 0;
+  let text = "";
+  let oversized = false;
+  let complete = false;
+  let failure: RequestBodyReadFailure | null = null;
+
+  try {
+    while (true) {
+      if (chunkCount >= MAX_REQUEST_BODY_CHUNKS) {
+        failure = "drain_limit";
+        abandonRequestBody(reader, failure);
+        break;
+      }
+
+      const read = await readBeforeDeadline(reader, deadline);
+      if (read.type !== "read") {
+        failure = read.type === "timeout" ? "timeout" : "stream_error";
+        abandonRequestBody(reader, failure);
+        break;
+      }
+      if (read.result.done) {
+        complete = true;
+        break;
+      }
+
+      chunkCount += 1;
+      byteLength += read.result.value.byteLength;
+      if (byteLength > maxBytes) {
+        oversized = true;
+        text = "";
+      } else if (retainText && !alreadyRejected) {
+        text += decoder.decode(read.result.value, { stream: true });
+      }
+
+      // Stop only after exceeding the combined accepted+cleanup budget. Using
+      // >= would reject a body that lands exactly on the documented maximum
+      // when maxDrainBytes is zero.
+      if (byteLength > absoluteByteLimit) {
+        failure = "drain_limit";
+        abandonRequestBody(reader, failure);
+        break;
+      }
+    }
+
+    if (complete && retainText && !alreadyRejected && !oversized) {
+      text += decoder.decode();
     }
   } finally {
-    reader.releaseLock();
+    // releaseLock can fail while a timed-out read is still being settled by a
+    // non-cooperative upstream stream. The request is already being abandoned.
+    try {
+      reader.releaseLock();
+    } catch {
+      // Intentionally ignored; never extend the request deadline for cleanup.
+    }
   }
+
+  return { text, byteLength, oversized, complete, failure };
+}
+
+function assertReadableRequestBody(result: RequestBodyReadResult): void {
+  if (result.failure === "timeout") {
+    throw new ApiError(
+      408,
+      "request_timeout",
+      "Request body was not received in time",
+    );
+  }
+  if (result.failure === "stream_error") {
+    throw new ApiError(
+      400,
+      "invalid_request_body",
+      "Request body could not be read",
+    );
+  }
+}
+
+export async function drainRequestBody(request: Request): Promise<void> {
+  const result = await readBoundedRequestBody(request, {
+    maxBytes: MAX_JSON_BODY_BYTES,
+    retainText: false,
+  });
+  if (result.oversized || result.failure === "drain_limit") {
+    throw new ApiError(413, "payload_too_large", "Request body is too large");
+  }
+  assertReadableRequestBody(result);
 }
 
 export async function readJsonObject(request: Request): Promise<JsonObject> {
@@ -39,37 +217,16 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
     ? null
     : Number(contentLength);
 
-  const reader = request.body?.getReader();
-  const decoder = new TextDecoder();
-  let byteLength = 0;
-  let text = "";
-  // A declared oversized body still has to be drained. Returning while the
-  // Supabase gateway is forwarding an unread request can hold the response
-  // until its upstream timeout, and canceling the stream can remain pending.
-  let oversized = parsedContentLength !== null &&
+  const declaredOversized = parsedContentLength !== null &&
     Number.isFinite(parsedContentLength) &&
     parsedContentLength > MAX_JSON_BODY_BYTES;
-
-  if (reader) {
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        if (unsupportedMediaType || oversized) continue;
-        byteLength += value.byteLength;
-        if (byteLength > MAX_JSON_BODY_BYTES) {
-          oversized = true;
-          text = "";
-          continue;
-        }
-        text += decoder.decode(value, { stream: true });
-      }
-      if (!oversized) text += decoder.decode();
-    } finally {
-      reader.releaseLock();
-    }
-  }
+  // Small rejected bodies are still consumed to EOF for transport reuse. A
+  // byte, chunk, or absolute time limit prevents oversized and slow bodies
+  // from pinning an Edge worker while the gateway waits for the upload.
+  const body = await readBoundedRequestBody(request, {
+    maxBytes: MAX_JSON_BODY_BYTES,
+    alreadyRejected: unsupportedMediaType || declaredOversized,
+  });
 
   if (unsupportedMediaType) {
     throw new ApiError(
@@ -79,13 +236,14 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
     );
   }
 
-  if (oversized) {
+  if (declaredOversized || body.oversized || body.failure === "drain_limit") {
     throw new ApiError(413, "payload_too_large", "Request body is too large");
   }
+  assertReadableRequestBody(body);
 
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(body.text);
   } catch {
     throw new ApiError(400, "invalid_json", "Request body must be valid JSON");
   }
