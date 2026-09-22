@@ -270,6 +270,25 @@ test("roadmap periods surface context on Today and progress counts completed tas
     assert.equal(viewModel.activeStageId, "stage-v1");
     assert.equal(viewModel.activeStageIndex, 0);
     assert.equal(viewModel.completedStagePrefix, 0);
+    assert.equal(viewModel.nextTask?.id, "task-v2", "skip completed tasks in the current stage");
+    assert.equal(buildRoadmapViewModel(null).nextTask, null);
+    assert.equal(buildRoadmapViewModel({
+      ...viewModelSnapshot,
+      tasks: viewModelSnapshot.tasks.map((item) => ({
+        ...item, completed_at: "2026-09-16T00:00:00.000Z",
+      })),
+    }).nextTask, null, "a finished roadmap must not suggest completed work");
+    assert.equal(buildRoadmapViewModel({
+      ...viewModelSnapshot,
+      tasks: [
+        { ...viewModelSnapshot.tasks[0], id: "optimistic-pending", roadmap_position: 0 },
+        ...viewModelSnapshot.tasks,
+      ],
+    }).nextTask?.id, "task-v2", "do not start a task before its create request finishes");
+    assert.equal(buildRoadmapViewModel({
+      ...viewModelSnapshot,
+      tasks: [task("later-task", projectA.id, "stage-v2", 0)],
+    }).nextTask, null, "an empty first stage must not skip ahead to a later stage");
     assert.deepEqual(viewModel.unassignedTasks.map((item) => item.id), [
       "task-unassigned",
     ]);

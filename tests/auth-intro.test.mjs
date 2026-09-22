@@ -24,7 +24,8 @@ test("public entry routes keep introduction and login as distinct surfaces", asy
     assert.equal(anonymousSurfaceForPath("/"), "intro");
     assert.equal(anonymousSurfaceForPath("/login"), "login");
     assert.equal(anonymousSurfaceForPath("/login/"), "login");
-    assert.equal(anonymousSurfaceForPath("/roadmap"), "intro");
+    assert.equal(anonymousSurfaceForPath("/roadmap"), "login");
+    assert.equal(anonymousSurfaceForPath("/roadmap/11111111-1111-4111-8111-111111111111"), "login");
     assert.equal(anonymousSurfaceForPath("/", true), "login");
     assert.equal(anonymousSurfacePath("intro"), "/");
     assert.equal(anonymousSurfacePath("login"), "/login");

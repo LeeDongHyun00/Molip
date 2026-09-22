@@ -1,5 +1,9 @@
 # Molip Roadmap release evaluation results
 
+Latest incremental evidence: [2026-09-22 public release verification](RELEASE_CHECK_2026-09-22.md).
+The table below preserves the earlier baseline; the new report records current
+automated and Preview results without treating unexecuted scenarios as passing.
+
 Do not mark the GPT Store release ready until every row is `PASS`. Evidence must be
 redacted and must not contain credentials, tokens, authorization codes, raw roadmap
 request bodies, complete chats, or unnecessary personal data.

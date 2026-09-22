@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Molip · 반응형 검증</title>
+  <style>
+    body { margin: 0; padding: 20px; background: #dfe2e7; font: 16px system-ui; }
+    header { display: flex; gap: 16px; align-items: center; margin-bottom: 20px; }
+    select, button { min-height: 44px; font: inherit; }
+    iframe { display: block; width: 390px; height: 844px; max-width: none; border: 0; margin: auto; background: white; box-shadow: 0 12px 40px #0002; }
+  </style>
+</head>
+<body>
+  <header><strong>가상 데이터 · 반응형 검증</strong>
+    <label>화면 너비 <select id="width"><option>320</option><option selected>390</option><option>768</option><option>1280</option></select></label>
+    <button id="text" type="button">글자 크기 200%</button>
+  </header>
+  <iframe title="Molip 로드맵 검증 화면" src="./roadmap.html"></iframe>
+  <script>
+    const frame = document.querySelector('iframe');
+    document.querySelector('#width').addEventListener('change', event => { frame.style.width = `${event.target.value}px`; });
+    document.querySelector('#text').addEventListener('click', () => {
+      const root = frame.contentDocument.documentElement;
+      root.style.fontSize = root.style.fontSize === '200%' ? '' : '200%';
+    });
+  </script>
+</body>
+</html>

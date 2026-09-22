@@ -1,3 +1,4 @@
+import { rememberLoginReturn, takeLoginReturn } from "./loginReturn";
 import {
   lazy,
   useCallback,
@@ -584,6 +585,7 @@ export default function App() {
     nextSurface: AnonymousSurface,
     historyMode: "push" | "replace" = "push",
   ) => {
+    if (nextSurface === "login") rememberLoginReturn(window.location.pathname);
     const nextPath = `${anonymousSurfacePath(nextSurface)}${window.location.search}`;
     const nextState = {
       ...(window.history.state ?? {}),
@@ -609,6 +611,10 @@ export default function App() {
       window.removeEventListener("popstate", handlePublicEntryNavigation);
     };
   }, []);
+
+  useEffect(() => {
+    if (session === "anonymous") rememberLoginReturn(window.location.pathname);
+  }, [session]);
 
   useEffect(() => {
     if (session === "anonymous" && sessionError) {
@@ -642,7 +648,8 @@ export default function App() {
     if (appRoutePathRef.current === null) {
       // First authenticated render: adopt a deep link when the address bar
       // already names a view, otherwise name the current view in place.
-      const entryRoute = appRouteForPath(window.location.pathname);
+      const pendingRoute = takeLoginReturn();
+      const entryRoute = appRouteForPath(window.location.pathname) ?? pendingRoute;
       if (entryRoute) {
         writeHistory(pathForAppRoute(entryRoute), "replace");
         applyAppRouteRef.current(entryRoute);

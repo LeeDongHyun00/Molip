@@ -191,6 +191,12 @@ jobs:
       - name: Run authenticated Edge and Realtime E2E
         run: node supabase/tests/edge_e2e.mjs
 
+      - name: Run isolated GPT Action HTTP boundary and rollback tests
+        env:
+          MOLIP_TEST_DB_CONTAINER: supabase_db_molip
+          MOLIP_TEST_API_URL: http://127.0.0.1:54321/functions/v1/api/api/v1/
+        run: node supabase/tests/gpt_action_e2e.mjs
+
       - name: Stop local services
         if: always()
         run: supabase stop --no-backup

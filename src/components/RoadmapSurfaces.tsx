@@ -238,6 +238,11 @@ export function buildRoadmapViewModel(
     },
     unassignedTasks,
     activeStageId,
+    nextTask: activeStageId
+      ? tasksByStage.get(activeStageId)?.find((task) =>
+          !task.completed_at && !task.id.startsWith("optimistic-")
+        ) ?? null
+      : null,
     activeStageIndex: activeStageId
       ? Math.max(0, stages.findIndex((stage) => stage.id === activeStageId))
       : 0,
@@ -954,9 +959,13 @@ export function TodayRoadmapFocus({
                           : t("이 단계에는 아직 할 일이 없습니다.")}</p>
                       ) : null}
                       {unlistedTasks.length > visibleTasks.length ? (
-                        <small className="today-roadmap-more-tasks">{t("할 일 {count}개 더 보기", {
+                        <button
+                          type="button"
+                          className="today-roadmap-more-tasks"
+                          onClick={() => onOpenRoadmap(group.project.id)}
+                        >{t("할 일 {count}개 더 보기", {
                           count: formatNumber(unlistedTasks.length - visibleTasks.length),
-                        })}</small>
+                        })}</button>
                       ) : null}
                     </section>
                   );
@@ -1445,6 +1454,7 @@ export function RoadmapView({
     activeStageId,
     activeStageIndex,
     allProgress,
+    nextTask,
     completedStagePrefix,
     progressByStage,
     stages,
@@ -1508,6 +1518,12 @@ export function RoadmapView({
             </div>
           </header>
           <div className="roadmap-path-tasks">
+            {selectedStage.description ? (
+              <details className="roadmap-stage-context">
+                <summary>{t("완료 기준과 메모")}</summary>
+                <p>{selectedStage.description}</p>
+              </details>
+            ) : null}
             {selectedPathTasks.map((task) => (
               <RoadmapTaskCard
                 key={task.id}
@@ -1606,17 +1622,50 @@ export function RoadmapView({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={allProgress.percent}
+          aria-label={t("전체 진행률")}
         >
           <span style={{ width: `${allProgress.percent}%` }} />
         </div>
         <div className="roadmap-summary-current">
           <span>{t("현재 단계")}</span>
-          <strong>{activeStage?.title ?? t("단계를 추가해 주세요")}</strong>
+          <strong>{allProgress.total > 0 && completedStagePrefix === stages.length
+            ? t("계획한 일을 모두 마쳤어요")
+            : activeStage?.title ?? t("단계를 추가해 주세요")}</strong>
           {unassigned.length ? (
             <small>{t("미분류")} {formatNumber(unassigned.length)}</small>
           ) : null}
         </div>
       </div>
+
+      {!loading && !loadError && nextTask && activeStage ? (
+        <section className="roadmap-next-action" aria-labelledby="roadmap-next-title">
+          <div className="roadmap-next-copy">
+            <span>{t("다음 할 일")}</span>
+            <h2 id="roadmap-next-title">{nextTask.title}</h2>
+            <p>
+              {activeStage.title}
+              {nextTask.estimate_minutes
+                ? ` · ${t("예상 {minutes}분", { minutes: formatNumber(nextTask.estimate_minutes) })}`
+                : ""}
+            </p>
+          </div>
+          <div className="roadmap-next-actions">
+            <button type="button" className="roadmap-next-detail"
+              onClick={() => onEditTask(nextTask, activeStage)}>
+              {t("내용 보기")}
+            </button>
+            <button type="button" className="roadmap-next-start"
+              disabled={Boolean(currentTimer && currentTimer.task_id !== nextTask.id)}
+              aria-label={t("{title} 집중 시작", { title: nextTask.title })}
+              onClick={() => void onStartTask(nextTask)}>
+              {t("집중하기")}
+            </button>
+            {currentTimer && currentTimer.task_id !== nextTask.id ? (
+              <small>{t("진행 중인 집중을 마친 뒤 시작할 수 있어요.")}</small>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       {loading && !snapshot ? (
         <div className="roadmap-loading" role="status">
