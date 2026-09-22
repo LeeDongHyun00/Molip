@@ -263,9 +263,22 @@ export function parseOAuthAuthorizationRequest(
   assertAllowedQueryKeys(
     url.searchParams,
     resource
-      ? [...AUTHORIZATION_QUERY_FIELDS, "resource"]
+      ? [...AUTHORIZATION_QUERY_FIELDS, "resource", "ui_locales"]
       : AUTHORIZATION_QUERY_FIELDS,
   );
+  if (resource) {
+    // ChatGPT supplies this optional display hint. It grants no scope and
+    // never changes the registered redirect, identity, or resource binding.
+    const locales = singleQueryValue(url.searchParams, "ui_locales");
+    if (
+      locales !== undefined &&
+      (locales.length > 256 ||
+        !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*(?: [A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*)*$/
+          .test(locales))
+    ) {
+      throw validationError("ui_locales must contain bounded language tags");
+    }
+  }
   if (resource && singleQueryValue(url.searchParams, "resource") !== resource) {
     throw new OAuthError(
       400,

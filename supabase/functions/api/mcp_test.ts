@@ -169,6 +169,44 @@ Deno.test("MCP authorization requires exact audience and S256 without changing l
   assert(
     parseOAuthAuthorizationRequest(url, MCP_RESOURCE).codeChallenge !== null,
   );
+  url.searchParams.set("ui_locales", "ko-KR en");
+  assert(
+    parseOAuthAuthorizationRequest(url, MCP_RESOURCE).scope === "roadmap.write",
+  );
+  for (const value of ["<script>", "a".repeat(257), ""]) {
+    url.searchParams.set("ui_locales", value);
+    let rejected = false;
+    try {
+      parseOAuthAuthorizationRequest(url, MCP_RESOURCE);
+    } catch (error) {
+      rejected = error instanceof ApiError;
+    }
+    assert(rejected, "Malformed language hints must fail closed");
+  }
+  url.searchParams.set("ui_locales", "ko-KR");
+  url.searchParams.append("ui_locales", "en");
+  let duplicateRejected = false;
+  try {
+    parseOAuthAuthorizationRequest(url, MCP_RESOURCE);
+  } catch (error) {
+    duplicateRejected = error instanceof ApiError;
+  }
+  assert(duplicateRejected);
+});
+
+Deno.test("MCP exposes no deletion, mutation, or existing-account read tools", async () => {
+  for (
+    const name of [
+      "delete_project",
+      "delete_account",
+      "update_project",
+      "list_projects",
+      "execute_sql",
+    ]
+  ) {
+    const result = await rpc("tools/call", { name, arguments: {} });
+    assert(result.isError === true);
+  }
 });
 
 Deno.test("MCP token exchange refuses omitted or wrong resource", async () => {
