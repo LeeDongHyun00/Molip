@@ -1802,6 +1802,8 @@ async function route(
         oauth_broker: true,
         // Private ChatGPT MCP connection with a separate OAuth audience.
         mcp_roadmap_import: true,
+        // Release only after 20260930010000_browser_roadmap_import.sql.
+        browser_roadmap_import: true,
         // GET /bootstrap composes projects, timer, tasks, and the three-day
         // plan window in one RPC. Web clients fall back to the individual
         // routes when this flag or the route is missing.
@@ -1909,6 +1911,21 @@ async function route(
   }
 
   await rpc(auth.client, "api_require_current_consent");
+
+  if (path === "/roadmap/import") {
+    requireMethod(request, ["POST"]);
+    const { requestId, payload } = parseGptRoadmapImport(
+      await readJsonObject(request),
+    );
+    const key = gptRoadmapImportKey(request, requestId);
+    return jsonResponse(
+      context,
+      parseGptRoadmapImportResponse(
+        await rpc(auth.client, "api_import_browser_roadmap", { payload, key }),
+      ),
+      201,
+    );
+  }
 
   if (path === "/projects") {
     return handleProjects(request, context, auth);

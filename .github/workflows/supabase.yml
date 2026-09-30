@@ -270,6 +270,7 @@ jobs:
               || value.capabilities?.roadmap_today !== true
               || value.capabilities?.roadmap_stage_update !== true
               || value.capabilities?.gpt_roadmap_import !== true
+              || value.capabilities?.browser_roadmap_import !== true
               || value.capabilities?.oauth_broker !== true
               || value.capabilities?.bootstrap !== true
             ) {

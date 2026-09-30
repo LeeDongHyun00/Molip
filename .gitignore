@@ -39,6 +39,11 @@ yarn-error.log*
 next-env.d.ts
 *.tsbuildinfo
 /dist/
+/artifacts/molip-chrome/
+/artifacts/molip-chrome-production/
+/artifacts/molip-chrome-production-*.zip
+/artifacts/molip-chrome-test-*.zip
+/public/models/plan-model.wasm
 /backend/target/
 /supabase/.branches/
 /supabase/.temp/

@@ -2422,6 +2422,45 @@ async function main() {
   console.log(
     "Edge E2E passed: auth, profile locale, account deletion, RLS, Realtime, versioned CRUD, pagination, schedules, timer invariants, reports, CORS.",
   );
+
+  // Ordinary web JWTs must import atomically without borrowing GPT/MCP grants.
+  const importer = await signUp("browser-import", "Asia/Seoul");
+  const otherImporter = await signUp("browser-import-other", "UTC");
+  const pendingImporter = await signUp("browser-import-consent", "UTC", "en", false);
+  const draft = {
+    request_id: crypto.randomUUID(), project: { name: "Browser import E2E" },
+    stages: [{ title: "Verify", start_date: "2026-09-30", target_date: "2026-10-01", tasks: [
+      { title: "Create one roadmap", estimate_minutes: 5, scheduled_date: "2026-09-30" },
+      { title: "Retry without duplication", notes: "Original notes preserved" },
+    ] }],
+  };
+  const sendImport = (actor, body = draft, key = body.request_id) =>
+    rawRequest(actor, "/roadmap/import", { method: "POST", body, idempotencyKey: key });
+  const savedImport = await sendImport(importer);
+  assert.equal(savedImport.response.status, 201, JSON.stringify(savedImport.data));
+  assert.deepEqual(savedImport.data.created, { stages: 1, tasks: 2 });
+  const importedId = savedImport.data.project.id;
+  assert.equal((await sendImport(importer)).data.project.id, importedId);
+  assert.equal((await request(importer, "/projects")).data.projects.length, 1);
+  const importedSnapshot = (await request(importer, `/projects/${importedId}/roadmap`)).data;
+  assert.equal(importedSnapshot.tasks.length, 2);
+  assert.equal(importedSnapshot.tasks.find(task => task.title === "Create one roadmap").scheduled_date, "2026-09-30");
+  expectError(await sendImport(importer, { ...draft, project: { name: "Conflicting retry" } }), 409, "conflict");
+  expectError(await sendImport(pendingImporter), 403, "consent_required");
+  const otherImport = await sendImport(otherImporter);
+  assert.equal(otherImport.response.status, 201);
+  assert.notEqual(otherImport.data.project.id, importedId);
+  expectError(await rawRequest(otherImporter, `/projects/${importedId}/roadmap`), 404, "not_found");
+  const invalid = structuredClone(draft); invalid.request_id = crypto.randomUUID();
+  invalid.stages[0].tasks[1].scheduled_date = "2026-02-30";
+  expectError(await sendImport(importer, invalid), 422, "validation_error");
+  expectError(await sendImport(importer, draft, "mismatched-key"), 422, "validation_error");
+  assert.equal((await request(importer, "/projects")).data.projects.length, 1);
+  const anonymousImport = await fetch(`${apiBase}/roadmap/import`, {
+    method: "POST", headers: { "content-type": "application/json", Origin: ORIGIN }, body: JSON.stringify(draft),
+  });
+  assert.equal(anonymousImport.status, 401); await anonymousImport.text();
+  console.log("Browser import E2E passed: web JWT, consent, atomic save, replay, conflict, dates, account isolation, anonymous rejection.");
 }
 
 try {

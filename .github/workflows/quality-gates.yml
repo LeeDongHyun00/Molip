@@ -43,6 +43,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Build Chrome extension
+        run: npm run build:extension:production
+
   edge:
     name: Edge Function
     runs-on: ubuntu-latest

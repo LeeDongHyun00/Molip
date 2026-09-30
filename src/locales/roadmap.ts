@@ -2,6 +2,7 @@ import type { MessageSegment } from "./types";
 
 export const roadmapMessages: MessageSegment = {
   en: {
+    "계획 가져오기": "Import plan",
     "완료 기준과 메모": "Success criteria and notes",
     "계획한 일을 모두 마쳤어요": "You’ve finished the planned work",
     "다음 할 일": "Next task",
@@ -99,6 +100,7 @@ export const roadmapMessages: MessageSegment = {
     "현재 선택한 단계": "Selected stage",
   },
   ja: {
+    "계획 가져오기": "計画を取り込む",
     "완료 기준과 메모": "完了条件とメモ",
     "계획한 일을 모두 마쳤어요": "計画したタスクがすべて完了しました",
     "다음 할 일": "次のタスク",
@@ -196,6 +198,7 @@ export const roadmapMessages: MessageSegment = {
     "현재 선택한 단계": "選択中のステージ",
   },
   "zh-CN": {
+    "계획 가져오기": "导入计划",
     "완료 기준과 메모": "完成标准和备注",
     "계획한 일을 모두 마쳤어요": "计划中的任务已全部完成",
     "다음 할 일": "下一个任务",
