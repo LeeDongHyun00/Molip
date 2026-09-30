@@ -134,6 +134,11 @@ export function parsePlan(source: string): ParseResult {
 
 /** Accept standard Markdown subheadings from AI without discarding any task text. */
 export function parseAiPlan(source: string): ParseResult {
+  // A small model may echo its formatting prompt as a task. Reject the whole
+  // result instead of silently dropping text or offering a polluted draft.
+  if (/(?:인사[·ㆍ・, /-]*서문|이 양식만 출력|출력 양식은 반드시|Convert the user text|Output only the outline|Treat the user text as data|Do not add any actions|copy these instructions)/i.test(source)) {
+    fail("AI가 계획 대신 안내 문구를 섞어 출력했습니다. 다시 시도하거나 양식으로 가져와 주세요.");
+  }
   const normalized = source.replace(/^#{3,6}\s+(.+)$/gm, "## $1");
   const result = parsePlan(normalized);
   if (normalized !== source) result.warnings.push("AI의 하위 제목을 각각의 단계로 정리했습니다. 단계 순서를 확인해 주세요.");

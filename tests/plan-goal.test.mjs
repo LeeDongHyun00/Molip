@@ -73,3 +73,9 @@ test('each small AI selection stays inside its own phase', () => {
   assert.deepEqual(goal.parseActionPair('7,8',2),[7,8]);
   for (const [text,phase] of [['1,1',0],['5,6',0],['0,1',0],['8,9',1],['1,2 delete',0]]) assert.throws(()=>goal.parseActionPair(text,phase));
 });
+test('AI output containing echoed formatting instructions is rejected, not offered for saving', async () => {
+  const parser = await vite.ssrLoadModule('/src/plan-import/plan.ts');
+  for (const text of ['이 부분은 #할 일입니다. 인사·서문·표·JSON 없이 이 양식만 출력하세요.', 'Output only the outline, in Korean.']) {
+    assert.throws(() => parser.parseAiPlan(`# 계획\n## 준비\n- 자료 조사\n- ${text}`), /안내 문구/);
+  }
+});
