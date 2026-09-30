@@ -39,3 +39,10 @@
 .plan-import-panel { padding:20px 16px 30px; }.plan-import-panel .pi-intro { padding-top:32px; }.plan-import-panel h1 { font-size:32px; }.plan-import-panel .pi-card { padding:18px; }
 @media(max-width:480px) { .plan-import { padding:20px 14px 30px; }.pi-card { padding:18px; }.pi-section-head { flex-wrap:wrap; }.pi-grid { grid-template-columns:1fr; }.pi-source { min-height:220px; } }
 @media(prefers-reduced-motion:reduce) { .plan-import * { scroll-behavior:auto; } }
+.pi-modes { display:flex; gap:8px; margin:0 0 18px; }
+.pi-modes button { flex:1; font-weight:650; }
+.pi-modes button[aria-pressed="true"],.pi-suggestions button[aria-pressed="true"] { background:#e5efc5; border-color:#9eb967; }
+.pi-source.pi-source-goal { min-height:90px; }
+.pi-questions { border-top:1px solid var(--pi-line); margin-top:16px; padding-top:10px; }
+.pi-suggestions { display:flex; flex-wrap:wrap; gap:6px; }
+.pi-suggestions button { font-size:12px; padding:7px 10px; }

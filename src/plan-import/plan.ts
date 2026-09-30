@@ -132,6 +132,14 @@ export function parsePlan(source: string): ParseResult {
   return { plan: validatePlan(plan), method: "outline", warnings: ["날짜와 소요 시간은 제목에 적혀 있어도 자동 배정하지 않았습니다. 미리보기에서 확인해 주세요.", ...(notes ? ["들여쓴 내용은 바로 위 할 일의 메모에 보존했습니다."] : [])] };
 }
 
+/** Accept standard Markdown subheadings from AI without discarding any task text. */
+export function parseAiPlan(source: string): ParseResult {
+  const normalized = source.replace(/^#{3,6}\s+(.+)$/gm, "## $1");
+  const result = parsePlan(normalized);
+  if (normalized !== source) result.warnings.push("AI의 하위 제목을 각각의 단계로 정리했습니다. 단계 순서를 확인해 주세요.");
+  return result;
+}
+
 export const SAMPLE_PLAN = `# 나만의 포트폴리오 만들기
 ## 방향 정하기
 - 보여줄 프로젝트 3개 고르기
