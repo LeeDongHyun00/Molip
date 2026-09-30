@@ -16,6 +16,7 @@ import "./legal.css";
 const App = lazy(() => import("./App"));
 const LegalPage = lazy(() => import("./LegalPage"));
 const OAuthConsentPage = lazy(() => import("./OAuthConsentPage"));
+const ImportPage = lazy(() => import("./plan-import/ImportPage"));
 
 function RouteLoading() {
   const { t } = useI18n();
@@ -50,7 +51,7 @@ createRoot(rootElement).render(
     <I18nProvider>
       <ErrorBoundary>
         <Suspense fallback={<RouteLoading />}>
-          {oauthConsentPage
+          {window.location.pathname.replace(/\/+$/, "") === "/import" ? <ImportPage /> : oauthConsentPage
             ? <OAuthConsentPage />
             : legalPage ? <LegalPage kind={legalPage} /> : <App />}
         </Suspense>

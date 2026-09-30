@@ -1,0 +1,10 @@
+{
+  "model": "https://huggingface.co/mlc-ai/Qwen2.5-1.5B-Instruct-q4f16_1-MLC/resolve/9bd564b064631febf14deadcac492efb761d60c3/",
+  "model_id": "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "model_lib": "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/025bcaf3780fa8254f5e5efd3bfea0a5397248f4/web-llm-models/v0_2_84/base/Qwen2-1.5B-Instruct-q4f16_1_cs1k-webgpu.wasm",
+  "low_resource_required": true,
+  "vram_required_MB": 1629.75,
+  "overrides": {
+    "context_window_size": 4096
+  }
+}

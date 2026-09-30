@@ -7,21 +7,26 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build && node scripts/prerender-legal.mjs && node scripts/copy-hosting.mjs && node scripts/create-sites-worker.mjs && npm run test:dist",
+    "build": "npm run prepare:plan-model && npm run typecheck && vite build && node scripts/prerender-legal.mjs && node scripts/copy-hosting.mjs && node scripts/create-sites-worker.mjs && npm run test:dist",
     "preview": "vite preview",
     "test": "npm run test:web",
     "test:web": "node scripts/test-web.mjs",
     "test:dist": "node --test tests/legal-prerender-dist.test.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.node.json",
-    "lint": "eslint \"src/**/*.{js,ts,tsx}\" vite.config.ts eslint.config.mjs"
+    "lint": "eslint \"src/**/*.{js,ts,tsx}\" vite.config.ts eslint.config.mjs",
+    "prepare:plan-model": "node scripts/prepare-plan-model.mjs",
+    "build:extension": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs",
+    "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "0.2.85",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@supabase/supabase-js": "2.110.8",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
     "@eslint/js": "10.0.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",

@@ -1445,6 +1445,7 @@ export function RoadmapView({
           <img src="/assets/figma/nav-roadmap.svg" alt="" />
         </span>
         <h2>{t("첫 로드맵을 시작해 보세요.")}</h2>
+        <a className="roadmap-import-link" href="/import">{t("계획 가져오기")}</a>
       </section>
     );
   }
@@ -1569,6 +1570,7 @@ export function RoadmapView({
           </select>
         </div>
         <div className="roadmap-local-actions">
+          <a className="roadmap-import-link" href="/import">{t("계획 가져오기")}</a>
           <div
             className="roadmap-view-switcher"
             role="group"

@@ -2289,6 +2289,19 @@ function oauthAuthorizationPath(authorizationId: string): string {
 }
 
 export const api = {
+  browserImportAvailable: async () => {
+    const health = await publicRequest<{ capabilities?: { browser_roadmap_import?: boolean } }>("/health");
+    return health.capabilities?.browser_roadmap_import === true;
+  },
+  importBrowserPlan: (
+    plan: import("./plan-import/plan").Plan,
+    requestId: string,
+    options: ApiRequestOptions = {},
+  ) => request<{ project: { id: string; name: string }; created: { stages: number; tasks: number } }>("/roadmap/import", {
+    method: "POST",
+    headers: { "idempotency-key": requestId },
+    body: JSON.stringify({ ...plan, request_id: requestId }),
+  }, options),
   me: profile,
   async loginWithGoogleIdToken(
     token: string,
