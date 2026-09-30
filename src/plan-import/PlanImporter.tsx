@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { assertInput, emptyTask, MAX_AI_CHARS, parsePlan, PLAN_PROMPT, SAMPLE_PLAN, validatePlan, type Plan, type ParseResult } from "./plan";
 import "./import.css";
-import { EMPTY_BRIEF, goalExamples, goalInput, needsGoalDetails, validateBrief, type GoalBrief } from "./goal";
+import { buildGoalDraft, EMPTY_BRIEF, goalExamples, goalInput, goalWarnings, needsGoalDetails, validateBrief, type GoalBrief } from "./goal";
 
 export interface ImportResult { url: string; label: string }
 interface Props {
@@ -76,7 +76,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       try { validateBrief(source, brief); }
       catch (reason) { setError((reason as Error).message); questions.current?.focus(); return; }
     }
-    setError(""); setNotice(""); setProgress(0); setResult(null); setConfirmed(false); setSaved(null); setBusy(true);
+    setError(""); setNotice(""); setProgress(0); if (mode === "import") setResult(null); setConfirmed(false); setSaved(null); setBusy(true);
     const current = ++attempt.current;
     try {
       assertInput(source);
@@ -92,6 +92,14 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       setTimeout(() => preview.current?.focus(), 0);
     } catch (reason) { if (current === attempt.current) { setNotice(""); setError(reason instanceof Error ? reason.message : "계획을 정리하지 못했습니다."); } }
     finally { if (current === attempt.current) setBusy(false); }
+  }
+  function basicGoal() {
+    try {
+      const plan = buildGoalDraft(source, brief); resetDraft();
+      setResult({ plan, method: "outline", warnings: ["선택한 목표 유형에 맞춘 기본 초안입니다. AI가 생성한 결과가 아닙니다.", ...goalWarnings(brief)] });
+      setNotice("기본 초안을 만들었습니다. 나에게 맞게 수정해 주세요.");
+      setTimeout(() => preview.current?.focus(), 0);
+    } catch (reason) { setError((reason as Error).message); }
   }
   async function cancel() {
     attempt.current++; setBusy(false); setNotice("정리를 취소했습니다. 입력한 글은 그대로 있습니다.");
@@ -147,7 +155,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
         <label className="pi-field">2. 언제까지, 또는 얼마나 해 볼까요?<input value={brief.horizon} disabled={locked} maxLength={80} placeholder="예: 2주 동안, 10월 말까지, 미정" onChange={e => updateBrief({ horizon: e.target.value })} /></label>
         <div className="pi-suggestions" aria-label="기간 선택">{["1주 동안", "2주 동안", "1개월 동안", "미정"].map(value => <button key={value} disabled={locked} aria-pressed={brief.horizon === value} onClick={() => updateBrief({ horizon: value })}>{value}</button>)}</div>
         <label className="pi-field">3. 한 번에 얼마나 시간을 쓸 수 있나요?<select value={brief.minutes} disabled={locked} onChange={e => updateBrief({ minutes: e.target.value })}><option value="">선택해 주세요</option>{["10", "20", "30", "60", "미정"].map(value => <option value={value} key={value}>{value === "미정" ? value : `${value}분`}</option>)}</select></label>
-        <p className="pi-subtle">입력한 조건으로 제안만 만듭니다. 저장 전 내용을 수정할 수 있으며 날짜는 자동 확정하지 않습니다.</p>
+        <div className="pi-actions"><button className="pi-primary" disabled={locked} onClick={basicGoal}>기본 초안 만들기 · 바로 시작</button></div><p className="pi-subtle">목표 유형별 행동 예시로 기본 초안을 만들거나, 아래 AI로 시작할 행동을 고를 수 있습니다. 입력한 조건으로 제안만 만듭니다. 저장 전 내용을 수정할 수 있으며 날짜는 자동 확정하지 않습니다.</p>
       </section>}
       <div className="pi-actions">{mode === "import" && <button className="pi-primary" disabled={locked || !source.trim()} onClick={() => void arrange()}>양식으로 정리</button>}<button disabled={locked} onClick={() => void copyPrompt()}>계획 요청문 복사</button></div>
       <details className="pi-help"><summary>어떤 양식을 지원하나요?</summary><p># 프로젝트, ## 단계, - 할 일 형태와 Molip JSON을 바로 읽습니다. 표나 자유로운 문장은 아래 브라우저 AI로 정리해 주세요.</p></details>
@@ -155,7 +163,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
     </section>
     <section className="pi-card pi-gpu" aria-labelledby="pi-gpu-title"><h2 id="pi-gpu-title">{mode === "goal" ? "내 조건에 맞는 시작용 계획" : "자유로운 글도 정리해요"}</h2><p>{gpuStatus}</p><p className="pi-subtle">Qwen 2.5 · 1.5B / 첫 다운로드 약 0.9 GB / GPU 메모리 약 1.6 GB. 기기에 따라 준비 시간이 길 수 있습니다. AI 입력은 최대 {MAX_AI_CHARS.toLocaleString()}자입니다.</p>
       <label className="pi-check"><input type="checkbox" checked={allowGpu} disabled={locked || !gpuAvailable} onChange={(e) => setAllowGpu(e.target.checked)} />모델을 내려받아 이 기기에서 AI 사용</label>
-      <div className="pi-actions"><button className="pi-primary" disabled={locked || !allowGpu || !gpuAvailable || !source.trim()} onClick={() => void arrange(true)}>{mode === "goal" ? "이 조건으로 AI 계획 만들기" : "브라우저 AI로 정리"}</button><button disabled={locked} onClick={async () => { try { await (await import("./gpu")).clearGpuCache(); setNotice("이 도구의 AI 모델 캐시를 삭제했습니다."); } catch { setError("모델 캐시를 삭제하지 못했습니다."); } }}>모델 삭제</button></div>
+      <div className="pi-actions"><button className="pi-primary" disabled={locked || !allowGpu || !gpuAvailable || !source.trim()} onClick={() => void arrange(true)}>{mode === "goal" ? "AI로 시작 행동 고르기" : "브라우저 AI로 정리"}</button><button disabled={locked} onClick={async () => { try { await (await import("./gpu")).clearGpuCache(); setNotice("이 도구의 AI 모델 캐시를 삭제했습니다."); } catch { setError("모델 캐시를 삭제하지 못했습니다."); } }}>모델 삭제</button></div>
       {busy && <><div className="pi-progress"><progress value={progress} max={1} aria-label={progress === undefined ? "AI 초안 생성 중" : "AI 모델 준비 진행률"} /><button onClick={() => void cancel()}>취소</button></div><p>{elapsed}초 경과 · 초안 생성 중 응답이 45초 이상 멈추면 종료합니다.</p></>}
     </section>
     <div className="pi-feedback" aria-live="polite">{notice && <p role="status">{notice}</p>}{error && <p className="pi-error" role="alert">{error}</p>}</div>
