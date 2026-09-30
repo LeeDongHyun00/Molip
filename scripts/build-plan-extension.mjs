@@ -18,7 +18,7 @@ await cp("extensions/molip/bridge.js", `${destination}/bridge.js`);
 await cp("extensions/molip/THIRD_PARTY_NOTICES.txt", `${destination}/THIRD_PARTY_NOTICES.txt`);
 await writeFile(`${destination}/background.js`, (await readFile("extensions/molip/background.js", "utf8")).replace('"__MOLIP_SITE__"', JSON.stringify(site)));
 await writeFile(`${destination}/manifest.json`, JSON.stringify({
-  manifest_version: 3, name: "Molip · 계획 가져오기", version: "0.1.0", minimum_chrome_version: "120",
+  manifest_version: 3, name: "Molip · 계획 가져오기", version: "0.1.1", minimum_chrome_version: "120",
   description: "붙여넣은 계획을 이 기기의 AI로 정리하고 Molip 로드맵으로 가져옵니다.",
   permissions: ["sidePanel", "storage"],
   action: { default_title: "Molip 계획 가져오기", default_icon: "icon.png" }, icons: { "128": "icon.png" },

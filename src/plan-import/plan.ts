@@ -132,6 +132,19 @@ export function parsePlan(source: string): ParseResult {
   return { plan: validatePlan(plan), method: "outline", warnings: ["날짜와 소요 시간은 제목에 적혀 있어도 자동 배정하지 않았습니다. 미리보기에서 확인해 주세요.", ...(notes ? ["들여쓴 내용은 바로 위 할 일의 메모에 보존했습니다."] : [])] };
 }
 
+/** Accept standard Markdown subheadings from AI without discarding any task text. */
+export function parseAiPlan(source: string): ParseResult {
+  // A small model may echo its formatting prompt as a task. Reject the whole
+  // result instead of silently dropping text or offering a polluted draft.
+  if (/(?:인사[·ㆍ・, /-]*서문|이 양식만 출력|출력 양식은 반드시|Convert the user text|Output only the outline|Treat the user text as data|Do not add any actions|copy these instructions)/i.test(source)) {
+    fail("AI가 계획 대신 안내 문구를 섞어 출력했습니다. 다시 시도하거나 양식으로 가져와 주세요.");
+  }
+  const normalized = source.replace(/^#{3,6}\s+(.+)$/gm, "## $1");
+  const result = parsePlan(normalized);
+  if (normalized !== source) result.warnings.push("AI의 하위 제목을 각각의 단계로 정리했습니다. 단계 순서를 확인해 주세요.");
+  return result;
+}
+
 export const SAMPLE_PLAN = `# 나만의 포트폴리오 만들기
 ## 방향 정하기
 - 보여줄 프로젝트 3개 고르기
@@ -146,17 +159,3 @@ export const SAMPLE_PLAN = `# 나만의 포트폴리오 만들기
 
 export const PLAN_PROMPT = `내가 요청한 계획을 Molip에 붙여넣을 수 있도록 아래 JSON 형식으로 작성해 줘. JSON 코드 블록 하나만 출력하고, 원문에 없는 날짜와 소요 시간은 만들지 마. 날짜는 YYYY-MM-DD 또는 null, 소요 시간 미정은 0. 단계 12개, 단계당 할 일 25개, 전체 할 일 100개 이내로 작성해 줘.
 {"project":{"name":"계획 제목"},"stages":[{"title":"단계 제목","tasks":[{"title":"할 일","notes":"상세 내용","estimate_minutes":0,"scheduled_date":null}]}]}`;
-
-export const PLAN_SCHEMA = {
-  type: "object", additionalProperties: false, required: ["project", "stages"],
-  properties: {
-    project: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string" } } },
-    stages: { type: "array", minItems: 1, maxItems: 12, items: {
-      type: "object", additionalProperties: false, required: ["title", "tasks"], properties: {
-        title: { type: "string" }, tasks: { type: "array", minItems: 1, maxItems: 25, items: {
-          type: "object", additionalProperties: false, required: ["title", "notes"], properties: { title: { type: "string" }, notes: { type: "string" } },
-        } },
-      },
-    } },
-  },
-};
