@@ -16,6 +16,14 @@ const Icon = {
   logo: <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><rect x="0" y="0" width="4" height="14" rx="1.2" fill="#161713" /><rect x="12" y="0" width="4" height="14" rx="1.2" fill="#161713" /><rect x="4" y="5" width="8" height="4" rx="1" fill="#161713" /></svg>,
 };
 
+async function writeClipboard(text: string) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall back below */ }
+  const area = document.createElement("textarea");
+  area.value = text; area.setAttribute("readonly", ""); area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.append(area); area.select();
+  try { return document.execCommand("copy"); } catch { return false; } finally { area.remove(); }
+}
+
 export interface ImportResult { url: string; label: string }
 interface Props {
   extension?: boolean;
@@ -141,8 +149,8 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       try { prompt = `${PLAN_PROMPT}\n아래 목표와 조건으로 2~3단계, 전체 6개 이하의 작은 행동을 제안해 줘 모르는 개인 사정은 지어내지 마\n${goalInput(source, brief)}`; }
       catch (reason) { setError((reason as Error).message); return; }
     }
-    try { await navigator.clipboard.writeText(prompt); setError(""); setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
-    catch { setError("복사 권한이 없습니다 아래 ‘프롬프트 내용 보기’에서 직접 복사해 주세요"); }
+    if (await writeClipboard(prompt)) { setError(""); setCopied(true); window.setTimeout(() => setCopied(false), 2500); }
+    else setError("복사 권한이 없습니다 프롬프트를 드래그해서 직접 복사해 주세요");
   }
   function download() {
     if (!result) return;
@@ -161,7 +169,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       <span className="pi-badge">가져오기 · 실험실</span>
     </div></header>
     <div className="pi-shell">
-    <section className="pi-intro"><h1>계획을 붙여넣으면<br /><mark>로드맵이 됩니다</mark></h1><p>ChatGPT가 만든 글, 메모, 체크리스트<br />어디서 만든 계획이든 Molip의 할 일로 가져와요</p></section>
+    <section className="pi-intro"><h1>계획을 붙여넣으면<br /><mark>로드맵이 됩니다</mark></h1><p>AI가 만든 글, 메모, 체크리스트<br />어디서 만든 계획이든 Molip의 할 일로 가져와요</p></section>
     <div className="pi-modes" role="group" aria-label="계획 시작 방법">{(["import", "goal"] as const).map(value => <button key={value} aria-pressed={mode === value} disabled={locked} onClick={() => { resetDraft(); setMode(value); }}>{value === "import" ? "계획 가져오기" : "목표로 계획 세우기"}</button>)}</div>
     <ol className="pi-flow" aria-label="진행 순서">
       <li className={!result ? "active" : "done"}><span aria-hidden="true">{result ? Icon.check : "1"}</span>{mode === "goal" ? "목표 구체화" : "붙여넣기"}</li>
@@ -171,15 +179,14 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
     {saveUnavailableReason && <p className="pi-warning" role="status">{saveUnavailableReason}</p>}
     <section className="pi-card" aria-labelledby="pi-prompt-title">
       <div className="pi-section-head">
-        <div><h2 id="pi-prompt-title">{mode === "goal" ? "ChatGPT에게 계획을 맡기고 싶나요" : "ChatGPT에서 계획을 만들고 있나요"}</h2><p className="pi-lead">{mode === "goal" ? "입력한 목표와 조건이 담긴 프롬프트를 ChatGPT에 붙여넣으면 Molip 양식 그대로 계획을 만들어요" : "이 프롬프트를 먼저 넣으면 ChatGPT가 Molip 양식 그대로 계획을 만들어요"}</p></div>
+        <div><h2 id="pi-prompt-title">AI를 통해 계획을 만들고 있나요</h2></div>
         <button className="pi-accent" disabled={locked} onClick={() => void copyPrompt()}>{copied ? <>{Icon.check}복사했어요</> : <>{Icon.copy}프롬프트 복사</>}</button>
       </div>
-      <ol className="pi-steps"><li><span>1</span>프롬프트 복사</li><li><span>2</span>ChatGPT에 붙여넣고 계획 요청</li><li><span>3</span>답변을 아래에 붙여넣기</li></ol>
-      <details><summary className="pi-prompt-summary">{Icon.chevron}프롬프트 내용 보기</summary><pre className="pi-prompt-view">{promptText}</pre></details>
+      <button type="button" className="pi-prompt-preview" disabled={locked} aria-label="프롬프트 복사" onClick={() => void copyPrompt()}><span>{promptText}</span><small>{copied ? <>{Icon.check}복사했어요</> : <>{Icon.copy}클릭해서 복사</>}</small></button>
     </section>
     <section className="pi-card" aria-labelledby="pi-source-title">
       <div className="pi-section-head"><div><h2 id="pi-source-title">{mode === "goal" ? "어떤 목표를 이루고 싶나요" : "계획 붙여넣기"}</h2><p className="pi-lead">{mode === "goal" ? "막연한 목표도 괜찮아요 작은 행동으로 바꿔 드려요" : "마크다운, 자유로운 문장, Molip JSON 모두 괜찮아요"}</p></div><button className="pi-small" disabled={locked} onClick={() => { resetDraft(); setMode("import"); setSource(SAMPLE_PLAN); }}>예제로 시작</button></div>
-      <label className="pi-sr" htmlFor="pi-source">{mode === "goal" ? "나의 목표" : "원본 계획"}</label><textarea id="pi-source" className={`pi-source ${mode === "goal" ? "pi-source-goal" : ""}`} value={source} disabled={locked} maxLength={mode === "goal" ? 120 : undefined} placeholder={mode === "goal" ? "예: 갓생살기, 이사 준비하기, 포트폴리오 만들기" : "# 나의 계획\n## 첫 번째 단계\n- 해야 할 일\n\n또는 ChatGPT의 답변을 그대로 붙여넣으세요"} onChange={(e) => { resetDraft(); setSource(e.target.value); setBrief({ ...EMPTY_BRIEF }); }} />
+      <label className="pi-sr" htmlFor="pi-source">{mode === "goal" ? "나의 목표" : "원본 계획"}</label><textarea id="pi-source" className={`pi-source ${mode === "goal" ? "pi-source-goal" : ""}`} value={source} disabled={locked} maxLength={mode === "goal" ? 120 : undefined} placeholder={mode === "goal" ? "예: 갓생살기, 이사 준비하기, 포트폴리오 만들기" : "# 나의 계획\n## 첫 번째 단계\n- 해야 할 일\n\n또는 AI의 답변을 그대로 붙여넣으세요"} onChange={(e) => { resetDraft(); setSource(e.target.value); setBrief({ ...EMPTY_BRIEF }); }} />
       <div className="pi-input-meta"><span>{source.length.toLocaleString()}자</span><label className="pi-file">{Icon.file}JSON 파일 열기<input type="file" accept=".json,application/json" disabled={locked} onChange={async (event) => { const file = event.target.files?.[0]; event.target.value = ""; if (!file) return; if (file.size > 48000) { setError("48 KB 이내 파일을 선택해 주세요"); return; } resetDraft(); setMode("import"); setSource(await file.text()); }} /></label></div>
       {mode === "goal" && <section className="pi-questions" ref={questions} tabIndex={-1} aria-label="목표 구체화">
         <label className="pi-field">1. 완료했을 때 어떤 모습이면 좋을까요<textarea value={brief.outcome} disabled={locked} maxLength={400} placeholder={goalExamples(source)[0]} onChange={e => updateBrief({ outcome: e.target.value })} /></label>

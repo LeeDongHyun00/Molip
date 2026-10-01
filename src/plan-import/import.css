@@ -73,11 +73,11 @@
 .pi-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .pi-section-head > div { display: flex; flex-direction: column; gap: 4px; }
 
-.pi-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.pi-steps li { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 18px; background: var(--pi-soft); font-size: 13px; font-weight: 700; }
-.pi-steps li > span { font-size: 11px; font-weight: 800; letter-spacing: .04em; color: var(--pi-faint); }
-.pi-copied { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: #2f6b32; }
-
+.plan-import .pi-prompt-preview { display: flex; flex-direction: column; align-items: stretch; gap: 10px; width: 100%; min-height: 0; padding: 16px 18px; border: 1px solid transparent; border-radius: 16px; background: var(--pi-ink); color: #d7d8d1; text-align: left; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; font-weight: 500; line-height: 1.7; cursor: pointer; }
+.plan-import .pi-prompt-preview:hover:not(:disabled) { background: #2a2b26; border-color: transparent; }
+.pi-prompt-preview > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-prompt-preview > small { display: inline-flex; align-items: center; gap: 6px; font-family: "Manrope", "Noto Sans KR", "Apple SD Gothic Neo", system-ui, sans-serif; font-size: 12px; font-weight: 700; color: var(--pi-accent); }
+.pi-prompt-preview > small .pi-icon { width: 14px; height: 14px; }
 .pi-source { display: block; width: 100%; resize: vertical; min-height: 260px; max-height: 640px; padding: 18px 20px; border: 1px solid rgba(22, 23, 19, 0.1); border-radius: 18px; color: var(--pi-ink); background: var(--pi-soft); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 14px; line-height: 1.8; }
 .pi-source::placeholder { color: #9a9b93; }
 .pi-source.pi-source-goal { min-height: 96px; font-family: inherit; font-size: 16px; }
@@ -96,10 +96,7 @@
 .plan-import summary .pi-icon { color: var(--pi-muted); transition: transform .2s; }
 .plan-import details[open] > summary .pi-icon { transform: rotate(45deg); }
 .pi-help p { margin: 8px 0 6px; font-size: 13px; color: var(--pi-muted); }
-.pi-help pre, .pi-prompt-view { margin: 12px 0 0; padding: 16px 18px; border-radius: 16px; background: var(--pi-ink); color: #d7d8d1; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.pi-prompt-summary { display: inline-flex; justify-content: flex-start; padding: 2px; font-size: 13px; color: var(--pi-muted); }
-.pi-prompt-summary .pi-icon { width: 14px; height: 14px; }
-.plan-import details[open] > .pi-prompt-summary .pi-icon { transform: rotate(180deg); }
+.pi-help pre { margin: 12px 0 0; padding: 16px 18px; border-radius: 16px; background: var(--pi-ink); color: #d7d8d1; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 .pi-gpu { position: relative; overflow: hidden; background: var(--pi-ink); border-color: var(--pi-ink); color: #f7f7f2; box-shadow: none; }
 .pi-gpu::before { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 70% at 100% 0%, rgba(254, 229, 0, 0.16), transparent 60%); pointer-events: none; }
@@ -195,8 +192,7 @@
 .plan-import-panel .pi-modes button { padding: 0 12px; }
 .plan-import-panel .pi-card { padding: 20px; border-radius: 24px; gap: 14px; }
 .plan-import-panel h2 { font-size: 19px; }
-.plan-import-panel .pi-steps, .plan-import-panel .pi-flow { grid-template-columns: 1fr; gap: 6px; }
-.plan-import-panel .pi-steps li { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; }
+.plan-import-panel .pi-flow { grid-template-columns: 1fr; gap: 6px; }
 .plan-import-panel .pi-section-head { flex-wrap: wrap; }
 .plan-import-panel .pi-actions > button { flex: 1 1 auto; }
 .plan-import-panel .pi-grid { grid-template-columns: 1fr; }
@@ -214,8 +210,6 @@
   .pi-flow li { padding: 8px 12px; border-radius: 999px; }
   .pi-card { padding: 20px; border-radius: 24px; gap: 14px; }
   .plan-import h2 { font-size: 19px; }
-  .pi-steps { grid-template-columns: 1fr; gap: 6px; }
-  .pi-steps li { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; }
   .pi-section-head { flex-wrap: wrap; }
   .pi-actions > button { flex: 1 1 auto; }
   .pi-actions .pi-right { flex-basis: 100%; margin-left: 0; }
