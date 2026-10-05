@@ -169,7 +169,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       <span className="pi-badge">가져오기 · 실험실</span>
     </div></header>
     <div className="pi-shell">
-    <section className="pi-intro"><h1>계획을 붙여넣으면<br /><mark>로드맵이 됩니다</mark></h1><p>AI가 만든 글, 메모, 체크리스트<br />어디서 만든 계획이든 Molip의 할 일로 가져와요</p></section>
+    <section className="pi-intro"><h1>AI 로드맵 제작 페이지</h1><p>AI가 만든 글, 메모, 체크리스트<br />어디서 만든 계획이든 Molip의 할 일로 가져와요</p></section>
     <div className="pi-modes" role="group" aria-label="계획 시작 방법">{(["import", "goal"] as const).map(value => <button key={value} aria-pressed={mode === value} disabled={locked} onClick={() => { resetDraft(); setMode(value); }}>{value === "import" ? "계획 가져오기" : "목표로 계획 세우기"}</button>)}</div>
     <ol className="pi-flow" aria-label="진행 순서">
       <li className={!result ? "active" : "done"}><span aria-hidden="true">{result ? Icon.check : "1"}</span>{mode === "goal" ? "목표 구체화" : "붙여넣기"}</li>
