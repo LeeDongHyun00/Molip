@@ -157,5 +157,5 @@ export const SAMPLE_PLAN = `# 나만의 포트폴리오 만들기
 - 모바일 화면 확인하기
 - 친구에게 피드백 받기`;
 
-export const PLAN_PROMPT = `내가 요청한 계획을 Molip에 붙여넣을 수 있도록 아래 JSON 형식으로 작성해 줘. JSON 코드 블록 하나만 출력하고, 원문에 없는 날짜와 소요 시간은 만들지 마. 날짜는 YYYY-MM-DD 또는 null, 소요 시간 미정은 0. 단계 12개, 단계당 할 일 25개, 전체 할 일 100개 이내로 작성해 줘.
+export const PLAN_PROMPT = `이제부터 내가 요청하는 계획은 Molip에 붙여넣을 수 있도록 아래 JSON 형식으로 작성해 줘. JSON 코드 블록 하나만 출력하고, 원문에 없는 날짜와 소요 시간은 만들지 마. 날짜는 YYYY-MM-DD 또는 null, 소요 시간 미정은 0. 단계 12개, 단계당 할 일 25개, 전체 할 일 100개 이내로 작성해 줘.
 {"project":{"name":"계획 제목"},"stages":[{"title":"단계 제목","tasks":[{"title":"할 일","notes":"상세 내용","estimate_minutes":0,"scheduled_date":null}]}]}`;
