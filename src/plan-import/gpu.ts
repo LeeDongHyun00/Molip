@@ -35,6 +35,7 @@ async function runModel(input: string, instruction: string, progress: GpuProgres
   if (running) throw Error("이미 AI가 실행 중입니다. 완료되거나 취소한 뒤 다시 시도해 주세요.");
   const controller = new AbortController(); running = controller;
   const { signal } = controller;
+  let generating = false;
   try {
     const unsupported = await gpuSupport();
     if (unsupported) throw new Error(unsupported);
@@ -60,6 +61,7 @@ async function runModel(input: string, instruction: string, progress: GpuProgres
       }), 10 * 60_000, "모델 준비 시간이 초과됐습니다. 인터넷 연결과 기기의 여유 메모리를 확인한 뒤 다시 시도해 주세요.", signal);
     }
     if (signal.aborted) throw signal.reason;
+    generating = true;
     progress(undefined, "모델 준비 완료 · 첫 응답을 기다리고 있습니다.");
     const stream = await deadline(engine.chat.completions.create({
       messages: [{ role: "system", content: instruction }, { role: "user", content: input }],
@@ -74,7 +76,17 @@ async function runModel(input: string, instruction: string, progress: GpuProgres
     if (signal.aborted) throw signal.reason;
     return text;
   } catch (reason) {
-    if (running === controller) stopGpu();
+    if (running === controller) {
+      // A slow or cut-off answer is not an engine failure. Interrupt it and keep
+      // the downloaded, initialized model so a retry does not reload ~0.9 GB.
+      // Cancellation, worker crashes and load failures still tear down.
+      const loaded = engine;
+      if (generating && loaded && !signal.aborted) {
+        try { loaded.interruptGenerate(); } catch { stopGpu(); }
+      } else {
+        stopGpu();
+      }
+    }
     throw reason instanceof Error ? reason : new Error("AI 실행에 실패했습니다. 다시 시도하거나 계획 요청문을 이용해 주세요.");
   } finally { if (running === controller) running = null; }
 }

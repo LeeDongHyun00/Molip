@@ -17,6 +17,7 @@ import {
   supabasePublishableKey,
   supabaseUrl,
 } from "./supabase";
+import { dateTimeFormat } from "./intlCache.js";
 
 const GOOGLE_OAUTH_CONSENT_INTENT_KEY = "molip.google-oauth-consent.v1";
 const GOOGLE_OAUTH_CONSENT_INTENT_TTL_MS = 15 * 60 * 1_000;
@@ -332,6 +333,11 @@ export interface ApiRequestOptions {
   deadline?: number | Date;
   /** Account that must still own the auth session when this request is sent. */
   expectedOwnerId?: string;
+  /**
+   * Set to false for speculative reads issued before the profile is known, so
+   * a 403 consent_required from them cannot open the consent gate on its own.
+   */
+  reportConsentRequired?: boolean;
 }
 
 export interface IdempotentRequestOptions extends ApiRequestOptions {
@@ -346,8 +352,11 @@ export interface TaskVersionInput {
 export type TaskPatch = Partial<TaskInput> & TaskVersionInput;
 
 export interface TaskMutationOptions extends IdempotentRequestOptions {
-  /** Camel-case convenience; serialized as `base_version`. */
-  baseVersion?: number;
+  /**
+   * Revision the caller edited, serialized as `base_version`. The API rejects
+   * task mutations without it, so it is required rather than optional.
+   */
+  baseVersion: number;
 }
 
 export interface Timer {
@@ -445,6 +454,8 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
   reauth_required:
     "보안을 위해 로그아웃한 뒤 다시 로그인하고 계정 삭제를 다시 시도해 주세요.",
   forbidden: "이 작업을 수행할 권한이 없습니다.",
+  consent_required:
+    "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.",
   origin_not_allowed: "현재 접속 주소에서는 요청할 수 없습니다.",
   not_found: "요청한 정보를 찾을 수 없습니다.",
   conflict:
@@ -491,6 +502,51 @@ function apiErrorMessage(status: number, code: string | undefined): string {
 }
 
 const apiErrorServerMessages = new WeakMap<object, string>();
+
+const CAPABILITY_CACHE_MS = 60_000;
+let capabilityCache: { value: ApiCapabilities; loadedAt: number } | null = null;
+let capabilityFlight: Promise<ApiCapabilities> | null = null;
+
+/** Lets one caller stop waiting without cancelling a shared request. */
+function abandonOnAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new ApiRequestAbortedError(signal.reason));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new ApiRequestAbortedError(signal.reason));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+}
+
+type ConsentRequiredListener = (ownerId: string) => void;
+const consentRequiredListeners = new Set<ConsentRequiredListener>();
+
+/**
+ * Subscribes to signed-in requests that the API refused with
+ * `403 consent_required`. The server gates every data route on the current
+ * legal version, so a version published while the app is open surfaces here
+ * instead of as a generic "no permission" error. Returns an unsubscribe.
+ */
+export function onConsentRequired(
+  listener: ConsentRequiredListener,
+): () => void {
+  consentRequiredListeners.add(listener);
+  return () => {
+    consentRequiredListeners.delete(listener);
+  };
+}
+
+function notifyConsentRequired(ownerId: string): void {
+  for (const listener of [...consentRequiredListeners]) {
+    try {
+      listener(ownerId);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -750,7 +806,7 @@ function advanceTaskPagination(
 function isoDateInTimeZone(value: string, timezone: string): string | null {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = dateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
     month: "2-digit",
@@ -777,6 +833,13 @@ async function legacyTasksForDate(
     useOffset: true,
     seenCursors: new Set(),
   };
+  // One budget for the whole scan, like allTasks: a fresh timeout per page
+  // would let a large account keep this fallback running for minutes.
+  const pageOptions = {
+    ...options,
+    deadline: options.deadline
+      ?? Date.now() + (options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS),
+  };
 
   for (;;) {
     const pagination: string = traversal.cursor === null
@@ -785,7 +848,7 @@ async function legacyTasksForDate(
     const response: TaskPage = await request<TaskPage>(
       `/tasks?limit=${pageSize}&${pagination}`,
       {},
-      options,
+      pageOptions,
       decodeTaskPage,
     );
     for (const task of response.tasks) {
@@ -864,7 +927,7 @@ const supportedProfileLocales = new Set<SupportedLocale>([
 
 function isValidTimeZone(timezone: string): boolean {
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+    dateTimeFormat("en-US", { timeZone: timezone }).format();
     return true;
   } catch {
     return false;
@@ -2066,6 +2129,25 @@ async function clearTerminalProfileSession(
   }
 }
 
+/**
+ * `401 reauth_required` means "sign in again recently", not "token expired".
+ * Refreshing cannot satisfy it, so the caller should see it unchanged.
+ */
+async function isReauthRequired(
+  response: Response,
+  scope: RequestScope,
+): Promise<boolean> {
+  const text = await awaitWithinRequestScope(response.clone().text(), scope);
+  try {
+    const body = JSON.parse(text) as unknown;
+    return isObject(body)
+      && isObject(body.error)
+      && body.error.code === "reauth_required";
+  } catch {
+    return false;
+  }
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -2081,7 +2163,7 @@ async function request<T>(
     ensureExpectedSession(session, options);
     let response = await send(path, session, requestInit, scope);
 
-    if (response.status === 401) {
+    if (response.status === 401 && !await isReauthRequired(response, scope)) {
       const replacement = await sessionAfterUnauthorized(session, scope);
       ensureRequestActive(scope);
       const current =
@@ -2127,7 +2209,20 @@ async function request<T>(
       await clearTerminalProfileSession(session, scope);
     }
 
-    return await parseResponse<T>(response, decoder);
+    try {
+      return await parseResponse<T>(response, decoder);
+    } catch (error) {
+      const ownerId = session.user?.id;
+      if (
+        error instanceof ApiError
+        && error.code === "consent_required"
+        && ownerId
+        && options.reportConsentRequired !== false
+      ) {
+        notifyConsentRequired(ownerId);
+      }
+      throw error;
+    }
   } catch (error) {
     throw requestFailure(error, scope);
   } finally {
@@ -2258,21 +2353,23 @@ function idempotentRequest(
   };
 }
 
+/** Fails before sending when a task mutation has no usable base version. */
+function requiredBaseVersion(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError("baseVersion must be a non-negative integer");
+  }
+  return value;
+}
+
 function taskMutationBody(
   data: TaskPatch,
   options: TaskMutationOptions,
 ): TaskPatch {
-  if (
-    data.base_version !== undefined
-    && options.baseVersion !== undefined
-    && data.base_version !== options.baseVersion
-  ) {
+  const baseVersion = requiredBaseVersion(options.baseVersion);
+  if (data.base_version !== undefined && data.base_version !== baseVersion) {
     throw new RangeError("base_version and baseVersion must match");
   }
-  const baseVersion = data.base_version ?? options.baseVersion;
-  return baseVersion === undefined
-    ? data
-    : { ...data, base_version: baseVersion };
+  return { ...data, base_version: baseVersion };
 }
 
 function mutationHeaders(options: IdempotentRequestOptions): HeadersInit {
@@ -2485,10 +2582,14 @@ export const api = {
         || firstError === null
         || !("retryable" in firstError)
         || firstError.retryable !== true
+        // An immediate replay ignores Retry-After and is rate-limited again.
+        || firstError instanceof ApiRateLimitError
       ) {
         throw firstError;
       }
 
+      // The deletion RPC treats an already-deleted account as success, so a
+      // replay after a lost response is safe.
       await request<void>(
         "/auth/me",
         { method: "DELETE" },
@@ -2615,6 +2716,31 @@ export const api = {
       options,
       decodeApiCapabilities,
     ),
+  /**
+   * Capabilities change only on deploy. Views that ask on every navigation
+   * reuse a reading for a minute instead of calling /health each time.
+   */
+  async cachedCapabilities(options: ApiRequestOptions = {}) {
+    if (
+      capabilityCache
+      && Date.now() - capabilityCache.loadedAt <= CAPABILITY_CACHE_MS
+    ) {
+      return capabilityCache.value;
+    }
+    // Concurrent callers share one request; an aborting caller only stops
+    // waiting for it.
+    capabilityFlight ??= api.capabilities({
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    })
+      .then((value) => {
+        capabilityCache = { value, loadedAt: Date.now() };
+        return value;
+      })
+      .finally(() => {
+        capabilityFlight = null;
+      });
+    return abandonOnAbort(capabilityFlight, options.signal ?? undefined);
+  },
 
   roadmap: (projectId: string, options: ApiRequestOptions = {}) =>
     request<RoadmapSnapshot>(
@@ -2796,38 +2922,36 @@ export const api = {
       body: JSON.stringify(data),
     }, write.options, decodeTask);
   },
-  updateTask: (
+  updateTask: async (
     id: string,
     data: TaskPatch,
-    options: TaskMutationOptions = {},
+    options: TaskMutationOptions,
   ) =>
     request<Task>(`/tasks/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: mutationHeaders(options),
       body: JSON.stringify(taskMutationBody(data, options)),
     }, options, decodeTask),
-  deleteTask: (id: string, options: TaskMutationOptions = {}) => {
-    const query = options.baseVersion === undefined
-      ? ""
-      : `?base_version=${encodeURIComponent(options.baseVersion)}`;
+  deleteTask: async (id: string, options: TaskMutationOptions) => {
+    const query = `?base_version=${
+      encodeURIComponent(requiredBaseVersion(options.baseVersion))
+    }`;
     return request<void>(`/tasks/${encodeURIComponent(id)}${query}`, {
       method: "DELETE",
       headers: mutationHeaders(options),
     }, options);
   },
-  complete: (
+  complete: async (
     id: string,
     completed: boolean,
-    options: TaskMutationOptions = {},
+    options: TaskMutationOptions,
   ) =>
     request<Task>(`/tasks/${encodeURIComponent(id)}/completion`, {
       method: "POST",
       headers: mutationHeaders(options),
       body: JSON.stringify({
         completed,
-        ...(options.baseVersion === undefined
-          ? {}
-          : { base_version: options.baseVersion }),
+        base_version: requiredBaseVersion(options.baseVersion),
       }),
     }, options, decodeTask),
 

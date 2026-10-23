@@ -17,6 +17,7 @@ import {
   useI18n,
 } from "../i18n";
 import type { SupportedLocale } from "../locales/types";
+import { dateTimeFormat } from "../intlCache.js";
 
 const ACCOUNT_TIMEZONE_EDITOR_ID = "account-timezone-editor";
 const ACCOUNT_TIMEZONE_HELP_ID = "account-timezone-help";
@@ -66,7 +67,7 @@ function timeZonePart(
   date: Date,
   timeZoneName: "longGeneric" | "longOffset",
 ) {
-  return new Intl.DateTimeFormat(intlLocale(), {
+  return dateTimeFormat(intlLocale(), {
     timeZone,
     timeZoneName,
   }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value;

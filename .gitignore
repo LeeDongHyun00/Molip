@@ -50,4 +50,10 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
-/experiments/gemini-roadmap-eval/results/
+# Roadmap eval runs: raw per-case model output and run.json stay local;
+# only the per-run summaries (report*.md, scores*.json, manual-review*.md) are versioned.
+/experiments/*-roadmap-eval/results/**
+!/experiments/*-roadmap-eval/results/*/
+!/experiments/*-roadmap-eval/results/*/report*.md
+!/experiments/*-roadmap-eval/results/*/scores*.json
+!/experiments/*-roadmap-eval/results/*/manual-review*.md

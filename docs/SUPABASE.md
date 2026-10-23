@@ -361,15 +361,17 @@ Dashboard secret으로만 관리합니다.
 자르므로 할 일 제목이나 메모 같은 사용자 내용은 전송되지 않습니다. 세션당 전송
 상한과 중복 억제 창이 있어 오류 루프가 사용자 네트워크를 소모하지 않습니다.
 
-새 host를 쓰려면 `vercel.json`의 `Content-Security-Policy-Report-Only`
-`connect-src`에 그 origin을 함께 추가합니다.
+`vercel.json`의 `Content-Security-Policy`는 강제 적용됩니다. 새 리포트 host를
+쓰려면 그 origin을 `connect-src`에 먼저 추가해야 하며, 추가하지 않으면 브라우저가
+전송을 차단합니다.
 
 `[functions.api] verify_jwt=false`는 보호 API를 익명 공개한다는 뜻이 아닙니다.
 Edge gateway의 legacy JWT verifier 대신 함수가 모든 보호 경로에서 다음
 절차를 수행합니다.
 
 1. `Authorization: Bearer <JWT>`를 읽습니다.
-2. `auth.getClaims(token)`으로 JWT claims를 검증하고 `sub`를 확인합니다.
+2. `auth.getClaims(token)`으로 JWT claims를 검증하고 `sub`, 그리고 `role`과
+   `aud`가 모두 `authenticated`인지 확인합니다.
 3. `app_metadata.provider=google`이고 `providers=[google]`인 Google-only
    identity인지 확인하며 기존 email 또는 혼합 provider 세션은 401로 폐기합니다.
 4. 같은 caller JWT를 가진 Supabase client로 RPC와 query를 실행합니다.

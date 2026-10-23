@@ -13,6 +13,9 @@ import {
   type SupportedLocale,
 } from "./i18n";
 import { legalMessages } from "./locales/legal";
+// Legal-only styles ship with this page. The prerender step links the same
+// stylesheet so the static legal HTML is styled before any script runs.
+import "./legal.css";
 import {
   currentLegalVersion,
   resolveLegalPage,

@@ -264,6 +264,18 @@ async function authenticate(request: Request): Promise<AuthContext> {
   if (typeof subject !== "string" || !AUTH_USER_ID_PATTERN.test(subject)) {
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
+  // Only signed-in user access tokens may reach product routes. Supabase
+  // issues them with role and audience "authenticated".
+  const audience = data.claims.aud;
+  if (
+    data.claims.role !== "authenticated" ||
+    (
+      audience !== "authenticated" &&
+      !(Array.isArray(audience) && audience.includes("authenticated"))
+    )
+  ) {
+    throw new ApiError(401, "unauthorized", "Authentication required");
+  }
   requireGoogleOnlyAuthProvider(data.claims);
   if (Object.prototype.hasOwnProperty.call(data.claims, "client_id")) {
     throw new ApiError(401, "unauthorized", "Authentication required");

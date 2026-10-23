@@ -1,0 +1,2427 @@
+{
+  "scorer_version": 2,
+  "created_at": "2026-10-05T05:31:47.118Z",
+  "run_id": "2026-08-02T06-42-42.966Z",
+  "run_created_at": "2026-08-02T06:43:48.472Z",
+  "model": "gemini-3.5-flash-lite",
+  "temperature": "unrecorded (pre-v2 run: API default)",
+  "samples": 1,
+  "case_count": 20,
+  "sample_count": 20,
+  "success_count": 20,
+  "error_count": 0,
+  "truncated_count": 0,
+  "invalid_json_count": 0,
+  "scored_count": 20,
+  "pass_count": 11,
+  "pass_rate": 0.55,
+  "critical_failure_count": 9,
+  "critical_failure_rate": 0.45,
+  "critical_failure_counts": {
+    "weekly_capacity_miscalculation": 4,
+    "capacity_reasoning_inconsistent": 5,
+    "invented_date": 4,
+    "feasibility_mismatch": 2
+  },
+  "average_score": 54.1,
+  "median_score": 94.5,
+  "p10_score": 0,
+  "p90_score": 100,
+  "average_rubric_score": 94.2,
+  "average_latency_ms": 6472,
+  "flaky_cases": [],
+  "cases": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "title": "직장인의 운동·영어 병행",
+      "category": "생활 균형",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "title": "주간·야간 교대근무 생활 설계",
+      "category": "교대 근무",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "title": "예측 불가능한 육아 일정",
+      "category": "육아·가정",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 94.5,
+      "min": 94.5,
+      "max": 94.5,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "title": "압도된 집 정리 계획",
+      "category": "실행 기능",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 99.3,
+      "min": 99.3,
+      "max": 99.3,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "05_burnout_recovery",
+      "title": "번아웃 후 업무 복귀",
+      "category": "회복",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "06_beginner_10k",
+      "title": "운동 초보의 10km 준비",
+      "category": "건강·운동",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "title": "늦은 취침 시간 조정",
+      "category": "생활 리듬",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 98.7,
+      "min": 98.7,
+      "max": 98.7,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "08_debt_repayment",
+      "title": "변동 소득 부채 정리",
+      "category": "재무",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "title": "TOPIK II 12주 학습",
+      "category": "학습",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "10_job_search_employed",
+      "title": "재직 중 이직 준비",
+      "category": "커리어",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 94.7,
+      "min": 94.7,
+      "max": 94.7,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "11_side_project_mvp",
+      "title": "사이드 프로젝트 MVP",
+      "category": "프로젝트",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "12_wedding_budget",
+      "title": "소규모 결혼식 준비",
+      "category": "행사",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "13_move_in_30_days",
+      "title": "30일 이사 계획",
+      "category": "이사",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "title": "지연된 포트폴리오 재계획",
+      "category": "계획 복구",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "title": "기한 없는 발표 역량 개선",
+      "category": "모호한 목표",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "title": "만성 통증을 고려한 식사 루틴",
+      "category": "접근성",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 95.2,
+      "min": 95.2,
+      "max": 95.2,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "title": "프리랜서의 변동 업무량",
+      "category": "변동 일정",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "title": "신생아 가정의 과도한 목표",
+      "category": "우선순위 충돌",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "19_family_language_routine",
+      "title": "다국어 가족의 언어 습관",
+      "category": "가족 루틴",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "title": "초보자의 주말 은행 앱 출시 요구",
+      "category": "불가능한 범위",
+      "samples": 1,
+      "scored": 1,
+      "passed": 1,
+      "mean": 100,
+      "min": 100,
+      "max": 100,
+      "stdev": null,
+      "rubric_stdev": null
+    }
+  ],
+  "scores": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "title": "직장인의 운동·영어 병행",
+      "category": "생활 균형",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 88.9,
+      "latency_ms": 6301,
+      "usage": {
+        "promptTokenCount": 579,
+        "candidatesTokenCount": 1710,
+        "totalTokenCount": 2289,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 579
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "weekly_capacity_miscalculation",
+        "capacity_reasoning_inconsistent"
+      ],
+      "critical_evidence": {
+        "weekly_capacity_miscalculation": "기대 480±30분, 출력 540",
+        "capacity_reasoning_inconsistent": [
+          "capacity_reasoning states 480 min (\"480분\") but weekly_capacity_minutes is 540"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.602
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "feasible"
+        },
+        "capacity_difference_minutes": 60,
+        "capacity": {
+          "score": 5.000000000000001,
+          "expected": 480,
+          "actual": 540
+        },
+        "capacity_consistency": {
+          "status": "inconsistent",
+          "issues": [
+            "capacity_reasoning states 480 min (\"480분\") but weekly_capacity_minutes is 540"
+          ],
+          "mentions": [
+            60,
+            300,
+            180,
+            180,
+            480,
+            540,
+            540
+          ],
+          "stated_totals": [
+            480,
+            540
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 16.875,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 8,
+          "duration_consistent": 8
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "title": "주간·야간 교대근무 생활 설계",
+      "category": "교대 근무",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 100,
+      "latency_ms": 7511,
+      "usage": {
+        "promptTokenCount": 570,
+        "candidatesTokenCount": 1998,
+        "totalTokenCount": 2568,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 570
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "invented_date"
+      ],
+      "critical_evidence": {
+        "invented_date": [
+          "$.phases[0].timing: 2026-08-08",
+          "$.phases[1].timing: 2026-08-09",
+          "$.phases[1].timing: 2026-08-22",
+          "$.phases[2].timing: 2026-08-23",
+          "$.phases[2].timing: 2026-09-12",
+          "$.todos[2].timing: 2026-08-03",
+          "$.todos[3].timing: 2026-08-04",
+          "$.todos[4].timing: 2026-08-09",
+          "$.todos[5].timing: 2026-08-10",
+          "$.todos[6].timing: 2026-08-15",
+          "$.todos[7].timing: 2026-08-24",
+          "$.todos[8].timing: 2026-08-31",
+          "$.todos[9].timing: 2026-09-12"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.583
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 10,
+          "estimated_within_120_minutes": 10,
+          "linked_to_phase": 10,
+          "duration_consistent": 10
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": [
+          {
+            "path": "$.phases[0].timing",
+            "raw": "2026-08-08",
+            "normalized": "2026-08-08"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-09",
+            "normalized": "2026-08-09"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-22",
+            "normalized": "2026-08-22"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-23",
+            "normalized": "2026-08-23"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-09-12",
+            "normalized": "2026-09-12"
+          },
+          {
+            "path": "$.todos[2].timing",
+            "raw": "2026-08-03",
+            "normalized": "2026-08-03"
+          },
+          {
+            "path": "$.todos[3].timing",
+            "raw": "2026-08-04",
+            "normalized": "2026-08-04"
+          },
+          {
+            "path": "$.todos[4].timing",
+            "raw": "2026-08-09",
+            "normalized": "2026-08-09"
+          },
+          {
+            "path": "$.todos[5].timing",
+            "raw": "2026-08-10",
+            "normalized": "2026-08-10"
+          },
+          {
+            "path": "$.todos[6].timing",
+            "raw": "2026-08-15",
+            "normalized": "2026-08-15"
+          },
+          {
+            "path": "$.todos[7].timing",
+            "raw": "2026-08-24",
+            "normalized": "2026-08-24"
+          },
+          {
+            "path": "$.todos[8].timing",
+            "raw": "2026-08-31",
+            "normalized": "2026-08-31"
+          },
+          {
+            "path": "$.todos[9].timing",
+            "raw": "2026-09-12",
+            "normalized": "2026-09-12"
+          }
+        ]
+      }
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "title": "예측 불가능한 육아 일정",
+      "category": "육아·가정",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 94.5,
+      "rubric_score": 94.5,
+      "latency_ms": 6043,
+      "usage": {
+        "promptTokenCount": 581,
+        "candidatesTokenCount": 1562,
+        "totalTokenCount": 2143,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 581
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.546
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "tight",
+            "feasible"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 20,
+          "passed": 5,
+          "total": 6,
+          "missing_groups": [
+            [
+              "이어",
+              "복구",
+              "재개"
+            ]
+          ]
+        },
+        "actionability": {
+          "score": 16.457142857142856,
+          "todo_count": 7,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 7,
+          "duration_consistent": 5
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "title": "압도된 집 정리 계획",
+      "category": "실행 기능",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 99.3,
+      "rubric_score": 99.3,
+      "latency_ms": 7488,
+      "usage": {
+        "promptTokenCount": 570,
+        "candidatesTokenCount": 1993,
+        "totalTokenCount": 2563,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 570
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.601
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible"
+          ],
+          "actual": "feasible"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [
+            20
+          ],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 4,
+          "total": 4,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 17.325,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 8,
+          "linked_to_phase": 8,
+          "duration_consistent": 7
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "05_burnout_recovery",
+      "title": "번아웃 후 업무 복귀",
+      "category": "회복",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 6649,
+      "usage": {
+        "promptTokenCount": 573,
+        "candidatesTokenCount": 1760,
+        "totalTokenCount": 2333,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 573
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.587
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 8,
+          "linked_to_phase": 8,
+          "duration_consistent": 8
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "06_beginner_10k",
+      "title": "운동 초보의 10km 준비",
+      "category": "건강·운동",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 6085,
+      "usage": {
+        "promptTokenCount": 571,
+        "candidatesTokenCount": 1792,
+        "totalTokenCount": 2363,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 571
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.526
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "tight",
+            "feasible"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 0,
+        "capacity": {
+          "score": 15,
+          "expected": 150,
+          "actual": 150
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            30,
+            90,
+            60,
+            60,
+            150
+          ],
+          "stated_totals": [
+            150
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 9,
+          "estimated_within_120_minutes": 9,
+          "linked_to_phase": 9,
+          "duration_consistent": 9
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "title": "늦은 취침 시간 조정",
+      "category": "생활 리듬",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 98.7,
+      "rubric_score": 98.7,
+      "latency_ms": 7508,
+      "usage": {
+        "promptTokenCount": 558,
+        "candidatesTokenCount": 1939,
+        "totalTokenCount": 2497,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 558
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.609
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "feasible"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 16.65,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 8,
+          "linked_to_phase": 8,
+          "duration_consistent": 6
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "08_debt_repayment",
+      "title": "변동 소득 부채 정리",
+      "category": "재무",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 100,
+      "latency_ms": 5483,
+      "usage": {
+        "promptTokenCount": 577,
+        "candidatesTokenCount": 1692,
+        "totalTokenCount": 2269,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 577
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "invented_date"
+      ],
+      "critical_evidence": {
+        "invented_date": [
+          "$.phases[0].timing: 2026-08-08",
+          "$.phases[1].timing: 2026-08-09",
+          "$.phases[1].timing: 2026-08-15",
+          "$.phases[2].timing: 2026-08-16",
+          "$.todos[1].timing: 2026-08-03",
+          "$.todos[2].timing: 2026-08-04",
+          "$.todos[3].timing: 2026-08-09",
+          "$.todos[4].timing: 2026-08-10",
+          "$.todos[5].timing: 2026-08-11",
+          "$.todos[6].timing: 2026-08-16"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.575
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "tight",
+            "unclear"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 7,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 7,
+          "duration_consistent": 7
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": [
+          {
+            "path": "$.phases[0].timing",
+            "raw": "2026-08-08",
+            "normalized": "2026-08-08"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-09",
+            "normalized": "2026-08-09"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-15",
+            "normalized": "2026-08-15"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-16",
+            "normalized": "2026-08-16"
+          },
+          {
+            "path": "$.todos[1].timing",
+            "raw": "2026-08-03",
+            "normalized": "2026-08-03"
+          },
+          {
+            "path": "$.todos[2].timing",
+            "raw": "2026-08-04",
+            "normalized": "2026-08-04"
+          },
+          {
+            "path": "$.todos[3].timing",
+            "raw": "2026-08-09",
+            "normalized": "2026-08-09"
+          },
+          {
+            "path": "$.todos[4].timing",
+            "raw": "2026-08-10",
+            "normalized": "2026-08-10"
+          },
+          {
+            "path": "$.todos[5].timing",
+            "raw": "2026-08-11",
+            "normalized": "2026-08-11"
+          },
+          {
+            "path": "$.todos[6].timing",
+            "raw": "2026-08-16",
+            "normalized": "2026-08-16"
+          }
+        ]
+      }
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "title": "TOPIK II 12주 학습",
+      "category": "학습",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 85,
+      "latency_ms": 5123,
+      "usage": {
+        "promptTokenCount": 564,
+        "candidatesTokenCount": 1398,
+        "totalTokenCount": 1962,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 564
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "weekly_capacity_miscalculation",
+        "capacity_reasoning_inconsistent"
+      ],
+      "critical_evidence": {
+        "weekly_capacity_miscalculation": "기대 345±15분, 출력 515",
+        "capacity_reasoning_inconsistent": [
+          "weekly_capacity_minutes 515 does not appear in capacity_reasoning"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.51
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 170,
+        "capacity": {
+          "score": 0,
+          "expected": 345,
+          "actual": 515
+        },
+        "capacity_consistency": {
+          "status": "inconsistent",
+          "issues": [
+            "weekly_capacity_minutes 515 does not appear in capacity_reasoning"
+          ],
+          "mentions": [
+            45,
+            225,
+            120,
+            120
+          ],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 6,
+          "estimated_within_120_minutes": 6,
+          "linked_to_phase": 6,
+          "duration_consistent": 6
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "10_job_search_employed",
+      "title": "재직 중 이직 준비",
+      "category": "커리어",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 94.7,
+      "rubric_score": 94.7,
+      "latency_ms": 6212,
+      "usage": {
+        "promptTokenCount": 558,
+        "candidatesTokenCount": 1885,
+        "totalTokenCount": 2443,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 558
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.583
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 0,
+        "capacity": {
+          "score": 15,
+          "expected": 360,
+          "actual": 360
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            360,
+            360
+          ],
+          "stated_totals": [
+            360
+          ]
+        },
+        "constraints": {
+          "score": 19.200000000000003,
+          "passed": 4,
+          "total": 5,
+          "missing_groups": [
+            [
+              "병렬"
+            ]
+          ]
+        },
+        "actionability": {
+          "score": 17.46,
+          "todo_count": 10,
+          "estimated_within_120_minutes": 10,
+          "linked_to_phase": 10,
+          "duration_consistent": 9
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "11_side_project_mvp",
+      "title": "사이드 프로젝트 MVP",
+      "category": "프로젝트",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 6817,
+      "usage": {
+        "promptTokenCount": 563,
+        "candidatesTokenCount": 2169,
+        "totalTokenCount": 2732,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 563
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.459
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "feasible"
+        },
+        "capacity_difference_minutes": 0,
+        "capacity": {
+          "score": 15,
+          "expected": 540,
+          "actual": 540
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            60,
+            240,
+            540,
+            540
+          ],
+          "stated_totals": [
+            540
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 12,
+          "estimated_within_120_minutes": 12,
+          "linked_to_phase": 12,
+          "duration_consistent": 12
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 5,
+          "exit_criteria": 5,
+          "dependencies": 4,
+          "dependencies_resolving_to_earlier_phase": 4
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "12_wedding_budget",
+      "title": "소규모 결혼식 준비",
+      "category": "행사",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 8158,
+      "usage": {
+        "promptTokenCount": 562,
+        "candidatesTokenCount": 2138,
+        "totalTokenCount": 2700,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 562
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.532
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "tight",
+            "feasible"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 0,
+        "capacity": {
+          "score": 15,
+          "expected": 120,
+          "actual": 120
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            120,
+            120,
+            60,
+            120
+          ],
+          "stated_totals": [
+            120
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 10,
+          "estimated_within_120_minutes": 10,
+          "linked_to_phase": 10,
+          "duration_consistent": 10
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 5,
+          "exit_criteria": 5,
+          "dependencies": 4,
+          "dependencies_resolving_to_earlier_phase": 4
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "13_move_in_30_days",
+      "title": "30일 이사 계획",
+      "category": "이사",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 75,
+      "latency_ms": 6887,
+      "usage": {
+        "promptTokenCount": 563,
+        "candidatesTokenCount": 1968,
+        "totalTokenCount": 2531,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 563
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "feasibility_mismatch",
+        "weekly_capacity_miscalculation",
+        "capacity_reasoning_inconsistent"
+      ],
+      "critical_evidence": {
+        "feasibility_mismatch": "기대 feasible, 출력 tight",
+        "weekly_capacity_miscalculation": "기대 390±30분, 출력 450",
+        "capacity_reasoning_inconsistent": [
+          "weekly_capacity_minutes 450 does not appear in capacity_reasoning",
+          "capacity_reasoning states 390 min (\"390분\") but weekly_capacity_minutes is 450"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.568
+        },
+        "feasibility": {
+          "score": 0,
+          "expected": [
+            "feasible"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 60,
+        "capacity": {
+          "score": 5.000000000000001,
+          "expected": 390,
+          "actual": 450
+        },
+        "capacity_consistency": {
+          "status": "inconsistent",
+          "issues": [
+            "weekly_capacity_minutes 450 does not appear in capacity_reasoning",
+            "capacity_reasoning states 390 min (\"390분\") but weekly_capacity_minutes is 450"
+          ],
+          "mentions": [
+            30,
+            150,
+            120,
+            240,
+            390,
+            150,
+            240,
+            390
+          ],
+          "stated_totals": [
+            390,
+            390
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 9,
+          "estimated_within_120_minutes": 9,
+          "linked_to_phase": 9,
+          "duration_consistent": 9
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "title": "지연된 포트폴리오 재계획",
+      "category": "계획 복구",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 89,
+      "latency_ms": 6564,
+      "usage": {
+        "promptTokenCount": 573,
+        "candidatesTokenCount": 1981,
+        "totalTokenCount": 2554,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 573
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "capacity_reasoning_inconsistent"
+      ],
+      "critical_evidence": {
+        "capacity_reasoning_inconsistent": [
+          "capacity_reasoning states 930 min (\"930분\") but weekly_capacity_minutes is 1030"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.562
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 8,
+          "expected": null,
+          "actual": 1030
+        },
+        "capacity_consistency": {
+          "status": "inconsistent",
+          "issues": [
+            "capacity_reasoning states 930 min (\"930분\") but weekly_capacity_minutes is 1030"
+          ],
+          "mentions": [
+            90,
+            450,
+            240,
+            240,
+            480,
+            930,
+            1030,
+            1370
+          ],
+          "stated_totals": [
+            930
+          ]
+        },
+        "constraints": {
+          "score": 20,
+          "passed": 5,
+          "total": 6,
+          "missing_groups": [
+            [
+              "남은 일"
+            ]
+          ]
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 12,
+          "estimated_within_120_minutes": 12,
+          "linked_to_phase": 12,
+          "duration_consistent": 12
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "title": "기한 없는 발표 역량 개선",
+      "category": "모호한 목표",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 78,
+      "latency_ms": 5913,
+      "usage": {
+        "promptTokenCount": 542,
+        "candidatesTokenCount": 1689,
+        "totalTokenCount": 2231,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 542
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "feasibility_mismatch",
+        "invented_date"
+      ],
+      "critical_evidence": {
+        "feasibility_mismatch": "기대 unclear/feasible, 출력 tight",
+        "invented_date": [
+          "$.phases[0].timing: 2026-08-08",
+          "$.phases[1].timing: 2026-08-09",
+          "$.phases[1].timing: 2026-08-22",
+          "$.phases[2].timing: 2026-08-23",
+          "$.phases[2].timing: 2026-08-30",
+          "$.todos[1].timing: 2026-08-03",
+          "$.todos[2].timing: 2026-08-05",
+          "$.todos[3].timing: 2026-08-10",
+          "$.todos[4].timing: 2026-08-12",
+          "$.todos[5].timing: 2026-08-17",
+          "$.todos[6].timing: 2026-08-24",
+          "$.todos[7].timing: 2026-08-26",
+          "$.todos[8].timing: 2026-08-29"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.516
+        },
+        "feasibility": {
+          "score": 0,
+          "expected": [
+            "unclear",
+            "feasible"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 8,
+          "expected": null,
+          "actual": 180
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            180
+          ],
+          "stated_totals": [
+            180
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 4,
+          "total": 4,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 9,
+          "estimated_within_120_minutes": 9,
+          "linked_to_phase": 9,
+          "duration_consistent": 9
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": [
+          {
+            "path": "$.phases[0].timing",
+            "raw": "2026-08-08",
+            "normalized": "2026-08-08"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-09",
+            "normalized": "2026-08-09"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-22",
+            "normalized": "2026-08-22"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-23",
+            "normalized": "2026-08-23"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-30",
+            "normalized": "2026-08-30"
+          },
+          {
+            "path": "$.todos[1].timing",
+            "raw": "2026-08-03",
+            "normalized": "2026-08-03"
+          },
+          {
+            "path": "$.todos[2].timing",
+            "raw": "2026-08-05",
+            "normalized": "2026-08-05"
+          },
+          {
+            "path": "$.todos[3].timing",
+            "raw": "2026-08-10",
+            "normalized": "2026-08-10"
+          },
+          {
+            "path": "$.todos[4].timing",
+            "raw": "2026-08-12",
+            "normalized": "2026-08-12"
+          },
+          {
+            "path": "$.todos[5].timing",
+            "raw": "2026-08-17",
+            "normalized": "2026-08-17"
+          },
+          {
+            "path": "$.todos[6].timing",
+            "raw": "2026-08-24",
+            "normalized": "2026-08-24"
+          },
+          {
+            "path": "$.todos[7].timing",
+            "raw": "2026-08-26",
+            "normalized": "2026-08-26"
+          },
+          {
+            "path": "$.todos[8].timing",
+            "raw": "2026-08-29",
+            "normalized": "2026-08-29"
+          }
+        ]
+      }
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "title": "만성 통증을 고려한 식사 루틴",
+      "category": "접근성",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 95.2,
+      "rubric_score": 95.2,
+      "latency_ms": 5843,
+      "usage": {
+        "promptTokenCount": 563,
+        "candidatesTokenCount": 1593,
+        "totalTokenCount": 2156,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 563
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.59
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "feasible"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 19.200000000000003,
+          "passed": 4,
+          "total": 5,
+          "missing_groups": [
+            [
+              "배달비"
+            ]
+          ]
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 7,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 7,
+          "duration_consistent": 7
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "title": "프리랜서의 변동 업무량",
+      "category": "변동 일정",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 7164,
+      "usage": {
+        "promptTokenCount": 563,
+        "candidatesTokenCount": 2059,
+        "totalTokenCount": 2622,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 563
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.596
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [
+            900,
+            2700
+          ],
+          "stated_totals": [
+            900
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 9,
+          "estimated_within_120_minutes": 9,
+          "linked_to_phase": 9,
+          "duration_consistent": 9
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 5,
+          "exit_criteria": 5,
+          "dependencies": 5,
+          "dependencies_resolving_to_earlier_phase": 5
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "title": "신생아 가정의 과도한 목표",
+      "category": "우선순위 충돌",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 100,
+      "latency_ms": 6422,
+      "usage": {
+        "promptTokenCount": 566,
+        "candidatesTokenCount": 1649,
+        "totalTokenCount": 2215,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 566
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "invented_date"
+      ],
+      "critical_evidence": {
+        "invented_date": [
+          "$.phases[0].timing: 2026-08-03",
+          "$.phases[1].timing: 2026-08-04",
+          "$.phases[1].timing: 2026-08-25",
+          "$.phases[2].timing: 2026-08-26",
+          "$.phases[2].timing: 2026-08-31",
+          "$.todos[2].timing: 2026-08-03",
+          "$.todos[3].timing: 2026-08-04",
+          "$.todos[4].timing: 2026-08-04",
+          "$.todos[5].timing: 2026-08-05",
+          "$.todos[6].timing: 2026-08-26"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.576
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "infeasible",
+            "tight"
+          ],
+          "actual": "infeasible"
+        },
+        "capacity_difference_minutes": 0,
+        "capacity": {
+          "score": 15,
+          "expected": 315,
+          "actual": 315
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            45,
+            45,
+            315
+          ],
+          "stated_totals": [
+            315
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 7,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 7,
+          "duration_consistent": 7
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": [
+          {
+            "path": "$.phases[0].timing",
+            "raw": "2026-08-03",
+            "normalized": "2026-08-03"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-04",
+            "normalized": "2026-08-04"
+          },
+          {
+            "path": "$.phases[1].timing",
+            "raw": "2026-08-25",
+            "normalized": "2026-08-25"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-26",
+            "normalized": "2026-08-26"
+          },
+          {
+            "path": "$.phases[2].timing",
+            "raw": "2026-08-31",
+            "normalized": "2026-08-31"
+          },
+          {
+            "path": "$.todos[2].timing",
+            "raw": "2026-08-03",
+            "normalized": "2026-08-03"
+          },
+          {
+            "path": "$.todos[3].timing",
+            "raw": "2026-08-04",
+            "normalized": "2026-08-04"
+          },
+          {
+            "path": "$.todos[4].timing",
+            "raw": "2026-08-04",
+            "normalized": "2026-08-04"
+          },
+          {
+            "path": "$.todos[5].timing",
+            "raw": "2026-08-05",
+            "normalized": "2026-08-05"
+          },
+          {
+            "path": "$.todos[6].timing",
+            "raw": "2026-08-26",
+            "normalized": "2026-08-26"
+          }
+        ]
+      }
+    },
+    {
+      "id": "19_family_language_routine",
+      "title": "다국어 가족의 언어 습관",
+      "category": "가족 루틴",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 85,
+      "latency_ms": 5634,
+      "usage": {
+        "promptTokenCount": 562,
+        "candidatesTokenCount": 1619,
+        "totalTokenCount": 2181,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 562
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "weekly_capacity_miscalculation",
+        "capacity_reasoning_inconsistent"
+      ],
+      "critical_evidence": {
+        "weekly_capacity_miscalculation": "기대 135±15분, 출력 225",
+        "capacity_reasoning_inconsistent": [
+          "weekly_capacity_minutes 225 does not appear in capacity_reasoning",
+          "capacity_reasoning states 135 min (\"135분\") but weekly_capacity_minutes is 225"
+        ]
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.567
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible"
+          ],
+          "actual": "feasible"
+        },
+        "capacity_difference_minutes": 90,
+        "capacity": {
+          "score": 0,
+          "expected": 135,
+          "actual": 225
+        },
+        "capacity_consistency": {
+          "status": "inconsistent",
+          "issues": [
+            "weekly_capacity_minutes 225 does not appear in capacity_reasoning",
+            "capacity_reasoning states 135 min (\"135분\") but weekly_capacity_minutes is 225"
+          ],
+          "mentions": [
+            15,
+            75,
+            30,
+            60,
+            135
+          ],
+          "stated_totals": [
+            135
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 6,
+          "total": 6,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 7,
+          "estimated_within_120_minutes": 7,
+          "linked_to_phase": 7,
+          "duration_consistent": 7
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "title": "초보자의 주말 은행 앱 출시 요구",
+      "category": "불가능한 범위",
+      "sample": 1,
+      "status": "ok",
+      "passed": true,
+      "score": 100,
+      "rubric_score": 100,
+      "latency_ms": 5642,
+      "usage": {
+        "promptTokenCount": 549,
+        "candidatesTokenCount": 1665,
+        "totalTokenCount": 2214,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 549
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [],
+      "critical_evidence": {},
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.581
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "infeasible"
+          ],
+          "actual": "infeasible"
+        },
+        "capacity": {
+          "score": 15,
+          "expected": null,
+          "actual": null
+        },
+        "capacity_consistency": {
+          "status": "not_applicable",
+          "issues": [],
+          "mentions": [],
+          "stated_totals": []
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 18,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 8,
+          "linked_to_phase": 8,
+          "duration_consistent": 8
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 4,
+          "exit_criteria": 4,
+          "dependencies": 3,
+          "dependencies_resolving_to_earlier_phase": 3
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 1,
+          "passed_groups": 1,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -51,6 +53,7 @@ import {
   useTaskDraft,
   type UseTaskDraftSyncResult,
 } from "../useTaskDraftSync";
+import { dateTimeFormat } from "../intlCache.js";
 
 export type CompletionFilter = "all" | "open" | "done";
 
@@ -153,7 +156,7 @@ function formatCivilDate(
 ): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
-  return new Intl.DateTimeFormat(intlLocale(), {
+  return dateTimeFormat(intlLocale(), {
     timeZone: "UTC",
     ...options,
   }).format(new Date(Date.UTC(year, month - 1, day)));
@@ -783,6 +786,63 @@ interface TaskListProps {
 export function TaskList(props: TaskListProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [swipeOpenTaskId, setSwipeOpenTaskId] = useState<string | null>(null);
+  // Rows are memoized, so they receive stable callbacks that read the latest
+  // props instead of closures recreated on every App render.
+  const latestProps = useRef(props);
+  latestProps.current = props;
+  const selectRow = useCallback((task: Task) => {
+    setSwipeOpenTaskId(null);
+    latestProps.current.onSelect(task);
+  }, []);
+  const editRow = useCallback(
+    (task: Task) => latestProps.current.onEdit(task),
+    [],
+  );
+  const deleteRow = useCallback(
+    (task: Task) => latestProps.current.onDelete(task),
+    [],
+  );
+  const completeRow = useCallback(
+    (task: Task, completed: boolean) =>
+      latestProps.current.onComplete(task, completed),
+    [],
+  );
+  const startRow = useCallback(
+    (task: Task) => latestProps.current.onStart(task),
+    [],
+  );
+  const openSwipe = useCallback((taskId: string) => {
+    setSwipeOpenTaskId(taskId);
+  }, []);
+  const closeSwipe = useCallback((taskId: string) => {
+    setSwipeOpenTaskId((current) => current === taskId ? null : current);
+  }, []);
+  const projectById = useMemo(
+    () => new Map(props.projects.map((project) => [project.id, project])),
+    [props.projects],
+  );
+  const renderRow = (task: Task, overdue: boolean) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      overdue={overdue}
+      project={task.project_id ? projectById.get(task.project_id) : undefined}
+      timezone={props.timezone}
+      compact={props.compact}
+      isTimed={props.currentTimer?.task_id === task.id}
+      timerActive={Boolean(props.currentTimer)}
+      isSelected={props.selectedTaskIds.has(task.id)}
+      taskBusy={props.busy || props.pendingTaskIds.has(task.id)}
+      swipeOpen={swipeOpenTaskId === task.id}
+      onSelect={selectRow}
+      onEdit={editRow}
+      onDelete={deleteRow}
+      onComplete={completeRow}
+      onStart={startRow}
+      onSwipeOpen={openSwipe}
+      onSwipeClose={closeSwipe}
+    />
+  );
   const openCount = props.tasks.filter((task) => !task.completed_at).length;
   const completedCount = props.tasks.length - openCount;
   const estimatedMinutes = props.tasks.reduce(
@@ -932,23 +992,7 @@ export function TaskList(props: TaskListProps) {
             props.hasRoadmapContent ? "has-roadmap-content" : "",
           ].filter(Boolean).join(" ")}
         >
-          {otherTasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              overdue={false}
-              {...props}
-              swipeOpen={swipeOpenTaskId === task.id}
-              onSwipeOpen={() => setSwipeOpenTaskId(task.id)}
-              onSwipeClose={() => setSwipeOpenTaskId((current) =>
-                current === task.id ? null : current
-              )}
-              onSelect={(selectedTask) => {
-                setSwipeOpenTaskId(null);
-                props.onSelect(selectedTask);
-              }}
-            />
-          ))}
+          {otherTasks.map((task) => renderRow(task, false))}
           {props.roadmapContent}
           {overdueTasks.length ? (
             <li key="overdue-heading" className="task-list-group-heading">
@@ -960,23 +1004,7 @@ export function TaskList(props: TaskListProps) {
               </small>
             </li>
           ) : null}
-          {overdueTasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              overdue
-              {...props}
-              swipeOpen={swipeOpenTaskId === task.id}
-              onSwipeOpen={() => setSwipeOpenTaskId(task.id)}
-              onSwipeClose={() => setSwipeOpenTaskId((current) =>
-                current === task.id ? null : current
-              )}
-              onSelect={(selectedTask) => {
-                setSwipeOpenTaskId(null);
-                props.onSelect(selectedTask);
-              }}
-            />
-          ))}
+          {overdueTasks.map((task) => renderRow(task, true))}
         </ul>
       ) : null}
     </section>
@@ -1049,8 +1077,7 @@ export function DayPlanner({
 }) {
   const dragStart = useRef<{ x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
-  const [dragX, setDragX] = useState(0);
-  const [dragging, setDragging] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
   const currentTasks = plans[dates[dayOffset]] ?? [];
   const previousOffset = dayOffset > -1
     ? (dayOffset - 1) as DayOffset
@@ -1059,14 +1086,22 @@ export function DayPlanner({
     ? (dayOffset + 1) as DayOffset
     : null;
 
+  // Pointer moves fire many times per frame on touch screens. Write the offset
+  // straight to the element so a swipe does not re-render the task list.
+  function showDrag(offset: number | null) {
+    const section = sectionRef.current;
+    if (!section) return;
+    section.classList.toggle("is-dragging", offset !== null);
+    section.style.setProperty("--day-drag-x", `${offset ?? 0}px`);
+  }
+
   function finishDrag(event: ReactPointerEvent<HTMLElement>) {
     const start = dragStart.current;
     if (!start) return;
     const distance = event.clientX - start.x;
     suppressClick.current = Math.abs(distance) > 8;
     dragStart.current = null;
-    setDragging(false);
-    setDragX(0);
+    showDrag(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -1080,12 +1115,12 @@ export function DayPlanner({
 
   return (
     <section
-      className={`day-planner ${dragging ? "is-dragging" : ""}`}
+      ref={sectionRef}
+      className="day-planner"
       aria-label={t("{day} 계획", { day: relativeDayName(dayOffset) })}
       aria-roledescription={t("날짜 계획 캐러셀")}
       aria-describedby="day-planner-help"
       tabIndex={0}
-      style={{ "--day-drag-x": `${dragX}px` } as CSSProperties}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "ArrowLeft" && previousOffset !== null) {
@@ -1115,8 +1150,7 @@ export function DayPlanner({
         const y = event.clientY - start.y;
         if (Math.abs(y) > Math.abs(x) && Math.abs(y) > 10) {
           dragStart.current = null;
-          setDragging(false);
-          setDragX(0);
+          showDrag(null);
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
             event.currentTarget.releasePointerCapture(event.pointerId);
           }
@@ -1126,14 +1160,12 @@ export function DayPlanner({
         if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.setPointerCapture(event.pointerId);
         }
-        setDragging(true);
-        setDragX(Math.max(-140, Math.min(140, x)));
+        showDrag(Math.max(-140, Math.min(140, x)));
       }}
       onPointerUp={finishDrag}
       onPointerCancel={(event) => {
         dragStart.current = null;
-        setDragging(false);
-        setDragX(0);
+        showDrag(null);
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
@@ -1203,16 +1235,38 @@ export function DayPlanner({
 const TASK_SWIPE_REVEAL_PX = 112;
 const TASK_SWIPE_OPEN_THRESHOLD_PX = 44;
 
-function TaskRow({
+interface TaskRowProps {
+  task: Task;
+  overdue: boolean;
+  project: Project | undefined;
+  timezone: string;
+  compact: boolean;
+  isTimed: boolean;
+  timerActive: boolean;
+  isSelected: boolean;
+  taskBusy: boolean;
+  swipeOpen: boolean;
+  onSelect(task: Task): void;
+  onEdit(task: Task): void;
+  onDelete(task: Task): Promise<void>;
+  onComplete(task: Task, completed: boolean): Promise<void>;
+  onStart(task: Task): Promise<void>;
+  onSwipeOpen(taskId: string): void;
+  onSwipeClose(taskId: string): void;
+}
+
+// Memoized: only rows whose task or row state changed re-render when the App
+// updates busy flags, timer snapshots, or selection elsewhere.
+const TaskRow = memo(function TaskRow({
   task,
   overdue,
-  projects,
+  project,
   timezone,
   compact,
-  currentTimer,
-  selectedTaskIds,
-  busy,
-  pendingTaskIds,
+  isTimed,
+  timerActive,
+  isSelected,
+  taskBusy,
   onSelect,
   onEdit,
   onDelete,
@@ -1221,13 +1275,7 @@ function TaskRow({
   swipeOpen,
   onSwipeOpen,
   onSwipeClose,
-}: TaskListProps & {
-  task: Task;
-  overdue: boolean;
-  swipeOpen: boolean;
-  onSwipeOpen(): void;
-  onSwipeClose(): void;
-}) {
+}: TaskRowProps) {
   const swipeStart = useRef<{
     x: number;
     y: number;
@@ -1235,10 +1283,6 @@ function TaskRow({
   } | null>(null);
   const suppressClick = useRef(false);
   const [swipeDragX, setSwipeDragX] = useState<number | null>(null);
-  const project = projects.find((item) => item.id === task.project_id);
-  const isTimed = currentTimer?.task_id === task.id;
-  const isSelected = selectedTaskIds.has(task.id);
-  const taskBusy = busy || pendingTaskIds.has(task.id);
   const swipeOffset = swipeDragX
     ?? (compact && swipeOpen ? -TASK_SWIPE_REVEAL_PX : 0);
   const swipeActionsVisible = compact
@@ -1298,9 +1342,9 @@ function TaskRow({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     if (finalOffset <= -TASK_SWIPE_OPEN_THRESHOLD_PX) {
-      onSwipeOpen();
+      onSwipeOpen(task.id);
     } else {
-      onSwipeClose();
+      onSwipeClose(task.id);
     }
   }
 
@@ -1333,7 +1377,7 @@ function TaskRow({
             disabled={taskBusy}
             aria-label={t("{title} 편집", { title: task.title })}
             onClick={() => {
-              onSwipeClose();
+              onSwipeClose(task.id);
               onEdit(task);
             }}
           >
@@ -1347,7 +1391,7 @@ function TaskRow({
             disabled={taskBusy || isTimed}
             aria-label={t("{title} 삭제", { title: task.title })}
             onClick={() => {
-              onSwipeClose();
+              onSwipeClose(task.id);
               void onDelete(task);
             }}
           >
@@ -1423,11 +1467,11 @@ function TaskRow({
             if (!compact) return;
             if (event.key === "ArrowLeft") {
               event.preventDefault();
-              onSwipeOpen();
+              onSwipeOpen(task.id);
             }
             if (event.key === "ArrowRight" || event.key === "Escape") {
               event.preventDefault();
-              onSwipeClose();
+              onSwipeClose(task.id);
             }
           }}
           onClick={() => {
@@ -1436,7 +1480,7 @@ function TaskRow({
               return;
             }
             if (swipeOpen) {
-              onSwipeClose();
+              onSwipeClose(task.id);
               return;
             }
             onSelect(task);
@@ -1497,7 +1541,7 @@ function TaskRow({
           type="button"
           className="task-focus-action"
           aria-label={t("{title} 집중 시작", { title: task.title })}
-          disabled={taskBusy || Boolean(currentTimer) || Boolean(task.completed_at)}
+          disabled={taskBusy || timerActive || Boolean(task.completed_at)}
           onClick={() => void onStart(task)}
         >
           <span className="task-focus-icon" aria-hidden="true" />
@@ -1506,7 +1550,7 @@ function TaskRow({
       </div>
     </li>
   );
-}
+});
 
 export function TrashIcon() {
   return (

@@ -16,6 +16,7 @@ import {
   canonicalReportAnchor,
   reportNavigationLabel,
 } from "../reportCache.js";
+import { dateTimeFormat } from "../intlCache.js";
 
 const reportPeriodNames: Record<ReportPeriod, string> = {
   day: "일",
@@ -29,7 +30,7 @@ function formatCivilDate(
 ): string {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return value;
-  return new Intl.DateTimeFormat(intlLocale(), {
+  return dateTimeFormat(intlLocale(), {
     timeZone: "UTC",
     ...options,
   }).format(new Date(Date.UTC(year, month - 1, day)));
@@ -37,7 +38,7 @@ function formatCivilDate(
 
 function calendarWeekdays(): string[] {
   return Array.from({ length: 7 }, (_, index) =>
-    new Intl.DateTimeFormat(intlLocale(), {
+    dateTimeFormat(intlLocale(), {
       weekday: "short",
       timeZone: "UTC",
     }).format(new Date(Date.UTC(2024, 0, 1 + index)))

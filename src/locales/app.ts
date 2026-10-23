@@ -104,6 +104,8 @@ export const appMessages: MessageSegment = {
     "로그인 정보를 확인하지 못했습니다: {message}":
       "Could not verify sign-in information: {message}",
     "로그인이 필요합니다.": "Sign in is required.",
+    "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.":
+      "Accept the latest Terms of Service and Privacy Policy to continue.",
     "이 작업을 수행할 권한이 없습니다.":
       "You do not have permission to perform this action.",
     "현재 접속 주소에서는 요청할 수 없습니다.":
@@ -313,6 +315,8 @@ export const appMessages: MessageSegment = {
     "로그인 정보를 확인하지 못했습니다: {message}":
       "ログイン情報を確認できませんでした：{message}",
     "로그인이 필요합니다.": "ログインが必要です。",
+    "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.":
+      "最新の利用規約とプライバシーポリシーに同意すると、引き続きご利用いただけます。",
     "이 작업을 수행할 권한이 없습니다.":
       "この操作を行う権限がありません。",
     "현재 접속 주소에서는 요청할 수 없습니다.":
@@ -521,6 +525,8 @@ export const appMessages: MessageSegment = {
     "로그인 정보를 확인하지 못했습니다: {message}":
       "无法验证登录信息：{message}",
     "로그인이 필요합니다.": "需要登录。",
+    "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.":
+      "同意最新的服务条款和隐私政策后即可继续使用。",
     "이 작업을 수행할 권한이 없습니다.": "您无权执行此操作。",
     "현재 접속 주소에서는 요청할 수 없습니다.": "当前地址不允许发送请求。",
     "요청한 정보를 찾을 수 없습니다.": "找不到请求的信息。",

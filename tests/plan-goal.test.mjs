@@ -79,3 +79,30 @@ test('AI output containing echoed formatting instructions is rejected, not offer
     assert.throws(() => parser.parseAiPlan(`# 계획\n## 준비\n- 자료 조사\n- ${text}`), /안내 문구/);
   }
 });
+// Representative shapes of small-model replies (hand-written fixtures, not
+// recorded runs). Prose around the outline is dropped with a warning; prose
+// inside it must still fail so nothing is silently discarded.
+test('AI prose before or after the outline is dropped with a warning', async () => {
+  const parser = await vite.ssrLoadModule('/src/plan-import/plan.ts');
+  const outline = '# 이사 준비\n## 준비\n- 짐 분류하기\n- 상자 10개 사기';
+  for (const [source, dropped] of [
+    [`다음은 정리한 계획입니다:\n\n${outline}`, 1],
+    [`${outline}\n\n이 계획이 도움이 되길 바랍니다.`, 1],
+    [`요청하신 내용을 정리했습니다.\n\`\`\`markdown\n${outline}\n\`\`\`\n필요하면 수정해 주세요.`, 2],
+  ]) {
+    const parsed = parser.parseAiPlan(source);
+    assert.deepEqual(parsed.plan.stages[0].tasks.map((task) => task.title), ['짐 분류하기', '상자 10개 사기']);
+    assert.ok(parsed.warnings.some((warning) => warning.includes(`${dropped}줄`)), source);
+  }
+});
+test('AI outline keeps an indented note after the last task', async () => {
+  const parser = await vite.ssrLoadModule('/src/plan-import/plan.ts');
+  const parsed = parser.parseAiPlan('# 계획\n## 준비\n- 자료 조사\n  도서관 자료 포함');
+  assert.equal(parsed.plan.stages[0].tasks[0].notes, '도서관 자료 포함');
+  assert.ok(!parsed.warnings.some((warning) => warning.includes('줄은')));
+});
+test('AI prose inside the outline, or no outline at all, is still rejected', async () => {
+  const parser = await vite.ssrLoadModule('/src/plan-import/plan.ts');
+  assert.throws(() => parser.parseAiPlan('# 계획\n## 준비\n- 자료 조사\n그리고 나서 목차를 만드세요.\n- 목차 작성'), /양식으로 바로 읽기 어렵습니다/);
+  assert.throws(() => parser.parseAiPlan('계획을 만들 수 없습니다.'), /양식으로 바로 읽기 어렵습니다/);
+});

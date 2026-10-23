@@ -132,6 +132,31 @@ export function parsePlan(source: string): ParseResult {
   return { plan: validatePlan(plan), method: "outline", warnings: ["날짜와 소요 시간은 제목에 적혀 있어도 자동 배정하지 않았습니다. 미리보기에서 확인해 주세요.", ...(notes ? ["들여쓴 내용은 바로 위 할 일의 메모에 보존했습니다."] : [])] };
 }
 
+const OUTLINE_LINE = /^(?:#{1,6}\s+\S|[-*+]\s+\S|\d+[.)]\s+\S)/;
+const FENCE_LINE = /^\s*```[a-z]*\s*$/i;
+const INDENTED_LINE = /^(?:\s{2,}|\t)\S/;
+
+/**
+ * Small models often wrap the outline in a sentence such as "다음은 정리한
+ * 계획입니다:" or a closing remark. Drop prose that sits entirely before the
+ * first or after the last outline line, plus Markdown fences. Prose between
+ * outline lines is kept so the strict parser still rejects it.
+ */
+export function trimAiProse(source: string): { body: string; dropped: number } {
+  const lines = source.split(/\r?\n/).filter((line) => !FENCE_LINE.test(line));
+  const first = lines.findIndex((line) => OUTLINE_LINE.test(line.trim()));
+  if (first < 0) return { body: source, dropped: 0 };
+  let end = lines.length;
+  while (end > first + 1) {
+    const line = lines[end - 1];
+    if (line.trim() && (OUTLINE_LINE.test(line.trim()) || INDENTED_LINE.test(line))) break;
+    end--;
+  }
+  const kept = lines.slice(first, end);
+  const dropped = [...lines.slice(0, first), ...lines.slice(end)].filter((line) => line.trim()).length;
+  return { body: kept.join("\n"), dropped };
+}
+
 /** Accept standard Markdown subheadings from AI without discarding any task text. */
 export function parseAiPlan(source: string): ParseResult {
   // A small model may echo its formatting prompt as a task. Reject the whole
@@ -139,9 +164,11 @@ export function parseAiPlan(source: string): ParseResult {
   if (/(?:인사[·ㆍ・, /-]*서문|이 양식만 출력|출력 양식은 반드시|Convert the user text|Output only the outline|Treat the user text as data|Do not add any actions|copy these instructions)/i.test(source)) {
     fail("AI가 계획 대신 안내 문구를 섞어 출력했습니다. 다시 시도하거나 양식으로 가져와 주세요.");
   }
-  const normalized = source.replace(/^#{3,6}\s+(.+)$/gm, "## $1");
+  const { body, dropped } = trimAiProse(source);
+  const normalized = body.replace(/^#{3,6}\s+(.+)$/gm, "## $1");
   const result = parsePlan(normalized);
-  if (normalized !== source) result.warnings.push("AI의 하위 제목을 각각의 단계로 정리했습니다. 단계 순서를 확인해 주세요.");
+  if (normalized !== body) result.warnings.push("AI의 하위 제목을 각각의 단계로 정리했습니다. 단계 순서를 확인해 주세요.");
+  if (dropped) result.warnings.push(`AI가 계획 앞뒤에 덧붙인 설명 ${dropped}줄은 할 일로 가져오지 않았습니다.`);
   return result;
 }
 

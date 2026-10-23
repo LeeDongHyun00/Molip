@@ -6,14 +6,22 @@ import {
 import { createRoot } from "react-dom/client";
 
 import ErrorBoundary from "./ErrorBoundary";
-import { I18nProvider, useI18n } from "./i18n";
+import { I18nProvider, prepareLocale, useI18n } from "./i18n";
 import { resolveLegalPage } from "./legal";
 import { installGlobalErrorReporting } from "./observability";
 import { isOAuthConsentPath } from "./oauthConsent";
 import "./styles.css";
-import "./legal.css";
 
-const App = lazy(() => import("./App"));
+const pathname = window.location.pathname;
+const isImportRoute = pathname.replace(/\/+$/, "") === "/import";
+const legalPage = resolveLegalPage(pathname);
+const oauthConsentPage = isOAuthConsentPath(pathname);
+const isAppRoute = !isImportRoute && !oauthConsentPage && !legalPage;
+
+// Start fetching the workspace immediately instead of after the first render,
+// so it downloads in parallel with the translation catalog.
+const appModule = isAppRoute ? import("./App") : null;
+const App = lazy(() => appModule ?? import("./App"));
 const LegalPage = lazy(() => import("./LegalPage"));
 const OAuthConsentPage = lazy(() => import("./OAuthConsentPage"));
 const ImportPage = lazy(() => import("./plan-import/ImportPage"));
@@ -42,20 +50,30 @@ if (!rootElement) {
   throw new Error("애플리케이션을 표시할 루트 요소가 없습니다.");
 }
 
-const legalPage = resolveLegalPage(window.location.pathname);
-const oauthConsentPage = isOAuthConsentPath(window.location.pathname);
 installGlobalErrorReporting();
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <I18nProvider>
-      <ErrorBoundary>
-        <Suspense fallback={<RouteLoading />}>
-          {window.location.pathname.replace(/\/+$/, "") === "/import" ? <ImportPage /> : oauthConsentPage
-            ? <OAuthConsentPage />
-            : legalPage ? <LegalPage kind={legalPage} /> : <App />}
-        </Suspense>
-      </ErrorBoundary>
-    </I18nProvider>
-  </StrictMode>,
+function render(root: HTMLElement) {
+  createRoot(root).render(
+    <StrictMode>
+      <I18nProvider>
+        <ErrorBoundary>
+          <Suspense fallback={<RouteLoading />}>
+            {isImportRoute ? <ImportPage /> : oauthConsentPage
+              ? <OAuthConsentPage />
+              : legalPage ? <LegalPage kind={legalPage} /> : <App />}
+          </Suspense>
+        </ErrorBoundary>
+      </I18nProvider>
+    </StrictMode>,
+  );
+}
+
+// Non-Korean visitors wait for their catalog so the first paint is already
+// translated. If it cannot load, render anyway with the Korean source text.
+prepareLocale().then(
+  () => render(rootElement),
+  (error: unknown) => {
+    console.error(error);
+    render(rootElement);
+  },
 );

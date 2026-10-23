@@ -16,6 +16,7 @@ import {
   api,
   isMissingEndpointError,
   newIdempotencyKey,
+  onConsentRequired,
   timerSnapshotFromConflict,
   type BootstrapResponse,
   type Project,
@@ -78,6 +79,7 @@ import {
 import {
   getSupabaseClient,
   hasLegacyAuthRetirementNotice,
+  supabaseAuthStorageKey,
 } from "./supabase";
 import {
   confirmTimerCommand,
@@ -116,7 +118,6 @@ import {
   useTaskDraftSync,
 } from "./useTaskDraftSync";
 import AppLoading from "./components/AppLoading";
-import { IntroScreen } from "./components/IntroSurface";
 import {
   AppSidebar,
   GlobalErrorNotice,
@@ -158,6 +159,22 @@ import {
   anonymousSurfacePath,
   type AnonymousSurface,
 } from "./publicEntryRoute";
+import { dateTimeFormat } from "./intlCache.js";
+
+const loadIntroSurface = () => import("./components/IntroSurface");
+const IntroScreen = lazy(() =>
+  loadIntroSurface().then((module) => ({ default: module.IntroScreen }))
+);
+// Visitors without a stored session usually see the intro first. Fetch it
+// while the session check runs so lazy-loading it adds no round trip, while
+// signed-in users skip its script and ~40 KB of intro-only CSS.
+try {
+  if (!window.localStorage.getItem(supabaseAuthStorageKey)) {
+    void loadIntroSurface();
+  }
+} catch {
+  // Storage may be blocked; the intro then loads when it first renders.
+}
 
 const AuthScreen = lazy(() =>
   import("./components/AuthSurfaces").then((module) => ({
@@ -217,6 +234,35 @@ function dayPlansFromTaskState(
       selectTaskQuery(state, key);
   }
   return plans;
+}
+
+// The last profile time zone seen on this device lets sign-in start the
+// dashboard read before /auth/me answers. Cleared with the account's other
+// browser data on logout.
+function lastKnownTimezoneKey(userId: string): string {
+  return `molip:${userId}:timezone`;
+}
+
+function readLastKnownTimezone(userId: string): string | null {
+  try {
+    return window.localStorage.getItem(lastKnownTimezoneKey(userId));
+  } catch {
+    return null;
+  }
+}
+
+function rememberTimezone(userId: string, timezone: string): void {
+  try {
+    window.localStorage.setItem(lastKnownTimezoneKey(userId), timezone);
+  } catch {
+    // Storage is an optimization only.
+  }
+}
+
+/** A bootstrap read started before the profile time zone was confirmed. */
+interface PrefetchedBootstrap {
+  today: string;
+  response: Promise<BootstrapResponse>;
 }
 
 function errorMessage(error: unknown): string {
@@ -297,7 +343,7 @@ function dateTimeDateInTimeZone(
   if (!value) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = dateTimeFormat("en-CA", {
     timeZone: timezone,
     year: "numeric",
     month: "2-digit",
@@ -392,6 +438,10 @@ export default function App() {
     setLocale,
   } = useI18n();
   const compactLayout = useCompactLayout();
+  // Read by loaders that should not refetch just because the viewport
+  // crossed the compact breakpoint.
+  const compactLayoutRef = useRef(compactLayout);
+  compactLayoutRef.current = compactLayout;
 
   useEffect(() => {
     const title = t("몰입 Molip");
@@ -1425,7 +1475,9 @@ export default function App() {
                 : remaining[remaining.length - 1] ?? null,
             };
           }
-          if (compactLayout) return { ids: new Set(), primaryId: null };
+          if (compactLayoutRef.current) {
+            return { ids: new Set(), primaryId: null };
+          }
           const firstTask = activeTasks.find((task) => !task.completed_at)
             ?? activeTasks[0]
             ?? null;
@@ -1442,7 +1494,7 @@ export default function App() {
         dayPlanAbortController.current = null;
       }
     }
-  }, [compactLayout, rememberTasks, setDayPlans, setTasks, user?.timezone]);
+  }, [rememberTasks, setDayPlans, setTasks, user?.timezone]);
 
   const scopedReportKey = useCallback((
     period: ReportPeriod,
@@ -1685,6 +1737,7 @@ export default function App() {
     nextFilters: Filters,
     ownerId: string,
     timezone: string,
+    prefetched?: PrefetchedBootstrap,
   ) => {
     const requestNumber = ++dashboardRequest.current;
     let observedTaskDataGeneration = taskDataGeneration.current;
@@ -1695,7 +1748,16 @@ export default function App() {
     let bootstrap: BootstrapResponse | null = null;
     let bootstrapFailure: unknown = null;
     try {
-      bootstrap = await api.bootstrap(
+      let prefetchedBootstrap: BootstrapResponse | null = null;
+      if (prefetched?.today === today) {
+        try {
+          prefetchedBootstrap = await prefetched.response;
+        } catch {
+          // The speculative read may predate a consent or preference change
+          // made during sign-in. Read again rather than surface its error.
+        }
+      }
+      bootstrap = prefetchedBootstrap ?? await api.bootstrap(
         today,
         apiFilters(nextFilters),
         { expectedOwnerId: ownerId },
@@ -1995,7 +2057,7 @@ export default function App() {
     const value = selectedDayDate;
     const [year, month, day] = value.split("-").map(Number);
     if (!year || !month || !day) return value;
-    return new Intl.DateTimeFormat(displayLocale, {
+    return dateTimeFormat(displayLocale, {
       month: "long",
       day: "numeric",
       weekday: "long",
@@ -2499,6 +2561,9 @@ export default function App() {
     if (!updated) {
       if (operationGeneration === accountStateGeneration.current) {
         replaceTaskEverywhere(task);
+        // Roadmap views apply the checkbox optimistically; a revision bump
+        // makes them reload the canonical state after the rollback.
+        setRoadmapDataRevision((current) => current + 1);
       }
       return;
     }
@@ -2588,7 +2653,9 @@ export default function App() {
       updated = await executeTaskMutation(
         id,
         (ownerId) => api.updateTask(id, changes, {
-          baseVersion: Number.isFinite(baseVersion) ? baseVersion : undefined,
+          // A draft without a numeric version fails fast in the API client
+          // instead of reaching the server as a confusing validation error.
+          baseVersion,
           signal: context.signal,
           expectedOwnerId: ownerId,
         }),
@@ -2852,6 +2919,24 @@ export default function App() {
       setSessionRetrying(true);
       setSessionError("");
 
+      // Start the dashboard read alongside /auth/me instead of after it. It is
+      // only used when the confirmed profile time zone gives the same date.
+      const guessedToday = todayInTimeZone(
+        readLastKnownTimezone(ownerId) ?? browserTimeZone(),
+      );
+      const prefetchedBootstrap: PrefetchedBootstrap = {
+        today: guessedToday,
+        response: api.bootstrap(guessedToday, apiFilters(initialFilters), {
+          expectedOwnerId: ownerId,
+          reportConsentRequired: false,
+        }),
+      };
+      prefetchedBootstrap.response.catch(() => {
+        // Unused or superseded speculative reads must not surface.
+      });
+      // Warm the capability cache that the Today roadmap loader reads next.
+      void api.cachedCapabilities().catch(() => {});
+
       try {
         let response: { user: User };
         try {
@@ -2921,8 +3006,14 @@ export default function App() {
           return;
         }
         const timezone = response.user.timezone;
+        rememberTimezone(ownerId, timezone);
         try {
-          await loadDashboard(initialFilters, ownerId, timezone);
+          await loadDashboard(
+            initialFilters,
+            ownerId,
+            timezone,
+            prefetchedBootstrap,
+          );
         } catch (nextError) {
           if (
             await reconcileBootstrapFailure(
@@ -3040,6 +3131,17 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, [loadDashboard, resetAccountState, showRetryableError]);
+
+  // A legal version published while the app is open makes every data route
+  // answer 403 consent_required. Route the signed-in owner to the consent gate
+  // instead of leaving them on a workspace that can only show errors.
+  useEffect(() => onConsentRequired((ownerId) => {
+    setUser((current) =>
+      current && current.id === ownerId && !current.consent_required
+        ? { ...current, consent_required: true }
+        : current
+    );
+  }), []);
 
   useEffect(() => {
     const nextOwner = user?.id ?? null;
@@ -4028,6 +4130,9 @@ export default function App() {
           setLocale(normalizeLocale(response.user.locale, locale));
           setUser(response.user);
           setFilters(initialFilters);
+          // Errors raised by requests refused before consent no longer apply.
+          setError("");
+          clearRetry();
         }}
         onLogout={logout}
       />

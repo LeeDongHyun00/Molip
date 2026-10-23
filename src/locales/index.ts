@@ -1,7 +1,6 @@
 import { appMessages } from "./app";
 import { coreMessages } from "./core";
 import { introExampleMessages } from "./introExamples";
-import { legalMessages } from "./legal";
 import { roadmapMessages } from "./roadmap";
 import { taskMessages } from "./tasks";
 import type { MessageSegment, SupportedLocale } from "./types";
@@ -11,13 +10,14 @@ interface NamedMessageSegment {
   messages: MessageSegment;
 }
 
+// Legal-page copy is excluded on purpose: LegalPage imports its own catalog so
+// the long policy text ships only with the legal route.
 const segments: NamedMessageSegment[] = [
   { name: "core", messages: coreMessages },
   { name: "app", messages: appMessages },
   { name: "intro-examples", messages: introExampleMessages },
   { name: "tasks", messages: taskMessages },
   { name: "roadmap", messages: roadmapMessages },
-  { name: "legal", messages: legalMessages },
 ];
 
 type MessageCatalog = Record<

@@ -5,16 +5,18 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
 import {
   configureI18nRuntime,
+  getI18nRuntimeLocale,
   intlLocale,
   setI18nRuntimeLocale,
   translate,
 } from "./i18nRuntime.js";
-import { messages } from "./locales";
+import { numberFormat } from "./intlCache.js";
 import type { SupportedLocale } from "./locales/types";
 
 export type { MessageSegment, MessageValues, SupportedLocale } from "./locales/types";
@@ -84,14 +86,46 @@ export function detectPreferredLocale(): SupportedLocale {
 }
 
 let activeLocale: SupportedLocale = detectPreferredLocale();
-configureI18nRuntime(messages, activeLocale);
+setI18nRuntimeLocale(activeLocale);
+
+let translationsLoaded = false;
+let translationsFlight: Promise<void> | null = null;
+
+/**
+ * Loads the en/ja/zh-CN catalog as its own chunk. Korean renders directly from
+ * the source strings, so Korean visitors never download translation data.
+ * A failed load is not cached, so the next locale change retries it.
+ */
+export function loadTranslations(): Promise<void> {
+  if (translationsLoaded) return Promise.resolve();
+  translationsFlight ??= import("./locales")
+    .then(({ messages }) => {
+      configureI18nRuntime(messages, getI18nRuntimeLocale());
+      translationsLoaded = true;
+    })
+    .finally(() => {
+      translationsFlight = null;
+    });
+  return translationsFlight;
+}
+
+function translationsReady(locale: SupportedLocale): boolean {
+  return locale === "ko" || translationsLoaded;
+}
+
+/** Resolves once `locale` can render translated text (immediately for ko). */
+export function prepareLocale(
+  locale: SupportedLocale = activeLocale,
+): Promise<void> {
+  return translationsReady(locale) ? Promise.resolve() : loadTranslations();
+}
 
 export function formatNumber(
   value: number,
   options?: Intl.NumberFormatOptions,
   locale: SupportedLocale = activeLocale,
 ): string {
-  return new Intl.NumberFormat(intlLocale(locale), options).format(value);
+  return numberFormat(intlLocale(locale), options).format(value);
 }
 
 function updateDocumentLocale(locale: SupportedLocale) {
@@ -121,18 +155,42 @@ const I18nContext = createContext<I18nContextValue>(defaultContext);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<SupportedLocale>(activeLocale);
+  const requestedLocale = useRef<SupportedLocale>(activeLocale);
 
-  const setLocale = useCallback((nextLocale: SupportedLocale) => {
+  const applyLocale = useCallback((nextLocale: SupportedLocale) => {
     activeLocale = nextLocale;
     setI18nRuntimeLocale(nextLocale);
     setLocaleState(nextLocale);
+    updateDocumentLocale(nextLocale);
+  }, []);
+
+  // Switch only after the catalog is available so the UI never renders a mix
+  // of languages. When several switches overlap, the latest request wins.
+  const switchLocale = useCallback((nextLocale: SupportedLocale) => {
+    requestedLocale.current = nextLocale;
+    if (translationsReady(nextLocale)) {
+      applyLocale(nextLocale);
+      return;
+    }
+    const applyIfLatest = () => {
+      if (requestedLocale.current === nextLocale) applyLocale(nextLocale);
+    };
+    loadTranslations().then(applyIfLatest, (error: unknown) => {
+      console.error(error);
+      // Untranslated strings fall back to Korean; keep the chosen locale so
+      // dates, numbers, and the saved preference still follow it.
+      applyIfLatest();
+    });
+  }, [applyLocale]);
+
+  const setLocale = useCallback((nextLocale: SupportedLocale) => {
     try {
       window.localStorage.setItem(STORAGE_KEY, nextLocale);
     } catch {
       // The account preference remains authoritative when storage is blocked.
     }
-    updateDocumentLocale(nextLocale);
-  }, []);
+    switchLocale(nextLocale);
+  }, [switchLocale]);
 
   useEffect(() => {
     activeLocale = locale;
@@ -144,17 +202,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     const syncLocaleFromAnotherTab = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY) return;
       const nextLocale = localeFromLanguageTag(event.newValue);
-      if (!nextLocale || nextLocale === activeLocale) return;
-      activeLocale = nextLocale;
-      setI18nRuntimeLocale(nextLocale);
-      setLocaleState(nextLocale);
-      updateDocumentLocale(nextLocale);
+      if (!nextLocale || nextLocale === requestedLocale.current) return;
+      switchLocale(nextLocale);
     };
     window.addEventListener("storage", syncLocaleFromAnotherTab);
     return () => {
       window.removeEventListener("storage", syncLocaleFromAnotherTab);
     };
-  }, []);
+  }, [switchLocale]);
 
   const value = useMemo<I18nContextValue>(() => ({
     locale,

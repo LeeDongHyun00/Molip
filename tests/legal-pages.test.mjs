@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 import React from "react";
@@ -129,9 +129,12 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
     },
   ]);
   // Hashed build assets are immutable, so a return visit must not revalidate
-  // them. Everything else, including the SPA shell, stays revalidated.
+  // them. Everything else, including the SPA shell, stays revalidated. Vite
+  // writes hashed files directly under /assets, while files copied from
+  // public/assets keep stable names in subfolders, so only the top level may be
+  // immutable or an edited icon would stay cached for a year.
   assert.deepEqual(config.headers[0], {
-    source: "/assets/(.*)",
+    source: "/assets/:file([^/]+)",
     headers: [
       {
         key: "Cache-Control",
@@ -140,33 +143,54 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
     ],
   });
 
+  const publicAssets = await readdir(
+    new URL("../public/assets/", import.meta.url),
+    { withFileTypes: true },
+  );
+  assert.deepEqual(
+    publicAssets.filter((entry) => !entry.isDirectory()).map((entry) => entry.name),
+    [],
+    "unhashed public files must not sit where the immutable rule applies",
+  );
+
   const siteHeaders = config.headers.at(-1);
   assert.equal(siteHeaders.source, "/(.*)");
   const headerValue = (key) =>
     siteHeaders.headers.find((header) => header.key === key)?.value;
-  assert.equal(headerValue("Content-Security-Policy"), "frame-ancestors 'none'");
   assert.equal(headerValue("X-Frame-Options"), "DENY");
   assert.equal(headerValue("X-Content-Type-Options"), "nosniff");
   assert.equal(headerValue("Referrer-Policy"), "no-referrer");
   assert.match(headerValue("Permissions-Policy"), /geolocation=\(\)/);
+  assert.match(headerValue("Strict-Transport-Security"), /^max-age=\d{8,}/);
 
-  // The reporting policy is the rehearsal for an enforced script-src. It must
-  // stay in report-only until the console shows a clean run, and it must allow
-  // exactly the origins the app talks to.
-  const reportOnly = headerValue("Content-Security-Policy-Report-Only");
-  assert.match(reportOnly, /script-src 'self' https:\/\/accounts\.google\.com/);
-  assert.match(reportOnly, /object-src 'none'/);
-  assert.match(reportOnly, /base-uri 'self'/);
+  // The full policy is enforced. It must allow exactly the origins the app
+  // talks to: Supabase, Google sign-in, error reporting, and the pinned
+  // on-device model weights (huggingface.co redirects shards to *.hf.co).
+  // WebLLM compiles its runtime with WebAssembly, which needs only
+  // 'wasm-unsafe-eval', never the broader 'unsafe-eval'.
+  assert.equal(headerValue("Content-Security-Policy-Report-Only"), undefined);
+  const policy = headerValue("Content-Security-Policy");
+  assert.match(policy, /frame-ancestors 'none'/);
+  assert.match(policy, /default-src 'self'/);
   assert.match(
-    reportOnly,
+    policy,
+    /script-src 'self' https:\/\/accounts\.google\.com 'wasm-unsafe-eval'(;|$)/,
+  );
+  assert.match(policy, /object-src 'none'/);
+  assert.match(policy, /base-uri 'self'/);
+  assert.match(
+    policy,
     /connect-src[^;]*https:\/\/ttxlbrejhfgiqqdgmfpp\.supabase\.co/,
   );
   assert.match(
-    reportOnly,
+    policy,
     /connect-src[^;]*wss:\/\/ttxlbrejhfgiqqdgmfpp\.supabase\.co/,
   );
-  assert.doesNotMatch(reportOnly, /'unsafe-eval'/);
-  assert.doesNotMatch(reportOnly, /script-src[^;]*'unsafe-inline'/);
+  assert.match(policy, /connect-src[^;]*https:\/\/huggingface\.co/);
+  assert.match(policy, /connect-src[^;]*https:\/\/\*\.hf\.co/);
+  assert.match(policy, /worker-src 'self' blob:/);
+  assert.doesNotMatch(policy, /'unsafe-eval'/);
+  assert.doesNotMatch(policy, /script-src[^;]*'unsafe-inline'/);
   assert.equal(config.cleanUrls, undefined);
 });
 
@@ -519,15 +543,22 @@ test("the application entry selects legal pages before mounting the app", async 
     ),
   ]);
 
+  assert.match(entry, /const pathname = window\.location\.pathname;/);
+  assert.match(entry, /const legalPage = resolveLegalPage\(pathname\)/);
   assert.match(
     entry,
-    /const legalPage = resolveLegalPage\(window\.location\.pathname\)/,
+    /const isAppRoute = !isImportRoute && !oauthConsentPage && !legalPage;/,
+  );
+  assert.match(
+    entry,
+    /const appModule = isAppRoute \? import\("\.\/App"\) : null;/,
+    "legal routes never prefetch the workspace",
   );
   assert.match(
     entry,
     /legalPage \? <LegalPage kind=\{legalPage\} \/> : <App \/>/,
   );
-  assert.match(entry, /lazy\(\(\) => import\("\.\/App"\)\)/);
+  assert.match(entry, /lazy\(\(\) => appModule \?\? import\("\.\/App"\)\)/);
   assert.match(entry, /lazy\(\(\) => import\("\.\/LegalPage"\)\)/);
   assert.match(entry, /lazy\(\(\) => import\("\.\/OAuthConsentPage"\)\)/);
   assert.doesNotMatch(entry, /import App from "\.\/App"/);
@@ -584,6 +615,6 @@ test("portable hosting metadata and legal prerendering are preserved by the SPA 
   assert.match(workerScript, /frame-ancestors 'none'/);
   assert.match(workerScript, /X-Frame-Options/);
   assert.match(workerScript, /DENY/);
-  assert.match(viteConfig, /build: \{ outDir: "dist" \}/);
+  assert.match(viteConfig, /build: \{ outDir: "dist", manifest: true \}/);
   assert.doesNotMatch(viteConfig, /appType:\s*["']mpa["']/);
 });

@@ -17,6 +17,8 @@ async function apiHarness() {
   const { getSupabaseClient } = supabaseModule;
   const client = getSupabaseClient();
   const apiModule = await vite.ssrLoadModule("/src/api.ts");
+  // Translations load on demand in the app; tests switch locales directly.
+  await (await vite.ssrLoadModule("/src/i18n.tsx")).loadTranslations();
   return { vite, client, supabaseModule, ...apiModule };
 }
 
@@ -2912,6 +2914,184 @@ test("A and B 401 responses use separate owner-bound refresh flights", async () 
       "b-fresh",
     ]);
     assert.equal(currentSession.user.id, "user-b");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("consent_required responses notify the signed-in owner and keep a specific message", async () => {
+  const { vite, client, api, ApiError, onConsentRequired } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const notified = [];
+  const unsubscribe = onConsentRequired((ownerId) => notified.push(ownerId));
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", "user-a") },
+      error: null,
+    });
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      error: { code: "consent_required", message: "accept first" },
+    }), {
+      status: 403,
+      headers: { "content-type": "application/json" },
+    });
+
+    await assert.rejects(
+      api.projects(),
+      (error) =>
+        error instanceof ApiError
+        && error.status === 403
+        && error.code === "consent_required"
+        && error.message
+          === "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.",
+    );
+    assert.deepEqual(notified, ["user-a"]);
+
+    await assert.rejects(api.projects({ reportConsentRequired: false }));
+    assert.deepEqual(notified, ["user-a"], "speculative reads never open the consent gate");
+
+    unsubscribe();
+    await assert.rejects(api.projects());
+    assert.deepEqual(notified, ["user-a"], "unsubscribed listeners stay silent");
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      error: { code: "forbidden", message: "no" },
+    }), {
+      status: 403,
+      headers: { "content-type": "application/json" },
+    });
+    const forbiddenNotices = [];
+    const stop = onConsentRequired((ownerId) => forbiddenNotices.push(ownerId));
+    await assert.rejects(api.projects());
+    stop();
+    assert.deepEqual(forbiddenNotices, [], "other 403 codes are not consent prompts");
+  } finally {
+    unsubscribe();
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("a rate-limited account deletion is not replayed immediately", async () => {
+  const {
+    vite,
+    client,
+    api,
+    ApiRateLimitError,
+    supabaseModule,
+  } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  const originalLocalStorage = globalThis.localStorage;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+  const accountA = sessionWithLineage("delete-token", "user-a", "session-a");
+  const { values, storage } = memoryLocalStorage([
+    [supabaseModule.supabaseAuthStorageKey, JSON.stringify(accountA)],
+  ]);
+  let requests = 0;
+
+  try {
+    globalThis.window = {
+      location: { origin: "http://localhost:3000" },
+    };
+    globalThis.localStorage = storage;
+    globalThis.BroadcastChannel = undefined;
+    client.auth.getSession = async () => ({
+      data: {
+        session: JSON.parse(values.get(supabaseModule.supabaseAuthStorageKey)),
+      },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(JSON.stringify({
+        error: { code: "rate_limited", message: "slow down" },
+      }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "5" },
+      });
+    };
+
+    await assert.rejects(
+      api.deleteMe({ expectedOwnerId: "user-a" }),
+      (error) => error instanceof ApiRateLimitError && error.retryAfterMs === 5_000,
+    );
+    assert.equal(requests, 1);
+    assert.equal(
+      values.has(supabaseModule.supabaseAuthStorageKey),
+      true,
+      "a refused deletion keeps the session",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+    globalThis.localStorage = originalLocalStorage;
+    globalThis.BroadcastChannel = originalBroadcastChannel;
+    await vite.close();
+  }
+});
+
+test("task mutations require a base version before any request is sent", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const id = "00000000-0000-4000-8000-000000000001";
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(null, { status: 500 });
+    };
+    for (const baseVersion of [undefined, Number.NaN, -1, 1.5]) {
+      const options = { baseVersion, idempotencyKey: "missing-version-key" };
+      await assert.rejects(api.updateTask(id, { title: "x" }, options), RangeError);
+      await assert.rejects(api.complete(id, true, options), RangeError);
+      await assert.rejects(api.deleteTask(id, options), RangeError);
+    }
+    assert.equal(requests, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("reauth_required is returned without a token refresh or replay", async () => {
+  const { vite, client, api, ApiError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  let refreshes = 0;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    client.auth.refreshSession = async () => {
+      refreshes += 1;
+      return { data: { session: session("fresh-token") }, error: null };
+    };
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(JSON.stringify({
+        error: { code: "reauth_required", message: "sign in again" },
+      }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      api.projects(),
+      (error) => error instanceof ApiError && error.code === "reauth_required",
+    );
+    assert.equal(requests, 1);
+    assert.equal(refreshes, 0);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();

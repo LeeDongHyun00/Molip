@@ -1,4 +1,5 @@
 import { intlLocale, translate as t } from "./i18nRuntime.js";
+import { dateTimeFormat } from "./intlCache.js";
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -523,7 +524,7 @@ const RECURRENCE_FREQUENCIES = ["daily", "weekly", "monthly", "yearly"];
 const RECURRENCE_PRESETS = ["none", ...RECURRENCE_FREQUENCIES, "custom"];
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 function weekdayName(day) {
-  return new Intl.DateTimeFormat(intlLocale(), {
+  return dateTimeFormat(intlLocale(), {
     weekday: "short",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(2024, 0, 7 + day)));

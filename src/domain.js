@@ -1,3 +1,4 @@
+import { dateTimeFormat } from "./intlCache.js";
 /**
  * Timer display is derived from server timestamps. The browser interval only
  * causes a re-render and never becomes the source of elapsed time.
@@ -70,7 +71,7 @@ export function formatDuration(seconds) {
 /** @param {string} timeZone */
 export function isValidTimeZone(timeZone) {
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone }).format(0);
+    dateTimeFormat("en-US", { timeZone }).format(0);
     return true;
   } catch {
     return false;
@@ -82,7 +83,7 @@ export function isValidTimeZone(timeZone) {
  * @param {string} timeZone
  */
 function zonedParts(timestampMs, timeZone) {
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = dateTimeFormat("en-US", {
     timeZone,
     calendar: "iso8601",
     numberingSystem: "latn",
@@ -377,7 +378,7 @@ export function importantTasksTop4(tasks, timeZone, nowMs = Date.now()) {
 export function formatDateTimeInTimeZone(value, timeZone, locale = "ko-KR") {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
+  return dateTimeFormat(locale, {
     timeZone,
     year: "numeric",
     month: "numeric",

@@ -91,11 +91,10 @@ function redirectToClient(redirectUrl: string): void {
   } catch {
     throw new Error("OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.");
   }
-  const loopback = target.hostname === "localhost"
-    || target.hostname === "127.0.0.1"
-    || target.hostname === "[::1]";
+  // The broker only registers HTTPS redirect URIs (database constraint and
+  // exact match at the Edge), so a non-HTTPS target is never legitimate.
   if (
-    (target.protocol !== "https:" && !(target.protocol === "http:" && loopback))
+    target.protocol !== "https:"
     || target.username !== ""
     || target.password !== ""
     || target.hash !== ""

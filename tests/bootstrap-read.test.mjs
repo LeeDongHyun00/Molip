@@ -185,7 +185,19 @@ test("the dashboard prefers one bootstrap read and keeps a fallback path", async
 
   assert.match(
     app,
-    /bootstrap = await api\.bootstrap\(\s*today,\s*apiFilters\(nextFilters\),/,
+    /bootstrap = prefetchedBootstrap \?\? await api\.bootstrap\(\s*today,\s*apiFilters\(nextFilters\),/,
+  );
+  // Sign-in may start the read before /auth/me answers, but the result is
+  // reused only for the confirmed date, a failed speculative read is retried,
+  // and it can never open the consent gate by itself.
+  assert.match(app, /if \(prefetched\?\.today === today\) \{/);
+  assert.match(
+    app,
+    /prefetchedBootstrap = await prefetched\.response;\s*\} catch \{/,
+  );
+  assert.match(
+    app,
+    /response: api\.bootstrap\(guessedToday, apiFilters\(initialFilters\), \{\s*expectedOwnerId: ownerId,\s*reportConsentRequired: false,/,
   );
   // A missing route falls back; any other failure still surfaces to the user.
   assert.match(
