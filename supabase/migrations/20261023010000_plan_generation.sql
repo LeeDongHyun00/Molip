@@ -119,7 +119,9 @@ begin
     then
         v_timezone := 'UTC';
     end if;
-    return (clock_timestamp() at time zone v_timezone)::date;
+    -- now() is fixed for the transaction, which keeps the quota date
+    -- consistent within one reservation and matches STABLE.
+    return (now() at time zone v_timezone)::date;
 end;
 $$;
 
@@ -146,7 +148,7 @@ as $$
                item.status = 'completed'
                or (
                    item.status = 'reserved'
-                   and item.updated_at > clock_timestamp() - public._molip_plan_generation_hold()
+                   and item.updated_at > now() - public._molip_plan_generation_hold()
                )
            )
     )
