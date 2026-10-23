@@ -2,7 +2,7 @@
 
 import { dayKey } from "./schedule.ts";
 
-export const PROMPT_VERSION = "plan-draft-2026-10-23.5";
+export const PROMPT_VERSION = "plan-draft-2026-10-23.7";
 
 export const SYSTEM_INSTRUCTION =
   `당신은 사용자의 목표를 실행 가능한 로드맵 초안으로 나누는 계획 도우미다.

@@ -8,7 +8,6 @@ import {
   type DayKey,
   type ModelAvailability,
   type ModelHorizon,
-  ModelOutputError,
   type ModelPlan,
   type ModelTask,
   type ScopeLevel,
@@ -137,6 +136,18 @@ function compact(value: string): string {
 export function quoteAppears(source: string, quote: string): boolean {
   const needle = compact(quote);
   return needle.length >= 2 && compact(source).includes(needle);
+}
+
+const DURATION =
+  /(?:\d+(?:[.,]\d+)?|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(?:시간|분|hours?|hrs?|minutes?|mins?)/i;
+
+/**
+ * Availability is used only when the quoted words state an amount of time.
+ * "주 3회" alone says how often, not for how long, so minutes the model filled
+ * in for it are invented and must not drive the schedule.
+ */
+export function quoteStatesDuration(quote: string): boolean {
+  return DURATION.test(quote);
 }
 
 /** A deadline is kept only if its month and day are written in the quote. */
@@ -381,6 +392,61 @@ function interleave(groups: ExpandedTask[][]): ExpandedTask[] {
  * first. A one-off task stays a boundary: it follows every repeated task
  * before it, keeping orders such as "practice five times, then take a test".
  */
+/**
+ * Lowers repeat counts until the plan fits the import limits: per stage
+ * first, then for the whole plan, always taking one session from the task
+ * with the most. One-off tasks are never dropped, and the limits on stages
+ * and tasks per stage guarantee this always fits. Returns sessions removed.
+ */
+function fitSessions(model: ModelPlan): number[] {
+  const sessions = model.stages.map((stage) =>
+    stage.tasks.map((task) => task.sessions)
+  );
+  const trimmed = model.stages.map(() => 0);
+  const takeOne = (stageIndexes: number[]): void => {
+    let bestStage = -1;
+    let bestTask = -1;
+    for (const stageIndex of stageIndexes) {
+      for (
+        let taskIndex = 0;
+        taskIndex < sessions[stageIndex].length;
+        taskIndex += 1
+      ) {
+        const count = sessions[stageIndex][taskIndex];
+        if (
+          count > 1 &&
+          (bestStage < 0 || count > sessions[bestStage][bestTask])
+        ) {
+          bestStage = stageIndex;
+          bestTask = taskIndex;
+        }
+      }
+    }
+    if (bestStage < 0) throw new Error("plan cannot fit the import limits");
+    sessions[bestStage][bestTask] -= 1;
+    trimmed[bestStage] += 1;
+  };
+  const sum = (values: number[]) =>
+    values.reduce((total, value) => total + value, 0);
+  sessions.forEach((stage, stageIndex) => {
+    while (sum(stage) > IMPORT_LIMITS.tasksPerStage) takeOne([stageIndex]);
+  });
+  const all = sessions.map((_, index) => index);
+  while (sum(sessions.map(sum)) > IMPORT_LIMITS.tasks) takeOne(all);
+  model.stages.forEach((stage, stageIndex) => {
+    stage.tasks.forEach((task, taskIndex) => {
+      task.sessions = sessions[stageIndex][taskIndex];
+    });
+  });
+  return trimmed;
+}
+
+/**
+ * Expands sessions into separate tasks. Adjacent repeated tasks run in
+ * parallel, so practicing two skills alternates instead of finishing one
+ * first. A one-off task stays a boundary: it follows every repeated task
+ * before it, keeping orders such as "practice five times, then take a test".
+ */
 function expandTasks(model: ModelPlan): ExpandedTask[] {
   const expanded: ExpandedTask[] = [];
   let seriesId = 0;
@@ -402,20 +468,8 @@ function expandTasks(model: ModelPlan): ExpandedTask[] {
       }
     }
     flush();
-    if (stageItems.length > IMPORT_LIMITS.tasksPerStage) {
-      throw new ModelOutputError(
-        `$.stages[${stageIndex}].tasks`,
-        `expands to ${stageItems.length} tasks with sessions; at most ${IMPORT_LIMITS.tasksPerStage}`,
-      );
-    }
     expanded.push(...stageItems);
   });
-  if (expanded.length > IMPORT_LIMITS.tasks) {
-    throw new ModelOutputError(
-      "$.stages",
-      `expands to ${expanded.length} tasks; at most ${IMPORT_LIMITS.tasks}`,
-    );
-  }
   return expanded;
 }
 
@@ -504,6 +558,10 @@ export function buildDraft(
       warnings.push(
         "가용 시간의 근거를 원문에서 찾지 못해 일정을 계산하지 않았습니다.",
       );
+    } else if (!quoteStatesDuration(model.availability.source_quote)) {
+      warnings.push(
+        "원문에 쓸 수 있는 시간의 길이가 없어 일정을 계산하지 않았습니다.",
+      );
     } else {
       const computed = dailyCapacity(model.availability);
       if (weeklyMinutes(computed) > 0) capacity = computed;
@@ -543,7 +601,18 @@ export function buildDraft(
     }
   }
 
-  const tasks = expandTasks(model);
+  const fitted = structuredClone(model);
+  const trimmed = fitSessions(fitted);
+  trimmed.forEach((count, stageIndex) => {
+    if (count > 0) {
+      warnings.push(
+        `${
+          stageIndex + 1
+        }단계의 반복 할 일이 가져올 수 있는 개수를 넘어 반복 횟수를 ${count}회 줄였습니다.`,
+      );
+    }
+  });
+  const tasks = expandTasks(fitted);
   const totalMinutes = tasks.reduce(
     (sum, item) => sum + item.task.estimate_minutes,
     0,

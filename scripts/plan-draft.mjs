@@ -11,6 +11,7 @@
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { createServer } from "vite";
+import { agyProvider, geminiApiProvider } from "../experiments/shared/plan-providers.mjs";
 
 const CORE = "/supabase/functions/_shared/plan-draft/index.ts";
 
@@ -21,19 +22,21 @@ function usage() {
     "  --file <path>       Read the goal from a file (otherwise argument or stdin)",
     "  --start <date>      Plan start date, YYYY-MM-DD (default: today in --timezone)",
     "  --timezone <tz>     Time zone for the default start date (default: Asia/Seoul)",
-    "  --model <id>        Gemini model (default: the core's DEFAULT_PLAN_MODEL)",
+    "  --model <id>        Model (api: the core's DEFAULT_PLAN_MODEL; agy: a Flash-Lite slug from agy models)",
+    "  --provider <name>   api (GEMINI_API_KEY, default) or agy (Antigravity CLI login)",
     "  --json              Print the full draft as JSON",
   ].join("\n");
 }
 
 export function parseArgs(argv) {
-  const options = { goal: null, file: null, start: null, timezone: "Asia/Seoul", model: null, json: false };
+  const options = { goal: null, file: null, start: null, timezone: "Asia/Seoul", model: null, provider: "api", json: false };
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--file") options.file = argv[++index];
     else if (value === "--start") options.start = argv[++index];
     else if (value === "--timezone") options.timezone = argv[++index];
     else if (value === "--model") options.model = argv[++index];
+    else if (value === "--provider") options.provider = argv[++index];
     else if (value === "--json") options.json = true;
     else if (value === "--help" || value === "-h") options.help = true;
     else if (value.startsWith("--")) throw new Error(`Unknown option: ${value}`);
@@ -118,18 +121,20 @@ async function main() {
     ? await readFile(options.file, "utf8")
     : options.goal ?? await readStdin();
   if (!goal.trim()) throw new Error(`No goal given.\n\n${usage()}`);
-  const apiKey = await readApiKey();
-  if (!apiKey) throw new Error("Set GEMINI_API_KEY in the environment or .env.local");
+  if (!["api", "agy"].includes(options.provider)) throw new Error("--provider must be api or agy");
+  const apiKey = options.provider === "api" ? await readApiKey() : "";
+  if (options.provider === "api" && !apiKey) {
+    throw new Error("Set GEMINI_API_KEY in the environment or .env.local, or use --provider agy");
+  }
 
   const vite = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
   try {
     const core = await vite.ssrLoadModule(CORE);
     try {
-      const draft = await core.generatePlanDraft(goal, {
-        apiKey,
-        startDate: options.start ?? today(options.timezone),
-        ...(options.model ? { model: options.model } : {}),
-      });
+      const provider = options.provider === "agy"
+        ? await agyProvider({ core, model: options.model ?? undefined })
+        : geminiApiProvider({ core, apiKey, model: options.model ?? undefined });
+      const draft = await provider.generate(goal, options.start ?? today(options.timezone));
       console.log(options.json ? JSON.stringify(draft, null, 2) : formatDraft(draft));
     } catch (error) {
       if (error instanceof core.PlanModelError) {

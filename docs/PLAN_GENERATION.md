@@ -72,6 +72,36 @@ node experiments/plan-roadmap-eval/run.mjs --cases experiments/plan-roadmap-eval
 프롬프트를 고치면 `prompt.ts`의 `PROMPT_VERSION`을 올리고 두 평가를 다시 돌린다.
 요약은 `experiments/plan-roadmap-eval/results/`에 남긴다.
 
+## Antigravity CLI 사전 검증
+
+서버 API 키와 결제를 준비하기 전에, Google 계정으로 로그인한 Antigravity CLI(`agy`)로
+같은 프롬프트와 같은 검증 로직을 평가한다. 바뀌는 것은 모델을 부르는 경로뿐이다.
+
+1. 설치한다. 공식 저장소는 `google-antigravity/antigravity-cli`다.
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+2. 터미널에서 `agy`를 한 번 실행해 Google 계정으로 로그인한다. 비대화식 실행은 이때
+   저장된 로그인을 쓴다.
+3. `agy models`로 Flash-Lite 모델 이름을 확인한다. 평가는 목록에서 `flash-lite`가
+   들어간 모델을 자동으로 고르고, 없으면 `--model`로 지정하라고 알려 준다.
+4. 평가 20건과 보류 사례 8건을 실행한다. 둘 중 하나라도 통과율이 90% 미만이면
+   명령이 실패한다.
+
+```bash
+npm run eval:plan:agy
+```
+
+- `agy`는 사례마다 비어 있는 임시 폴더에서 실행되므로 저장소 파일을 바꾸지 않는다.
+- 사용량은 Google 계정의 Antigravity 크레딧에서 나간다. 한 번 실행에 28회 호출한다.
+- `agy`에는 temperature를 정하는 옵션이 문서에 없다. 결과가 API 경로와 조금 다를 수
+  있으므로, 서버를 켜기 직전에는 `npm run eval:plan:api`로 한 번 더 확인한다.
+- 개인 구독으로 호출하므로 실제 사용자 목표는 보내지 않는다. 합성 사례만 쓴다.
+- 오래된 `agy` 버전은 출력이 파이프로 연결되면 응답 없이 멈춘다는 보고가 있다.
+  멈추면 최신 버전으로 올린다. 평가는 4분이 지나면 시간 초과로 기록한다.
+
 ## 서버 설정
 
 Edge 함수 비밀값으로 설정한다.

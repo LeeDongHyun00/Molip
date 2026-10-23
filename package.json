@@ -16,7 +16,9 @@
     "lint": "eslint \"src/**/*.{js,ts,tsx}\" vite.config.ts eslint.config.mjs",
     "prepare:plan-model": "node scripts/prepare-plan-model.mjs",
     "build:extension": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs",
-    "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production"
+    "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production",
+    "eval:plan:agy": "node experiments/plan-roadmap-eval/run.mjs --provider agy --min-pass 0.9 && node experiments/plan-roadmap-eval/run.mjs --provider agy --cases experiments/plan-roadmap-eval/holdout-cases.json --min-pass 0.9",
+    "eval:plan:api": "node experiments/plan-roadmap-eval/run.mjs --concurrency 1 --min-pass 0.9 && node experiments/plan-roadmap-eval/run.mjs --concurrency 1 --cases experiments/plan-roadmap-eval/holdout-cases.json --min-pass 0.9"
   },
   "dependencies": {
     "@mlc-ai/web-llm": "0.2.85",

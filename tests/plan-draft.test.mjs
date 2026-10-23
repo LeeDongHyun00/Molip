@@ -198,6 +198,20 @@ test("ungrounded availability or deadlines are dropped instead of used", () => {
   assert.equal(schedule.deadlineIsGrounded("시험은 11월 15일이야", "2026-11-16", "11월 15일"), false);
 });
 
+test("availability counts only when the quote states how long, not just how often", () => {
+  assert.equal(schedule.quoteStatesDuration("주 3회 집에서 저녁을 준비"), false);
+  for (const quote of ["평일에는 하루 60분", "토요일에는 3시간", "하루 15~30분짜리 틈이 2번", "주에 한 시간", "반 시간 정도", "1.5시간"]) {
+    assert.equal(schedule.quoteStatesDuration(quote), true, quote);
+  }
+  const invented = extraction({
+    availability: { known: true, blocks: [{ scope: "week", per: "session", sessions: 3, minutes: 30 }], rest_days: [], source_quote: "주 3회" },
+  });
+  const { analysis } = schedule.buildDraft(contract.parseModelPlan(invented), { goal: "4주 동안 주 3회 집에서 저녁을 준비하고 싶어", startDate: "2026-08-03" });
+  assert.equal(analysis.weekly_capacity_minutes, null);
+  assert.equal(analysis.feasibility_basis, "scope");
+  assert.ok(analysis.warnings.some((warning) => warning.includes("시간의 길이가 없어")));
+});
+
 test("feasibility is computed from minutes and can only be tightened by scope", () => {
   const judge = (...args) => schedule.judgeFeasibility(...args);
   assert.deepEqual(judge(100, 200, "realistic"), { feasibility: "feasible", basis: "capacity" });
@@ -229,12 +243,20 @@ test("the model contract rejects unknown keys, bad values and oversized expansio
   const inverted = extraction();
   inverted.stages[0].tasks[0] = task({ minutes_min: 60, minutes_max: 30 });
   assert.throws(() => contract.parseModelPlan(inverted), /minutes_max/);
+  // Too many repeats are trimmed from the most repeated task, with a warning,
+  // instead of discarding an otherwise valid answer.
   const crowded = extraction();
-  crowded.stages[0].tasks = Array.from({ length: 3 }, () => task({ sessions: 9 }));
-  assert.throws(
-    () => schedule.buildDraft(contract.parseModelPlan(crowded), { goal, startDate: "2026-08-03" }),
-    /at most 25/,
-  );
+  crowded.stages[0].tasks = [task({ title: "점검" }), task({ title: "A", sessions: 12 }), task({ title: "B", sessions: 10 }), task({ title: "C", sessions: 4 })];
+  const fitted = schedule.buildDraft(contract.parseModelPlan(crowded), { goal, startDate: "2026-08-03" });
+  assert.equal(fitted.plan.stages[0].tasks.length, 25);
+  assert.equal(fitted.plan.stages[0].tasks.filter((item) => item.title === "점검").length, 1);
+  assert.ok(fitted.analysis.warnings.some((warning) => warning.includes("1단계의 반복 할 일") && warning.includes("2회")));
+  assert.doesNotThrow(() => importer.validatePlan(fitted.plan));
+  const wide = extraction();
+  wide.stages = Array.from({ length: 6 }, (_, index) => ({ title: `단계 ${index + 1}`, goal: "", done_when: "", tasks: [task({ sessions: 12 }), task({ sessions: 12 })] }));
+  const capped = schedule.buildDraft(contract.parseModelPlan(wide), { goal, startDate: "2026-08-03" });
+  assert.equal(capped.plan.stages.reduce((sum, stage) => sum + stage.tasks.length, 0), 100);
+  assert.doesNotThrow(() => importer.validatePlan(capped.plan));
 });
 
 test("user text cannot close the prompt delimiter", () => {

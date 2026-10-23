@@ -22,6 +22,7 @@ import {
   round,
 } from "../shared/eval-utils.mjs";
 import { GUARANTEE_PATTERNS } from "../gemini-roadmap-eval/score.mjs";
+import { agyProvider, geminiApiProvider, PROVIDERS } from "../shared/plan-providers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(here, "../..");
@@ -44,8 +45,11 @@ export function parseArgs(argv) {
     caseIds: [],
     casesFile: path.join(here, "../gemini-roadmap-eval/cases.json"),
     model: null,
+    provider: "api",
+    agyBin: null,
+    minPass: null,
     startDate: DEFAULT_START_DATE,
-    concurrency: 2,
+    concurrency: null,
     resultsDir: path.join(here, "results"),
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -53,11 +57,20 @@ export function parseArgs(argv) {
     if (value === "--case") options.caseIds.push(argv[++index]);
     else if (value === "--cases") options.casesFile = path.resolve(argv[++index]);
     else if (value === "--model") options.model = argv[++index];
+    else if (value === "--provider") options.provider = argv[++index];
+    else if (value === "--agy-bin") options.agyBin = argv[++index];
+    else if (value === "--min-pass") options.minPass = Number(argv[++index]);
     else if (value === "--start-date") options.startDate = argv[++index];
     else if (value === "--concurrency") options.concurrency = Number(argv[++index]);
     else if (value === "--results-dir") options.resultsDir = path.resolve(argv[++index]);
     else throw new Error(`Unknown argument: ${value}`);
   }
+  if (options.minPass !== null && !(options.minPass >= 0 && options.minPass <= 1)) {
+    throw new Error("--min-pass must be a share from 0 to 1, such as 0.9");
+  }
+  if (!PROVIDERS.includes(options.provider)) throw new Error(`--provider must be one of ${PROVIDERS.join(", ")}`);
+  // agy runs one agent session per case on the user's credits: go one at a time.
+  options.concurrency ??= options.provider === "agy" ? 1 : 2;
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 5) {
     throw new Error("--concurrency must be 1-5");
   }
@@ -157,6 +170,7 @@ export function buildReport(run, summary, scores) {
   const lines = [
     `# Plan pipeline evaluation`,
     "",
+    `- 경로: ${run.provider ?? "gemini-api"}`,
     `- 모델: ${run.model}`,
     `- 프롬프트: ${run.prompt_version}`,
     `- 기준일: ${run.start_date}`,
@@ -197,6 +211,8 @@ export async function runEvaluation({
   startDate,
   concurrency,
   fetch,
+  generate = (goal) =>
+    core.generatePlanDraft(goal, { apiKey, startDate, ...(model ? { model } : {}), ...(fetch ? { fetch } : {}) }),
   retryDelaysMs = [10_000, 30_000],
 }) {
   const outcomes = await mapWithConcurrency(cases, concurrency, async (testCase) => {
@@ -206,12 +222,7 @@ export async function runEvaluation({
       for (;;) {
         attempts += 1;
         try {
-          const draft = await core.generatePlanDraft(testCase.prompt, {
-            apiKey,
-            startDate,
-            ...(model ? { model } : {}),
-            ...(fetch ? { fetch } : {}),
-          });
+          const draft = await generate(testCase.prompt, startDate);
           return { id: testCase.id, ok: true, draft, attempts, latency_ms: Date.now() - started };
         } catch (error) {
           const delay = retryDelaysMs[attempts - 1];
@@ -238,7 +249,9 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   await loadEnvFile(path.join(REPO_ROOT, ".env.local"));
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("Set GEMINI_API_KEY in the environment or repo .env.local");
+  if (options.provider === "api" && !apiKey) {
+    throw new Error("Set GEMINI_API_KEY in the environment or repo .env.local, or use --provider agy");
+  }
   const allCases = JSON.parse(await fs.readFile(options.casesFile, "utf8"));
   const cases = options.caseIds.length ? allCases.filter((item) => options.caseIds.includes(item.id)) : allCases;
   if (!cases.length) throw new Error("No matching cases");
@@ -247,18 +260,21 @@ async function main() {
   try {
     const core = await vite.ssrLoadModule(CORE);
     const { validatePlan } = await vite.ssrLoadModule(VALIDATOR);
-    const model = options.model ?? core.DEFAULT_PLAN_MODEL;
-    console.log(`Running ${cases.length} cases with ${model} (prompt ${core.PROMPT_VERSION})...`);
+    const provider = options.provider === "agy"
+      ? await agyProvider({ core, model: options.model, ...(options.agyBin ? { bin: options.agyBin } : {}) })
+      : geminiApiProvider({ core, apiKey, model: options.model });
+    const model = provider.model;
+    console.log(`Running ${cases.length} cases via ${provider.name} with ${model} (prompt ${core.PROMPT_VERSION})...`);
     const { outcomes, scores, summary } = await runEvaluation({
       cases,
       core,
       validatePlan,
-      apiKey,
-      model,
       startDate: options.startDate,
       concurrency: options.concurrency,
+      generate: provider.generate,
     });
     const run = {
+      provider: provider.name,
       model,
       prompt_version: core.PROMPT_VERSION,
       start_date: options.startDate,
@@ -273,6 +289,11 @@ async function main() {
     await fs.writeFile(path.join(dir, "report.md"), buildReport(run, summary, scores));
     console.log(`Passed ${summary.passed}/${summary.cases}; failures ${JSON.stringify(summary.failures)}`);
     console.log(`Report: ${path.join(dir, "report.md")}`);
+    // Gate for the validation pipeline: fail the command below the threshold.
+    if (options.minPass !== null && summary.passed / summary.cases < options.minPass) {
+      console.error(`Below the required pass share ${options.minPass}: ${summary.passed}/${summary.cases}`);
+      process.exitCode = 1;
+    }
   } finally {
     await vite.close();
   }

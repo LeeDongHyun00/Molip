@@ -56,39 +56,54 @@ export function normalizeGoal(goal: unknown): string {
   return trimmed;
 }
 
-export async function generatePlanDraft(
+export interface PlanModelRequest {
+  systemInstruction: string;
+  userMessage: string;
+  schema: typeof MODEL_PLAN_SCHEMA;
+  promptVersion: string;
+}
+
+/**
+ * The exact prompt and schema for one goal. Every transport (the Gemini API
+ * here, the Antigravity CLI in local validation) sends this unchanged.
+ */
+export function buildPlanModelRequest(
   rawGoal: string,
-  options: GeneratePlanDraftOptions,
-): Promise<GeneratedPlanDraft> {
+  startDate: string,
+): PlanModelRequest {
   const goal = normalizeGoal(rawGoal);
-  if (!isCivilDate(options.startDate)) {
+  if (!isCivilDate(startDate)) {
     throw new RangeError("startDate must be YYYY-MM-DD");
   }
-  const model = options.model ?? DEFAULT_PLAN_MODEL;
-
-  const result = await requestGemini({
-    apiKey: options.apiKey,
-    model,
+  return {
     systemInstruction: SYSTEM_INSTRUCTION,
-    userMessage: buildUserMessage(goal, options.startDate),
-    responseSchema: MODEL_PLAN_SCHEMA,
-    fetch: options.fetch,
-    signal: options.signal,
-    timeoutMs: options.timeoutMs,
-    baseUrl: options.baseUrl,
-  });
+    userMessage: buildUserMessage(goal, startDate),
+    schema: MODEL_PLAN_SCHEMA,
+    promptVersion: PROMPT_VERSION,
+  };
+}
 
+/** Validates a model answer and turns it into a dated draft. */
+export function draftFromModelValue(
+  value: unknown,
+  input: {
+    goal: string;
+    startDate: string;
+    model: string;
+    usage: GeminiUsage;
+  },
+): GeneratedPlanDraft {
   try {
-    const extraction = parseModelPlan(result.value);
+    const extraction = parseModelPlan(value);
     const draft = buildDraft(extraction, {
-      goal,
-      startDate: options.startDate,
+      goal: normalizeGoal(input.goal),
+      startDate: input.startDate,
     });
     return {
       ...draft,
-      model,
+      model: input.model,
       prompt_version: PROMPT_VERSION,
-      usage: result.usage,
+      usage: input.usage,
     };
   } catch (error) {
     if (error instanceof ModelOutputError) {
@@ -99,4 +114,29 @@ export async function generatePlanDraft(
     }
     throw error;
   }
+}
+
+export async function generatePlanDraft(
+  rawGoal: string,
+  options: GeneratePlanDraftOptions,
+): Promise<GeneratedPlanDraft> {
+  const request = buildPlanModelRequest(rawGoal, options.startDate);
+  const model = options.model ?? DEFAULT_PLAN_MODEL;
+  const result = await requestGemini({
+    apiKey: options.apiKey,
+    model,
+    systemInstruction: request.systemInstruction,
+    userMessage: request.userMessage,
+    responseSchema: request.schema,
+    fetch: options.fetch,
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+    baseUrl: options.baseUrl,
+  });
+  return draftFromModelValue(result.value, {
+    goal: rawGoal,
+    startDate: options.startDate,
+    model,
+    usage: result.usage,
+  });
 }
