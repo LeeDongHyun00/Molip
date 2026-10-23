@@ -16,6 +16,7 @@ import {
 } from "./prompt.ts";
 import { buildDraft, isCivilDate, type PlanDraft } from "./schedule.ts";
 
+export { assessGoal, composeGoal } from "./intake.ts";
 export { PlanModelError } from "./gemini.ts";
 export type { PlanModelErrorKind } from "./gemini.ts";
 export type {

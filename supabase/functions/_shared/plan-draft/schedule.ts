@@ -13,6 +13,9 @@ import {
   type ScopeLevel,
 } from "./contract.ts";
 
+import { assessGoal, type IntakeField, quoteStatesDuration } from "./intake.ts";
+export { quoteStatesDuration } from "./intake.ts";
+
 /** Share of capacity a plan may fill and still count as feasible. */
 export const PLANNING_BUFFER = 0.85;
 /** Import contract limits (see validatePlan and parseGptRoadmapImport). */
@@ -57,6 +60,7 @@ export interface DraftPlan {
 }
 
 export interface DraftAnalysis {
+  missing_inputs: IntakeField[];
   goal_summary: string;
   weekly_capacity_minutes: number | null;
   daily_capacity: DailyCapacity | null;
@@ -136,18 +140,6 @@ function compact(value: string): string {
 export function quoteAppears(source: string, quote: string): boolean {
   const needle = compact(quote);
   return needle.length >= 2 && compact(source).includes(needle);
-}
-
-const DURATION =
-  /(?:\d+(?:[.,]\d+)?|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(?:시간|분|hours?|hrs?|minutes?|mins?)/i;
-
-/**
- * Availability is used only when the quoted words state an amount of time.
- * "주 3회" alone says how often, not for how long, so minutes the model filled
- * in for it are invented and must not drive the schedule.
- */
-export function quoteStatesDuration(quote: string): boolean {
-  return DURATION.test(quote);
 }
 
 /** A deadline is kept only if its month and day are written in the quote. */
@@ -689,6 +681,7 @@ export function buildDraft(
       stages,
     },
     analysis: {
+      missing_inputs: assessGoal(input.goal).missing,
       goal_summary: model.goal_summary,
       weekly_capacity_minutes: capacity ? weeklyMinutes(capacity) : null,
       daily_capacity: capacity,

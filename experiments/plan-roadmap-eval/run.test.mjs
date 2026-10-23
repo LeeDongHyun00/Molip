@@ -61,6 +61,8 @@ test("a correct draft passes and retryable failures are retried, not scored as q
   assert.deepEqual(scores[0].critical, []);
   assert.equal(summary.passed, 1);
   assert.equal(summary.retried_cases, 1);
+  assert.equal(summary.intake_question_cases, 0);
+  assert.deepEqual(outcomes[0].intake.missing, []);
   assert.match(buildReport({ model: "m", prompt_version: "p", start_date: "d" }, summary, scores), /통과: 1\/1/);
 });
 
@@ -74,4 +76,26 @@ test("capacity, feasibility and constraint mismatches are hard failures", async 
   assert.deepEqual(score.critical.sort(), ["feasibility_mismatch", "material_constraint_omission", "weekly_capacity_mismatch"]);
   const failed = scoreCase(testCase, { ok: false, error: { kind: "rate_limited", message: "x" } }, validatePlan);
   assert.deepEqual(failed.critical, ["model_error"]);
+});
+
+test("intake is recorded for successes and errors without changing scoring", async () => {
+  const cases = [
+    { ...testCase, id: "unknown", prompt: "기타를 배우고 싶어" },
+    { ...testCase, id: "failed", prompt: "4주 동안 주 3회 기타" },
+    testCase,
+  ];
+  const { outcomes, scores, summary } = await runEvaluation({
+    cases, core, validatePlan, startDate: "2026-08-03", concurrency: 1,
+    generate: async (goal) => {
+      if (goal.includes("주 3회")) throw new core.PlanModelError("unavailable", "fixture");
+      return core.generatePlanDraft(goal, { apiKey: "k", startDate: "2026-08-03", fetch: async () => answer() });
+    },
+    retryDelaysMs: [],
+  });
+  assert.deepEqual(outcomes[0].intake.missing, ["availability", "period"]);
+  assert.deepEqual(outcomes[1].intake.missing, ["availability"]);
+  assert.deepEqual(outcomes[2].intake.missing, []);
+  assert.equal(summary.intake_question_cases, 2);
+  assert.deepEqual(scores[1].critical, ["model_error"]);
+  assert.match(buildReport({ model: "m", prompt_version: "p", start_date: "d" }, summary, scores), /사전 확인 질문이 필요한 사례: 2\/3/);
 });

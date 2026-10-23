@@ -79,6 +79,7 @@ test("civil date helpers clamp months and stay in UTC", () => {
 test("drafts are dated in code and accepted by the import validator", () => {
   const { plan, analysis } = schedule.buildDraft(contract.parseModelPlan(extraction()), { goal, startDate: "2026-08-03" });
   assert.doesNotThrow(() => importer.validatePlan(plan));
+  assert.deepEqual(analysis.missing_inputs, []);
   assert.equal(analysis.weekly_capacity_minutes, 300);
   assert.equal(analysis.total_minutes, 120);
   assert.equal(analysis.feasibility, "feasible");
@@ -309,4 +310,17 @@ test("model failures map to typed, retry-aware errors without provider text", as
   await expect(() => geminiResponse({ ...extraction(), extra: true }), "invalid_output", true);
   await assert.rejects(core.generatePlanDraft("가".repeat(2401), { apiKey: "k", startDate: "2026-08-03", fetch: async () => geminiResponse(extraction()) }), RangeError);
   await assert.rejects(core.generatePlanDraft(goal, { apiKey: "", startDate: "2026-08-03", fetch: async () => geminiResponse(extraction()) }), (error) => error.kind === "configuration");
+});
+
+test("missing inputs come from the goal independently of model assumptions", () => {
+  for (const [input, expected] of [
+    ["기타를 배우고 싶어", ["availability", "period"]],
+    ["4주 동안 주 3회 기타", ["availability"]],
+    ["매일 15분 기타", ["period"]],
+    ["9월 15일까지 매일 15분 기타", []],
+    ["기타\n쓸 수 있는 시간: 미정\n기간: 미정", ["availability", "period"]],
+  ]) {
+    const { analysis } = schedule.buildDraft(contract.parseModelPlan(extraction()), { goal: input, startDate: "2026-08-03" });
+    assert.deepEqual(analysis.missing_inputs, expected, input);
+  }
 });

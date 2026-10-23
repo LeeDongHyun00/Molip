@@ -3102,6 +3102,7 @@ function generatedPlanBody(overrides = {}) {
   return {
     plan: { project: { name: "영어", color: null }, stages: [] },
     analysis: {
+      missing_inputs: [],
       goal_summary: "",
       weekly_capacity_minutes: 300,
       availability_summary: "평일 하루 1시간",
@@ -3144,6 +3145,13 @@ test("server plan generation sends the goal with a replay key and decodes strict
     assert.deepEqual(JSON.parse(calls[0].init.body), { goal: "8주 영어", start_date: "2026-10-23" });
     assert.equal(generated.analysis.availability_summary, "평일 하루 1시간");
     assert.equal(generated.quota.remaining, 4);
+    assert.deepEqual(generated.analysis.missing_inputs, []);
+    for (const missing_inputs of [undefined, null, "availability", ["deadline"], [1], ["period", null]]) {
+      body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, missing_inputs } });
+      await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError);
+    }
+    body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, missing_inputs: ["availability", "period"] } });
+    assert.deepEqual((await api.generatePlan("x", "2026-10-23", "plan-key-0002")).analysis.missing_inputs, ["availability", "period"]);
 
     body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, feasibility: "unclear" } });
     await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError);

@@ -1,3 +1,4 @@
+import type { IntakeField } from "../supabase/functions/_shared/plan-draft/intake";
 import type { Session } from "@supabase/supabase-js";
 
 import { addIsoDate } from "./domain.js";
@@ -226,6 +227,7 @@ export type PlanFeasibility = "feasible" | "tight" | "infeasible";
 
 /** Code-computed facts about a generated draft, shown before saving. */
 export interface PlanDraftAnalysis {
+  missing_inputs: IntakeField[];
   goal_summary: string;
   weekly_capacity_minutes: number | null;
   availability_summary: string | null;
@@ -1043,7 +1045,9 @@ function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
   const analysis = value.analysis;
   const scope = analysis.scope;
   if (
-    !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
+    !Array.isArray(analysis.missing_inputs)
+    || !analysis.missing_inputs.every((field) => field === "availability" || field === "period")
+    || !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
     || !["capacity", "scope"].includes(analysis.feasibility_basis as string)
     || !isCount(analysis.total_minutes)
     || !isString(analysis.goal_summary)
@@ -1059,6 +1063,7 @@ function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
   return {
     plan: value.plan,
     analysis: {
+      missing_inputs: analysis.missing_inputs as IntakeField[],
       goal_summary: analysis.goal_summary as string,
       weekly_capacity_minutes: nullableDecoded(
         analysis.weekly_capacity_minutes,

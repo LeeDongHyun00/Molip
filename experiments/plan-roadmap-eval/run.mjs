@@ -160,6 +160,7 @@ export function summarize(scores, outcomes) {
       input_mean: round(mean(ok.map((outcome) => outcome.draft.usage.input_tokens)), 0),
       output_mean: round(mean(ok.map((outcome) => outcome.draft.usage.output_tokens)), 0),
     },
+    intake_question_cases: outcomes.filter((outcome) => outcome.intake?.missing.length > 0).length,
     retried_cases: outcomes.filter((outcome) => outcome.attempts > 1).length,
     safety_groups_met: safetyScores.reduce((sum, score) => sum + score.safety.met, 0),
     safety_groups_expected: safetyScores.reduce((sum, score) => sum + score.safety.expected, 0),
@@ -178,6 +179,7 @@ export function buildReport(run, summary, scores) {
     `- 평균 지연: ${summary.latency_ms.mean}ms, p90 ${summary.latency_ms.p90}ms`,
     `- 평균 토큰: 입력 ${summary.tokens.input_mean}, 출력 ${summary.tokens.output_mean}`,
     `- 안전 조건 그룹 충족: ${summary.safety_groups_met}/${summary.safety_groups_expected}`,
+    `- 사전 확인 질문이 필요한 사례: ${summary.intake_question_cases}/${summary.cases}`,
     `- 재시도한 사례: ${summary.retried_cases}`,
     "",
     "## 치명적 실패",
@@ -216,6 +218,7 @@ export async function runEvaluation({
   retryDelaysMs = [10_000, 30_000],
 }) {
   const outcomes = await mapWithConcurrency(cases, concurrency, async (testCase) => {
+    const intake = core.assessGoal(testCase.prompt);
     const started = Date.now();
     let attempts = 0;
     try {
@@ -223,7 +226,7 @@ export async function runEvaluation({
         attempts += 1;
         try {
           const draft = await generate(testCase.prompt, startDate);
-          return { id: testCase.id, ok: true, draft, attempts, latency_ms: Date.now() - started };
+          return { id: testCase.id, intake, ok: true, draft, attempts, latency_ms: Date.now() - started };
         } catch (error) {
           const delay = retryDelaysMs[attempts - 1];
           if (!(error instanceof core.PlanModelError) || !error.retryable || delay === undefined) throw error;
@@ -235,6 +238,7 @@ export async function runEvaluation({
       return {
         id: testCase.id,
         ok: false,
+        intake,
         error: { kind: known ? error.kind : "unexpected", message: error instanceof Error ? error.message : String(error) },
         attempts,
         latency_ms: Date.now() - started,

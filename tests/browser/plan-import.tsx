@@ -3,12 +3,13 @@ import { createRoot } from "react-dom/client";
 import PlanImporter, { type ServerAi } from "../../src/plan-import/PlanImporter";
 import { validatePlan, type Plan } from "../../src/plan-import/plan";
 import type { GeneratedPlan, PlanGenerationStatus } from "../../src/api";
+import type { ModelPlan } from "../../supabase/functions/_shared/plan-draft/contract.ts";
 import { generatePlanDraft } from "../../supabase/functions/_shared/plan-draft/index.ts";
 const writes = new Map<string, Plan>();
 
 // Server AI simulation: the real plan core runs here, but the model answer is
 // this hand-written fixture served by an in-memory fetch. No network call.
-const modelAnswer = {
+const modelAnswer: ModelPlan = {
   project_name: "영어 회화와 체력 회복",
   goal_summary: "8주 동안 영어 회화와 체력 회복을 병행",
   availability: {
@@ -39,13 +40,46 @@ const modelAnswer = {
   ],
 };
 const replays = new Map<string, GeneratedPlan>();
-async function fixtureFetch() {
+// Adapt extraction to the user's intake answers so grounding checks exercise
+// composed goals as well as the original fully specified example.
+function fixtureFetchFor(goal: string) {
+  const model = structuredClone(modelAnswer);
+  const time = goal.match(/(?:쓸 수 있는 시간|한 번에 쓸 시간): ([^\n]+)/)?.[1];
+  if (time) {
+    const hours = Number(time.match(/(\d+(?:\.\d+)?)\s*시간/)?.[1] ?? 0);
+    const minutes = hours * 60 + Number(time.match(/(\d+)\s*분/)?.[1] ?? 0);
+    const sessions = time.match(/주\s*(\d+)회/);
+    model.availability = {
+      known: minutes > 0,
+      blocks: minutes > 0 ? [{
+        scope: time.includes("평일") ? "weekdays" : time.includes("주말") ? "weekends" : "everyday",
+        per: sessions ? "session" : "day",
+        sessions: sessions ? Number(sessions[1]) : null,
+        minutes,
+      }] : [],
+      rest_days: [],
+      source_quote: time,
+    };
+  }
+  const period = goal.match(/기간: ([^\n]+)/)?.[1];
+  if (period) {
+    const match = period.match(/(\d+)\s*(주|개월|달|일|년)/);
+    model.horizon = match ? {
+      value: Number(match[1]) * (match[2] === "년" ? 12 : 1),
+      unit: match[2] === "주" ? "weeks" : match[2] === "일" ? "days" : "months",
+      source_quote: period,
+    } : null;
+  }
+  return async () => fixtureFetch(model);
+}
+async function fixtureFetch(model: ModelPlan) {
   return new Response(JSON.stringify({
-    candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(modelAnswer) }] } }],
+    candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(model) }] } }],
     usageMetadata: { promptTokenCount: 1300, candidatesTokenCount: 900 },
   }));
 }
 function Fixture() {
+  const [lastGoal, setLastGoal] = useState("");
   const [calls, setCalls] = useState(0);
   const [failOnce, setFailOnce] = useState(false);
   const [generations, setGenerations] = useState(0);
@@ -60,7 +94,8 @@ function Fixture() {
       const replay = replays.get(key);
       if (replay) return replay;
       if (status.quota.remaining === 0) throw Error("오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다. 내일 다시 시도해 주세요.");
-      const draft = await generatePlanDraft(goal, { apiKey: "fixture", startDate: "2026-10-26", fetch: fixtureFetch });
+      setLastGoal(goal);
+      const draft = await generatePlanDraft(goal, { apiKey: "fixture", startDate: "2026-10-26", fetch: fixtureFetchFor(goal) });
       const used = status.quota.used + 1;
       const quota = { ...status.quota, used, remaining: status.quota.limit - used };
       setStatus((current) => ({ ...current, quota })); setGenerations((n) => n + 1);
@@ -73,6 +108,8 @@ function Fixture() {
     <aside style={{ padding: 16, background: "#fff1ce", fontFamily: "sans-serif" }}>
       <strong>저장 시뮬레이션 · 실제 Molip 데이터에 영향을 주지 않습니다.</strong>
       <p>저장 요청 {calls}회 · 생성된 로드맵 {writes.size}개 · 서버 AI 생성 {generations}회</p>
+      <p>사전 확인 예시: 원본 계획에 “기타를 배우고 싶어”를 적고 서버 AI로 계획 만들기를 누르세요 답변 전에는 생성 횟수가 늘지 않습니다</p>
+      <pre data-testid="server-goal" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{lastGoal}</pre>
       <label><input type="checkbox" checked={failOnce} onChange={e => setFailOnce(e.target.checked)} />다음 저장의 응답 유실을 재현하기</label>
     </aside>
     <PlanImporter account="검증용 계정 (이 화면 안에서만 저장)" serverAi={serverAi} onSave={async (plan, key) => {

@@ -223,3 +223,8 @@
   .pi-account { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .plan-import * { transition: none !important; scroll-behavior: auto; } }
+
+.pi-intake { display: grid; min-width: 0; gap: 16px; padding: 16px; border: 1px solid var(--pi-line-strong); border-radius: 16px; background: var(--pi-soft); }
+.pi-intake-question { display: grid; min-width: 0; gap: 8px; }
+.pi-intake input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--pi-line-strong); border-radius: 12px; background: var(--pi-paper); }
+.pi-intake button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

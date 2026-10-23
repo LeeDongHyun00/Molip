@@ -43,7 +43,26 @@ const REQUEST_ID = "00000000-0000-4000-8000-000000000001";
 function draft(): GeneratedPlanDraft {
   return {
     plan: { project: { name: "영어", color: null }, stages: [] },
-    analysis: {} as GeneratedPlanDraft["analysis"],
+    analysis: {
+      missing_inputs: [],
+      goal_summary: "",
+      weekly_capacity_minutes: null,
+      daily_capacity: null,
+      total_minutes: 0,
+      feasibility: "feasible",
+      feasibility_basis: "scope",
+      scope: { level: "realistic", reason: "" },
+      availability_summary: null,
+      window_end_date: null,
+      window_capacity_minutes: null,
+      projected_end_date: null,
+      oversized_tasks: 0,
+      assumptions: [],
+      questions: [],
+      safety_notes: [],
+      rules: [],
+      warnings: [],
+    },
     model: "gemini-test",
     prompt_version: "v-test",
     usage: { input_tokens: 10, output_tokens: 20 },
@@ -118,7 +137,10 @@ Deno.test("a generation reserves, generates once, and records usage", async () =
 });
 
 Deno.test("a replayed key returns the stored draft without calling the model", async () => {
-  const stored = { plan: { project: { name: "저장된 초안" } }, analysis: {} };
+  const stored = {
+    plan: { project: { name: "저장된 초안" } },
+    analysis: { missing_inputs: [] },
+  };
   const { value, calls } = deps({
     reserve: () =>
       Promise.resolve({ request_id: REQUEST_ID, replay: stored, quota: QUOTA }),
