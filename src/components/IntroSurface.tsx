@@ -12,6 +12,9 @@ import {
   useI18n,
 } from "../i18n";
 import { IntroRoadmapExamples } from "./IntroRoadmapExamples";
+// Intro-only styles ship with this lazily loaded screen, not the app shell.
+import "../styles/intro.css";
+import "../styles/intro-examples.css";
 
 const INTRO_STEP_COUNT = 3;
 const INTRO_AUTOPLAY_MS = 3_800;

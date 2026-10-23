@@ -636,6 +636,9 @@ export function getSupabaseClient(): SupabaseClient {
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+      // The redirect login returns a one-time `?code=` instead of putting the
+      // access and refresh tokens in the URL fragment and browser history.
+      flowType: "pkce",
       storageKey: supabaseAuthStorageKey,
       storage: supabaseAuthStorage,
     },

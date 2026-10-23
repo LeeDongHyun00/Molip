@@ -36,6 +36,7 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
   const { setI18nRuntimeLocale } = await vite.ssrLoadModule(
     "/src/i18nRuntime.js",
   );
+  await (await vite.ssrLoadModule("/src/i18n.tsx")).loadTranslations();
 
   await t.test("patches one option without clearing hidden values", () => {
     const durationMode = mergeScheduleOptionsValue(baseValue, {

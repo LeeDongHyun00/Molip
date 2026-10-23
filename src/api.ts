@@ -17,6 +17,7 @@ import {
   supabasePublishableKey,
   supabaseUrl,
 } from "./supabase";
+import { dateTimeFormat } from "./intlCache.js";
 
 const GOOGLE_OAUTH_CONSENT_INTENT_KEY = "molip.google-oauth-consent.v1";
 const GOOGLE_OAUTH_CONSENT_INTENT_TTL_MS = 15 * 60 * 1_000;
@@ -208,6 +209,49 @@ export interface ApiCapabilities {
   roadmap_stage_update: boolean;
 }
 
+export interface PlanGenerationQuota {
+  limit: number;
+  used: number;
+  remaining: number;
+  /** The user's local date the quota counts against. */
+  usage_date: string;
+}
+
+export interface PlanGenerationStatus {
+  quota: PlanGenerationQuota;
+  consent: { version: string; accepted: boolean };
+}
+
+export type PlanFeasibility = "feasible" | "tight" | "infeasible";
+
+/** Code-computed facts about a generated draft, shown before saving. */
+export interface PlanDraftAnalysis {
+  goal_summary: string;
+  weekly_capacity_minutes: number | null;
+  availability_summary: string | null;
+  total_minutes: number;
+  feasibility: PlanFeasibility;
+  /** capacity: computed from minutes. scope: no time data, scope judgment only. */
+  feasibility_basis: "capacity" | "scope";
+  scope: { level: "realistic" | "stretch" | "unrealistic"; reason: string };
+  window_end_date: string | null;
+  projected_end_date: string | null;
+  assumptions: string[];
+  questions: string[];
+  safety_notes: string[];
+  rules: string[];
+  warnings: string[];
+}
+
+export interface GeneratedPlan {
+  /** Untrusted until the importer validates it. */
+  plan: unknown;
+  analysis: PlanDraftAnalysis;
+  model: string;
+  prompt_version: string;
+  quota: PlanGenerationQuota;
+}
+
 export type ScheduleInputMode = "end_time" | "duration";
 export type EndDayOffset = 0 | 1;
 export type RepeatFrequency =
@@ -332,6 +376,11 @@ export interface ApiRequestOptions {
   deadline?: number | Date;
   /** Account that must still own the auth session when this request is sent. */
   expectedOwnerId?: string;
+  /**
+   * Set to false for speculative reads issued before the profile is known, so
+   * a 403 consent_required from them cannot open the consent gate on its own.
+   */
+  reportConsentRequired?: boolean;
 }
 
 export interface IdempotentRequestOptions extends ApiRequestOptions {
@@ -346,8 +395,11 @@ export interface TaskVersionInput {
 export type TaskPatch = Partial<TaskInput> & TaskVersionInput;
 
 export interface TaskMutationOptions extends IdempotentRequestOptions {
-  /** Camel-case convenience; serialized as `base_version`. */
-  baseVersion?: number;
+  /**
+   * Revision the caller edited, serialized as `base_version`. The API rejects
+   * task mutations without it, so it is required rather than optional.
+   */
+  baseVersion: number;
 }
 
 export interface Timer {
@@ -445,6 +497,18 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
   reauth_required:
     "보안을 위해 로그아웃한 뒤 다시 로그인하고 계정 삭제를 다시 시도해 주세요.",
   forbidden: "이 작업을 수행할 권한이 없습니다.",
+  consent_required:
+    "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.",
+  ai_consent_required:
+    "서버 AI로 계획을 만들려면 목표 전송에 먼저 동의해 주세요.",
+  plan_quota_exceeded:
+    "오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다. 내일 다시 시도해 주세요.",
+  plan_generation_busy:
+    "오늘은 서버 AI 사용량이 많아 잠시 쉬고 있습니다. 나중에 다시 시도해 주세요.",
+  plan_generation_unavailable:
+    "AI가 지금 계획을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  plan_generation_blocked:
+    "이 목표로는 AI가 계획을 만들 수 없습니다. 내용을 바꿔 다시 시도해 주세요.",
   origin_not_allowed: "현재 접속 주소에서는 요청할 수 없습니다.",
   not_found: "요청한 정보를 찾을 수 없습니다.",
   conflict:
@@ -491,6 +555,51 @@ function apiErrorMessage(status: number, code: string | undefined): string {
 }
 
 const apiErrorServerMessages = new WeakMap<object, string>();
+
+const CAPABILITY_CACHE_MS = 60_000;
+let capabilityCache: { value: ApiCapabilities; loadedAt: number } | null = null;
+let capabilityFlight: Promise<ApiCapabilities> | null = null;
+
+/** Lets one caller stop waiting without cancelling a shared request. */
+function abandonOnAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new ApiRequestAbortedError(signal.reason));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new ApiRequestAbortedError(signal.reason));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", abort);
+    });
+  });
+}
+
+type ConsentRequiredListener = (ownerId: string) => void;
+const consentRequiredListeners = new Set<ConsentRequiredListener>();
+
+/**
+ * Subscribes to signed-in requests that the API refused with
+ * `403 consent_required`. The server gates every data route on the current
+ * legal version, so a version published while the app is open surfaces here
+ * instead of as a generic "no permission" error. Returns an unsubscribe.
+ */
+export function onConsentRequired(
+  listener: ConsentRequiredListener,
+): () => void {
+  consentRequiredListeners.add(listener);
+  return () => {
+    consentRequiredListeners.delete(listener);
+  };
+}
+
+function notifyConsentRequired(ownerId: string): void {
+  for (const listener of [...consentRequiredListeners]) {
+    try {
+      listener(ownerId);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -750,7 +859,7 @@ function advanceTaskPagination(
 function isoDateInTimeZone(value: string, timezone: string): string | null {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = dateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
     month: "2-digit",
@@ -777,6 +886,13 @@ async function legacyTasksForDate(
     useOffset: true,
     seenCursors: new Set(),
   };
+  // One budget for the whole scan, like allTasks: a fresh timeout per page
+  // would let a large account keep this fallback running for minutes.
+  const pageOptions = {
+    ...options,
+    deadline: options.deadline
+      ?? Date.now() + (options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS),
+  };
 
   for (;;) {
     const pagination: string = traversal.cursor === null
@@ -785,7 +901,7 @@ async function legacyTasksForDate(
     const response: TaskPage = await request<TaskPage>(
       `/tasks?limit=${pageSize}&${pagination}`,
       {},
-      options,
+      pageOptions,
       decodeTaskPage,
     );
     for (const task of response.tasks) {
@@ -855,6 +971,133 @@ function invalidTaskResponse(status: number, reason: string): never {
   return invalidResponse(status, reason);
 }
 
+const CIVIL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function decodePlanGenerationQuota(
+  value: unknown,
+  status: number,
+): PlanGenerationQuota {
+  if (!isObject(value)) invalidResponse(status, "plan generation quota must be an object");
+  for (const field of ["limit", "used", "remaining"] as const) {
+    const count = value[field];
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+      invalidResponse(status, `plan generation quota ${field} must be a count`);
+    }
+  }
+  if (typeof value.usage_date !== "string" || !CIVIL_DATE.test(value.usage_date)) {
+    invalidResponse(status, "plan generation quota usage_date must be a date");
+  }
+  return {
+    limit: value.limit as number,
+    used: value.used as number,
+    remaining: value.remaining as number,
+    usage_date: value.usage_date,
+  };
+}
+
+function decodePlanGenerationStatus(
+  value: unknown,
+  status: number,
+): PlanGenerationStatus {
+  if (!isObject(value) || !isObject(value.consent)) {
+    invalidResponse(status, "plan generation status must include consent");
+  }
+  const { version, accepted } = value.consent;
+  if (typeof version !== "string" || typeof accepted !== "boolean") {
+    invalidResponse(status, "plan generation consent is invalid");
+  }
+  return {
+    quota: decodePlanGenerationQuota(value.quota, status),
+    consent: { version, accepted },
+  };
+}
+
+function decodeStringList(value: unknown, status: number, field: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    invalidResponse(status, `plan analysis ${field} must be a string list`);
+  }
+  return value as string[];
+}
+
+function nullableDecoded<T>(
+  value: unknown,
+  check: (item: unknown) => item is T,
+  status: number,
+  field: string,
+): T | null {
+  if (value === null) return null;
+  if (!check(value)) invalidResponse(status, `plan analysis ${field} is invalid`);
+  return value;
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isDate = (value: unknown): value is string =>
+  typeof value === "string" && CIVIL_DATE.test(value);
+
+function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
+  if (!isObject(value) || !isObject(value.plan) || !isObject(value.analysis)) {
+    invalidResponse(status, "generated plan must include plan and analysis");
+  }
+  const analysis = value.analysis;
+  const scope = analysis.scope;
+  if (
+    !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
+    || !["capacity", "scope"].includes(analysis.feasibility_basis as string)
+    || !isCount(analysis.total_minutes)
+    || !isString(analysis.goal_summary)
+    || !isObject(scope)
+    || !["realistic", "stretch", "unrealistic"].includes(scope.level as string)
+    || !isString(scope.reason)
+  ) {
+    invalidResponse(status, "plan analysis is invalid");
+  }
+  if (!isString(value.model) || !isString(value.prompt_version)) {
+    invalidResponse(status, "generated plan must name its model and prompt");
+  }
+  return {
+    plan: value.plan,
+    analysis: {
+      goal_summary: analysis.goal_summary as string,
+      weekly_capacity_minutes: nullableDecoded(
+        analysis.weekly_capacity_minutes,
+        isCount,
+        status,
+        "weekly_capacity_minutes",
+      ),
+      availability_summary: nullableDecoded(
+        analysis.availability_summary,
+        isString,
+        status,
+        "availability_summary",
+      ),
+      total_minutes: analysis.total_minutes as number,
+      feasibility: analysis.feasibility as PlanFeasibility,
+      feasibility_basis: analysis.feasibility_basis as "capacity" | "scope",
+      scope: {
+        level: scope.level as PlanDraftAnalysis["scope"]["level"],
+        reason: scope.reason as string,
+      },
+      window_end_date: nullableDecoded(analysis.window_end_date, isDate, status, "window_end_date"),
+      projected_end_date: nullableDecoded(
+        analysis.projected_end_date,
+        isDate,
+        status,
+        "projected_end_date",
+      ),
+      assumptions: decodeStringList(analysis.assumptions, status, "assumptions"),
+      questions: decodeStringList(analysis.questions, status, "questions"),
+      safety_notes: decodeStringList(analysis.safety_notes, status, "safety_notes"),
+      rules: decodeStringList(analysis.rules, status, "rules"),
+      warnings: decodeStringList(analysis.warnings, status, "warnings"),
+    },
+    model: value.model,
+    prompt_version: value.prompt_version,
+    quota: decodePlanGenerationQuota(value.quota, status),
+  };
+}
+
 const supportedProfileLocales = new Set<SupportedLocale>([
   "ko",
   "en",
@@ -864,7 +1107,7 @@ const supportedProfileLocales = new Set<SupportedLocale>([
 
 function isValidTimeZone(timezone: string): boolean {
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+    dateTimeFormat("en-US", { timeZone: timezone }).format();
     return true;
   } catch {
     return false;
@@ -2066,6 +2309,25 @@ async function clearTerminalProfileSession(
   }
 }
 
+/**
+ * `401 reauth_required` means "sign in again recently", not "token expired".
+ * Refreshing cannot satisfy it, so the caller should see it unchanged.
+ */
+async function isReauthRequired(
+  response: Response,
+  scope: RequestScope,
+): Promise<boolean> {
+  const text = await awaitWithinRequestScope(response.clone().text(), scope);
+  try {
+    const body = JSON.parse(text) as unknown;
+    return isObject(body)
+      && isObject(body.error)
+      && body.error.code === "reauth_required";
+  } catch {
+    return false;
+  }
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -2081,7 +2343,7 @@ async function request<T>(
     ensureExpectedSession(session, options);
     let response = await send(path, session, requestInit, scope);
 
-    if (response.status === 401) {
+    if (response.status === 401 && !await isReauthRequired(response, scope)) {
       const replacement = await sessionAfterUnauthorized(session, scope);
       ensureRequestActive(scope);
       const current =
@@ -2127,7 +2389,20 @@ async function request<T>(
       await clearTerminalProfileSession(session, scope);
     }
 
-    return await parseResponse<T>(response, decoder);
+    try {
+      return await parseResponse<T>(response, decoder);
+    } catch (error) {
+      const ownerId = session.user?.id;
+      if (
+        error instanceof ApiError
+        && error.code === "consent_required"
+        && ownerId
+        && options.reportConsentRequired !== false
+      ) {
+        notifyConsentRequired(ownerId);
+      }
+      throw error;
+    }
   } catch (error) {
     throw requestFailure(error, scope);
   } finally {
@@ -2258,21 +2533,23 @@ function idempotentRequest(
   };
 }
 
+/** Fails before sending when a task mutation has no usable base version. */
+function requiredBaseVersion(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError("baseVersion must be a non-negative integer");
+  }
+  return value;
+}
+
 function taskMutationBody(
   data: TaskPatch,
   options: TaskMutationOptions,
 ): TaskPatch {
-  if (
-    data.base_version !== undefined
-    && options.baseVersion !== undefined
-    && data.base_version !== options.baseVersion
-  ) {
+  const baseVersion = requiredBaseVersion(options.baseVersion);
+  if (data.base_version !== undefined && data.base_version !== baseVersion) {
     throw new RangeError("base_version and baseVersion must match");
   }
-  const baseVersion = data.base_version ?? options.baseVersion;
-  return baseVersion === undefined
-    ? data
-    : { ...data, base_version: baseVersion };
+  return { ...data, base_version: baseVersion };
 }
 
 function mutationHeaders(options: IdempotentRequestOptions): HeadersInit {
@@ -2293,6 +2570,48 @@ export const api = {
     const health = await publicRequest<{ capabilities?: { browser_roadmap_import?: boolean } }>("/health");
     return health.capabilities?.browser_roadmap_import === true;
   },
+  planGenerationAvailable: async () => {
+    const health = await publicRequest<{ capabilities?: { plan_generation?: boolean } }>("/health");
+    return health.capabilities?.plan_generation === true;
+  },
+  planGenerationStatus: (options: ApiRequestOptions = {}) =>
+    request<PlanGenerationStatus>(
+      "/plans/generation",
+      {},
+      options,
+      decodePlanGenerationStatus,
+    ),
+  acceptPlanGenerationConsent: (
+    version: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PlanGenerationStatus>(
+      "/plans/generation/consent",
+      { method: "POST", body: JSON.stringify({ version }) },
+      options,
+      decodePlanGenerationStatus,
+    ),
+  /**
+   * Generates a dated draft on the server. Reusing `idempotencyKey` replays
+   * the same draft without using another daily unit. The model step can take
+   * tens of seconds, so the default timeout is longer than other requests.
+   */
+  generatePlan: (
+    goal: string,
+    startDate: string,
+    idempotencyKey: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<GeneratedPlan>(
+      "/plans/generate",
+      {
+        method: "POST",
+        headers: { "idempotency-key": idempotencyKey },
+        body: JSON.stringify({ goal, start_date: startDate }),
+      },
+      { timeoutMs: 100_000, ...options },
+      decodeGeneratedPlan,
+    ),
   importBrowserPlan: (
     plan: import("./plan-import/plan").Plan,
     requestId: string,
@@ -2485,10 +2804,14 @@ export const api = {
         || firstError === null
         || !("retryable" in firstError)
         || firstError.retryable !== true
+        // An immediate replay ignores Retry-After and is rate-limited again.
+        || firstError instanceof ApiRateLimitError
       ) {
         throw firstError;
       }
 
+      // The deletion RPC treats an already-deleted account as success, so a
+      // replay after a lost response is safe.
       await request<void>(
         "/auth/me",
         { method: "DELETE" },
@@ -2615,6 +2938,31 @@ export const api = {
       options,
       decodeApiCapabilities,
     ),
+  /**
+   * Capabilities change only on deploy. Views that ask on every navigation
+   * reuse a reading for a minute instead of calling /health each time.
+   */
+  async cachedCapabilities(options: ApiRequestOptions = {}) {
+    if (
+      capabilityCache
+      && Date.now() - capabilityCache.loadedAt <= CAPABILITY_CACHE_MS
+    ) {
+      return capabilityCache.value;
+    }
+    // Concurrent callers share one request; an aborting caller only stops
+    // waiting for it.
+    capabilityFlight ??= api.capabilities({
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    })
+      .then((value) => {
+        capabilityCache = { value, loadedAt: Date.now() };
+        return value;
+      })
+      .finally(() => {
+        capabilityFlight = null;
+      });
+    return abandonOnAbort(capabilityFlight, options.signal ?? undefined);
+  },
 
   roadmap: (projectId: string, options: ApiRequestOptions = {}) =>
     request<RoadmapSnapshot>(
@@ -2796,38 +3144,36 @@ export const api = {
       body: JSON.stringify(data),
     }, write.options, decodeTask);
   },
-  updateTask: (
+  updateTask: async (
     id: string,
     data: TaskPatch,
-    options: TaskMutationOptions = {},
+    options: TaskMutationOptions,
   ) =>
     request<Task>(`/tasks/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: mutationHeaders(options),
       body: JSON.stringify(taskMutationBody(data, options)),
     }, options, decodeTask),
-  deleteTask: (id: string, options: TaskMutationOptions = {}) => {
-    const query = options.baseVersion === undefined
-      ? ""
-      : `?base_version=${encodeURIComponent(options.baseVersion)}`;
+  deleteTask: async (id: string, options: TaskMutationOptions) => {
+    const query = `?base_version=${
+      encodeURIComponent(requiredBaseVersion(options.baseVersion))
+    }`;
     return request<void>(`/tasks/${encodeURIComponent(id)}${query}`, {
       method: "DELETE",
       headers: mutationHeaders(options),
     }, options);
   },
-  complete: (
+  complete: async (
     id: string,
     completed: boolean,
-    options: TaskMutationOptions = {},
+    options: TaskMutationOptions,
   ) =>
     request<Task>(`/tasks/${encodeURIComponent(id)}/completion`, {
       method: "POST",
       headers: mutationHeaders(options),
       body: JSON.stringify({
         completed,
-        ...(options.baseVersion === undefined
-          ? {}
-          : { base_version: options.baseVersion }),
+        base_version: requiredBaseVersion(options.baseVersion),
       }),
     }, options, decodeTask),
 

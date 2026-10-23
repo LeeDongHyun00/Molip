@@ -409,7 +409,7 @@ export function createTodayRoadmapLoader(dependencies: LoaderDependencies) {
 }
 
 export const todayRoadmapLoader = createTodayRoadmapLoader({
-  capabilities: (options) => api.capabilities(options),
+  capabilities: (options) => api.cachedCapabilities(options),
   todayRoadmaps: (date, options) => api.todayRoadmaps(date, options),
   roadmap: (projectId, options) => api.roadmap(projectId, options),
   now: () => Date.now(),

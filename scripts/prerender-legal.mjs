@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -103,7 +103,27 @@ function createLegalDocument(template, kind, markup, meta) {
   return html;
 }
 
-const template = await readFile("dist/index.html", "utf8");
+// Legal pages never load the workspace, so drop its preload hints. Their
+// stylesheet lives in the lazy LegalPage chunk, so link it explicitly or the
+// prerendered HTML would paint unstyled until the script loads.
+const manifestPath = "dist/.vite/manifest.json";
+const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+const legalCss = manifest["src/LegalPage.tsx"]?.css ?? [];
+if (legalCss.length === 0) {
+  throw new Error("The LegalPage chunk has no stylesheet in the Vite manifest.");
+}
+const legalStylesheets = legalCss
+  .map((file) => `<link rel="stylesheet" crossorigin href="/${file}">`)
+  .join("\n    ");
+const template = replaceRequired(
+  (await readFile("dist/index.html", "utf8")).replace(
+    /\s*<link\b[^>]*\bdata-molip-app-preload\b[^>]*>/g,
+    "",
+  ),
+  /<\/head>/,
+  `  ${legalStylesheets}\n  </head>`,
+  "the closing head tag",
+);
 const vite = await createServer({
   appType: "custom",
   logLevel: "silent",
@@ -132,3 +152,5 @@ try {
 } finally {
   await vite.close();
 }
+// The manifest is a build-time input only; do not publish it.
+await rm("dist/.vite", { recursive: true, force: true });

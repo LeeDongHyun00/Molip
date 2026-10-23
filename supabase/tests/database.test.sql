@@ -319,6 +319,12 @@ select ok(
 );
 
 select ok(
+    not has_any_column_privilege('authenticated', 'public.tasks', 'UPDATE')
+    and not has_table_privilege('authenticated', 'public.tasks', 'DELETE'),
+    'no tasks column is directly writable, so tasks_update_own stays inert'
+);
+
+select ok(
     not has_table_privilege('authenticated', 'public.timers', 'UPDATE')
     and not has_table_privilege('authenticated', 'public.timers', 'DELETE')
     and not has_table_privilege('authenticated', 'public.timer_segments', 'INSERT')

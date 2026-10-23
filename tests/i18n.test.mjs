@@ -223,13 +223,18 @@ test("every static Korean translation call is present in every catalog", async (
 
   try {
     const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const { legalMessages } = await vite.ssrLoadModule("/src/locales/legal.ts");
+    // LegalPage resolves its own catalog first, then the shared one.
+    const legalPageFile = path.join(projectRoot, "src", "LegalPage.tsx");
     const files = await sourceFiles(path.join(projectRoot, "src"));
     const missing = [];
     for (const file of files) {
       const source = await readFile(file, "utf8");
       for (const key of translatedKoreanLiterals(source, file)) {
         for (const locale of ["en", "ja", "zh-CN"]) {
-          if (!(key in messages[locale])) {
+          const inLegalCatalog = file === legalPageFile
+            && key in legalMessages[locale];
+          if (!(key in messages[locale]) && !inLegalCatalog) {
             missing.push(`${locale}: ${path.relative(projectRoot, file)}: ${key}`);
           }
         }
@@ -239,6 +244,39 @@ test("every static Korean translation call is present in every catalog", async (
   } finally {
     await vite.close();
   }
+});
+
+test("translation catalogs stay out of the entry bundle", async () => {
+  const [provider, catalog] = await Promise.all([
+    readFile(path.join(projectRoot, "src", "i18n.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "src", "locales", "index.ts"), "utf8"),
+  ]);
+  assert.doesNotMatch(
+    provider,
+    /^import[^;]*from "\.\/locales(?:\/index)?";/m,
+    "Korean visitors must not download en/ja/zh-CN messages",
+  );
+  assert.match(provider, /import\("\.\/locales"\)/);
+  assert.doesNotMatch(
+    catalog,
+    /from "\.\/legal"/,
+    "legal copy ships only with the legal page chunk",
+  );
+});
+
+test("intro and legal styles ship with their lazy screens, not the shell", async () => {
+  const [shell, entry, intro, legal, app] = await Promise.all([
+    readFile(path.join(projectRoot, "src", "styles.css"), "utf8"),
+    readFile(path.join(projectRoot, "src", "main.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "src", "components", "IntroSurface.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "src", "LegalPage.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "src", "App.tsx"), "utf8"),
+  ]);
+  assert.doesNotMatch(shell, /intro(?:-examples)?\.css/);
+  assert.doesNotMatch(entry, /legal\.css/);
+  assert.match(intro, /import "\.\.\/styles\/intro\.css";/);
+  assert.match(legal, /import "\.\/legal\.css";/);
+  assert.doesNotMatch(app, /^import \{ IntroScreen \}/m, "the intro must stay a lazy chunk");
 });
 
 test("locale normalization supports common English, Japanese, Korean, and Simplified Chinese tags", async () => {

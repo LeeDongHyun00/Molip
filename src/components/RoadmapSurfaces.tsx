@@ -1072,7 +1072,7 @@ export function RoadmapView({
     setLoading(true);
     setLoadError("");
     try {
-      const capabilities = await api.capabilities({ signal });
+      const capabilities = await api.cachedCapabilities({ signal });
       if (!isLatestRequest()) return;
       if (!capabilities.roadmap) {
         setSnapshot(null);
@@ -1384,12 +1384,10 @@ export function RoadmapView({
           : candidate
       ),
     } : current);
-    void Promise.resolve(onCompleteTask(task, completed)).finally(() => {
-      if (
-        projectIdAtAction
-        && selectedProjectIdRef.current === projectIdAtAction
-      ) void load(projectIdAtAction);
-    });
+    // The parent bumps refreshRevision after a staged completion or any
+    // rollback, which reloads this roadmap once. Reloading here as well
+    // doubled the /health and roadmap requests for every checkbox.
+    void Promise.resolve(onCompleteTask(task, completed));
   }
 
   function beginBoardDrag(event: ReactPointerEvent<HTMLDivElement>) {

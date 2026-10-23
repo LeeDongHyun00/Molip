@@ -84,9 +84,10 @@ jobs:
           supabase/functions/api/index.ts
           supabase/functions/api/api_test.ts
           supabase/functions/api/mcp_test.ts
+          supabase/functions/api/plan_generation_test.ts
 
       - name: Test
-        run: deno test --allow-env supabase/functions/api/api_test.ts supabase/functions/api/mcp_test.ts
+        run: deno test --allow-env supabase/functions/api/api_test.ts supabase/functions/api/mcp_test.ts supabase/functions/api/plan_generation_test.ts
 
   database:
     name: Database

@@ -196,6 +196,12 @@
 .plan-import-panel .pi-actions > button { flex: 1 1 auto; }
 .plan-import-panel .pi-grid { grid-template-columns: 1fr; }
 
+.pi-analysis { display: grid; gap: 6px; padding: 14px 16px; border-radius: 16px; background: #f4f3ee; font-size: 14px; line-height: 1.55; }
+.pi-analysis p { margin: 0; }
+.pi-analysis h3 { margin: 8px 0 2px; font-size: 13px; }
+.pi-analysis ul { margin: 0; padding-left: 18px; }
+.pi-consent { display: grid; gap: 8px; }
+
 @media (max-width: 640px) {
   .plan-import { padding: 0 16px 48px; }
   .pi-header { margin: 0 -16px; padding: 0 16px; }

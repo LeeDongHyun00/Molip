@@ -1,5 +1,6 @@
 import { addIsoDate, shiftReportAnchor } from "./domain.js";
 import { intlLocale, translate as t } from "./i18nRuntime.js";
+import { dateTimeFormat } from "./intlCache.js";
 
 const REPORT_PERIODS = new Set(["day", "week", "month"]);
 
@@ -135,7 +136,7 @@ export function reportPrefetchAnchors(period, centerAnchor, radius = 1) {
 function shortDate(value) {
   const parsed = parseIsoDate(value);
   if (!parsed) return value;
-  return new Intl.DateTimeFormat(intlLocale(), {
+  return dateTimeFormat(intlLocale(), {
     month: "long",
     day: "numeric",
     timeZone: "UTC",

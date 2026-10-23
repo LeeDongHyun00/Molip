@@ -48,6 +48,7 @@ test.before(async () => {
   }
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20260930010000_browser_roadmap_import.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/20261005010000_roadmap_import_numeric_casts.sql", "utf8"));
   await identity();
 });
 test.after(async () => { await db?.close(); });
@@ -88,6 +89,19 @@ test("same key is isolated per user and cannot overwrite existing data", async (
 test("anonymous has no EXECUTE permission, authenticated does", async () => {
   const result = await db.query("select has_function_privilege('anon','public.api_import_browser_roadmap(jsonb,text)','execute') as anon, has_function_privilege('authenticated','public.api_import_browser_roadmap(jsonb,text)','execute') as authed");
   assert.deepEqual(result.rows[0],{anon:false,authed:true});
+});
+test("integral numbers written with a fraction are stored instead of failing with 22P02", async () => {
+  await identity(bob);
+  // JSON.stringify would print 30 and 2, so send the raw text a direct RPC caller could.
+  const raw = '{"project":{"name":"소수점 숫자"},"stages":[{"title":"준비","tasks":[{"title":"정리","estimate_minutes":30.0,"priority":2.0}]}]}';
+  const result = (await db.query("select public.api_import_browser_roadmap($1::jsonb, $2) as result", [raw, "browser-fraction-01"])).rows[0].result;
+  const task = (await db.query("select estimate_minutes, priority from tasks where project_id=$1", [result.project.id])).rows[0];
+  assert.deepEqual(task, { estimate_minutes: 30, priority: 2 });
+  await assert.rejects(
+    db.query("select public.api_import_browser_roadmap($1::jsonb, $2)", [raw.replace("30.0", "30.5"), "browser-fraction-02"]),
+    /MOLIP_VALIDATION/,
+  );
+  await identity();
 });
 test("rate limit caps new imports while an idempotent retry remains available", async () => {
   for(let i=1;i<10;i++) await run(payload,`browser-rate-${i.toString().padStart(4,"0")}`);

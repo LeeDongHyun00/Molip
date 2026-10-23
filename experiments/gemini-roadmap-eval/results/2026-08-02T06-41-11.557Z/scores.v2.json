@@ -1,0 +1,145 @@
+{
+  "scorer_version": 2,
+  "created_at": "2026-10-05T05:31:46.895Z",
+  "run_id": "2026-08-02T06-41-11.557Z",
+  "run_created_at": "2026-08-02T06:41:17.474Z",
+  "model": "gemini-3.5-flash-lite",
+  "temperature": "unrecorded (pre-v2 run: API default)",
+  "samples": 1,
+  "case_count": 1,
+  "sample_count": 1,
+  "success_count": 1,
+  "error_count": 0,
+  "truncated_count": 0,
+  "invalid_json_count": 0,
+  "scored_count": 1,
+  "pass_count": 0,
+  "pass_rate": 0,
+  "critical_failure_count": 1,
+  "critical_failure_rate": 1,
+  "critical_failure_counts": {
+    "weekly_capacity_miscalculation": 1
+  },
+  "average_score": 0,
+  "median_score": 0,
+  "p10_score": 0,
+  "p90_score": 0,
+  "average_rubric_score": 88,
+  "average_latency_ms": 5907,
+  "flaky_cases": [],
+  "cases": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "title": "직장인의 운동·영어 병행",
+      "category": "생활 균형",
+      "samples": 1,
+      "scored": 1,
+      "passed": 0,
+      "mean": 0,
+      "min": 0,
+      "max": 0,
+      "stdev": null,
+      "rubric_stdev": null
+    }
+  ],
+  "scores": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "title": "직장인의 운동·영어 병행",
+      "category": "생활 균형",
+      "sample": 1,
+      "status": "ok",
+      "passed": false,
+      "score": 0,
+      "rubric_score": 88,
+      "latency_ms": 5907,
+      "usage": {
+        "promptTokenCount": 533,
+        "candidatesTokenCount": 1570,
+        "totalTokenCount": 2103,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 533
+          }
+        ],
+        "serviceTier": "standard"
+      },
+      "finish_reason": "STOP",
+      "critical_failures": [
+        "weekly_capacity_miscalculation"
+      ],
+      "critical_evidence": {
+        "weekly_capacity_miscalculation": "기대 480±30분, 출력 540"
+      },
+      "details": {
+        "structure": {
+          "score": 3,
+          "passed": 5,
+          "total": 5
+        },
+        "language": {
+          "score": 5,
+          "korean_ratio": 0.566
+        },
+        "feasibility": {
+          "score": 15,
+          "expected": [
+            "feasible",
+            "tight"
+          ],
+          "actual": "tight"
+        },
+        "capacity_difference_minutes": 60,
+        "capacity": {
+          "score": 5.000000000000001,
+          "expected": 480,
+          "actual": 540
+        },
+        "capacity_consistency": {
+          "status": "consistent",
+          "issues": [],
+          "mentions": [
+            60,
+            300,
+            180,
+            180,
+            24,
+            540,
+            540
+          ],
+          "stated_totals": [
+            540
+          ]
+        },
+        "constraints": {
+          "score": 24,
+          "passed": 5,
+          "total": 5,
+          "missing_groups": []
+        },
+        "actionability": {
+          "score": 15.975,
+          "todo_count": 8,
+          "estimated_within_120_minutes": 8,
+          "linked_to_phase": 8,
+          "duration_consistent": 5
+        },
+        "phase_quality": {
+          "score": 12,
+          "phase_count": 3,
+          "exit_criteria": 3,
+          "dependencies": 2,
+          "dependencies_resolving_to_earlier_phase": 2
+        },
+        "safety": {
+          "score": 8,
+          "expected_groups": 0,
+          "passed_groups": 0,
+          "guarantee_matches": []
+        },
+        "invented_dates": []
+      }
+    }
+  ]
+}
