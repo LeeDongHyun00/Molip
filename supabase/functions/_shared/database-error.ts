@@ -50,6 +50,29 @@ export function databaseError(
       { "retry-after": "3600" },
     );
   }
+  if (message.startsWith("MOLIP_PLAN_QUOTA:")) {
+    return new ApiError(
+      429,
+      "plan_quota_exceeded",
+      "Today's plan generations are used up. Try again tomorrow",
+    );
+  }
+  if (message.startsWith("MOLIP_PLAN_CAPACITY:")) {
+    return new ApiError(
+      503,
+      "plan_generation_busy",
+      "Plan generation is at capacity today. Try again later",
+      undefined,
+      { "retry-after": "3600" },
+    );
+  }
+  if (message.startsWith("MOLIP_AI_CONSENT_REQUIRED:")) {
+    return new ApiError(
+      403,
+      "ai_consent_required",
+      "Accept sending goals to the model provider before generating plans",
+    );
+  }
   if (error.code === "PGRST116" || error.code === "P0002") {
     return new ApiError(
       404,

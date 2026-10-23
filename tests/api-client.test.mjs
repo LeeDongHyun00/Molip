@@ -3098,6 +3098,96 @@ test("reauth_required is returned without a token refresh or replay", async () =
   }
 });
 
+function generatedPlanBody(overrides = {}) {
+  return {
+    plan: { project: { name: "영어", color: null }, stages: [] },
+    analysis: {
+      goal_summary: "",
+      weekly_capacity_minutes: 300,
+      availability_summary: "평일 하루 1시간",
+      total_minutes: 120,
+      feasibility: "feasible",
+      feasibility_basis: "capacity",
+      scope: { level: "realistic", reason: "" },
+      window_end_date: "2026-12-20",
+      projected_end_date: "2026-11-02",
+      assumptions: [],
+      questions: [],
+      safety_notes: [],
+      rules: [],
+      warnings: [],
+    },
+    model: "gemini-test",
+    prompt_version: "v1",
+    quota: { limit: 5, used: 1, remaining: 4, usage_date: "2026-10-23" },
+    ...overrides,
+  };
+}
+
+test("server plan generation sends the goal with a replay key and decodes strictly", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  let body = generatedPlanBody();
+
+  try {
+    client.auth.getSession = async () => ({ data: { session: session() }, error: null });
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
+
+    const generated = await api.generatePlan("8주 영어", "2026-10-23", "plan-key-0001");
+    assert.match(calls[0].url, /\/plans\/generate$/);
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(new Headers(calls[0].init.headers).get("idempotency-key"), "plan-key-0001");
+    assert.deepEqual(JSON.parse(calls[0].init.body), { goal: "8주 영어", start_date: "2026-10-23" });
+    assert.equal(generated.analysis.availability_summary, "평일 하루 1시간");
+    assert.equal(generated.quota.remaining, 4);
+
+    body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, feasibility: "unclear" } });
+    await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError);
+    body = generatedPlanBody({ quota: { limit: 5, used: -1, remaining: 4, usage_date: "2026-10-23" } });
+    await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0003"), ApiInvalidResponseError);
+
+    body = { quota: { limit: 5, used: 0, remaining: 5, usage_date: "2026-10-23" }, consent: { version: "2026-10-23", accepted: false } };
+    const status = await api.planGenerationStatus();
+    assert.equal(status.consent.accepted, false);
+    await api.acceptPlanGenerationConsent("2026-10-23");
+    assert.match(calls.at(-1).url, /\/plans\/generation\/consent$/);
+    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { version: "2026-10-23" });
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("plan generation errors get specific messages instead of generic ones", async () => {
+  const { vite, client, api, ApiError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  try {
+    client.auth.getSession = async () => ({ data: { session: session() }, error: null });
+    for (const [status, code, pattern] of [
+      [429, "plan_quota_exceeded", /오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다/],
+      [403, "ai_consent_required", /목표 전송에 먼저 동의해 주세요/],
+      [503, "plan_generation_unavailable", /AI가 지금 계획을 만들지 못했습니다/],
+      [422, "plan_generation_blocked", /이 목표로는 AI가 계획을 만들 수 없습니다/],
+    ]) {
+      globalThis.fetch = async () => new Response(JSON.stringify({ error: { code, message: "provider detail" } }), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+      await assert.rejects(
+        api.generatePlan("x", "2026-10-23", "plan-key-0004"),
+        (error) => error instanceof ApiError && error.code === code && pattern.test(error.message) && !error.message.includes("provider"),
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("429 and 5xx responses have retry-aware error taxonomy", async () => {
   const {
     vite,

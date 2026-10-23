@@ -1,18 +1,81 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import PlanImporter from "../../src/plan-import/PlanImporter";
+import PlanImporter, { type ServerAi } from "../../src/plan-import/PlanImporter";
 import { validatePlan, type Plan } from "../../src/plan-import/plan";
+import type { GeneratedPlan, PlanGenerationStatus } from "../../src/api";
+import { generatePlanDraft } from "../../supabase/functions/_shared/plan-draft/index.ts";
 const writes = new Map<string, Plan>();
+
+// Server AI simulation: the real plan core runs here, but the model answer is
+// this hand-written fixture served by an in-memory fetch. No network call.
+const modelAnswer = {
+  project_name: "영어 회화와 체력 회복",
+  goal_summary: "8주 동안 영어 회화와 체력 회복을 병행",
+  availability: {
+    known: true,
+    blocks: [
+      { scope: "weekdays", per: "day", sessions: null, minutes: 60 },
+      { scope: "sat", per: "day", sessions: null, minutes: 180 },
+    ],
+    rest_days: ["sun"],
+    source_quote: "평일에는 하루 60분, 토요일에는 3시간",
+  },
+  horizon: { value: 8, unit: "weeks", source_quote: "8주 동안" },
+  deadline: null,
+  scope_assessment: { level: "realistic", reason: "주간 시간이 두 목표를 병행하기에 충분합니다" },
+  assumptions: ["운동은 가벼운 유산소부터 시작한다고 가정합니다"],
+  questions: ["선호하는 회화 교재가 있나요"],
+  safety_notes: ["통증이 있으면 운동을 멈추고 전문가와 상담하세요"],
+  rules: ["하루를 놓치면 다음 날 한 가지만 이어서 합니다"],
+  stages: [
+    { title: "기초 점검", goal: "현재 상태 파악", done_when: "수준과 체력을 기록했다", tasks: [
+      { title: "회화 수준 자가 점검하기", notes: "", minutes_min: 30, minutes_max: 45, sessions: 1, priority: 3, days: [] },
+    ] },
+    { title: "병행 루틴", goal: "두 목표를 매주 연습", done_when: "4주 연속 루틴 유지", tasks: [
+      { title: "가벼운 유산소 운동하기", notes: "", minutes_min: 30, minutes_max: 30, sessions: 4, priority: 2, days: [] },
+      { title: "회화 표현 말하기 연습하기", notes: "", minutes_min: 25, minutes_max: 30, sessions: 4, priority: 2, days: [] },
+      { title: "토요일 집중 회화 세션", notes: "", minutes_min: 120, minutes_max: 150, sessions: 2, priority: 2, days: ["sat"] },
+    ] },
+  ],
+};
+const replays = new Map<string, GeneratedPlan>();
+async function fixtureFetch() {
+  return new Response(JSON.stringify({
+    candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(modelAnswer) }] } }],
+    usageMetadata: { promptTokenCount: 1300, candidatesTokenCount: 900 },
+  }));
+}
 function Fixture() {
   const [calls, setCalls] = useState(0);
   const [failOnce, setFailOnce] = useState(false);
+  const [generations, setGenerations] = useState(0);
+  const [status, setStatus] = useState<PlanGenerationStatus>({
+    quota: { limit: 5, used: 0, remaining: 5, usage_date: "2026-10-26" },
+    consent: { version: "2026-10-23", accepted: false },
+  });
+  const serverAi: ServerAi = {
+    status,
+    accept: async () => setStatus((current) => ({ ...current, consent: { ...current.consent, accepted: true } })),
+    generate: async (goal, key) => {
+      const replay = replays.get(key);
+      if (replay) return replay;
+      if (status.quota.remaining === 0) throw Error("오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다. 내일 다시 시도해 주세요.");
+      const draft = await generatePlanDraft(goal, { apiKey: "fixture", startDate: "2026-10-26", fetch: fixtureFetch });
+      const used = status.quota.used + 1;
+      const quota = { ...status.quota, used, remaining: status.quota.limit - used };
+      setStatus((current) => ({ ...current, quota })); setGenerations((n) => n + 1);
+      const result = { ...draft, quota };
+      replays.set(key, result);
+      return result;
+    },
+  };
   return <>
     <aside style={{ padding: 16, background: "#fff1ce", fontFamily: "sans-serif" }}>
       <strong>저장 시뮬레이션 · 실제 Molip 데이터에 영향을 주지 않습니다.</strong>
-      <p>저장 요청 {calls}회 · 생성된 로드맵 {writes.size}개</p>
+      <p>저장 요청 {calls}회 · 생성된 로드맵 {writes.size}개 · 서버 AI 생성 {generations}회</p>
       <label><input type="checkbox" checked={failOnce} onChange={e => setFailOnce(e.target.checked)} />다음 저장의 응답 유실을 재현하기</label>
     </aside>
-    <PlanImporter account="검증용 계정 (이 화면 안에서만 저장)" onSave={async (plan, key) => {
+    <PlanImporter account="검증용 계정 (이 화면 안에서만 저장)" serverAi={serverAi} onSave={async (plan, key) => {
       validatePlan(plan); setCalls(n => n + 1);
       const before = writes.get(key);
       if (before && JSON.stringify(before) !== JSON.stringify(plan)) throw Error("동일 요청의 내용이 변경되었습니다.");

@@ -1,0 +1,304 @@
+import { ApiError } from "../_shared/http.ts";
+import { databaseError } from "../_shared/database-error.ts";
+import {
+  type GeneratedPlanDraft,
+  generatePlanDraft,
+  PlanModelError,
+} from "../_shared/plan-draft/index.ts";
+import {
+  parsePlanGenerationRequest,
+  planGenerationConfig,
+  type PlanGenerationDeps,
+  runPlanGeneration,
+} from "./plan-generation.ts";
+
+function assert(
+  condition: unknown,
+  message = "assertion failed",
+): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function rejects(
+  run: () => Promise<unknown>,
+  check: (error: unknown) => boolean,
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    assert(check(error), `unexpected error: ${String(error)}`);
+    return;
+  }
+  throw new Error("expected a rejection");
+}
+
+const NOW = new Date("2026-10-23T12:00:00Z");
+const REQUEST = {
+  goal: "8주 동안 영어 회화, 평일 하루 60분",
+  start_date: "2026-10-23",
+};
+const QUOTA = { limit: 5, used: 1, remaining: 4, usage_date: "2026-10-23" };
+const REQUEST_ID = "00000000-0000-4000-8000-000000000001";
+
+function draft(): GeneratedPlanDraft {
+  return {
+    plan: { project: { name: "영어", color: null }, stages: [] },
+    analysis: {} as GeneratedPlanDraft["analysis"],
+    model: "gemini-test",
+    prompt_version: "v-test",
+    usage: { input_tokens: 10, output_tokens: 20 },
+  };
+}
+
+function deps(overrides: Partial<PlanGenerationDeps> = {}) {
+  const calls: string[] = [];
+  const reports: string[] = [];
+  const value: PlanGenerationDeps = {
+    reserve: () => {
+      calls.push("reserve");
+      return Promise.resolve({
+        request_id: REQUEST_ID,
+        replay: null,
+        quota: QUOTA,
+      });
+    },
+    generate: () => {
+      calls.push("generate");
+      return Promise.resolve(draft());
+    },
+    complete: (_id, _response, meta) => {
+      calls.push(`complete:${meta.input_tokens}/${meta.output_tokens}`);
+      return Promise.resolve({ ...QUOTA, used: 2, remaining: 3 });
+    },
+    release: () => {
+      calls.push("release");
+      return Promise.resolve({});
+    },
+    report: (category) => reports.push(category),
+    ...overrides,
+  };
+  return { value, calls, reports };
+}
+
+Deno.test("plan generation requests allow only a goal and the user's current date", () => {
+  const parsed = parsePlanGenerationRequest({
+    goal: "  목표  ",
+    start_date: "2026-10-24",
+  }, NOW);
+  assert(parsed.goal === "목표" && parsed.start_date === "2026-10-24");
+  for (
+    const input of [
+      { goal: "목표", start_date: "2026-10-23", save: true },
+      { goal: "", start_date: "2026-10-23" },
+      { goal: "가".repeat(2401), start_date: "2026-10-23" },
+      { goal: "목표", start_date: "2026-11-30" },
+      { goal: "목표", start_date: "2026-02-30" },
+    ]
+  ) {
+    let failed = false;
+    try {
+      parsePlanGenerationRequest(input, NOW);
+    } catch (error) {
+      failed = error instanceof ApiError && error.status === 422;
+    }
+    assert(failed, `accepted ${JSON.stringify(input).slice(0, 60)}`);
+  }
+});
+
+Deno.test("a generation reserves, generates once, and records usage", async () => {
+  const { value, calls } = deps();
+  const result = await runPlanGeneration(REQUEST, "plan-key-0001", value);
+  assert(!result.replayed);
+  assert(
+    JSON.stringify(calls) ===
+      JSON.stringify(["reserve", "generate", "complete:10/20"]),
+  );
+  assert((result.body.quota as typeof QUOTA).remaining === 3);
+  assert(result.body.model === "gemini-test");
+});
+
+Deno.test("a replayed key returns the stored draft without calling the model", async () => {
+  const stored = { plan: { project: { name: "저장된 초안" } }, analysis: {} };
+  const { value, calls } = deps({
+    reserve: () =>
+      Promise.resolve({ request_id: REQUEST_ID, replay: stored, quota: QUOTA }),
+  });
+  const result = await runPlanGeneration(REQUEST, "plan-key-0001", value);
+  assert(result.replayed);
+  assert(calls.length === 0);
+  assert(
+    (result.body.plan as { project: { name: string } }).project.name ===
+      "저장된 초안",
+  );
+});
+
+Deno.test("a malformed answer is retried once inside the same reservation", async () => {
+  let attempts = 0;
+  const { value, calls } = deps({
+    generate: () => {
+      attempts += 1;
+      return attempts === 1
+        ? Promise.reject(new PlanModelError("invalid_output", "bad"))
+        : Promise.resolve(draft());
+    },
+  });
+  await runPlanGeneration(REQUEST, "plan-key-0001", value);
+  assert(attempts === 2);
+  assert(!calls.includes("release"));
+});
+
+Deno.test("model outages release the quota unit and map to a retryable 503", async () => {
+  const { value, calls } = deps({
+    generate: () =>
+      Promise.reject(
+        new PlanModelError("rate_limited", "provider said secret detail", 429),
+      ),
+  });
+  await rejects(
+    () => runPlanGeneration(REQUEST, "plan-key-0001", value),
+    (error) =>
+      error instanceof ApiError && error.status === 503 &&
+      error.code === "plan_generation_unavailable" &&
+      new Headers(error.headers).get("retry-after") === "60" &&
+      !error.message.includes("secret"),
+  );
+  assert(calls.includes("release"));
+
+  const blocked = deps({
+    generate: () => Promise.reject(new PlanModelError("blocked", "x")),
+  });
+  await rejects(
+    () => runPlanGeneration(REQUEST, "plan-key-0001", blocked.value),
+    (error) =>
+      error instanceof ApiError && error.status === 422 &&
+      error.code === "plan_generation_blocked",
+  );
+  assert(blocked.calls.includes("release"));
+});
+
+Deno.test("bookkeeping failures are reported without losing the user's result", async () => {
+  const lostWrite = deps({
+    complete: () => Promise.reject(new Error("db down")),
+  });
+  const result = await runPlanGeneration(
+    REQUEST,
+    "plan-key-0001",
+    lostWrite.value,
+  );
+  assert(result.body.plan !== undefined);
+  assert(lostWrite.reports.includes("plan_generation_complete_failed"));
+
+  const lostRelease = deps({
+    generate: () => Promise.reject(new PlanModelError("unavailable", "x")),
+    release: () => Promise.reject(new Error("db down")),
+  });
+  await rejects(
+    () => runPlanGeneration(REQUEST, "plan-key-0001", lostRelease.value),
+    (error) =>
+      error instanceof ApiError && error.code === "plan_generation_unavailable",
+  );
+  assert(lostRelease.reports.includes("plan_generation_release_failed"));
+});
+
+Deno.test("plan generation stays off without the flag and a key", () => {
+  const env = (values: Record<string, string>) => (name: string) =>
+    values[name];
+  assert(!planGenerationConfig(env({})).enabled);
+  assert(
+    !planGenerationConfig(env({ PLAN_GENERATION_ENABLED: "true" })).enabled,
+  );
+  assert(!planGenerationConfig(env({ GEMINI_API_KEY: "k" })).enabled);
+  const on = planGenerationConfig(
+    env({
+      PLAN_GENERATION_ENABLED: "true",
+      GEMINI_API_KEY: " k ",
+      PLAN_GENERATION_MODEL: "m",
+    }),
+  );
+  assert(on.enabled && on.apiKey === "k" && on.model === "m");
+});
+
+Deno.test("quota, capacity and consent failures map to distinct client errors", () => {
+  const quota = databaseError({
+    code: "P0001",
+    message: "MOLIP_PLAN_QUOTA: Daily plan generation limit reached",
+  });
+  assert(quota.status === 429 && quota.code === "plan_quota_exceeded");
+  const capacity = databaseError({
+    code: "P0001",
+    message: "MOLIP_PLAN_CAPACITY: limit",
+  });
+  assert(capacity.status === 503 && capacity.code === "plan_generation_busy");
+  const consent = databaseError({
+    code: "42501",
+    message: "MOLIP_AI_CONSENT_REQUIRED: accept first",
+  });
+  assert(consent.status === 403 && consent.code === "ai_consent_required");
+});
+
+Deno.test("the shared plan core runs on Deno with an injected fetch", async () => {
+  const extraction = {
+    project_name: "영어",
+    goal_summary: "",
+    availability: {
+      known: true,
+      blocks: [{ scope: "weekdays", per: "day", sessions: null, minutes: 60 }],
+      rest_days: [],
+      source_quote: "평일 하루 60분",
+    },
+    horizon: { value: 8, unit: "weeks", source_quote: "8주" },
+    deadline: null,
+    scope_assessment: { level: "realistic", reason: "" },
+    assumptions: [],
+    questions: [],
+    safety_notes: [],
+    rules: [],
+    stages: [
+      {
+        title: "준비",
+        goal: "",
+        done_when: "",
+        tasks: [{
+          title: "점검",
+          notes: "",
+          minutes_min: 30,
+          minutes_max: 30,
+          sessions: 1,
+          priority: 2,
+          days: [],
+        }],
+      },
+      {
+        title: "연습",
+        goal: "",
+        done_when: "",
+        tasks: [{
+          title: "연습",
+          notes: "",
+          minutes_min: 30,
+          minutes_max: 30,
+          sessions: 2,
+          priority: 2,
+          days: [],
+        }],
+      },
+    ],
+  };
+  const fetch = () =>
+    Promise.resolve(
+      new Response(JSON.stringify({
+        candidates: [{
+          finishReason: "STOP",
+          content: { parts: [{ text: JSON.stringify(extraction) }] },
+        }],
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2 },
+      })),
+    );
+  const result = await generatePlanDraft(REQUEST.goal, {
+    apiKey: "k",
+    startDate: "2026-10-26",
+    fetch,
+  });
+  assert(result.analysis.weekly_capacity_minutes === 300);
+  assert(result.plan.stages[1].tasks.length === 2);
+});

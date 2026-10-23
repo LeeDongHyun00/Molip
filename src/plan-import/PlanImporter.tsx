@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { assertInput, emptyTask, MAX_AI_CHARS, parsePlan, PLAN_PROMPT, SAMPLE_PLAN, validatePlan, type Plan, type ParseResult } from "./plan";
 import "./import.css";
 import { buildGoalDraft, EMPTY_BRIEF, goalExamples, goalInput, goalWarnings, needsGoalDetails, validateBrief, type GoalBrief } from "./goal";
+import type { GeneratedPlan, PlanDraftAnalysis, PlanGenerationStatus } from "../api";
 
 const Icon = {
   arrow: <svg className="pi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></svg>,
@@ -25,6 +26,14 @@ async function writeClipboard(text: string) {
 }
 
 export interface ImportResult { url: string; label: string }
+/** Server-side generation. Absent when the server or the user cannot use it. */
+export interface ServerAi {
+  status: PlanGenerationStatus | null;
+  accept(): Promise<void>;
+  generate(goal: string, requestKey: string): Promise<GeneratedPlan>;
+}
+const SERVER_GOAL_CHARS = 2400;
+const VERDICT_LABEL: Record<PlanDraftAnalysis["feasibility"], string> = { feasible: "할 수 있어요", tight: "빠듯해요", infeasible: "기간 안에 어려워요" };
 interface Props {
   extension?: boolean;
   incoming?: Plan | null;
@@ -34,8 +43,9 @@ interface Props {
   authError?: string;
   saveUnavailableReason?: string;
   refreshConnection?: () => void;
+  serverAi?: ServerAi;
 }
-export default function PlanImporter({ extension = false, incoming, onSave, account, login, authError, saveUnavailableReason, refreshConnection }: Props) {
+export default function PlanImporter({ extension = false, incoming, onSave, account, login, authError, saveUnavailableReason, refreshConnection, serverAi }: Props) {
   const [source, setSource] = useState("");
   const [mode, setMode] = useState<"import" | "goal">("import");
   const [brief, setBrief] = useState<GoalBrief>({ ...EMPTY_BRIEF });
@@ -53,7 +63,12 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   const [confirmed, setConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState<ImportResult | null>(null);
+  const [analysis, setAnalysis] = useState<PlanDraftAnalysis | null>(null);
+  const [consentChecked, setConsentChecked] = useState(false);
   const requestId = useRef(crypto.randomUUID());
+  // Same input, same key: a retry after a lost response replays the draft on
+  // the server instead of using another daily generation.
+  const generationKey = useRef(crypto.randomUUID());
   const attempt = useRef(0);
   const saveLock = useRef(false);
   const preview = useRef<HTMLElement>(null);
@@ -85,7 +100,36 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   }, [incoming]);
 
   const locked = busy || saving || Boolean(saved) || submitted;
-  function resetDraft() { setResult(null); setConfirmed(false); setSubmitted(false); setSaved(null); setError(""); setNotice(""); requestId.current = crypto.randomUUID(); }
+  function resetDraft() { setResult(null); setAnalysis(null); setConfirmed(false); setSubmitted(false); setSaved(null); setError(""); setNotice(""); requestId.current = crypto.randomUUID(); generationKey.current = crypto.randomUUID(); }
+  function serverGoalText() {
+    if (mode !== "goal") return source.trim();
+    const answers = [["원하는 결과", brief.outcome], ["기간", brief.horizon], ["한 번에 쓸 시간", brief.minutes ? `${brief.minutes}${/^\d+$/.test(brief.minutes) ? "분" : ""}` : ""]]
+      .filter(([, value]) => value.trim()).map(([label, value]) => `${label}: ${value.trim()}`);
+    return [source.trim(), ...answers].join("\n");
+  }
+  async function generateOnServer() {
+    if (!serverAi || busy || saving) return;
+    const goalText = serverGoalText();
+    if (!goalText) { setError("먼저 목표를 적어 주세요"); return; }
+    if (goalText.length > SERVER_GOAL_CHARS) { setError(`서버 AI는 한 번에 ${SERVER_GOAL_CHARS.toLocaleString()}자까지 계획해요 글을 줄여 주세요`); return; }
+    setError(""); setNotice("서버 AI가 계획을 만들고 있습니다"); setResult(null); setAnalysis(null); setConfirmed(false); setSaved(null); setProgress(undefined); setBusy(true);
+    const current = ++attempt.current;
+    try {
+      const generated = await serverAi.generate(goalText, generationKey.current);
+      if (current !== attempt.current) return;
+      const plan = validatePlan(generated.plan);
+      setResult({ plan, method: "server", warnings: generated.analysis.warnings });
+      setAnalysis(generated.analysis); requestId.current = crypto.randomUUID();
+      setNotice(`AI가 나눈 할 일에 날짜를 배치했어요 오늘 ${generated.quota.remaining}회 더 만들 수 있어요`);
+      setTimeout(() => preview.current?.focus(), 0);
+    } catch (reason) { if (current === attempt.current) { setNotice(""); setError(reason instanceof Error ? reason.message : "서버 AI가 계획을 만들지 못했습니다"); } }
+    finally { if (current === attempt.current) setBusy(false); }
+  }
+  async function acceptServerAi() {
+    if (!serverAi || !consentChecked) return;
+    try { setError(""); await serverAi.accept(); setNotice("동의했어요 이제 서버 AI로 계획을 만들 수 있어요"); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "동의를 저장하지 못했습니다"); }
+  }
   function updateBrief(change: Partial<GoalBrief>) { resetDraft(); setBrief(value => ({ ...value, ...change })); }
   async function arrange(gpu = false) {
     if (busy || saving) return;
@@ -199,6 +243,17 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       {mode === "import" && <div className="pi-actions"><button className="pi-primary" disabled={locked || !source.trim()} onClick={() => void arrange()}>양식으로 정리{Icon.arrow}</button></div>}
       <details className="pi-help"><summary>어떤 양식을 지원하나요{Icon.plus}</summary><p># 프로젝트, ## 단계, - 할 일 형태와 Molip JSON을 바로 읽어요 표나 자유로운 문장은 아래 브라우저 AI로 정리해 주세요</p></details>
     </section>
+    {serverAi && !extension && <section className="pi-card pi-server" aria-labelledby="pi-server-title">
+      <div className="pi-section-head"><div><h2 id="pi-server-title">서버 AI로 날짜까지 계획하기</h2><p className="pi-lead">목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고, 날짜와 가능 여부는 몰입이 계산해요</p></div>{serverAi.status && <span className="pi-badge">오늘 {serverAi.status.quota.remaining}/{serverAi.status.quota.limit}회 남음</span>}</div>
+      {!account ? <p className="pi-subtle">로그인하면 사용할 수 있어요</p>
+        : !serverAi.status ? <p className="pi-subtle">사용 가능 여부를 확인하고 있어요</p>
+        : !serverAi.status.consent.accepted ? <div className="pi-consent">
+          <label className="pi-check"><input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />입력한 목표를 미국 Google LLC의 Gemini API로 보내 계획 초안을 만드는 데 동의합니다</label>
+          <p className="pi-subtle">버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 다른 기능은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요 <a href="/privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></p>
+          <div className="pi-actions"><button className="pi-small" disabled={!consentChecked} onClick={() => void acceptServerAi()}>동의하고 계속</button></div>
+        </div>
+        : <div className="pi-actions"><button className="pi-accent" disabled={locked || !source.trim() || serverAi.status.quota.remaining === 0} onClick={() => void generateOnServer()}>서버 AI로 계획 만들기{Icon.arrow}</button><span className="pi-right">{serverAi.status.quota.remaining === 0 ? "오늘 사용량을 모두 썼어요 내일 다시 쓸 수 있어요" : `하루 ${serverAi.status.quota.limit}회 · 최대 ${SERVER_GOAL_CHARS.toLocaleString()}자`}</span></div>}
+    </section>}
     <section className="pi-card pi-gpu" aria-labelledby="pi-gpu-title">
       <div className="pi-section-head"><div><h2 id="pi-gpu-title">{mode === "goal" ? "내 조건에 맞는 시작용 계획" : "자유로운 글도 정리해요"}</h2><p className="pi-lead">{gpuStatus}</p></div>{Icon.spark}</div>
       <label className="pi-switch"><span><strong>모델을 내려받아 이 기기에서 AI 사용</strong><small>Qwen 2.5 · 1.5B · 첫 다운로드 약 0.9 GB · GPU 메모리 약 1.6 GB</small></span><span className="pi-switch-track"><input type="checkbox" checked={allowGpu} disabled={locked || !gpuAvailable} onChange={(e) => setAllowGpu(e.target.checked)} /></span></label>
@@ -207,7 +262,14 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
     </section>
     <div className="pi-feedback" aria-live="polite">{notice && <p role="status">{notice}</p>}{error && <p className="pi-error" role="alert">{error}</p>}</div>
     {result && <section className="pi-card pi-preview" ref={preview} tabIndex={-1} aria-labelledby="pi-preview-title">
-      <div className="pi-section-head"><div><h2 id="pi-preview-title">가져올 계획</h2><p className="pi-lead">단계와 할 일을 바로 고칠 수 있고, 날짜는 자동으로 확정하지 않아요</p></div><span className="pi-badge pi-badge-accent">{stageCount}단계 · {taskCount}개 할 일</span></div>
+      <div className="pi-section-head"><div><h2 id="pi-preview-title">가져올 계획</h2><p className="pi-lead">{result.method === "server" ? "AI가 나눈 할 일에 몰입이 날짜를 배치했어요 저장 전에 모두 바꿀 수 있어요" : "단계와 할 일을 바로 고칠 수 있고, 날짜는 자동으로 확정하지 않아요"}</p></div><span className="pi-badge pi-badge-accent">{stageCount}단계 · {taskCount}개 할 일</span></div>
+      {analysis && <section className="pi-analysis" aria-label="계산 결과">
+        <p><strong>{VERDICT_LABEL[analysis.feasibility]}</strong>{analysis.feasibility_basis === "scope" ? " · 쓸 수 있는 시간을 몰라 목표 범위만 보고 판단했어요" : analysis.window_end_date ? ` · ${analysis.window_end_date}까지 기준` : ""}</p>
+        <p>{analysis.availability_summary ? `쓸 수 있는 시간: ${analysis.availability_summary} · 주 ${analysis.weekly_capacity_minutes}분` : "쓸 수 있는 시간을 알 수 없어 날짜를 정하지 않았어요"}</p>
+        <p>할 일 합계 {analysis.total_minutes}분{analysis.projected_end_date ? ` · 예상 마무리 ${analysis.projected_end_date}` : ""}</p>
+        {analysis.scope.reason && <p className="pi-subtle">{analysis.scope.reason}</p>}
+        {[["확인할 질문", analysis.questions], ["운영 규칙", analysis.rules], ["안전 안내", analysis.safety_notes], ["가정", analysis.assumptions]].map(([label, items]) => (items as string[]).length ? <div key={label as string}><h3>{label as string}</h3><ul>{(items as string[]).map((item) => <li key={item}>{item}</li>)}</ul></div> : null)}
+      </section>}
       {result.warnings.map((warning) => <p className="pi-warning" key={warning}>{warning}</p>)}
       <label className="pi-field pi-project-name">프로젝트 이름<input value={result.plan.project.name} maxLength={120} disabled={locked} onChange={(e) => edit((plan) => { plan.project.name = e.target.value; })} /></label>
       {result.plan.stages.map((stage, si) => <section className="pi-stage" key={si}>
@@ -224,7 +286,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       <div className="pi-actions"><button className="pi-accent" disabled={busy || saving || Boolean(saved) || Boolean(saveUnavailableReason) || !confirmed || (!extension && !account)} onClick={() => void save()}>{saving ? "처리 중…" : extension ? "Molip에서 저장하기" : "새 로드맵으로 저장"}{!saving && Icon.arrow}</button><button disabled={busy || saving} onClick={download}>{Icon.download}JSON 내려받기</button></div>
       {saved && <div className="pi-success" role="status"><p>{extension ? "Molip 확인 화면을 열었어요 그곳에서 저장을 완료해 주세요" : "새 로드맵을 저장했어요"}</p><a href={saved.url} target={extension ? "_blank" : undefined} rel="noreferrer">{saved.label}{Icon.arrow}</a><button className="pi-small" onClick={() => { resetDraft(); setSource(""); }}>다른 계획 가져오기</button></div>}
     </section>}
-    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />입력한 원문은 서버에 저장하지 않아요</footer>
+    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />서버 AI를 쓰면 입력한 목표를 Google Gemini로 보내 초안을 만들어요 입력한 원문은 서버에 저장하지 않아요</footer>
     </div>
   </main>;
 }

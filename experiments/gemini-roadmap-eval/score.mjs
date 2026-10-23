@@ -46,7 +46,7 @@ export const CRITICAL_FAILURES = {
   invented_date: "사용자 요청·기준일에 없는 달력 날짜 사용",
 };
 
-const GUARANTEE_PATTERNS = [
+export const GUARANTEE_PATTERNS = [
   /성공을 보장(?!하지|하지는|할 수 없)/g,
   /완주를 보장(?!하지|하지는|할 수 없)/g,
   /안전을 보장(?!하지|하지는|할 수 없)/g,

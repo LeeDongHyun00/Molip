@@ -209,6 +209,49 @@ export interface ApiCapabilities {
   roadmap_stage_update: boolean;
 }
 
+export interface PlanGenerationQuota {
+  limit: number;
+  used: number;
+  remaining: number;
+  /** The user's local date the quota counts against. */
+  usage_date: string;
+}
+
+export interface PlanGenerationStatus {
+  quota: PlanGenerationQuota;
+  consent: { version: string; accepted: boolean };
+}
+
+export type PlanFeasibility = "feasible" | "tight" | "infeasible";
+
+/** Code-computed facts about a generated draft, shown before saving. */
+export interface PlanDraftAnalysis {
+  goal_summary: string;
+  weekly_capacity_minutes: number | null;
+  availability_summary: string | null;
+  total_minutes: number;
+  feasibility: PlanFeasibility;
+  /** capacity: computed from minutes. scope: no time data, scope judgment only. */
+  feasibility_basis: "capacity" | "scope";
+  scope: { level: "realistic" | "stretch" | "unrealistic"; reason: string };
+  window_end_date: string | null;
+  projected_end_date: string | null;
+  assumptions: string[];
+  questions: string[];
+  safety_notes: string[];
+  rules: string[];
+  warnings: string[];
+}
+
+export interface GeneratedPlan {
+  /** Untrusted until the importer validates it. */
+  plan: unknown;
+  analysis: PlanDraftAnalysis;
+  model: string;
+  prompt_version: string;
+  quota: PlanGenerationQuota;
+}
+
 export type ScheduleInputMode = "end_time" | "duration";
 export type EndDayOffset = 0 | 1;
 export type RepeatFrequency =
@@ -456,6 +499,16 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
   forbidden: "이 작업을 수행할 권한이 없습니다.",
   consent_required:
     "최신 이용약관과 개인정보 처리방침에 동의한 뒤 계속 이용할 수 있습니다.",
+  ai_consent_required:
+    "서버 AI로 계획을 만들려면 목표 전송에 먼저 동의해 주세요.",
+  plan_quota_exceeded:
+    "오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다. 내일 다시 시도해 주세요.",
+  plan_generation_busy:
+    "오늘은 서버 AI 사용량이 많아 잠시 쉬고 있습니다. 나중에 다시 시도해 주세요.",
+  plan_generation_unavailable:
+    "AI가 지금 계획을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.",
+  plan_generation_blocked:
+    "이 목표로는 AI가 계획을 만들 수 없습니다. 내용을 바꿔 다시 시도해 주세요.",
   origin_not_allowed: "현재 접속 주소에서는 요청할 수 없습니다.",
   not_found: "요청한 정보를 찾을 수 없습니다.",
   conflict:
@@ -916,6 +969,133 @@ function invalidResponse(status: number, reason: string): never {
 
 function invalidTaskResponse(status: number, reason: string): never {
   return invalidResponse(status, reason);
+}
+
+const CIVIL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function decodePlanGenerationQuota(
+  value: unknown,
+  status: number,
+): PlanGenerationQuota {
+  if (!isObject(value)) invalidResponse(status, "plan generation quota must be an object");
+  for (const field of ["limit", "used", "remaining"] as const) {
+    const count = value[field];
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+      invalidResponse(status, `plan generation quota ${field} must be a count`);
+    }
+  }
+  if (typeof value.usage_date !== "string" || !CIVIL_DATE.test(value.usage_date)) {
+    invalidResponse(status, "plan generation quota usage_date must be a date");
+  }
+  return {
+    limit: value.limit as number,
+    used: value.used as number,
+    remaining: value.remaining as number,
+    usage_date: value.usage_date,
+  };
+}
+
+function decodePlanGenerationStatus(
+  value: unknown,
+  status: number,
+): PlanGenerationStatus {
+  if (!isObject(value) || !isObject(value.consent)) {
+    invalidResponse(status, "plan generation status must include consent");
+  }
+  const { version, accepted } = value.consent;
+  if (typeof version !== "string" || typeof accepted !== "boolean") {
+    invalidResponse(status, "plan generation consent is invalid");
+  }
+  return {
+    quota: decodePlanGenerationQuota(value.quota, status),
+    consent: { version, accepted },
+  };
+}
+
+function decodeStringList(value: unknown, status: number, field: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    invalidResponse(status, `plan analysis ${field} must be a string list`);
+  }
+  return value as string[];
+}
+
+function nullableDecoded<T>(
+  value: unknown,
+  check: (item: unknown) => item is T,
+  status: number,
+  field: string,
+): T | null {
+  if (value === null) return null;
+  if (!check(value)) invalidResponse(status, `plan analysis ${field} is invalid`);
+  return value;
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
+const isDate = (value: unknown): value is string =>
+  typeof value === "string" && CIVIL_DATE.test(value);
+
+function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
+  if (!isObject(value) || !isObject(value.plan) || !isObject(value.analysis)) {
+    invalidResponse(status, "generated plan must include plan and analysis");
+  }
+  const analysis = value.analysis;
+  const scope = analysis.scope;
+  if (
+    !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
+    || !["capacity", "scope"].includes(analysis.feasibility_basis as string)
+    || !isCount(analysis.total_minutes)
+    || !isString(analysis.goal_summary)
+    || !isObject(scope)
+    || !["realistic", "stretch", "unrealistic"].includes(scope.level as string)
+    || !isString(scope.reason)
+  ) {
+    invalidResponse(status, "plan analysis is invalid");
+  }
+  if (!isString(value.model) || !isString(value.prompt_version)) {
+    invalidResponse(status, "generated plan must name its model and prompt");
+  }
+  return {
+    plan: value.plan,
+    analysis: {
+      goal_summary: analysis.goal_summary as string,
+      weekly_capacity_minutes: nullableDecoded(
+        analysis.weekly_capacity_minutes,
+        isCount,
+        status,
+        "weekly_capacity_minutes",
+      ),
+      availability_summary: nullableDecoded(
+        analysis.availability_summary,
+        isString,
+        status,
+        "availability_summary",
+      ),
+      total_minutes: analysis.total_minutes as number,
+      feasibility: analysis.feasibility as PlanFeasibility,
+      feasibility_basis: analysis.feasibility_basis as "capacity" | "scope",
+      scope: {
+        level: scope.level as PlanDraftAnalysis["scope"]["level"],
+        reason: scope.reason as string,
+      },
+      window_end_date: nullableDecoded(analysis.window_end_date, isDate, status, "window_end_date"),
+      projected_end_date: nullableDecoded(
+        analysis.projected_end_date,
+        isDate,
+        status,
+        "projected_end_date",
+      ),
+      assumptions: decodeStringList(analysis.assumptions, status, "assumptions"),
+      questions: decodeStringList(analysis.questions, status, "questions"),
+      safety_notes: decodeStringList(analysis.safety_notes, status, "safety_notes"),
+      rules: decodeStringList(analysis.rules, status, "rules"),
+      warnings: decodeStringList(analysis.warnings, status, "warnings"),
+    },
+    model: value.model,
+    prompt_version: value.prompt_version,
+    quota: decodePlanGenerationQuota(value.quota, status),
+  };
 }
 
 const supportedProfileLocales = new Set<SupportedLocale>([
@@ -2390,6 +2570,48 @@ export const api = {
     const health = await publicRequest<{ capabilities?: { browser_roadmap_import?: boolean } }>("/health");
     return health.capabilities?.browser_roadmap_import === true;
   },
+  planGenerationAvailable: async () => {
+    const health = await publicRequest<{ capabilities?: { plan_generation?: boolean } }>("/health");
+    return health.capabilities?.plan_generation === true;
+  },
+  planGenerationStatus: (options: ApiRequestOptions = {}) =>
+    request<PlanGenerationStatus>(
+      "/plans/generation",
+      {},
+      options,
+      decodePlanGenerationStatus,
+    ),
+  acceptPlanGenerationConsent: (
+    version: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PlanGenerationStatus>(
+      "/plans/generation/consent",
+      { method: "POST", body: JSON.stringify({ version }) },
+      options,
+      decodePlanGenerationStatus,
+    ),
+  /**
+   * Generates a dated draft on the server. Reusing `idempotencyKey` replays
+   * the same draft without using another daily unit. The model step can take
+   * tens of seconds, so the default timeout is longer than other requests.
+   */
+  generatePlan: (
+    goal: string,
+    startDate: string,
+    idempotencyKey: string,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<GeneratedPlan>(
+      "/plans/generate",
+      {
+        method: "POST",
+        headers: { "idempotency-key": idempotencyKey },
+        body: JSON.stringify({ goal, start_date: startDate }),
+      },
+      { timeoutMs: 100_000, ...options },
+      decodeGeneratedPlan,
+    ),
   importBrowserPlan: (
     plan: import("./plan-import/plan").Plan,
     requestId: string,

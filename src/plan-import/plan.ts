@@ -82,7 +82,7 @@ export function emptyTask(title: string): PlanTask {
 export function emptyStage(title: string): PlanStage {
   return { title, description: "", start_date: null, target_date: null, tasks: [] };
 }
-export interface ParseResult { plan: Plan; warnings: string[]; method: "json" | "outline" | "gpu" }
+export interface ParseResult { plan: Plan; warnings: string[]; method: "json" | "outline" | "gpu" | "server" }
 
 export function sourceWarnings(source: string, plan: Plan): string[] {
   const original = [...new Set(source.match(/\d+(?:[.:/-]\d+)*/g) ?? [])];

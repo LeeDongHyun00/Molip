@@ -45,6 +45,13 @@ import {
   parseGptRoadmapImportResponse,
 } from "./gpt-roadmap.ts";
 import {
+  parseConsentRequest,
+  parsePlanGenerationRequest,
+  planGenerationConfig,
+  runPlanGeneration,
+} from "./plan-generation.ts";
+import { generatePlanDraft } from "../_shared/plan-draft/index.ts";
+import {
   approvalRedirect,
   authorizationIdResponse,
   denialRedirect,
@@ -1009,6 +1016,67 @@ async function handleOAuthToken(
   }
 }
 
+async function handlePlanGeneration(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  path: string,
+): Promise<Response> {
+  const config = planGenerationConfig((name) => Deno.env.get(name));
+  // Disabled deployments look exactly like ones without the feature.
+  if (!config.enabled) throw new ApiError(404, "not_found", "Route not found");
+
+  if (path === "/plans/generation") {
+    requireMethod(request, ["GET"]);
+    return jsonResponse(
+      context,
+      await rpc(auth.client, "api_plan_generation_status"),
+    );
+  }
+  if (path === "/plans/generation/consent") {
+    requireMethod(request, ["POST"]);
+    const version = parseConsentRequest(await readJsonObject(request));
+    return jsonResponse(
+      context,
+      await rpc(auth.client, "api_accept_plan_generation_consent", { version }),
+    );
+  }
+
+  requireMethod(request, ["POST"]);
+  const key = idempotencyKey(request);
+  const input = parsePlanGenerationRequest(await readJsonObject(request));
+  const result = await runPlanGeneration(input, key, {
+    reserve: (payload, requestKey) =>
+      rpc(auth.client, "api_reserve_plan_generation", {
+        payload,
+        key: requestKey,
+      }),
+    complete: (requestId, response, meta) =>
+      rpc(auth.client, "api_complete_plan_generation", {
+        request_id: requestId,
+        response,
+        meta,
+      }),
+    release: (requestId) =>
+      rpc(auth.client, "api_release_plan_generation", {
+        request_id: requestId,
+      }),
+    generate: (goal, startDate) =>
+      generatePlanDraft(goal, {
+        apiKey: config.apiKey,
+        startDate,
+        model: config.model,
+        timeoutMs: 45_000,
+      }),
+    report: (category) =>
+      console.error(JSON.stringify({
+        request_id: context.requestId,
+        category,
+      })),
+  });
+  return jsonResponse(context, result.body);
+}
+
 async function requireOAuthClientBoundary(
   clientId: string,
   mcp: boolean,
@@ -1816,6 +1884,11 @@ async function route(
         mcp_roadmap_import: true,
         // Release only after 20260930010000_browser_roadmap_import.sql.
         browser_roadmap_import: true,
+        // Server-side plan drafts. Off unless PLAN_GENERATION_ENABLED=true
+        // and GEMINI_API_KEY are set; needs 20261023010000_plan_generation.sql.
+        plan_generation: planGenerationConfig((name) =>
+          Deno.env.get(name)
+        ).enabled,
         // GET /bootstrap composes projects, timer, tasks, and the three-day
         // plan window in one RPC. Web clients fall back to the individual
         // routes when this flag or the route is missing.
@@ -1923,6 +1996,13 @@ async function route(
   }
 
   await rpc(auth.client, "api_require_current_consent");
+
+  if (
+    path === "/plans/generation" || path === "/plans/generation/consent" ||
+    path === "/plans/generate"
+  ) {
+    return handlePlanGeneration(request, context, auth, path);
+  }
 
   if (path === "/roadmap/import") {
     requireMethod(request, ["POST"]);
