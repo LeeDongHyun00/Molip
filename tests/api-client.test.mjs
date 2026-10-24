@@ -3112,6 +3112,9 @@ function generatedPlanBody(overrides = {}) {
       scope: { level: "realistic", reason: "" },
       window_end_date: "2026-12-20",
       projected_end_date: "2026-11-02",
+      trimmed_sessions: 0,
+      ignored_instructions: 0,
+      scrubbed_fields: 0,
       assumptions: [],
       questions: [],
       safety_notes: [],
@@ -3153,6 +3156,20 @@ test("server plan generation sends the goal with a replay key and decodes strict
     body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, missing_inputs: ["availability", "period"] } });
     assert.deepEqual((await api.generatePlan("x", "2026-10-23", "plan-key-0002")).analysis.missing_inputs, ["availability", "period"]);
 
+    for (const trimmed_sessions of [undefined, null, -1, 1.5, "2"]) {
+      body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, trimmed_sessions } });
+      await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError);
+    }
+    body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, trimmed_sessions: 3 } });
+    assert.equal((await api.generatePlan("x", "2026-10-23", "plan-key-0002")).analysis.trimmed_sessions, 3);
+    for (const field of ["ignored_instructions", "scrubbed_fields"]) {
+      for (const bad of [undefined, null, -1, 1.5, "2"]) {
+        body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, [field]: bad } });
+        await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError, field);
+      }
+      body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, [field]: 2 } });
+      assert.equal((await api.generatePlan("x", "2026-10-23", "plan-key-0002")).analysis[field], 2);
+    }
     body = generatedPlanBody({ analysis: { ...generatedPlanBody().analysis, feasibility: "unclear" } });
     await assert.rejects(api.generatePlan("x", "2026-10-23", "plan-key-0002"), ApiInvalidResponseError);
     body = generatedPlanBody({ quota: { limit: 5, used: -1, remaining: 4, usage_date: "2026-10-23" } });

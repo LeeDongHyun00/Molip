@@ -41,8 +41,16 @@ switch (mode) {
     process.stderr.write("Error: authentication required. Run agy interactively first.\n");
     process.exit(1);
     break;
-  case "quota":
-    envelope({ status: "ERROR", error: { message: "AI credits quota exhausted for today" } });
+  case "quota": {
+    // Shape of a real agy 1.4.x answer once the weekly quota is used up.
+    const message = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 152h21m10s.";
+    envelope({ status: "ERROR", error: message, response: "" });
+    process.stderr.write(`AGY_ERROR: ${JSON.stringify({ short_error: `RESOURCE_EXHAUSTED (code 429): ${message}`, status: "RESOURCE_EXHAUSTED", error_code: 429 })}\n`);
+    process.exit(3);
+    break;
+  }
+  case "rate":
+    envelope({ status: "ERROR", error: { message: "rate limit exceeded, slow down" } });
     process.exit(1);
     break;
   case "unknown-model":

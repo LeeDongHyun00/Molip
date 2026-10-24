@@ -39,6 +39,11 @@ export function defaultAgyBin(env = process.env) {
   }
 }
 const QUOTA = /quota|credit|rate.?limit|resource.?exhausted|\b429\b|too many requests/i;
+// A used-up account quota (daily or weekly), as opposed to a short rate limit.
+// agy 1.4.x answers with envelope status ERROR, "Individual quota reached. ...
+// Resets in 152h21m10s." and an AGY_ERROR stderr line with RESOURCE_EXHAUSTED.
+const EXHAUSTED = /quota (?:reached|exceeded|exhausted)|upgrade your subscription|resets in/i;
+const RESETS_IN = /resets in [^.,;"\n]+/i;
 
 /** Error with the same kinds and retry meaning as the server's PlanModelError. */
 export class AgyError extends Error {
@@ -46,8 +51,21 @@ export class AgyError extends Error {
     super(message);
     this.name = "AgyError";
     this.kind = kind;
+    // quota_exhausted is not retryable: the quota does not come back within any backoff.
     this.retryable = ["rate_limited", "unavailable", "timeout", "truncated", "invalid_json", "invalid_output"].includes(kind);
   }
+}
+
+/**
+ * quota_exhausted when agy reports a used-up quota: envelope status ERROR (or
+ * RESOURCE_EXHAUSTED on stderr) with a quota message. The "Resets in ..." part
+ * is kept because it says when to run again; the rest of the text is not.
+ */
+function exhaustedError(status, reason, stderr, makeError) {
+  if (status !== "ERROR" && !/RESOURCE_EXHAUSTED/.test(stderr)) return null;
+  if (!EXHAUSTED.test(reason) && !EXHAUSTED.test(stderr)) return null;
+  const resets = reason.match(RESETS_IN)?.[0] ?? stderr.match(RESETS_IN)?.[0];
+  return makeError("quota_exhausted", `agy 할당량 소진${resets ? ` (${resets.trim()})` : ""}`);
 }
 
 function excerpt(text) {
@@ -164,6 +182,8 @@ export async function requestAgy({
 
     const envelope = parseEnvelope(result.stdout);
     if (!envelope) {
+      const exhausted = exhaustedError(null, "", result.stderr, makeError);
+      if (exhausted) throw exhausted;
       if (QUOTA.test(result.stderr)) throw makeError("rate_limited", `agy 사용량 한도: ${excerpt(result.stderr)}`);
       if (/unknown model|model .*not found|available models/i.test(result.stderr)) {
         throw makeError("configuration", `agy 모델을 찾지 못했습니다: ${excerpt(result.stderr)}`);
@@ -172,6 +192,9 @@ export async function requestAgy({
     }
     if (envelope.status !== "SUCCESS") {
       const reason = excerpt(envelope.error?.message ?? envelope.error ?? result.stderr);
+      const detail = String(envelope.error?.message ?? envelope.error ?? "");
+      const exhausted = exhaustedError(envelope.status, detail, result.stderr, makeError);
+      if (exhausted) throw exhausted;
       if (QUOTA.test(reason) || QUOTA.test(result.stderr)) throw makeError("rate_limited", `agy 사용량 한도: ${reason}`);
       if (envelope.status === "CANCELED" || envelope.status === "INTERRUPTED") {
         throw makeError("timeout", `agy 실행이 중단되었습니다: ${reason}`);

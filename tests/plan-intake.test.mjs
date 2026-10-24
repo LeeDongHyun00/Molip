@@ -63,6 +63,68 @@ for (const { id, prompt } of cases) {
   });
 }
 
+// The realistic corpus carries its own labels in each case's `intake` field.
+const realistic = JSON.parse(await readFile(new URL("../experiments/plan-roadmap-eval/realistic-cases.json", import.meta.url), "utf8"));
+test("every realistic case carries intake labels", () => {
+  assert.ok(realistic.length >= 36);
+  for (const { id, intake: labels } of realistic) assert.ok(labels && "has_duration" in labels && "has_period" in labels, id);
+});
+for (const { id, prompt, intake: labels } of realistic) {
+  test(`intake (realistic): ${id}`, () => {
+    const result = intake.assessGoal(prompt);
+    for (const [key, value] of Object.entries(labels)) assert.equal(result[key], value, `${key} for ${JSON.stringify(prompt)}`);
+    assert.deepEqual(result.missing, [!labels.has_duration && "availability", !labels.has_period && "period"].filter(Boolean));
+  });
+}
+
+test("realistic phrasings: odd time units count, clock times and frequencies do not", () => {
+  // Already covered by the duration pattern; kept as regressions.
+  for (const goal of ["1시간반", "한시간", "90min", "30 min", "하루 반 시간"]) {
+    assert.equal(intake.assessGoal(goal).has_duration, true, goal);
+  }
+  // "1h/day": English hour abbreviation.
+  for (const goal of ["1h/day weekdays", "평일 night 1h", "2.5h"]) assert.equal(intake.assessGoal(goal).has_duration, true, goal);
+  for (const goal of ["오전 6시 기상", "저녁 9시부터", "점심시간에", "출퇴근 지하철에서", "주 3회 헬스", "격주로", "주3회", "hello", "high"]) {
+    assert.equal(intake.assessGoal(goal).has_duration, false, goal);
+  }
+});
+
+test("realistic phrasings: bare periods, slash dates, month ends and English periods", () => {
+  // Bare weeks or months in a fragment.
+  for (const goal of ["러닝 5km, 8주, 주말 1시간", "6주 / 포트폴리오", "하루 1시간. 3개월", "하루 20분 스트레칭, 4주", "사용자: 10주\nAI: 다음"]) {
+    assert.equal(intake.assessGoal(goal).has_period, true, goal);
+  }
+  // A word or number after it, or a frequency, is not a period.
+  for (const goal of ["1주차: 문법", "2주에 한 번", "한 달에 두 번", "3개월 할부", "주 3일 운동", "격주로", "3 days a week", "주3회"]) {
+    assert.equal(intake.assessGoal(goal).has_period, false, goal);
+  }
+  // "2주에 10kg": a period followed by a weight target.
+  assert.equal(intake.assessGoal("2주에 10kg 빼기").has_period, true);
+  // "이번 주 안에": a period without a date.
+  assert.deepEqual([intake.assessGoal("이번 주 안에").has_period, intake.assessGoal("이번 주 안에").has_deadline], [true, false]);
+  // Month/day with a slash is a calendar date; years and impossible dates are not.
+  for (const goal of ["11/15 시험", "deadline 10/31", "시험 3/1"]) {
+    const result = intake.assessGoal(goal);
+    assert.deepEqual([result.has_deadline, result.has_period], [true, true], goal);
+  }
+  for (const goal of ["24/7 편의점", "13/40", "2026/11/15"]) assert.equal(intake.assessGoal(goal).has_deadline, false, goal);
+  // "다음 달 말까지": end of next month.
+  assert.equal(intake.assessGoal("다음 달 말까지").has_deadline, true);
+  assert.equal(intake.assessGoal("이번 달 말까지").has_deadline, true);
+  // Every phrase schedule.ts resolves to a date is a deadline and a period.
+  for (const goal of ["이달 말까지", "담달 말까지", "3월 말까지", "12월말까지", "연말까지", "올해 안에", "올해 말까지", "상반기까지", "하반기 까지"]) {
+    const result = intake.assessGoal(goal);
+    assert.deepEqual([result.has_deadline, result.has_period], [true, true], goal);
+  }
+  // Unnamed holidays stay missing: there is no number to ground.
+  assert.deepEqual(intake.assessGoal("추석 전까지 대청소").missing, ["availability", "period"]);
+  // English periods and month deadlines.
+  for (const goal of ["in 6 weeks", "for 3 months", "1 week"]) assert.equal(intake.assessGoal(goal).has_period, true, goal);
+  assert.equal(intake.assessGoal("TOEIC 850 by Nov").has_deadline, true);
+  assert.equal(intake.assessGoal("by November").has_deadline, true);
+  assert.equal(intake.assessGoal("baby nov").has_deadline, false);
+});
+
 test("duration amounts and period/deadline forms are recognized without counting frequency", () => {
   for (const goal of ["1시간", "30분", "하루 15분", "주 3시간", "주에 한 시간", "반 시간", "1.5 hours"]) {
     assert.equal(intake.assessGoal(goal).has_duration, true, goal);

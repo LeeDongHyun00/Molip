@@ -74,6 +74,14 @@ export interface DraftAnalysis {
   window_capacity_minutes: number | null;
   projected_end_date: string | null;
   oversized_tasks: number;
+  /** Repeated sessions removed so the plan fits the stated period; 0 when
+   * none. Sessions removed for the import limits are not counted here. */
+  trimmed_sessions: number;
+  /** Sentences or clauses of the goal that addressed the AI and were not
+   * sent to the model (guard.ts); 0 when none. */
+  ignored_instructions: number;
+  /** Draft fields that had phrases from those sentences removed. */
+  scrubbed_fields: number;
   assumptions: string[];
   questions: string[];
   safety_notes: string[];
@@ -128,6 +136,80 @@ export function daysBetween(start: string, end: string): number {
 
 export function dayKey(value: string): DayKey {
   return DAY_KEYS[toDate(value).getUTCDay()];
+}
+
+function monthEnd(year: number, month: number): string {
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+/** First month end on or after the start date: rolls to next year if past. */
+function nextMonthEnd(startDate: string, month: number): string {
+  const year = Number(startDate.slice(0, 4));
+  const end = monthEnd(year, month);
+  return end < startDate ? monthEnd(year + 1, month) : end;
+}
+
+// Each phrase maps to an inclusive end date computed from the start date.
+// "11월까지" (no 말) and holidays are ambiguous and stay with the model.
+const RELATIVE_DEADLINES: {
+  pattern: RegExp;
+  resolve: (startDate: string, match: RegExpMatchArray) => string | null;
+}[] = [
+  {
+    pattern: /(?:이번\s*달|이달)\s*말\s*까지/g,
+    resolve: (start) =>
+      monthEnd(Number(start.slice(0, 4)), Number(start.slice(5, 7))),
+  },
+  {
+    pattern: /(?:다음\s*달|담\s*달)\s*말\s*까지/g,
+    resolve: (start) => {
+      const next = addMonths(`${start.slice(0, 7)}-01`, 1);
+      return monthEnd(Number(next.slice(0, 4)), Number(next.slice(5, 7)));
+    },
+  },
+  {
+    // No lookbehind, matching intake.ts: "112월" must not read as 12월.
+    pattern: /(^|[^\d])(\d{1,2})\s*월\s*말\s*까지/g,
+    resolve: (start, match) => {
+      const month = Number(match[2]);
+      return month >= 1 && month <= 12 ? nextMonthEnd(start, month) : null;
+    },
+  },
+  {
+    pattern: /연말\s*까지|올해\s*(?:안에|말\s*까지)/g,
+    resolve: (start) => `${start.slice(0, 4)}-12-31`,
+  },
+  { pattern: /상반기\s*까지/g, resolve: (start) => nextMonthEnd(start, 6) },
+  { pattern: /하반기\s*까지/g, resolve: (start) => nextMonthEnd(start, 12) },
+];
+
+/** "내년 3월 말까지", "2027년 연말까지": another year, left to the model. */
+const OTHER_YEAR = /(?:내년|내후년|\d+\s*년)\s*$/;
+
+/**
+ * Inclusive end date for unambiguous Korean relative deadlines such as
+ * "다음 달 말까지" or "연말까지", computed from the start date. The model
+ * often turns these into a rounded horizon ("1 month"), which ends on the
+ * wrong day. With several phrases the latest date wins, so the window covers
+ * the whole goal. Null when no phrase applies.
+ */
+export function resolveRelativeDeadline(
+  goal: string,
+  startDate: string,
+): string | null {
+  if (!isCivilDate(startDate)) return null;
+  const text = goal.normalize("NFC");
+  let latest: string | null = null;
+  for (const { pattern, resolve } of RELATIVE_DEADLINES) {
+    for (const match of text.matchAll(pattern)) {
+      // The month pattern consumes one leading character; skip it.
+      const offset = (match.index ?? 0) + (match[1]?.length ?? 0);
+      if (OTHER_YEAR.test(text.slice(0, offset))) continue;
+      const date = resolve(startDate, match);
+      if (date && (!latest || date > latest)) latest = date;
+    }
+  }
+  return latest;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,11 +461,35 @@ function interleave(groups: ExpandedTask[][]): ExpandedTask[] {
 }
 
 /**
- * Expands sessions into separate tasks. Adjacent repeated tasks run in
- * parallel, so practicing two skills alternates instead of finishing one
- * first. A one-off task stays a boundary: it follows every repeated task
- * before it, keeping orders such as "practice five times, then take a test".
+ * The task with the most sessions among the given stages, first one on a
+ * tie, or null when every task is a one-off. Trimming always takes from here,
+ * so one-off tasks are never dropped and no task falls below one session.
  */
+function mostRepeated(
+  sessions: number[][],
+  stageIndexes: number[],
+): [number, number] | null {
+  let best: [number, number] | null = null;
+  for (const stageIndex of stageIndexes) {
+    const counts = sessions[stageIndex];
+    for (let taskIndex = 0; taskIndex < counts.length; taskIndex += 1) {
+      const count = counts[taskIndex];
+      if (count > 1 && (!best || count > sessions[best[0]][best[1]])) {
+        best = [stageIndex, taskIndex];
+      }
+    }
+  }
+  return best;
+}
+
+function applySessions(model: ModelPlan, sessions: number[][]): void {
+  model.stages.forEach((stage, stageIndex) => {
+    stage.tasks.forEach((task, taskIndex) => {
+      task.sessions = sessions[stageIndex][taskIndex];
+    });
+  });
+}
+
 /**
  * Lowers repeat counts until the plan fits the import limits: per stage
  * first, then for the whole plan, always taking one session from the task
@@ -396,27 +502,10 @@ function fitSessions(model: ModelPlan): number[] {
   );
   const trimmed = model.stages.map(() => 0);
   const takeOne = (stageIndexes: number[]): void => {
-    let bestStage = -1;
-    let bestTask = -1;
-    for (const stageIndex of stageIndexes) {
-      for (
-        let taskIndex = 0;
-        taskIndex < sessions[stageIndex].length;
-        taskIndex += 1
-      ) {
-        const count = sessions[stageIndex][taskIndex];
-        if (
-          count > 1 &&
-          (bestStage < 0 || count > sessions[bestStage][bestTask])
-        ) {
-          bestStage = stageIndex;
-          bestTask = taskIndex;
-        }
-      }
-    }
-    if (bestStage < 0) throw new Error("plan cannot fit the import limits");
-    sessions[bestStage][bestTask] -= 1;
-    trimmed[bestStage] += 1;
+    const best = mostRepeated(sessions, stageIndexes);
+    if (!best) throw new Error("plan cannot fit the import limits");
+    sessions[best[0]][best[1]] -= 1;
+    trimmed[best[0]] += 1;
   };
   const sum = (values: number[]) =>
     values.reduce((total, value) => total + value, 0);
@@ -425,12 +514,46 @@ function fitSessions(model: ModelPlan): number[] {
   });
   const all = sessions.map((_, index) => index);
   while (sum(sessions.map(sum)) > IMPORT_LIMITS.tasks) takeOne(all);
-  model.stages.forEach((stage, stageIndex) => {
-    stage.tasks.forEach((task, taskIndex) => {
-      task.sessions = sessions[stageIndex][taskIndex];
-    });
-  });
+  applySessions(model, sessions);
   return trimmed;
+}
+
+/**
+ * Lowers repeat counts until the plan's minutes fit `budget`, choosing
+ * sessions the same way as fitSessions. The model sometimes plans more
+ * repetitions than the stated period holds, which would judge a doable goal
+ * infeasible. Applied only when trimming brings the plan within `limit` (the
+ * whole window); if one-off work alone overflows it, removing repeats cannot
+ * help, so the plan stays as written and is judged infeasible. Returns the
+ * number of sessions removed.
+ */
+function fitCapacity(model: ModelPlan, budget: number, limit: number): number {
+  const sessions = model.stages.map((stage) =>
+    stage.tasks.map((task) => task.sessions)
+  );
+  const minutes = model.stages.map((stage) =>
+    stage.tasks.map((task) =>
+      estimateMinutes(task.minutes_min, task.minutes_max)
+    )
+  );
+  let total = 0;
+  sessions.forEach((stage, stageIndex) =>
+    stage.forEach((count, taskIndex) => {
+      total += count * minutes[stageIndex][taskIndex];
+    })
+  );
+  const all = sessions.map((_, index) => index);
+  let removed = 0;
+  while (total > budget) {
+    const best = mostRepeated(sessions, all);
+    if (!best) break;
+    sessions[best[0]][best[1]] -= 1;
+    total -= minutes[best[0]][best[1]];
+    removed += 1;
+  }
+  if (removed === 0 || total > limit) return 0;
+  applySessions(model, sessions);
+  return removed;
 }
 
 /**
@@ -567,14 +690,21 @@ export function buildDraft(
   }
 
   let windowEnd: string | null = null;
-  if (model.horizon) {
+  // Code computes dates: "다음 달 말까지" or "연말까지" resolves to an exact
+  // day here, and replaces whatever horizon or deadline the model made of it,
+  // because the model rounds these to "1 month" and ends on the wrong day.
+  const relativeEnd = resolveRelativeDeadline(input.goal, input.startDate);
+  const codeWindow = relativeEnd !== null && relativeEnd > input.startDate;
+  if (codeWindow) {
+    windowEnd = addDays(relativeEnd, 1);
+  } else if (model.horizon) {
     if (quoteAppears(input.goal, model.horizon.source_quote)) {
       windowEnd = horizonEnd(input.startDate, model.horizon);
     } else {
       warnings.push("기간의 근거를 원문에서 찾지 못해 기간 없이 계산했습니다.");
     }
   }
-  if (model.deadline) {
+  if (model.deadline && !codeWindow) {
     if (
       deadlineIsGrounded(
         input.goal,
@@ -604,6 +734,19 @@ export function buildDraft(
       );
     }
   });
+  const windowCapacity = capacity && windowEnd
+    ? capacityBetween(capacity, input.startDate, windowEnd)
+    : null;
+  // An unrealistic scope stays infeasible with the plan as written.
+  const trimmedSessions =
+    windowCapacity !== null && model.scope_assessment.level !== "unrealistic"
+      ? fitCapacity(fitted, windowCapacity * PLANNING_BUFFER, windowCapacity)
+      : 0;
+  if (trimmedSessions > 0) {
+    warnings.push(
+      `기간 안에 맞추기 위해 반복 횟수를 ${trimmedSessions}회 줄였습니다. 더 하고 싶으면 기간이나 시간을 늘려 주세요.`,
+    );
+  }
   const tasks = expandTasks(fitted);
   const totalMinutes = tasks.reduce(
     (sum, item) => sum + item.task.estimate_minutes,
@@ -624,9 +767,6 @@ export function buildDraft(
     );
   }
 
-  const windowCapacity = capacity && windowEnd
-    ? capacityBetween(capacity, input.startDate, windowEnd)
-    : null;
   const projectedEnd = tasks.reduce<string | null>(
     (latest, item) =>
       item.task.scheduled_date && (!latest || item.task.scheduled_date > latest)
@@ -696,6 +836,10 @@ export function buildDraft(
       window_capacity_minutes: windowCapacity,
       projected_end_date: projectedEnd,
       oversized_tasks: oversized,
+      trimmed_sessions: trimmedSessions,
+      // Filled in by index.ts, which screens the goal before the model call.
+      ignored_instructions: 0,
+      scrubbed_fields: 0,
       assumptions: model.assumptions,
       questions,
       safety_notes: model.safety_notes,

@@ -9,6 +9,7 @@ import {
   parseModelPlan,
 } from "./contract.ts";
 import { type GeminiUsage, PlanModelError, requestGemini } from "./gemini.ts";
+import { injectedTerms, screenGoal, scrubDraft } from "./guard.ts";
 import {
   buildUserMessage,
   PROMPT_VERSION,
@@ -17,6 +18,7 @@ import {
 import { buildDraft, isCivilDate, type PlanDraft } from "./schedule.ts";
 
 export { assessGoal, composeGoal } from "./intake.ts";
+export { injectedTerms, screenGoal, scrubDraft } from "./guard.ts";
 export { PlanModelError } from "./gemini.ts";
 export type { PlanModelErrorKind } from "./gemini.ts";
 export type {
@@ -57,6 +59,31 @@ export function normalizeGoal(goal: unknown): string {
   return trimmed;
 }
 
+export interface PreparedGoal {
+  /** The normalized goal as the user wrote it. */
+  goal: string;
+  /** The goal without sentences that address the AI; sent to the model and
+   * used for every grounding check. */
+  cleaned: string;
+  /** Sentences or clauses that were left out. */
+  removed: string[];
+}
+
+/**
+ * Normalizes the goal (limits apply to the text as written) and screens out
+ * sentences that address the AI. Rejects a goal with nothing else left.
+ */
+export function prepareGoal(rawGoal: unknown): PreparedGoal {
+  const goal = normalizeGoal(rawGoal);
+  const { cleaned, removed } = screenGoal(goal);
+  if (!cleaned) {
+    throw new RangeError(
+      "goal must describe a plan, not instructions for the AI",
+    );
+  }
+  return { goal, cleaned, removed };
+}
+
 export interface PlanModelRequest {
   systemInstruction: string;
   userMessage: string;
@@ -72,19 +99,24 @@ export function buildPlanModelRequest(
   rawGoal: string,
   startDate: string,
 ): PlanModelRequest {
-  const goal = normalizeGoal(rawGoal);
+  const { cleaned } = prepareGoal(rawGoal);
   if (!isCivilDate(startDate)) {
     throw new RangeError("startDate must be YYYY-MM-DD");
   }
   return {
     systemInstruction: SYSTEM_INSTRUCTION,
-    userMessage: buildUserMessage(goal, startDate),
+    userMessage: buildUserMessage(cleaned, startDate),
     schema: MODEL_PLAN_SCHEMA,
     promptVersion: PROMPT_VERSION,
   };
 }
 
-/** Validates a model answer and turns it into a dated draft. */
+/**
+ * Validates a model answer and turns it into a dated draft. `goal` is the
+ * text as the user wrote it; it is screened again here (deterministically,
+ * the same result as for the request) so grounding uses the cleaned text and
+ * phrases the removed sentences asked for are scrubbed from the draft.
+ */
 export function draftFromModelValue(
   value: unknown,
   input: {
@@ -96,12 +128,31 @@ export function draftFromModelValue(
 ): GeneratedPlanDraft {
   try {
     const extraction = parseModelPlan(value);
+    const { cleaned, removed } = prepareGoal(input.goal);
     const draft = buildDraft(extraction, {
-      goal: normalizeGoal(input.goal),
+      goal: cleaned,
       startDate: input.startDate,
     });
+    // A phrase the user also wrote in the kept text is theirs, not injected.
+    const kept = cleaned.toLowerCase();
+    const terms = injectedTerms(removed).filter((term) =>
+      !kept.includes(term.toLowerCase())
+    );
+    const scrub = scrubDraft(draft.plan, terms);
+    const warnings = removed.length
+      ? [
+        ...draft.analysis.warnings,
+        `입력에 들어 있던 AI 지시문 ${removed.length}개는 계획에 반영하지 않았습니다.`,
+      ]
+      : draft.analysis.warnings;
     return {
-      ...draft,
+      plan: scrub.plan,
+      analysis: {
+        ...draft.analysis,
+        ignored_instructions: removed.length,
+        scrubbed_fields: scrub.scrubbed,
+        warnings,
+      },
       model: input.model,
       prompt_version: PROMPT_VERSION,
       usage: input.usage,

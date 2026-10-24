@@ -93,7 +93,9 @@ test("failures map to the server's error kinds and retry meaning", async () => {
       error instanceof core.PlanModelError && error.kind === kind && error.retryable === retryable && pattern.test(error.message));
   };
   await expect("auth", "configuration", false, /로그인/);
-  await expect("quota", "rate_limited", true, /사용량 한도/);
+  // A used-up quota stops the run; the reset time is kept, nothing else.
+  await expect("quota", "quota_exhausted", false, /^agy 할당량 소진 \(Resets in 152h21m10s\)$/);
+  await expect("rate", "rate_limited", true, /사용량 한도/);
   await expect("unknown-model", "configuration", false, /모델을 찾지 못했습니다/);
   await expect("invalid", "invalid_output", true, /스키마/);
   await expect("not-json", "invalid_json", true, /JSON이 아닙니다/);

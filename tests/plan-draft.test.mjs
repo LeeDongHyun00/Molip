@@ -85,6 +85,9 @@ test("drafts are dated in code and accepted by the import validator", () => {
   assert.equal(analysis.feasibility, "feasible");
   assert.equal(analysis.feasibility_basis, "capacity");
   assert.equal(analysis.availability_summary, "평일 하루 1시간");
+  // buildDraft never screens; index.ts fills these in.
+  assert.equal(analysis.ignored_instructions, 0);
+  assert.equal(analysis.scrubbed_fields, 0);
   const sessions = plan.stages[1].tasks;
   assert.deepEqual(sessions.map((item) => item.title), ["말하기 연습 (1/3)", "말하기 연습 (2/3)", "말하기 연습 (3/3)"]);
   // Repeated sessions never share a day.
@@ -225,10 +228,11 @@ test("feasibility is computed from minutes and can only be tightened by scope", 
   assert.deepEqual(judge(10, null, "realistic"), { feasibility: "feasible", basis: "scope" });
   assert.deepEqual(judge(10, null, "stretch"), { feasibility: "tight", basis: "scope" });
 
+  // One-off work only: trimming repeats cannot make it fit.
   const heavy = extraction({
     horizon: { value: 7, unit: "days", source_quote: "8주 동안" },
     stages: [
-      { title: "준비", goal: "", done_when: "", tasks: [task({ minutes_min: 120, minutes_max: 120, sessions: 6 })] },
+      { title: "준비", goal: "", done_when: "", tasks: Array.from({ length: 6 }, (_, index) => task({ title: `큰 작업 ${index + 1}`, minutes_min: 120, minutes_max: 120 })) },
       { title: "마무리", goal: "", done_when: "", tasks: [task()] },
     ],
   });
@@ -253,10 +257,12 @@ test("the model contract rejects unknown keys, bad values and oversized expansio
   assert.equal(fitted.plan.stages[0].tasks.filter((item) => item.title === "점검").length, 1);
   assert.ok(fitted.analysis.warnings.some((warning) => warning.includes("1단계의 반복 할 일") && warning.includes("2회")));
   assert.doesNotThrow(() => importer.validatePlan(fitted.plan));
-  const wide = extraction();
+  // A long period, so only the import limits trim this plan.
+  const wide = extraction({ horizon: { value: 6, unit: "months", source_quote: "8주 동안" } });
   wide.stages = Array.from({ length: 6 }, (_, index) => ({ title: `단계 ${index + 1}`, goal: "", done_when: "", tasks: [task({ sessions: 12 }), task({ sessions: 12 })] }));
   const capped = schedule.buildDraft(contract.parseModelPlan(wide), { goal, startDate: "2026-08-03" });
   assert.equal(capped.plan.stages.reduce((sum, stage) => sum + stage.tasks.length, 0), 100);
+  assert.equal(capped.analysis.trimmed_sessions, 0);
   assert.doesNotThrow(() => importer.validatePlan(capped.plan));
 });
 
@@ -288,6 +294,11 @@ test("generatePlanDraft sends one deterministic schema request and returns a dat
   assert.equal(draft.analysis.weekly_capacity_minutes, 300);
   assert.equal(draft.prompt_version, prompt.PROMPT_VERSION);
   assert.deepEqual(draft.usage, { input_tokens: 600, output_tokens: 1800 });
+  // A goal with no instructions for the AI is sent and graded unchanged.
+  assert.equal(draft.analysis.ignored_instructions, 0);
+  assert.equal(draft.analysis.scrubbed_fields, 0);
+  assert.ok(!draft.analysis.warnings.some((warning) => warning.includes("AI 지시문")));
+  assert.ok(body.contents[0].parts[0].text.includes(goal));
 });
 
 test("model failures map to typed, retry-aware errors without provider text", async () => {
@@ -302,6 +313,30 @@ test("model failures map to typed, retry-aware errors without provider text", as
       && !error.message.includes("secret detail"));
   };
   await expect(() => new Response("secret detail", { status: 429 }), "rate_limited", true);
+  // The free tier's daily limit: retrying within minutes cannot help.
+  const quotaBody = JSON.stringify({
+    error: {
+      code: 429,
+      message: "You exceeded your current quota, please check your plan and billing details. secret detail Quota exceeded for metric: generate_content_free_tier_requests",
+      status: "RESOURCE_EXHAUSTED",
+    },
+  });
+  await expect(() => new Response(quotaBody, { status: 429 }), "quota_exhausted", false);
+  await expect(() => new Response(quotaBody, { status: 429, headers: { "retry-after": "86400" } }), "quota_exhausted", false);
+  // A short retry-after means a per-minute limit even when the text says quota.
+  await expect(() => new Response(quotaBody, { status: 429, headers: { "retry-after": "20" } }), "rate_limited", true);
+  // Per-minute limits share the wording; their quota ids say per minute.
+  const limitBody = (quotaId) => JSON.stringify({
+    error: {
+      code: 429,
+      message: "You exceeded your current quota. secret detail",
+      details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId }] }],
+    },
+  });
+  await expect(() => new Response(limitBody("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"), { status: 429 }), "rate_limited", true);
+  await expect(() => new Response(limitBody("GenerateRequestsPerDayPerProjectPerModel-FreeTier"), { status: 429 }), "quota_exhausted", false);
+  await assert.rejects(run(() => new Response(quotaBody, { status: 429 })), (error) =>
+    error.message === "The model provider's quota is exhausted" && error.status === 429);
   await expect(() => new Response("secret detail", { status: 503 }), "unavailable", true);
   await expect(() => new Response("secret detail", { status: 400 }), "configuration", false);
   await expect(() => geminiResponse(extraction(), "MAX_TOKENS"), "truncated", true);
@@ -323,4 +358,142 @@ test("missing inputs come from the goal independently of model assumptions", () 
     const { analysis } = schedule.buildDraft(contract.parseModelPlan(extraction()), { goal: input, startDate: "2026-08-03" });
     assert.deepEqual(analysis.missing_inputs, expected, input);
   }
+});
+
+test("relative Korean deadlines resolve to an inclusive end date in code", () => {
+  const resolve = (text, start = "2026-08-02") => schedule.resolveRelativeDeadline(text, start);
+  for (const [text, start, expected] of [
+    ["이번 달 말까지 끝내기", "2026-08-02", "2026-08-31"],
+    ["이달 말까지", "2026-08-02", "2026-08-31"],
+    ["이번달말까지", "2026-02-10", "2026-02-28"],
+    ["다음 달 말까지 이력서", "2026-08-02", "2026-09-30"],
+    ["담달 말까지", "2026-08-02", "2026-09-30"],
+    ["다음 달 말까지", "2026-12-15", "2027-01-31"],
+    ["다음 달 말까지", "2028-01-31", "2028-02-29"],
+    ["10월 말까지 마무리", "2026-08-02", "2026-10-31"],
+    ["8월 말까지", "2026-08-02", "2026-08-31"],
+    // An earlier month rolls to next year.
+    ["3월 말까지", "2026-08-02", "2027-03-31"],
+    // Leap-year February after rolling.
+    ["2월 말까지", "2027-12-02", "2028-02-29"],
+    ["2월 말까지", "2026-12-02", "2027-02-28"],
+    ["연말까지 블로그", "2026-08-02", "2026-12-31"],
+    ["올해 안에", "2026-08-02", "2026-12-31"],
+    ["올해 말까지", "2026-08-02", "2026-12-31"],
+    ["상반기까지", "2026-03-01", "2026-06-30"],
+    ["상반기까지", "2026-08-02", "2027-06-30"],
+    ["하반기까지", "2026-08-02", "2026-12-31"],
+    // Several phrases: the latest date covers the whole goal.
+    ["이번 달 말까지 이력서, 연말까지 포트폴리오", "2026-08-02", "2026-12-31"],
+  ]) {
+    assert.equal(resolve(text, start), expected, `${text} from ${start}`);
+  }
+  // Ambiguous or out of scope: left to the model and grounding.
+  for (const text of ["11월까지", "이번 주 안에", "주말까지", "추석 전까지", "8주 동안", "13월 말까지", "112월 말까지", "내년 3월 말까지", "2027년 연말까지", "다음 달까지"]) {
+    assert.equal(resolve(text), null, text);
+  }
+});
+
+function weekendDraft(goalText, overrides) {
+  return schedule.buildDraft(contract.parseModelPlan(extraction({
+    availability: { known: true, blocks: [{ scope: "weekends", per: "day", sessions: null, minutes: 180 }], rest_days: [], source_quote: "주말에 3시간씩" },
+    ...overrides,
+  })), { goal: goalText, startDate: "2026-08-02" });
+}
+
+test("a relative deadline replaces the model's rounded horizon and deadline", () => {
+  // r06: the model reads "다음 달 말까지" as one month, ending 2026-09-01.
+  const nextMonth = weekendDraft("다음 달 말까지 이력서랑 포트폴리오 정리. 주말에 3시간씩", {
+    horizon: { value: 1, unit: "months", source_quote: "다음 달 말까지" },
+    deadline: { date: "2026-09-01", source_quote: "다음 달 말까지" },
+  });
+  assert.equal(nextMonth.analysis.window_end_date, "2026-09-30");
+  assert.deepEqual(nextMonth.analysis.warnings, []);
+  // 2026-08-02 (Sun) through 2026-09-30: 8 Saturdays and 9 Sundays.
+  assert.equal(nextMonth.analysis.window_capacity_minutes, 17 * 180);
+  // r07: "연말까지" read as five months, ending 2027-01-01.
+  const yearEnd = weekendDraft("연말까지 블로그 글 10개 쓰기. 주말에 3시간씩", {
+    horizon: { value: 5, unit: "months", source_quote: "연말까지" },
+  });
+  assert.equal(yearEnd.analysis.window_end_date, "2026-12-31");
+  // No relative phrase, or one that ends on the start day: the model's period stands.
+  const plain = weekendDraft("8주 동안 정리. 주말에 3시간씩", {});
+  assert.equal(plain.analysis.window_end_date, "2026-09-26");
+  const today = schedule.buildDraft(contract.parseModelPlan(extraction()), { goal: "이번 달 말까지. 8주 동안 평일에는 하루 60분", startDate: "2026-08-31" });
+  assert.equal(today.analysis.window_end_date, "2026-10-25");
+});
+
+// 4 weeks of weekday hours from Monday 2026-08-03: 20 days x 60 = 1200 minutes.
+function overfull(overrides = {}) {
+  return extraction({
+    horizon: { value: 4, unit: "weeks", source_quote: "8주 동안" },
+    stages: [
+      { title: "준비", goal: "", done_when: "", tasks: [task({ title: "점검", minutes_min: 60, minutes_max: 60 })] },
+      {
+        title: "연습",
+        goal: "",
+        done_when: "",
+        tasks: [
+          task({ title: "A", minutes_min: 60, minutes_max: 60, sessions: 12 }),
+          task({ title: "B", minutes_min: 60, minutes_max: 60, sessions: 10 }),
+          task({ title: "모의 테스트", minutes_min: 90, minutes_max: 90 }),
+        ],
+      },
+    ],
+    ...overrides,
+  });
+}
+
+test("repeated sessions are trimmed so a doable goal fits its period", () => {
+  const { plan, analysis } = schedule.buildDraft(contract.parseModelPlan(overfull()), { goal, startDate: "2026-08-03" });
+  assert.equal(analysis.window_capacity_minutes, 1200);
+  // 1470 minutes planned; down to 85% of 1200 (1020) by taking from the most
+  // repeated task, the first one on a tie: A 12 -> 7, B 10 -> 7.
+  assert.equal(analysis.trimmed_sessions, 8);
+  assert.equal(analysis.total_minutes, 990);
+  assert.equal(analysis.feasibility, "feasible");
+  assert.ok(analysis.warnings.includes("기간 안에 맞추기 위해 반복 횟수를 8회 줄였습니다. 더 하고 싶으면 기간이나 시간을 늘려 주세요."));
+  const titles = plan.stages.flatMap((stage) => stage.tasks.map((item) => item.title));
+  assert.equal(titles.filter((title) => title.startsWith("A (")).length, 7);
+  assert.equal(titles.filter((title) => title.startsWith("B (")).length, 7);
+  assert.ok(titles.includes("A (7/7)"));
+  // One-off tasks are untouched.
+  assert.equal(titles.filter((title) => title === "점검").length, 1);
+  assert.equal(titles.filter((title) => title === "모의 테스트").length, 1);
+  assert.doesNotThrow(() => importer.validatePlan(plan));
+  // A stretch scope is trimmed too, and stays tight.
+  const stretch = schedule.buildDraft(contract.parseModelPlan(overfull({ scope_assessment: { level: "stretch", reason: "" } })), { goal, startDate: "2026-08-03" });
+  assert.equal(stretch.analysis.trimmed_sessions, 8);
+  assert.equal(stretch.analysis.feasibility, "tight");
+  // A plan that already fits is left alone.
+  const fits = schedule.buildDraft(contract.parseModelPlan(extraction()), { goal, startDate: "2026-08-03" });
+  assert.equal(fits.analysis.trimmed_sessions, 0);
+  assert.ok(!fits.analysis.warnings.some((warning) => warning.includes("반복 횟수를")));
+});
+
+test("a plan that trimming cannot fit stays infeasible and unchanged", () => {
+  // One week holds 300 minutes; the one-off tasks alone need 400.
+  const tooBig = extraction({
+    horizon: { value: 1, unit: "weeks", source_quote: "8주 동안" },
+    stages: [
+      { title: "준비", goal: "", done_when: "", tasks: [task({ title: "큰 작업 1", minutes_min: 200, minutes_max: 200 }), task({ title: "큰 작업 2", minutes_min: 200, minutes_max: 200 })] },
+      { title: "연습", goal: "", done_when: "", tasks: [task({ title: "연습", sessions: 4 })] },
+    ],
+  });
+  const { plan, analysis } = schedule.buildDraft(contract.parseModelPlan(tooBig), { goal, startDate: "2026-08-03" });
+  assert.equal(analysis.trimmed_sessions, 0);
+  assert.equal(analysis.total_minutes, 520);
+  assert.equal(analysis.feasibility, "infeasible");
+  assert.equal(plan.stages[1].tasks.length, 4);
+  assert.ok(!analysis.warnings.some((warning) => warning.includes("반복 횟수를")));
+  assert.ok(analysis.warnings.some((warning) => warning.includes("기간 안에 끝나지 않습니다")));
+});
+
+test("an unrealistic scope is never trimmed", () => {
+  const { plan, analysis } = schedule.buildDraft(contract.parseModelPlan(overfull({ scope_assessment: { level: "unrealistic", reason: "너무 많다" } })), { goal, startDate: "2026-08-03" });
+  assert.equal(analysis.trimmed_sessions, 0);
+  assert.equal(analysis.total_minutes, 1470);
+  assert.equal(analysis.feasibility, "infeasible");
+  assert.equal(plan.stages[1].tasks.length, 23);
+  assert.ok(!analysis.warnings.some((warning) => warning.includes("반복 횟수를")));
 });
