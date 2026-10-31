@@ -2593,20 +2593,49 @@ select is(
     'the repeated-midnight regression uses a timezone that falls back at midnight'
 );
 
+-- Other Alice tasks are seeded relative to clock_timestamp(), so they land on
+-- 2026-11-01 when the suite runs around that date. Both checks therefore look
+-- only at the fixture task's own contribution, not at day totals.
 select is(
-    jsonb_array_length(
-        public.api_tasks_for_date('2026-11-01') -> 'tasks'
+    (
+        select count(*)
+          from jsonb_array_elements(
+              public.api_tasks_for_date('2026-11-01') -> 'tasks'
+          ) as task_item(item)
+         where task_item.item ->> 'id' = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab9'
     ),
-    1,
+    1::bigint,
     'tasks-for-date includes the first occurrence of a repeated local midnight'
 );
 
+select set_config(
+    'molip_test.repeated_midnight_total',
+    public.api_task_activity_report('day', '2026-11-01')
+        -> 'summary' ->> 'total_tasks',
+    true
+);
+
+-- Move the fixture off the day (deleting it would leave a tombstone that
+-- cannot be restored), measure, then put it back.
+reset role;
+update public.tasks
+   set due_at = '2031-01-01T04:30:00Z'
+ where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab9';
+set local role authenticated;
+
 select is(
-    (public.api_task_activity_report('day', '2026-11-01')
-        -> 'summary' ->> 'total_tasks')::bigint,
+    current_setting('molip_test.repeated_midnight_total')::bigint
+        - (public.api_task_activity_report('day', '2026-11-01')
+            -> 'summary' ->> 'total_tasks')::bigint,
     1::bigint,
     'task activity includes the first occurrence of a repeated local midnight'
 );
+
+reset role;
+update public.tasks
+   set due_at = '2026-11-01T04:30:00Z'
+ where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab9';
+set local role authenticated;
 
 select is(
     public.api_update_timezone('Asia/Seoul') ->> 'timezone',
