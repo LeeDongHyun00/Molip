@@ -100,9 +100,19 @@ Edge 함수 비밀값으로 설정한다.
 
 | 이름 | 값 |
 |---|---|
-| `ANTHROPIC_API_KEY` | 월 지출 한도를 건 Console 워크스페이스의 키 |
+| `ANTHROPIC_API_KEY` | 월 지출 한도를 건 Console 워크스페이스의 키. 직접 넣지 않고 아래처럼 배포 때 동기화한다 |
 | `PLAN_GENERATION_ENABLED` | `true`일 때만 켜짐 |
 | `PLAN_GENERATION_MODEL` | 비우면 `claude-haiku-5-5`. `claude-`로 시작하지 않으면 거부 |
+
+API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳에만 둔다. 운영
+배포 워크플로(`.github/workflows/supabase.yml`)의 "Sync plan generation API key"
+단계가 마이그레이션 전에 이 값을 `ANTHROPIC_API_KEY`로 Supabase에 넣는다.
+
+- 키를 바꾸면 다음 운영 배포 때 반영된다.
+- `CLAUDE_API`가 비어 있으면 경고만 남기고 Supabase에 있는 값을 그대로 둔다.
+- `sk-ant-`로 시작하는 형식이 아니면 배포를 멈춘다. 이때는 아무것도 바뀌지 않는다.
+- 동기화해도 `PLAN_GENERATION_ENABLED=true`를 Supabase에 직접 넣기 전에는 기능이
+  꺼져 있다.
 
 사용량 한도는 `public.plan_generation_settings` 한 행에 있다. 기본값은 사용자당
 하루 5건, 서비스 전체 하루 300건이다. 서비스 전체 한도는 비용 상한 역할을 한다.
@@ -125,8 +135,10 @@ Edge 함수 비밀값으로 설정한다.
 4. 아래 개인정보 처리방침 개정을 법률 검토 후 반영한다. 법률 문서 버전을 올리면
    모든 사용자가 다시 동의해야 하므로 공지 시점을 정한다.
 5. Anthropic Console에서 이 기능 전용 워크스페이스를 만들고, 월 지출 한도와 알림을
-   건 뒤 그 워크스페이스의 API 키를 발급한다.
-6. `ANTHROPIC_API_KEY`를 설정하고 `PLAN_GENERATION_ENABLED=true`로 바꾼다.
+   건 뒤 그 워크스페이스의 API 키를 GitHub `production` 환경 비밀값 `CLAUDE_API`에
+   넣는다.
+6. 운영 배포로 키를 Supabase에 동기화한 뒤, Supabase에서
+   `PLAN_GENERATION_ENABLED=true`로 바꾼다.
 7. `/health`의 `plan_generation`이 `true`인지 확인하고, 본인 계정으로 한 번 생성한다.
 8. 첫 주에는 생성 기록 테이블에서 실패 비율, 토큰 수, 하루 사용량을 확인한다.
 
