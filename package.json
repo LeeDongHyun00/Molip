@@ -19,6 +19,7 @@
     "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.3.0",
     "@mlc-ai/web-llm": "0.2.85",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@supabase/supabase-js": "2.110.8",

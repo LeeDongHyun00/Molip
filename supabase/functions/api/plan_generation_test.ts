@@ -44,7 +44,7 @@ function draft(): GeneratedPlanDraft {
   return {
     plan: { project: { name: "영어", color: null }, stages: [] },
     analysis: {} as GeneratedPlanDraft["analysis"],
-    model: "gemini-test",
+    model: "claude-test",
     prompt_version: "v-test",
     usage: { input_tokens: 10, output_tokens: 20 },
   };
@@ -114,7 +114,7 @@ Deno.test("a generation reserves, generates once, and records usage", async () =
       JSON.stringify(["reserve", "generate", "complete:10/20"]),
   );
   assert((result.body.quota as typeof QUOTA).remaining === 3);
-  assert(result.body.model === "gemini-test");
+  assert(result.body.model === "claude-test");
 });
 
 Deno.test("a replayed key returns the stored draft without calling the model", async () => {
@@ -207,11 +207,11 @@ Deno.test("plan generation stays off without the flag and a key", () => {
   assert(
     !planGenerationConfig(env({ PLAN_GENERATION_ENABLED: "true" })).enabled,
   );
-  assert(!planGenerationConfig(env({ GEMINI_API_KEY: "k" })).enabled);
+  assert(!planGenerationConfig(env({ ANTHROPIC_API_KEY: "k" })).enabled);
   const on = planGenerationConfig(
     env({
       PLAN_GENERATION_ENABLED: "true",
-      GEMINI_API_KEY: " k ",
+      ANTHROPIC_API_KEY: " k ",
       PLAN_GENERATION_MODEL: "m",
     }),
   );
@@ -286,19 +286,27 @@ Deno.test("the shared plan core runs on Deno with an injected fetch", async () =
   };
   const fetch = () =>
     Promise.resolve(
-      new Response(JSON.stringify({
-        candidates: [{
-          finishReason: "STOP",
-          content: { parts: [{ text: JSON.stringify(extraction) }] },
-        }],
-        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2 },
-      })),
+      new Response(
+        JSON.stringify({
+          id: "msg_test",
+          type: "message",
+          role: "assistant",
+          model: "claude-haiku-5-5",
+          content: [{ type: "text", text: JSON.stringify(extraction) }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 2 },
+        }),
+        { headers: { "content-type": "application/json" } },
+      ),
     );
   const result = await generatePlanDraft(REQUEST.goal, {
     apiKey: "k",
     startDate: "2026-10-26",
     fetch,
   });
+  assert(result.model === "claude-haiku-5-5");
+  assert(result.usage.input_tokens === 1 && result.usage.output_tokens === 2);
   assert(result.analysis.weekly_capacity_minutes === 300);
   assert(result.plan.stages[1].tasks.length === 2);
 });

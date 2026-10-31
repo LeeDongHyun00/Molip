@@ -3,11 +3,14 @@ import { createRoot } from "react-dom/client";
 import PlanImporter, { type ServerAi } from "../../src/plan-import/PlanImporter";
 import { validatePlan, type Plan } from "../../src/plan-import/plan";
 import type { GeneratedPlan, PlanGenerationStatus } from "../../src/api";
-import { generatePlanDraft } from "../../supabase/functions/_shared/plan-draft/index.ts";
+import { parseModelPlan } from "../../supabase/functions/_shared/plan-draft/contract.ts";
+import { PROMPT_VERSION } from "../../supabase/functions/_shared/plan-draft/prompt.ts";
+import { buildDraft } from "../../supabase/functions/_shared/plan-draft/schedule.ts";
 const writes = new Map<string, Plan>();
 
-// Server AI simulation: the real plan core runs here, but the model answer is
-// this hand-written fixture served by an in-memory fetch. No network call.
+// Server AI simulation: the real contract check and scheduler run here on this
+// hand-written model answer. The Claude call itself is left out because the
+// SDK refuses to run in a browser, and the key must never reach one anyway.
 const modelAnswer = {
   project_name: "영어 회화와 체력 회복",
   goal_summary: "8주 동안 영어 회화와 체력 회복을 병행",
@@ -39,19 +42,13 @@ const modelAnswer = {
   ],
 };
 const replays = new Map<string, GeneratedPlan>();
-async function fixtureFetch() {
-  return new Response(JSON.stringify({
-    candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(modelAnswer) }] } }],
-    usageMetadata: { promptTokenCount: 1300, candidatesTokenCount: 900 },
-  }));
-}
 function Fixture() {
   const [calls, setCalls] = useState(0);
   const [failOnce, setFailOnce] = useState(false);
   const [generations, setGenerations] = useState(0);
   const [status, setStatus] = useState<PlanGenerationStatus>({
     quota: { limit: 5, used: 0, remaining: 5, usage_date: "2026-10-26" },
-    consent: { version: "2026-10-23", accepted: false },
+    consent: { version: "2026-10-31", accepted: false },
   });
   const serverAi: ServerAi = {
     status,
@@ -60,7 +57,11 @@ function Fixture() {
       const replay = replays.get(key);
       if (replay) return replay;
       if (status.quota.remaining === 0) throw Error("오늘 쓸 수 있는 서버 AI 계획 생성을 모두 사용했습니다. 내일 다시 시도해 주세요.");
-      const draft = await generatePlanDraft(goal, { apiKey: "fixture", startDate: "2026-10-26", fetch: fixtureFetch });
+      const draft = {
+        ...buildDraft(parseModelPlan(modelAnswer), { goal: goal.trim(), startDate: "2026-10-26" }),
+        model: "fixture",
+        prompt_version: PROMPT_VERSION,
+      };
       const used = status.quota.used + 1;
       const quota = { ...status.quota, used, remaining: status.quota.limit - used };
       setStatus((current) => ({ ...current, quota })); setGenerations((n) => n + 1);

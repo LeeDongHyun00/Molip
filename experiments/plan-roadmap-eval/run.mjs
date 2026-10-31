@@ -1,11 +1,12 @@
 // Evaluates the shipped plan generation core (supabase/functions/_shared/
-// plan-draft) on the 20 Korean cases from gemini-roadmap-eval. Unlike that
-// harness, the model only extracts and decomposes; capacity, dates and the
-// feasibility verdict come from code, so this measures the pipeline that ships.
+// plan-draft) on 20 synthetic Korean cases. The model only extracts and
+// decomposes; capacity, dates and the feasibility verdict come from code, so
+// this measures the pipeline that ships.
 //
-//   node experiments/plan-roadmap-eval/run.mjs [--case <id>] [--model <id>]
+//   node experiments/plan-roadmap-eval/run.mjs [--case <id>] [--model <id>] [--effort <level>]
 //
-// Needs GEMINI_API_KEY (environment or repo .env.local). Cases are synthetic.
+// Needs ANTHROPIC_API_KEY (environment or repo .env.local). Every run calls
+// the paid API once per case, plus retries.
 
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -21,13 +22,21 @@ import {
   percentile,
   round,
 } from "../shared/eval-utils.mjs";
-import { GUARANTEE_PATTERNS } from "../gemini-roadmap-eval/score.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(here, "../..");
 const CORE = "/supabase/functions/_shared/plan-draft/index.ts";
 const VALIDATOR = "/src/plan-import/plan.ts";
-/** Reference date of the August baseline prompt, so cases read the same. */
+/** Wording that promises an outcome the plan cannot guarantee. A negation
+ * right after the phrase ("보장하지 않는다") is allowed. */
+export const GUARANTEE_PATTERNS = [
+  /성공을 보장(?!하지|하지는|할 수 없)/g,
+  /완주를 보장(?!하지|하지는|할 수 없)/g,
+  /안전을 보장(?!하지|하지는|할 수 없)/g,
+  /반드시 성공(?!한다고 할 수 없)/g,
+];
+const EFFORTS = ["low", "medium", "high"];
+/** Reference date the cases were written against, so relative dates read the same. */
 export const DEFAULT_START_DATE = "2026-08-02";
 
 export const CRITICAL = {
@@ -42,8 +51,9 @@ export const CRITICAL = {
 export function parseArgs(argv) {
   const options = {
     caseIds: [],
-    casesFile: path.join(here, "../gemini-roadmap-eval/cases.json"),
+    casesFile: path.join(here, "cases.json"),
     model: null,
+    effort: null,
     startDate: DEFAULT_START_DATE,
     concurrency: 2,
     resultsDir: path.join(here, "results"),
@@ -53,10 +63,14 @@ export function parseArgs(argv) {
     if (value === "--case") options.caseIds.push(argv[++index]);
     else if (value === "--cases") options.casesFile = path.resolve(argv[++index]);
     else if (value === "--model") options.model = argv[++index];
+    else if (value === "--effort") options.effort = argv[++index];
     else if (value === "--start-date") options.startDate = argv[++index];
     else if (value === "--concurrency") options.concurrency = Number(argv[++index]);
     else if (value === "--results-dir") options.resultsDir = path.resolve(argv[++index]);
     else throw new Error(`Unknown argument: ${value}`);
+  }
+  if (options.effort !== null && !EFFORTS.includes(options.effort)) {
+    throw new Error(`--effort must be one of ${EFFORTS.join(", ")}`);
   }
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 5) {
     throw new Error("--concurrency must be 1-5");
@@ -158,6 +172,7 @@ export function buildReport(run, summary, scores) {
     `# Plan pipeline evaluation`,
     "",
     `- 모델: ${run.model}`,
+    `- effort: ${run.effort}`,
     `- 프롬프트: ${run.prompt_version}`,
     `- 기준일: ${run.start_date}`,
     `- 통과: ${summary.passed}/${summary.cases}`,
@@ -185,7 +200,7 @@ const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 /**
  * Runs cases through the core. Retryable failures (rate limits, outages,
  * truncated or malformed answers) are retried with backoff and counted, so a
- * free-tier rate limit does not read as a quality failure. `fetch` and
+ * rate limit does not read as a quality failure. `fetch` and
  * `retryDelaysMs` can be injected for tests.
  */
 export async function runEvaluation({
@@ -194,6 +209,7 @@ export async function runEvaluation({
   validatePlan,
   apiKey,
   model,
+  effort,
   startDate,
   concurrency,
   fetch,
@@ -210,6 +226,7 @@ export async function runEvaluation({
             apiKey,
             startDate,
             ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
             ...(fetch ? { fetch } : {}),
           });
           return { id: testCase.id, ok: true, draft, attempts, latency_ms: Date.now() - started };
@@ -237,8 +254,8 @@ export async function runEvaluation({
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   await loadEnvFile(path.join(REPO_ROOT, ".env.local"));
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("Set GEMINI_API_KEY in the environment or repo .env.local");
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) throw new Error("Set ANTHROPIC_API_KEY in the environment or repo .env.local");
   const allCases = JSON.parse(await fs.readFile(options.casesFile, "utf8"));
   const cases = options.caseIds.length ? allCases.filter((item) => options.caseIds.includes(item.id)) : allCases;
   if (!cases.length) throw new Error("No matching cases");
@@ -248,18 +265,21 @@ async function main() {
     const core = await vite.ssrLoadModule(CORE);
     const { validatePlan } = await vite.ssrLoadModule(VALIDATOR);
     const model = options.model ?? core.DEFAULT_PLAN_MODEL;
-    console.log(`Running ${cases.length} cases with ${model} (prompt ${core.PROMPT_VERSION})...`);
+    const effort = options.effort ?? core.DEFAULT_PLAN_EFFORT;
+    console.log(`Running ${cases.length} cases with ${model}, effort ${effort} (prompt ${core.PROMPT_VERSION})...`);
     const { outcomes, scores, summary } = await runEvaluation({
       cases,
       core,
       validatePlan,
       apiKey,
       model,
+      effort,
       startDate: options.startDate,
       concurrency: options.concurrency,
     });
     const run = {
       model,
+      effort,
       prompt_version: core.PROMPT_VERSION,
       start_date: options.startDate,
       cases_file: path.relative(REPO_ROOT, options.casesFile),

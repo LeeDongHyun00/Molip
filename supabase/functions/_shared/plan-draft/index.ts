@@ -8,7 +8,12 @@ import {
   ModelOutputError,
   parseModelPlan,
 } from "./contract.ts";
-import { type GeminiUsage, PlanModelError, requestGemini } from "./gemini.ts";
+import {
+  type PlanEffort,
+  PlanModelError,
+  type PlanModelUsage,
+  requestClaude,
+} from "./claude.ts";
 import {
   buildUserMessage,
   PROMPT_VERSION,
@@ -16,8 +21,8 @@ import {
 } from "./prompt.ts";
 import { buildDraft, isCivilDate, type PlanDraft } from "./schedule.ts";
 
-export { PlanModelError } from "./gemini.ts";
-export type { PlanModelErrorKind } from "./gemini.ts";
+export { PlanModelError } from "./claude.ts";
+export type { PlanEffort, PlanModelErrorKind } from "./claude.ts";
 export type {
   DraftAnalysis,
   DraftPlan,
@@ -26,13 +31,17 @@ export type {
 } from "./schedule.ts";
 export { PROMPT_VERSION } from "./prompt.ts";
 
-export const DEFAULT_PLAN_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_PLAN_MODEL = "claude-haiku-5-5";
+/** Haiku 5.5's own default, pinned so a provider default change cannot
+ * silently move cost or quality. */
+export const DEFAULT_PLAN_EFFORT: PlanEffort = "medium";
 
 export interface GeneratePlanDraftOptions {
   apiKey: string;
   /** The user's local date the plan starts from, YYYY-MM-DD. */
   startDate: string;
   model?: string;
+  effort?: PlanEffort;
   fetch?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -42,7 +51,7 @@ export interface GeneratePlanDraftOptions {
 export interface GeneratedPlanDraft extends PlanDraft {
   model: string;
   prompt_version: string;
-  usage: GeminiUsage;
+  usage: PlanModelUsage;
 }
 
 /** Rejects input before any model call. Mirrors the browser AI's limit. */
@@ -66,12 +75,13 @@ export async function generatePlanDraft(
   }
   const model = options.model ?? DEFAULT_PLAN_MODEL;
 
-  const result = await requestGemini({
+  const result = await requestClaude({
     apiKey: options.apiKey,
     model,
-    systemInstruction: SYSTEM_INSTRUCTION,
+    system: SYSTEM_INSTRUCTION,
     userMessage: buildUserMessage(goal, options.startDate),
-    responseSchema: MODEL_PLAN_SCHEMA,
+    outputSchema: MODEL_PLAN_SCHEMA,
+    effort: options.effort ?? DEFAULT_PLAN_EFFORT,
     fetch: options.fetch,
     signal: options.signal,
     timeoutMs: options.timeoutMs,
