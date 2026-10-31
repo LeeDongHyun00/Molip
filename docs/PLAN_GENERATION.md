@@ -66,9 +66,23 @@
 사례 8건은 `experiments/plan-roadmap-eval/holdout-cases.json`이다. 프롬프트는 이전
 모델로 조정했다.
 
-Claude Haiku 5.5로는 아직 평가하지 않았다. 켜기 전에 두 평가를 모두 실행하고 결과를
+Claude Haiku 5.5로는 아직 평가하지 않았다. 켜기 전에 두 평가를 모두 실행하고 요약을
 `experiments/plan-roadmap-eval/results/`에 남긴다. 사례 하나가 유료 호출 한 번이며,
 두 평가를 합쳐도 비용은 0.1달러 미만이다.
+
+GitHub Actions의 "Plan Generation Evaluation" 워크플로(`.github/workflows/plan-eval.yml`)로
+돌릴 수 있다. 수동 실행 전용이며 입력은 다음과 같다.
+
+| 입력 | 값 |
+|---|---|
+| `suite` | `both`(기본), `base`, `holdout` |
+| `effort` | `low`, `medium`(기본), `high` |
+| `model` | 비우면 `claude-haiku-5-5` |
+
+- 키는 `production` 환경의 `CLAUDE_API`를 쓰므로, 그 환경의 승인 규칙과 main 제한이
+  평가에도 그대로 적용된다. 저장소 소유자만 실행할 수 있다.
+- 결과 요약은 실행 화면의 Summary에, 사례별 결과는 30일 보관되는 아티팩트에 남는다.
+- 평가는 품질을 보고할 뿐 배포를 막지 않는다. 사례가 실패해도 실행은 성공으로 끝난다.
 
 - 프롬프트를 이전 모델의 20건에 맞춰 조정했으므로 Haiku 5.5에서 다시 조정이 필요할 수
   있다. 실사용 전에는 실제 사례로 평가 세트를 늘려야 한다.
@@ -131,7 +145,8 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
    동의해야 생성할 수 있다.
 2. Edge 함수를 `PLAN_GENERATION_ENABLED=false`로 배포한다. 경로는 404를 돌려주고
    `/health`의 `plan_generation`은 `false`다.
-3. 위 "평가"의 두 평가를 Haiku 5.5로 실행하고 결과를 남긴다.
+3. 위 "평가"의 두 평가를 Haiku 5.5로 실행하고 결과를 남긴다. GitHub Actions의
+   "Plan Generation Evaluation"을 `suite=both`로 실행하면 된다.
 4. 아래 개인정보 처리방침 개정을 법률 검토 후 반영한다. 법률 문서 버전을 올리면
    모든 사용자가 다시 동의해야 하므로 공지 시점을 정한다.
 5. Anthropic Console에서 이 기능 전용 워크스페이스를 만들고, 월 지출 한도와 알림을
