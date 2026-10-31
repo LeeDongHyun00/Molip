@@ -32,7 +32,7 @@ const complete = (id, response = { plan: { project: { name: "p" } } }) =>
   call("select public.api_complete_plan_generation($1::uuid, $2::jsonb, $3::jsonb) as result", [
     id,
     JSON.stringify(response),
-    JSON.stringify({ model: "gemini-test", prompt_version: "v1", input_tokens: 10, output_tokens: 20 }),
+    JSON.stringify({ model: "claude-test", prompt_version: "v1", input_tokens: 10, output_tokens: 20 }),
   ]);
 const release = (id) => call("select public.api_release_plan_generation($1::uuid) as result", [id]);
 const status = () => call("select public.api_plan_generation_status() as result");
@@ -57,6 +57,7 @@ test.before(async () => {
   await db.exec(extract(gpt.slice(gpt.lastIndexOf("create or replace function public.api_require_current_consent(")), "api_require_current_consent"));
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
   consentVersion = (await db.query("select public._molip_plan_generation_consent_version() as v")).rows[0].v;
 });
 test.after(async () => { await db?.close(); });
@@ -69,6 +70,18 @@ test("generation needs the feature consent, at its current version", async () =>
   const accepted = await accept(consentVersion);
   assert.equal(accepted.consent.accepted, true);
   assert.deepEqual(accepted.quota, { limit: 5, used: 0, remaining: 5, usage_date: accepted.quota.usage_date });
+});
+
+test("a consent given for the earlier provider no longer allows generation", async () => {
+  assert.equal(consentVersion, "2026-10-31");
+  await db.query(
+    "insert into ai_feature_consents(user_id, feature, version) values ($1, 'plan_generation', '2026-10-23')",
+    [seoul],
+  );
+  await as(seoul);
+  assert.equal((await status()).consent.accepted, false);
+  await assert.rejects(reserve("old-consent-01"), /MOLIP_AI_CONSENT_REQUIRED/);
+  await db.query("delete from ai_feature_consents where user_id = $1", [seoul]);
 });
 
 test("five generations a day, then a quota error; release returns the unit", async () => {
@@ -104,7 +117,7 @@ test("a completed request replays its draft without using quota; reuse rules hol
   await assert.rejects(reserve("replay-key-01", { ...goal, goal: "다른 목표" }), /different request/);
   await assert.rejects(complete(first.request_id), /MOLIP_NOT_FOUND/);
   const row = (await db.query("select input_tokens, output_tokens, model, request_hash is not null as hashed from plan_generation_requests where id = $1", [first.request_id])).rows[0];
-  assert.deepEqual(row, { input_tokens: 10, output_tokens: 20, model: "gemini-test", hashed: true });
+  assert.deepEqual(row, { input_tokens: 10, output_tokens: 20, model: "claude-test", hashed: true });
   // The goal text itself is never stored.
   const stored = (await db.query("select row_to_json(item)::text as text from plan_generation_requests as item")).rows.map((item) => item.text).join("");
   assert.doesNotMatch(stored, /영어 회화/);

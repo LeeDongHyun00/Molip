@@ -255,7 +255,7 @@ export interface PlanGenerationConfig {
 export function planGenerationConfig(
   read: (name: string) => string | undefined,
 ): PlanGenerationConfig {
-  const apiKey = read("GEMINI_API_KEY")?.trim() ?? "";
+  const apiKey = read("ANTHROPIC_API_KEY")?.trim() ?? "";
   const model = read("PLAN_GENERATION_MODEL")?.trim() || undefined;
   return {
     enabled: read("PLAN_GENERATION_ENABLED") === "true" && apiKey !== "",

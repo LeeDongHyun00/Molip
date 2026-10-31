@@ -243,48 +243,98 @@ test("user text cannot close the prompt delimiter", () => {
   assert.match(message, /^기준일: 2026-08-03 월요일/);
 });
 
-function geminiResponse(value, finishReason = "STOP") {
+// Hand-written Messages API responses shaped like the documented API, not
+// recorded traffic.
+function claudeResponse(value, stopReason = "end_turn") {
   return new Response(JSON.stringify({
-    candidates: [{ finishReason, content: { parts: [{ text: typeof value === "string" ? value : JSON.stringify(value) }] } }],
-    usageMetadata: { promptTokenCount: 600, candidatesTokenCount: 1800 },
+    id: "msg_test",
+    type: "message",
+    role: "assistant",
+    model: "claude-haiku-5-5",
+    content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }],
+    stop_reason: stopReason,
+    stop_sequence: null,
+    usage: { input_tokens: 500, cache_creation_input_tokens: 0, cache_read_input_tokens: 100, output_tokens: 1800 },
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
+function claudeError(status) {
+  return new Response(
+    JSON.stringify({ type: "error", error: { type: "api_error", message: "secret detail" } }),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
 
-test("generatePlanDraft sends one deterministic schema request and returns a dated draft", async () => {
+test("generatePlanDraft sends one schema-constrained Haiku request and returns a dated draft", async () => {
   const calls = [];
-  const fetch = async (url, init) => { calls.push({ url, init }); return geminiResponse(extraction()); };
+  const fetch = async (url, init) => { calls.push({ url: String(url), init }); return claudeResponse(extraction()); };
   const draft = await core.generatePlanDraft(goal, { apiKey: "test-key", startDate: "2026-08-03", fetch });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");
+  assert.equal(calls[0].url, "https://api.anthropic.com/v1/messages");
   assert.ok(!calls[0].url.includes("test-key"), "the key never goes in the URL");
-  assert.equal(calls[0].init.headers["x-goog-api-key"], "test-key");
+  const headers = new Headers(calls[0].init.headers);
+  assert.ok([headers.get("x-api-key"), headers.get("authorization")].some((value) => value?.includes("test-key")));
   const body = JSON.parse(calls[0].init.body);
-  assert.equal(body.generationConfig.temperature, 0);
-  assert.equal(body.generationConfig.responseMimeType, "application/json");
-  assert.deepEqual(body.generationConfig.responseJsonSchema.required, contract.MODEL_PLAN_SCHEMA.required);
+  assert.equal(body.model, "claude-haiku-5-5");
+  assert.equal(body.system, prompt.SYSTEM_INSTRUCTION);
+  assert.equal(body.messages.length, 1);
+  assert.equal(body.messages[0].role, "user");
+  assert.equal(body.output_config.effort, "medium");
+  assert.equal(body.output_config.format.type, "json_schema");
+  assert.deepEqual(body.output_config.format.schema, contract.MODEL_PLAN_SCHEMA);
+  // Haiku 5.5 rejects non-default sampling parameters and explicit budgets.
+  for (const key of ["temperature", "top_p", "top_k", "thinking"]) assert.ok(!(key in body), key);
+  assert.equal(draft.model, "claude-haiku-5-5");
   assert.equal(draft.analysis.weekly_capacity_minutes, 300);
   assert.equal(draft.prompt_version, prompt.PROMPT_VERSION);
   assert.deepEqual(draft.usage, { input_tokens: 600, output_tokens: 1800 });
 });
 
+test("the output schema avoids keywords Claude structured outputs reject", () => {
+  const banned = new Set(["minimum", "maximum", "multipleOf", "minLength", "maxLength", "minItems", "maxItems", "pattern"]);
+  const visit = (node, path) => {
+    if (Array.isArray(node)) return node.forEach((item, index) => visit(item, `${path}[${index}]`));
+    if (!node || typeof node !== "object") return;
+    for (const [key, value] of Object.entries(node)) {
+      assert.ok(!banned.has(key), `${path}.${key}`);
+      visit(value, `${path}.${key}`);
+    }
+    if (node.type === "object") {
+      assert.equal(node.additionalProperties, false, path);
+      assert.deepEqual([...node.required].sort(), Object.keys(node.properties).sort(), path);
+    }
+  };
+  visit(contract.MODEL_PLAN_SCHEMA, "$");
+});
+
 test("model failures map to typed, retry-aware errors without provider text", async () => {
-  const run = (response) => core.generatePlanDraft(goal, {
+  const run = (response, extra = {}) => core.generatePlanDraft(goal, {
     apiKey: "test-key",
     startDate: "2026-08-03",
-    fetch: async () => (typeof response === "function" ? response() : response),
+    fetch: async (url, init) => (typeof response === "function" ? response(init) : response),
+    ...extra,
   });
-  const expect = async (response, kind, retryable) => {
-    await assert.rejects(run(response), (error) =>
+  const expect = async (response, kind, retryable, extra) => {
+    await assert.rejects(run(response, extra), (error) =>
       error instanceof core.PlanModelError && error.kind === kind && error.retryable === retryable
       && !error.message.includes("secret detail"));
   };
-  await expect(() => new Response("secret detail", { status: 429 }), "rate_limited", true);
-  await expect(() => new Response("secret detail", { status: 503 }), "unavailable", true);
-  await expect(() => new Response("secret detail", { status: 400 }), "configuration", false);
-  await expect(() => geminiResponse(extraction(), "MAX_TOKENS"), "truncated", true);
-  await expect(() => geminiResponse(extraction(), "SAFETY"), "blocked", false);
-  await expect(() => geminiResponse("{not json"), "invalid_json", true);
-  await expect(() => geminiResponse({ ...extraction(), extra: true }), "invalid_output", true);
-  await assert.rejects(core.generatePlanDraft("가".repeat(2401), { apiKey: "k", startDate: "2026-08-03", fetch: async () => geminiResponse(extraction()) }), RangeError);
-  await assert.rejects(core.generatePlanDraft(goal, { apiKey: "", startDate: "2026-08-03", fetch: async () => geminiResponse(extraction()) }), (error) => error.kind === "configuration");
+  await expect(() => claudeError(429), "rate_limited", true);
+  await expect(() => claudeError(500), "unavailable", true);
+  await expect(() => claudeError(529), "unavailable", true);
+  await expect(() => claudeError(400), "configuration", false);
+  await expect(() => claudeError(401), "configuration", false);
+  await expect(() => { throw new TypeError("network down"); }, "unavailable", true);
+  await expect(
+    (init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))),
+    "timeout",
+    true,
+    { timeoutMs: 20 },
+  );
+  await expect(() => claudeResponse(extraction(), "max_tokens"), "truncated", true);
+  await expect(() => claudeResponse(extraction(), "refusal"), "blocked", false);
+  await expect(() => claudeResponse("{not json"), "invalid_json", true);
+  await expect(() => claudeResponse({ ...extraction(), extra: true }), "invalid_output", true);
+  await assert.rejects(core.generatePlanDraft("가".repeat(2401), { apiKey: "k", startDate: "2026-08-03", fetch: async () => claudeResponse(extraction()) }), RangeError);
+  await assert.rejects(core.generatePlanDraft(goal, { apiKey: "", startDate: "2026-08-03", fetch: async () => claudeResponse(extraction()) }), (error) => error.kind === "configuration");
+  await assert.rejects(core.generatePlanDraft(goal, { apiKey: "k", model: "gemini-3.5-flash-lite", startDate: "2026-08-03", fetch: async () => claudeResponse(extraction()) }), (error) => error.kind === "configuration");
 });

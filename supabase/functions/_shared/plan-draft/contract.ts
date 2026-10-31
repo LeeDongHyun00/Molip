@@ -115,25 +115,23 @@ export const LIMITS = {
   longText: 1000,
 } as const;
 
-const quote = { type: "string", maxLength: LIMITS.shortText };
-const shortText = { type: "string", maxLength: LIMITS.shortText };
-const longText = { type: "string", maxLength: LIMITS.longText };
-const stringList = (maxItems: number) => ({
-  type: "array",
-  maxItems,
-  items: shortText,
-});
+// Claude structured outputs reject length, range and pattern keywords, so the
+// schema below carries only shape, types and enums. parseModelPlan enforces
+// every LIMITS bound on the decoded answer instead.
+const stringSchema = { type: "string" };
+const stringListSchema = { type: "array", items: stringSchema };
+const integerSchema = { type: "integer" };
 const nullable = (schema: Record<string, unknown>) => ({
   anyOf: [schema, { type: "null" }],
 });
 
-/** JSON Schema sent as Gemini's responseJsonSchema. */
+/** JSON Schema sent as Claude's output_config.format. */
 export const MODEL_PLAN_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
-    project_name: { type: "string", maxLength: 120 },
-    goal_summary: longText,
+    project_name: stringSchema,
+    goal_summary: stringSchema,
     availability: {
       type: "object",
       additionalProperties: false,
@@ -141,25 +139,23 @@ export const MODEL_PLAN_SCHEMA = {
         known: { type: "boolean" },
         blocks: {
           type: "array",
-          maxItems: LIMITS.blocks,
           items: {
             type: "object",
             additionalProperties: false,
             properties: {
               scope: { type: "string", enum: [...SCOPES] },
               per: { type: "string", enum: [...AVAILABILITY_UNITS] },
-              sessions: nullable({ type: "integer", minimum: 1, maximum: 14 }),
-              minutes: { type: "integer", minimum: 1, maximum: 1440 },
+              sessions: nullable(integerSchema),
+              minutes: integerSchema,
             },
             required: ["scope", "per", "sessions", "minutes"],
           },
         },
         rest_days: {
           type: "array",
-          maxItems: 7,
           items: { type: "string", enum: [...DAY_KEYS] },
         },
-        source_quote: quote,
+        source_quote: stringSchema,
       },
       required: ["known", "blocks", "rest_days", "source_quote"],
     },
@@ -167,13 +163,9 @@ export const MODEL_PLAN_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: {
-        value: {
-          type: "integer",
-          minimum: 1,
-          maximum: LIMITS.horizonValue,
-        },
+        value: integerSchema,
         unit: { type: "string", enum: [...HORIZON_UNITS] },
-        source_quote: quote,
+        source_quote: stringSchema,
       },
       required: ["value", "unit", "source_quote"],
     }),
@@ -181,8 +173,8 @@ export const MODEL_PLAN_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: {
-        date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-        source_quote: quote,
+        date: { type: "string", format: "date" },
+        source_quote: stringSchema,
       },
       required: ["date", "source_quote"],
     }),
@@ -191,52 +183,35 @@ export const MODEL_PLAN_SCHEMA = {
       additionalProperties: false,
       properties: {
         level: { type: "string", enum: [...SCOPE_LEVELS] },
-        reason: shortText,
+        reason: stringSchema,
       },
       required: ["level", "reason"],
     },
-    assumptions: stringList(LIMITS.assumptions),
-    questions: stringList(LIMITS.questions),
-    safety_notes: stringList(LIMITS.safetyNotes),
-    rules: stringList(LIMITS.rules),
+    assumptions: stringListSchema,
+    questions: stringListSchema,
+    safety_notes: stringListSchema,
+    rules: stringListSchema,
     stages: {
       type: "array",
-      minItems: LIMITS.stages.min,
-      maxItems: LIMITS.stages.max,
       items: {
         type: "object",
         additionalProperties: false,
         properties: {
-          title: { type: "string", maxLength: 120 },
-          goal: shortText,
-          done_when: shortText,
-          // No minItems/maxItems here: Gemini rejects the schema with
-          // INVALID_ARGUMENT when both this list and stages carry length
-          // limits. parseModelPlan still enforces 1-12 tasks per stage.
+          title: stringSchema,
+          goal: stringSchema,
+          done_when: stringSchema,
           tasks: {
             type: "array",
             items: {
               type: "object",
               additionalProperties: false,
               properties: {
-                title: shortText,
-                notes: shortText,
-                minutes_min: {
-                  type: "integer",
-                  minimum: LIMITS.taskMinutes.min,
-                  maximum: LIMITS.taskMinutes.max,
-                },
-                minutes_max: {
-                  type: "integer",
-                  minimum: LIMITS.taskMinutes.min,
-                  maximum: LIMITS.taskMinutes.max,
-                },
-                sessions: {
-                  type: "integer",
-                  minimum: LIMITS.sessions.min,
-                  maximum: LIMITS.sessions.max,
-                },
-                priority: { type: "integer", minimum: 1, maximum: 3 },
+                title: stringSchema,
+                notes: stringSchema,
+                minutes_min: integerSchema,
+                minutes_max: integerSchema,
+                sessions: integerSchema,
+                priority: { type: "integer", enum: [1, 2, 3] },
                 days: {
                   type: "array",
                   items: { type: "string", enum: [...DAY_KEYS] },
