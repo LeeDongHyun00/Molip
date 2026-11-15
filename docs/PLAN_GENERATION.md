@@ -11,15 +11,16 @@
 
 모델은 사용자가 말한 사실을 옮기고 일을 나누기만 한다. 합계, 날짜, 실행 가능성
 판정은 코드가 계산한다. 이전 평가에서 실패의 대부분이 모델의 시간 합산과 지어낸
-날짜였기 때문이다.
+날짜였기 때문이다. 모델은 Anthropic의 `claude-haiku-5-5`다.
 
 | 단계 | 담당 | 위치 |
 |---|---|---|
 | 가용 시간·기간·마감일 추출, 단계와 할 일 분해, 범위 판단 | 모델 | `supabase/functions/_shared/plan-draft/prompt.ts` |
-| 모델 출력 계약과 엄격한 검증 | 코드 | `supabase/functions/_shared/plan-draft/contract.ts` |
+| 모델 출력 스키마와 엄격한 검증 | 코드 | `supabase/functions/_shared/plan-draft/contract.ts` |
 | 주간 시간 합산, 날짜 배치, 실행 가능성 판정 | 코드 | `supabase/functions/_shared/plan-draft/schedule.ts` |
-| Gemini 호출 | 코드 | `supabase/functions/_shared/plan-draft/gemini.ts` |
+| Claude 호출과 오류 분류 | 코드 | `supabase/functions/_shared/plan-draft/claude.ts` |
 | 하루 사용량, 재요청, 동의 | DB | `supabase/migrations/20261023010000_plan_generation.sql` |
+| 동의 버전(Claude 전환) | DB | `supabase/migrations/20261031010000_plan_generation_claude_consent.sql` |
 | HTTP 경로 | Edge | `supabase/functions/api/plan-generation.ts` |
 | 화면 | 웹 | `src/plan-import/PlanImporter.tsx` |
 
@@ -48,6 +49,33 @@
 - 같은 모듈을 로컬 실행기, 평가, Edge 함수가 그대로 쓴다. 로컬에서 평가한 로직이
   배포되는 로직이다.
 
+### 모델 호출
+
+- 공식 SDK `@anthropic-ai/sdk`로 Messages API를 한 번 호출한다. 버전은
+  `package.json`과 `supabase/functions/api/deno.json`에 같은 값으로 고정한다.
+- 응답 형식은 구조화 출력(`output_config.format`)으로 JSON 스키마를 강제한다. 구조화
+  출력은 길이, 범위, 패턴 제약을 받지 않으므로 스키마에는 모양, 타입, 열거값만 두고,
+  모든 한도는 `parseModelPlan`이 응답을 받은 뒤 검사한다.
+- effort는 `medium`으로 고정한다. Haiku 5.5의 기본값이지만, 제공자 기본값이 바뀌어도
+  비용과 품질이 조용히 바뀌지 않도록 명시한다.
+- `temperature` 같은 샘플링 값과 thinking 설정은 보내지 않는다. Haiku 5.5는 기본값이
+  아닌 샘플링 값을 거부한다.
+- SDK 자체 재시도는 끈다. 경로가 45초 제한 안에서 잘못된 응답을 한 번 다시 호출하므로,
+  SDK 재시도가 겹치면 제한을 넘는다.
+- 오류는 아래처럼 나눈다. 제공자 오류 문구는 응답에 싣지 않는다.
+
+| 상황 | 분류 | 다시 시도 |
+|---|---|---|
+| 429 | `rate_limited` | 가능 |
+| 429에 5분 이상의 `retry-after`, 402 결제 오류 | `quota_exhausted` | 불가 |
+| 5xx, 529 과부하, 연결 실패 | `unavailable` | 가능 |
+| 시간 초과 | `timeout` | 가능 |
+| `stop_reason: "max_tokens"` 등 정상 종료가 아님 | `truncated` | 가능 |
+| JSON이 아님 | `invalid_json` | 가능 |
+| 스키마나 한도 위반 | `invalid_output` | 가능 |
+| `stop_reason: "refusal"` | `blocked` | 불가 |
+| 그 밖의 4xx, 키 없음, Claude가 아닌 모델 ID | `configuration` | 불가 |
+
 ## 사전 확인
 
 생성 전에 목표와 목표 구체화 답변에서 쓸 수 있는 시간과 기간·마감일을 확인한다.
@@ -58,23 +86,35 @@
 미정이나 빈 답변은 모델에 미정으로 전달한다. 미리보기에는 알 수 없는 조건을
 표시하고, 조건을 적고 다시 만들 수 있다. 다시 생성할 때는 하루 사용량 1회가 든다.
 
-## 평가 결과
+## 평가
 
-평가 사례 20건은 `experiments/gemini-roadmap-eval/cases.json`의 합성 사례다. 보류
-사례 8건은 프롬프트 조정이 끝난 뒤 작성했고, 조정 없이 한 번 실행했다.
+평가 사례 20건은 `experiments/plan-roadmap-eval/cases.json`의 합성 사례이고, 보류
+사례 8건은 `experiments/plan-roadmap-eval/holdout-cases.json`이다. 프롬프트는 이전
+모델로 조정했다.
 
-| 실행 | 방식 | 통과 |
-|---|---|---|
-| 2026-08-02 | 모델이 직접 계산, temperature 기본값 | 20건 중 11건 |
-| 2026-10-23 | 모델이 직접 계산, temperature 0 | 20건 중 15건 |
-| 2026-10-23 | 추출과 코드 계산, 첫 실행 | 20건 중 12건 |
-| 2026-10-23 | 추출과 코드 계산, 조정 후 두 번 실행 | 두 번 모두 20건 중 20건 |
-| 2026-10-23 | 보류 사례 | 8건 중 8건 |
+Claude Haiku 5.5의 첫 실행(2026-10-31, effort `medium`, 프롬프트
+`plan-draft-2026-10-23.5`, 사전 확인·주입 방어·상대 마감 계산을 합치기 전)은 기본
+20건 중 12건, 보류 8건 중 6건 통과였다. 실패 10건 중 8건은 할 일의 `minutes_min`
+또는 `sessions`가 한도를 벗어난 `invalid_output`이고, 평균 지연은 기본 60초,
+보류 39초였다. 켜기 전에 이 실패와 지연을 줄이고 두 평가를 다시 실행한다. 사례
+하나가 유료 호출 한 번이다.
 
-- 첫 실행의 실패 원인은 하루 여러 번 생기는 짧은 시간을 표현할 수 없던 스키마,
-  한 번의 길이 제한을 가용 시간으로 읽은 문제, 시간 정보가 없을 때의 판정 규칙이었다.
-- 프롬프트를 20건에 맞춰 조정했으므로 20건 결과는 낙관적이다. 실사용 전에는 실제
-  사례로 평가 세트를 늘려야 한다.
+GitHub Actions의 "Plan Generation Evaluation" 워크플로(`.github/workflows/plan-eval.yml`)로
+돌릴 수 있다. 수동 실행 전용이며 입력은 다음과 같다.
+
+| 입력 | 값 |
+|---|---|
+| `suite` | `both`(기본), `base`, `holdout` |
+| `effort` | `low`, `medium`(기본), `high` |
+| `model` | 비우면 `claude-haiku-5-5` |
+
+- 키는 `production` 환경의 `CLAUDE_API`를 쓰므로, 그 환경의 승인 규칙과 main 제한이
+  평가에도 그대로 적용된다. 저장소 소유자만 실행할 수 있다.
+- 결과 요약은 실행 화면의 Summary에, 사례별 결과는 30일 보관되는 아티팩트에 남는다.
+- 평가는 품질을 보고할 뿐 배포를 막지 않는다. 사례가 실패해도 실행은 성공으로 끝난다.
+
+- 프롬프트를 이전 모델의 20건에 맞춰 조정했으므로 Haiku 5.5에서 다시 조정이 필요할 수
+  있다. 실사용 전에는 실제 사례로 평가 세트를 늘려야 한다.
 - 제약 보존 검사는 단어 일치 방식이라, 같은 뜻의 다른 표현을 놓칠 수 있다.
 
 ### 실사용 입력 말뭉치
@@ -87,7 +127,8 @@
 (`expected_window_end`)가 있어, 모델과 무관한 사전 확인 판정과 날짜 계산도 함께
 검사한다. 같은 입력도 실행마다 결과가 흔들리므로 `--samples 3` 이상으로 돌리고,
 평균 표본 통과율과 불안정 사례 수를 본다. 실패 원인은 실행 폴더의 `failures.md`에
-모인다. 필드와 옵션은 `experiments/plan-roadmap-eval/README.md`에 있다.
+모인다. 필드와 옵션은 `experiments/plan-roadmap-eval/README.md`에 있다. 이
+말뭉치는 Claude Haiku 5.5로 아직 재지 않았다.
 제공자의 하루·주 단위 할당량이 소진되면(`quota_exhausted`) 재시도하지 않고 남은
 표본을 건너뛴 채 실행을 멈추며, 보고서 맨 위에 중단 사유를 적고 종료 코드 2로 끝난다.
 
@@ -97,8 +138,8 @@ node experiments/plan-roadmap-eval/run.mjs --cases experiments/plan-roadmap-eval
 
 ## 로컬 개발
 
-`.env.local`에 `GEMINI_API_KEY`가 있으면 된다. 무료 등급 키는 Google이 입력을 제품
-개선에 쓸 수 있으므로 합성 사례나 본인 목표만 보낸다.
+`.env.local`에 `ANTHROPIC_API_KEY`가 있으면 된다. 실행마다 유료 호출이 생기므로
+합성 사례나 본인 목표만 보낸다.
 
 ```bash
 node scripts/plan-draft.mjs "8주 동안 영어 회화를 늘리고 싶어. 평일 하루 60분, 토요일 3시간 가능하고 일요일은 쉬어."
@@ -112,13 +153,16 @@ node experiments/plan-roadmap-eval/run.mjs --concurrency 1
 node experiments/plan-roadmap-eval/run.mjs --cases experiments/plan-roadmap-eval/holdout-cases.json --concurrency 1
 ```
 
-프롬프트를 고치면 `prompt.ts`의 `PROMPT_VERSION`을 올리고 두 평가를 다시 돌린다.
-요약은 `experiments/plan-roadmap-eval/results/`에 남긴다.
+effort를 비교하려면 `--effort low|medium|high`를 붙인다. 프롬프트를 고치면
+`prompt.ts`의 `PROMPT_VERSION`을 올리고 두 평가를 다시 돌린다.
 
 ## Antigravity CLI 사전 검증
 
-서버 API 키와 결제를 준비하기 전에, Google 계정으로 로그인한 Antigravity CLI(`agy`)로
-같은 프롬프트와 같은 검증 로직을 평가한다. 바뀌는 것은 모델을 부르는 경로뿐이다.
+Google 계정으로 로그인한 Antigravity CLI(`agy`)로 같은 프롬프트와 같은 검증 로직을
+평가하는 경로다. 서버 모델이 Gemini였을 때 만든 것으로, `agy`는 Gemini Flash 계열을
+부르므로 지금은 서버 모델(Claude Haiku 5.5)의 품질을 보여 주지 않는다. 프롬프트와
+코드 계산을 비용 없이 점검하는 용도로만 쓰고, 서버 품질은 `npm run eval:plan:api`나
+"Plan Generation Evaluation" 워크플로로 확인한다.
 
 1. 설치한다. 공식 저장소는 `google-antigravity/antigravity-cli`다.
 
@@ -151,9 +195,19 @@ Edge 함수 비밀값으로 설정한다.
 
 | 이름 | 값 |
 |---|---|
-| `GEMINI_API_KEY` | 유료 등급 키 |
+| `ANTHROPIC_API_KEY` | 월 지출 한도를 건 Console 워크스페이스의 키. 직접 넣지 않고 아래처럼 배포 때 동기화한다 |
 | `PLAN_GENERATION_ENABLED` | `true`일 때만 켜짐 |
-| `PLAN_GENERATION_MODEL` | 비우면 `gemini-3.5-flash-lite` |
+| `PLAN_GENERATION_MODEL` | 비우면 `claude-haiku-5-5`. `claude-`로 시작하지 않으면 거부 |
+
+API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳에만 둔다. 운영
+배포 워크플로(`.github/workflows/supabase.yml`)의 "Sync plan generation API key"
+단계가 마이그레이션 전에 이 값을 `ANTHROPIC_API_KEY`로 Supabase에 넣는다.
+
+- 키를 바꾸면 다음 운영 배포 때 반영된다.
+- `CLAUDE_API`가 비어 있으면 경고만 남기고 Supabase에 있는 값을 그대로 둔다.
+- `sk-ant-`로 시작하는 형식이 아니면 배포를 멈춘다. 이때는 아무것도 바뀌지 않는다.
+- 동기화해도 `PLAN_GENERATION_ENABLED=true`를 Supabase에 직접 넣기 전에는 기능이
+  꺼져 있다.
 
 사용량 한도는 `public.plan_generation_settings` 한 행에 있다. 기본값은 사용자당
 하루 5건, 서비스 전체 하루 300건이다. 서비스 전체 한도는 비용 상한 역할을 한다.
@@ -167,16 +221,22 @@ Edge 함수 비밀값으로 설정한다.
 
 ## 출시 순서
 
-1. 마이그레이션을 배포한다.
+1. 마이그레이션을 배포한다. `20261031010000_plan_generation_claude_consent.sql`이
+   동의 버전을 `2026-10-31`로 올리므로, 이전 제공자 기준으로 동의한 사용자도 다시
+   동의해야 생성할 수 있다.
 2. Edge 함수를 `PLAN_GENERATION_ENABLED=false`로 배포한다. 경로는 404를 돌려주고
    `/health`의 `plan_generation`은 `false`다.
-3. 아래 개인정보 처리방침 개정을 법률 검토 후 반영한다. 법률 문서 버전을 올리면
+3. 위 "평가"의 두 평가를 Haiku 5.5로 실행하고 결과를 남긴다. GitHub Actions의
+   "Plan Generation Evaluation"을 `suite=both`로 실행하면 된다.
+4. 아래 개인정보 처리방침 개정을 법률 검토 후 반영한다. 법률 문서 버전을 올리면
    모든 사용자가 다시 동의해야 하므로 공지 시점을 정한다.
-4. Google AI Studio에서 결제를 연결한 유료 등급 키를 만들고, Google Cloud 결제
-   계정에 월 예산 알림을 건다.
-5. `GEMINI_API_KEY`를 설정하고 `PLAN_GENERATION_ENABLED=true`로 바꾼다.
-6. `/health`의 `plan_generation`이 `true`인지 확인하고, 본인 계정으로 한 번 생성한다.
-7. 첫 주에는 생성 기록 테이블에서 실패 비율, 토큰 수, 하루 사용량을 확인한다.
+5. Anthropic Console에서 이 기능 전용 워크스페이스를 만들고, 월 지출 한도와 알림을
+   건 뒤 그 워크스페이스의 API 키를 GitHub `production` 환경 비밀값 `CLAUDE_API`에
+   넣는다.
+6. 운영 배포로 키를 Supabase에 동기화한 뒤, Supabase에서
+   `PLAN_GENERATION_ENABLED=true`로 바꾼다.
+7. `/health`의 `plan_generation`이 `true`인지 확인하고, 본인 계정으로 한 번 생성한다.
+8. 첫 주에는 생성 기록 테이블에서 실패 비율, 토큰 수, 하루 사용량을 확인한다.
 
 ## 개인정보 처리방침 개정안
 
@@ -194,34 +254,35 @@ Edge 함수 비밀값으로 설정한다.
 
 | 항목 | 내용 |
 |---|---|
-| 이전받는 자 | Google LLC |
+| 이전받는 자 | Anthropic, PBC |
 | 이전 국가 | 미국 |
 | 이전 항목 | 이용자가 서버 AI에 입력한 목표 문장 |
 | 이전 시기와 방법 | 이용자가 계획 만들기를 누를 때 암호화된 통신으로 전송 |
 | 이용 목적 | 계획 초안 생성 |
-| 보유 기간 | Gemini API 유료 서비스 약관에 따라 정책 위반 탐지 목적으로 제한된 기간 기록 후 삭제, 모델 개선에 사용하지 않음 |
+| 보유 기간 | Anthropic 상용 약관과 데이터 보존 정책에 따른 기간. 법률 검토 때 현재 약관 문구로 확정한다 |
 | 거부 방법과 영향 | 동의하지 않으면 서버 AI 계획 생성만 쓸 수 없고 다른 기능은 그대로 쓸 수 있음 |
 
 **AI 학습 문구 조정**
 - "몰입은 이용자 정보로 AI 모델을 학습시키지 않습니다. 서버 AI 계획 생성에 쓰는
-  Google Gemini API 유료 서비스도 입력을 모델 개선에 쓰지 않습니다."
-- 이 문장은 유료 등급 키를 쓸 때만 사실이다. 무료 등급 키로 실사용자를 받으면
-  안 된다.
+  Anthropic Claude API도 입력을 모델 학습에 쓰지 않습니다."
+- 두 번째 문장은 Anthropic 상용 약관의 기본 조건에 근거한다. 법률 검토 때 현재 약관을
+  확인하고, 조건이 다르면 문장을 고친다.
 
-동의 문구와 버전은 `PlanImporter.tsx`와 마이그레이션의
+동의 문구는 `PlanImporter.tsx`에, 동의 버전은 마이그레이션의
 `_molip_plan_generation_consent_version()`에 있다. 전송 대상이나 보관 기간이 바뀌면
-둘 다 고치고 버전을 올린다.
+둘 다 고치고 새 마이그레이션으로 버전을 올린다.
 
 ## 비용
 
-2026-10-23 평가에서 계획 1건은 평균 입력 약 1,700토큰, 출력 약 1,100토큰이었다.
-Gemini 3.5 Flash-Lite 유료 가격으로 계산한 추정치다.
+Claude Haiku 5.5 가격(입력 100만 토큰당 0.10달러, 출력 0.50달러, 프롬프트 10만
+토큰 이하 기준)과, 계획 1건에 입력 약 2,000토큰, thinking을 포함한 출력 약
+2,500토큰을 가정한 추정치다. 실제 토큰 수는 평가 결과로 바꾼다.
 
 | 기준 | 비용 |
 |---|---|
-| 계획 1건 | 약 0.0033달러 |
-| 사용자 1명이 매일 5건을 30일 쓸 때 | 약 0.50달러 |
-| 서비스 전체 한도인 하루 300건을 매일 쓸 때 | 하루 약 1달러 |
+| 계획 1건 | 약 0.0015달러 |
+| 사용자 1명이 매일 5건을 30일 쓸 때 | 약 0.23달러 |
+| 서비스 전체 한도인 하루 300건을 매일 쓸 때 | 하루 약 0.45달러, 월 약 14달러 |
 
 잘못된 형식의 응답은 같은 예약 안에서 한 번 더 호출하므로, 최악의 경우 1건 비용은
 두 배가 된다.

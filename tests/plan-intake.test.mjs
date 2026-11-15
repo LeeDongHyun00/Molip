@@ -46,7 +46,7 @@ const expected = {
   "h08_portfolio_range": [true, true],
 };
 const cases = (await Promise.all([
-  "../experiments/gemini-roadmap-eval/cases.json",
+  "../experiments/plan-roadmap-eval/cases.json",
   "../experiments/plan-roadmap-eval/holdout-cases.json",
 ].map(async file => JSON.parse(await readFile(new URL(file, import.meta.url), "utf8"))))).flat();
 

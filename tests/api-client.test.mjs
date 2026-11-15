@@ -3121,7 +3121,7 @@ function generatedPlanBody(overrides = {}) {
       rules: [],
       warnings: [],
     },
-    model: "gemini-test",
+    model: "claude-test",
     prompt_version: "v1",
     quota: { limit: 5, used: 1, remaining: 4, usage_date: "2026-10-23" },
     ...overrides,

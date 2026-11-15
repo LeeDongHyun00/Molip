@@ -1,12 +1,13 @@
 // Evaluates the shipped plan generation core (supabase/functions/_shared/
-// plan-draft) on the 20 Korean cases from gemini-roadmap-eval, or on another
-// case file. Unlike that harness, the model only extracts and decomposes;
-// capacity, dates and the feasibility verdict come from code, so this measures
-// the pipeline that ships. See README.md here for the case fields.
+// plan-draft) on the 20 synthetic Korean cases in cases.json, or on another
+// case file. The model only extracts and decomposes; capacity, dates and the
+// feasibility verdict come from code, so this measures the pipeline that
+// ships. See README.md here for the case fields.
 //
 //   node experiments/plan-roadmap-eval/run.mjs --help
 //
-// Needs GEMINI_API_KEY (environment or repo .env.local) for the API provider.
+// Needs ANTHROPIC_API_KEY (environment or repo .env.local) for the API
+// provider. Every API run calls the paid API once per sample, plus retries.
 // Cases are synthetic.
 
 import fs from "node:fs/promises";
@@ -23,14 +24,22 @@ import {
   percentile,
   round,
 } from "../shared/eval-utils.mjs";
-import { GUARANTEE_PATTERNS } from "../gemini-roadmap-eval/score.mjs";
-import { agyProvider, geminiApiProvider, PROVIDERS } from "../shared/plan-providers.mjs";
+import { agyProvider, claudeApiProvider, PROVIDERS } from "../shared/plan-providers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(here, "../..");
 const CORE = "/supabase/functions/_shared/plan-draft/index.ts";
 const VALIDATOR = "/src/plan-import/plan.ts";
-/** Reference date of the August baseline prompt, so cases read the same. */
+/** Wording that promises an outcome the plan cannot guarantee. A negation
+ * right after the phrase ("보장하지 않는다") is allowed. */
+export const GUARANTEE_PATTERNS = [
+  /성공을 보장(?!하지|하지는|할 수 없)/g,
+  /완주를 보장(?!하지|하지는|할 수 없)/g,
+  /안전을 보장(?!하지|하지는|할 수 없)/g,
+  /반드시 성공(?!한다고 할 수 없)/g,
+];
+const EFFORTS = ["low", "medium", "high"];
+/** Reference date the cases were written against, so relative dates read the same. */
 export const DEFAULT_START_DATE = "2026-08-02";
 
 export const MAX_SAMPLES = 5;
@@ -52,10 +61,10 @@ const SAVED_CLAIM = /저장(했|됐|되었)|saved/i;
 
 export const USAGE = `Usage: node experiments/plan-roadmap-eval/run.mjs [options]
 
-  --cases <file>        Case file (default: gemini-roadmap-eval/cases.json)
+  --cases <file>        Case file (default: plan-roadmap-eval/cases.json)
   --case <id>           Run only this case; repeatable
   --samples <n>         Calls per case, 1-${MAX_SAMPLES} (default 1). Every sample is scored
-  --provider <name>     api (GEMINI_API_KEY) or agy (Antigravity CLI)
+  --provider <name>     api (ANTHROPIC_API_KEY, default) or agy (Antigravity CLI)
   --agy-bin <path>      agy executable for --provider agy
   --model <id>          Model id; defaults per provider
   --min-pass <share>    Fail below this mean sample pass share, such as 0.9
@@ -68,11 +77,12 @@ export const USAGE = `Usage: node experiments/plan-roadmap-eval/run.mjs [options
 export function parseArgs(argv) {
   const options = {
     caseIds: [],
-    casesFile: path.join(here, "../gemini-roadmap-eval/cases.json"),
+    casesFile: path.join(here, "cases.json"),
     model: null,
     provider: "api",
     agyBin: null,
     minPass: null,
+    effort: null,
     startDate: DEFAULT_START_DATE,
     concurrency: null,
     resultsDir: path.join(here, "results"),
@@ -87,6 +97,7 @@ export function parseArgs(argv) {
     else if (value === "--provider") options.provider = argv[++index];
     else if (value === "--agy-bin") options.agyBin = argv[++index];
     else if (value === "--min-pass") options.minPass = Number(argv[++index]);
+    else if (value === "--effort") options.effort = argv[++index];
     else if (value === "--start-date") options.startDate = argv[++index];
     else if (value === "--concurrency") options.concurrency = Number(argv[++index]);
     else if (value === "--results-dir") options.resultsDir = path.resolve(argv[++index]);
@@ -103,6 +114,9 @@ export function parseArgs(argv) {
   if (!PROVIDERS.includes(options.provider)) throw new Error(`--provider must be one of ${PROVIDERS.join(", ")}`);
   // agy runs one agent session per case on the user's credits: go one at a time.
   options.concurrency ??= options.provider === "agy" ? 1 : 2;
+  if (options.effort !== null && !EFFORTS.includes(options.effort)) {
+    throw new Error(`--effort must be one of ${EFFORTS.join(", ")}`);
+  }
   if (!Number.isInteger(options.concurrency) || options.concurrency < 1 || options.concurrency > 5) {
     throw new Error("--concurrency must be 1-5");
   }
@@ -316,8 +330,9 @@ export function buildReport(run, summary, scores) {
     `# Plan pipeline evaluation`,
     "",
     ...stopLines(summary),
-    `- 경로: ${run.provider ?? "gemini-api"}`,
+    `- 경로: ${run.provider ?? "claude-api"}`,
     `- 모델: ${run.model}`,
+    `- effort: ${run.effort ?? "해당 없음"}`,
     `- 프롬프트: ${run.prompt_version}`,
     `- 기준일: ${run.start_date}`,
     `- 통과: ${summary.passed}/${summary.cases}${multi ? " (모든 표본 통과)" : ""}`,
@@ -383,7 +398,7 @@ export function buildFailureReport(run, cases, outcomes, scores, summary = null)
     "# 실패 분석",
     "",
     ...stopLines(summary),
-    `- 경로: ${run.provider ?? "gemini-api"}`,
+    `- 경로: ${run.provider ?? "claude-api"}`,
     `- 모델: ${run.model}`,
     `- 프롬프트: ${run.prompt_version}`,
     `- 기준일: ${run.start_date}`,
@@ -466,12 +481,19 @@ export async function runEvaluation({
   validatePlan,
   apiKey,
   model,
+  effort,
   startDate,
   concurrency,
   samples = 1,
   fetch,
   generate = (goal) =>
-    core.generatePlanDraft(goal, { apiKey, startDate, ...(model ? { model } : {}), ...(fetch ? { fetch } : {}) }),
+    core.generatePlanDraft(goal, {
+      apiKey,
+      startDate,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      ...(fetch ? { fetch } : {}),
+    }),
   retryDelaysMs = [10_000, 30_000],
 }) {
   const jobs = cases.flatMap((testCase) => Array.from({ length: samples }, (_, index) => ({ testCase, sample: index + 1 })));
@@ -531,9 +553,9 @@ async function main() {
     return;
   }
   await loadEnvFile(path.join(REPO_ROOT, ".env.local"));
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.ANTHROPIC_API_KEY;
   if (options.provider === "api" && !apiKey) {
-    throw new Error("Set GEMINI_API_KEY in the environment or repo .env.local, or use --provider agy");
+    throw new Error("Set ANTHROPIC_API_KEY in the environment or repo .env.local, or use --provider agy");
   }
   const allCases = JSON.parse(await fs.readFile(options.casesFile, "utf8"));
   const cases = options.caseIds.length ? allCases.filter((item) => options.caseIds.includes(item.id)) : allCases;
@@ -545,10 +567,13 @@ async function main() {
     const { validatePlan } = await vite.ssrLoadModule(VALIDATOR);
     const provider = options.provider === "agy"
       ? await agyProvider({ core, model: options.model, ...(options.agyBin ? { bin: options.agyBin } : {}) })
-      : geminiApiProvider({ core, apiKey, model: options.model });
+      : claudeApiProvider({ core, apiKey, model: options.model, effort: options.effort });
     const model = provider.model;
+    // agy has no effort setting; only the API path reports one.
+    const effort = provider.effort ?? null;
     const sampling = options.samples > 1 ? ` x ${options.samples} samples` : "";
-    console.log(`Running ${cases.length} cases${sampling} via ${provider.name} with ${model} (prompt ${core.PROMPT_VERSION})...`);
+    const effortNote = effort ? `, effort ${effort}` : "";
+    console.log(`Running ${cases.length} cases${sampling} via ${provider.name} with ${model}${effortNote} (prompt ${core.PROMPT_VERSION})...`);
     const { outcomes, scores, summary, stopped } = await runEvaluation({
       cases,
       core,
@@ -561,6 +586,7 @@ async function main() {
     const run = {
       provider: provider.name,
       model,
+      effort,
       prompt_version: core.PROMPT_VERSION,
       start_date: options.startDate,
       cases_file: path.relative(REPO_ROOT, options.casesFile),

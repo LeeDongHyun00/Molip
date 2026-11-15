@@ -8,7 +8,12 @@ import {
   ModelOutputError,
   parseModelPlan,
 } from "./contract.ts";
-import { type GeminiUsage, PlanModelError, requestGemini } from "./gemini.ts";
+import {
+  type PlanEffort,
+  PlanModelError,
+  type PlanModelUsage,
+  requestClaude,
+} from "./claude.ts";
 import { injectedTerms, screenGoal, scrubDraft } from "./guard.ts";
 import {
   buildUserMessage,
@@ -19,8 +24,12 @@ import { buildDraft, isCivilDate, type PlanDraft } from "./schedule.ts";
 
 export { assessGoal, composeGoal } from "./intake.ts";
 export { injectedTerms, screenGoal, scrubDraft } from "./guard.ts";
-export { PlanModelError } from "./gemini.ts";
-export type { PlanModelErrorKind } from "./gemini.ts";
+export { PlanModelError } from "./claude.ts";
+export type {
+  PlanEffort,
+  PlanModelErrorKind,
+  PlanModelUsage,
+} from "./claude.ts";
 export type {
   DraftAnalysis,
   DraftPlan,
@@ -29,13 +38,17 @@ export type {
 } from "./schedule.ts";
 export { PROMPT_VERSION } from "./prompt.ts";
 
-export const DEFAULT_PLAN_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_PLAN_MODEL = "claude-haiku-5-5";
+/** Haiku 5.5's own default, pinned so a provider default change cannot
+ * silently move cost or quality. */
+export const DEFAULT_PLAN_EFFORT: PlanEffort = "medium";
 
 export interface GeneratePlanDraftOptions {
   apiKey: string;
   /** The user's local date the plan starts from, YYYY-MM-DD. */
   startDate: string;
   model?: string;
+  effort?: PlanEffort;
   fetch?: typeof fetch;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -45,7 +58,7 @@ export interface GeneratePlanDraftOptions {
 export interface GeneratedPlanDraft extends PlanDraft {
   model: string;
   prompt_version: string;
-  usage: GeminiUsage;
+  usage: PlanModelUsage;
 }
 
 /** Rejects input before any model call. Mirrors the browser AI's limit. */
@@ -92,7 +105,7 @@ export interface PlanModelRequest {
 }
 
 /**
- * The exact prompt and schema for one goal. Every transport (the Gemini API
+ * The exact prompt and schema for one goal. Every transport (the Claude API
  * here, the Antigravity CLI in local validation) sends this unchanged.
  */
 export function buildPlanModelRequest(
@@ -123,7 +136,7 @@ export function draftFromModelValue(
     goal: string;
     startDate: string;
     model: string;
-    usage: GeminiUsage;
+    usage: PlanModelUsage;
   },
 ): GeneratedPlanDraft {
   try {
@@ -174,12 +187,13 @@ export async function generatePlanDraft(
 ): Promise<GeneratedPlanDraft> {
   const request = buildPlanModelRequest(rawGoal, options.startDate);
   const model = options.model ?? DEFAULT_PLAN_MODEL;
-  const result = await requestGemini({
+  const result = await requestClaude({
     apiKey: options.apiKey,
     model,
-    systemInstruction: request.systemInstruction,
+    system: request.systemInstruction,
     userMessage: request.userMessage,
-    responseSchema: request.schema,
+    outputSchema: request.schema,
+    effort: options.effort ?? DEFAULT_PLAN_EFFORT,
     fetch: options.fetch,
     signal: options.signal,
     timeoutMs: options.timeoutMs,

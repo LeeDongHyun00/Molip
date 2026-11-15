@@ -9,7 +9,7 @@
 
 | 파일 | 건수 | 용도 |
 |---|---:|---|
-| `../gemini-roadmap-eval/cases.json` | 20 | 프롬프트를 조정한 정돈된 사례. 기본값 |
+| `cases.json` | 20 | 프롬프트를 조정한 정돈된 사례. 기본값 |
 | `holdout-cases.json` | 8 | 조정이 끝난 뒤 쓴 보류 사례 |
 | `realistic-cases.json` | 42 | 실사용 입력처럼 짧고 어수선한 사례 |
 
@@ -63,12 +63,13 @@ node experiments/plan-roadmap-eval/run.mjs --cases experiments/plan-roadmap-eval
 node experiments/plan-roadmap-eval/run.mjs --cases experiments/plan-roadmap-eval/realistic-cases.json --case r01_sleep_terse --samples 3
 ```
 
-API 경로는 `.env.local`의 `GEMINI_API_KEY`가 필요하다. `--provider agy`는
-Antigravity CLI 로그인으로 같은 프롬프트를 보낸다.
+API 경로는 `.env.local`의 `ANTHROPIC_API_KEY`가 필요하고 `--effort low|medium|high`로
+effort를 바꿀 수 있다. `--provider agy`는 Antigravity CLI 로그인으로 같은 프롬프트를
+Gemini Flash 계열에 보낸다. 서버 모델과 다르므로 서버 품질 확인에는 쓰지 않는다.
 
 ### 반복 표본 (`--samples`)
 
-temperature 0에서도 같은 입력의 결과가 실행마다 20건 중 3건 정도 달라진다. 한 번
+같은 입력의 결과가 실행마다 달라진다(Gemini temperature 0에서 20건 중 3건 정도). 한 번
 실행으로는 개선과 흔들림을 구분할 수 없으므로 `--samples N`(1~5, 기본 1)으로
 사례마다 N번 호출하고 표본마다 채점한다.
 
@@ -83,8 +84,7 @@ temperature 0에서도 같은 입력의 결과가 실행마다 20건 중 3건 �
 
 분당 한도(`rate_limited`)는 기다렸다 다시 시도하지만, 하루·주 단위 할당량 소진
 (`quota_exhausted`)은 기다려도 풀리지 않으므로 재시도하지 않고 실행을 멈춘다.
-Gemini API는 429 응답 본문의 오류 메시지에 `quota`가 있고, 5분 미만의 `retry-after`가
-없고, 본문의 할당량 ID가 모두 분 단위(`PerMinute`)인 것도 아닐 때, agy는 상태가 `ERROR`이거나 stderr에 `RESOURCE_EXHAUSTED`가 있으면서
+Claude API는 429 응답에 5분 이상의 `retry-after`가 있거나 402 결제 오류일 때, agy는 상태가 `ERROR`이거나 stderr에 `RESOURCE_EXHAUSTED`가 있으면서
 메시지에 `quota reached`·`quota exceeded`·`quota exhausted`·`upgrade your
 subscription`·`resets in` 중 하나가 있을 때 소진으로 본다. 멈추면 새 표본을 시작하지
 않고(이미 진행 중인 호출은 끝낸다) 남은 표본을 `skipped`(시도 0회)로 기록한다.

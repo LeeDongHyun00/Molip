@@ -1885,7 +1885,8 @@ async function route(
         // Release only after 20260930010000_browser_roadmap_import.sql.
         browser_roadmap_import: true,
         // Server-side plan drafts. Off unless PLAN_GENERATION_ENABLED=true
-        // and GEMINI_API_KEY are set; needs 20261023010000_plan_generation.sql.
+        // and ANTHROPIC_API_KEY are set; needs 20261023010000_plan_generation.sql
+        // and 20261031010000_plan_generation_claude_consent.sql.
         plan_generation: planGenerationConfig((name) =>
           Deno.env.get(name)
         ).enabled,

@@ -3,15 +3,16 @@
 //   node scripts/plan-draft.mjs "8주 동안 영어 회화... 평일 하루 60분"
 //   node scripts/plan-draft.mjs --file goal.txt --start 2026-10-26 --json
 //
-// Uses GEMINI_API_KEY from the environment or the repo's .env.local. Runs the
-// same TypeScript module the Edge Function will use, loaded through Vite so it
-// works on the Node version CI pins. Send only synthetic or your own goals:
-// a free-tier key lets Google use inputs to improve its products.
+// Uses ANTHROPIC_API_KEY from the environment or the repo's .env.local (or the
+// Antigravity CLI login with --provider agy). Runs
+// the same TypeScript module the Edge Function uses, loaded through Vite so it
+// works on the Node version CI pins. Each run is one paid API call; send only
+// synthetic goals or your own.
 
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { createServer } from "vite";
-import { agyProvider, geminiApiProvider } from "../experiments/shared/plan-providers.mjs";
+import { agyProvider, claudeApiProvider } from "../experiments/shared/plan-providers.mjs";
 
 const CORE = "/supabase/functions/_shared/plan-draft/index.ts";
 
@@ -23,14 +24,15 @@ function usage() {
     "  --start <date>      Plan start date, YYYY-MM-DD (default: today in --timezone)",
     "  --timezone <tz>     Time zone for the default start date (default: Asia/Seoul)",
     "  --model <id>        Model (api: the core's DEFAULT_PLAN_MODEL; agy: a Flash-Lite slug from agy models)",
-    "  --provider <name>   api (GEMINI_API_KEY, default) or agy (Antigravity CLI login)",
+    "  --effort <level>    low, medium or high, api only (default: the core's DEFAULT_PLAN_EFFORT)",
+    "  --provider <name>   api (ANTHROPIC_API_KEY, default) or agy (Antigravity CLI login)",
     '  --answer <field=value>  Intake answer, repeatable (availability="평일 하루 30분", period="4주 동안")',
     "  --json              Print the full draft as JSON",
   ].join("\n");
 }
 
 export function parseArgs(argv) {
-  const options = { goal: null, file: null, start: null, timezone: "Asia/Seoul", model: null, provider: "api", answers: {}, json: false };
+  const options = { goal: null, file: null, start: null, timezone: "Asia/Seoul", model: null, effort: null, provider: "api", answers: {}, json: false };
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--file") options.file = argv[++index];
@@ -44,6 +46,7 @@ export function parseArgs(argv) {
       if (!match) throw new Error('--answer must be availability=<text> or period=<text>');
       options.answers[match[1]] = match[2];
     }
+    else if (value === "--effort") options.effort = argv[++index];
     else if (value === "--json") options.json = true;
     else if (value === "--help" || value === "-h") options.help = true;
     else if (value.startsWith("--")) throw new Error(`Unknown option: ${value}`);
@@ -54,10 +57,10 @@ export function parseArgs(argv) {
 }
 
 async function readApiKey() {
-  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
   try {
     const text = await readFile(new URL("../.env.local", import.meta.url), "utf8");
-    const match = text.match(/^\s*(?:export\s+)?GEMINI_API_KEY\s*=\s*(.*)$/m);
+    const match = text.match(/^\s*(?:export\s+)?ANTHROPIC_API_KEY\s*=\s*(.*)$/m);
     return match ? match[1].trim().replace(/^(['"])(.*)\1$/, "$2") : "";
   } catch {
     return "";
@@ -137,12 +140,12 @@ async function main() {
     console.error(`사전 확인: ${JSON.stringify(core.assessGoal(composed), null, 2)}`);
     const apiKey = options.provider === "api" ? await readApiKey() : "";
     if (options.provider === "api" && !apiKey) {
-      throw new Error("Set GEMINI_API_KEY in the environment or .env.local, or use --provider agy");
+      throw new Error("Set ANTHROPIC_API_KEY in the environment or .env.local, or use --provider agy");
     }
     try {
       const provider = options.provider === "agy"
         ? await agyProvider({ core, model: options.model ?? undefined })
-        : geminiApiProvider({ core, apiKey, model: options.model ?? undefined });
+        : claudeApiProvider({ core, apiKey, model: options.model ?? undefined, effort: options.effort ?? undefined });
       const draft = await provider.generate(composed, options.start ?? today(options.timezone));
       console.log(options.json ? JSON.stringify(draft, null, 2) : formatDraft(draft));
     } catch (error) {

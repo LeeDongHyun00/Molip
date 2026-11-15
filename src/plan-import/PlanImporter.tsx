@@ -268,7 +268,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       {!account ? <p className="pi-subtle">로그인하면 사용할 수 있어요</p>
         : !serverAi.status ? <p className="pi-subtle">사용 가능 여부를 확인하고 있어요</p>
         : !serverAi.status.consent.accepted ? <div className="pi-consent">
-          <label className="pi-check"><input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />입력한 목표를 미국 Google LLC의 Gemini API로 보내 계획 초안을 만드는 데 동의합니다</label>
+          <label className="pi-check"><input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />입력한 목표를 미국 Anthropic의 Claude API로 보내 계획 초안을 만드는 데 동의합니다</label>
           <p className="pi-subtle">버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 다른 기능은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요 <a href="/privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></p>
           <div className="pi-actions"><button className="pi-small" disabled={!consentChecked} onClick={() => void acceptServerAi()}>동의하고 계속</button></div>
         </div>
@@ -319,7 +319,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       <div className="pi-actions"><button className="pi-accent" disabled={busy || saving || Boolean(saved) || Boolean(saveUnavailableReason) || !confirmed || (!extension && !account)} onClick={() => void save()}>{saving ? "처리 중…" : extension ? "Molip에서 저장하기" : "새 로드맵으로 저장"}{!saving && Icon.arrow}</button><button disabled={busy || saving} onClick={download}>{Icon.download}JSON 내려받기</button></div>
       {saved && <div className="pi-success" role="status"><p>{extension ? "Molip 확인 화면을 열었어요 그곳에서 저장을 완료해 주세요" : "새 로드맵을 저장했어요"}</p><a href={saved.url} target={extension ? "_blank" : undefined} rel="noreferrer">{saved.label}{Icon.arrow}</a><button className="pi-small" onClick={() => { resetDraft(); setSource(""); }}>다른 계획 가져오기</button></div>}
     </section>}
-    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />서버 AI를 쓰면 입력한 목표를 Google Gemini로 보내 초안을 만들어요 입력한 원문은 서버에 저장하지 않아요</footer>
+    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />서버 AI를 쓰면 입력한 목표를 Anthropic의 Claude로 보내 초안을 만들어요 입력한 원문은 서버에 저장하지 않아요</footer>
     </div>
   </main>;
 }
