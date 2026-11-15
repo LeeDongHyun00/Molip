@@ -494,6 +494,20 @@ function mostRepeated(
   return best;
 }
 
+/** Total estimated minutes of the plan with its current repeat counts. */
+function planMinutes(model: ModelPlan): number {
+  return model.stages.reduce(
+    (sum, stage) =>
+      sum + stage.tasks.reduce(
+        (stageSum, task) =>
+          stageSum +
+          task.sessions * estimateMinutes(task.minutes_min, task.minutes_max),
+        0,
+      ),
+    0,
+  );
+}
+
 function applySessions(model: ModelPlan, sessions: number[][]): void {
   model.stages.forEach((stage, stageIndex) => {
     stage.tasks.forEach((task, taskIndex) => {
@@ -566,6 +580,50 @@ function fitCapacity(model: ModelPlan, budget: number, limit: number): number {
   if (removed === 0 || total > limit) return 0;
   applySessions(model, sessions);
   return removed;
+}
+
+function lastScheduledDate(tasks: ExpandedTask[]): string | null {
+  return tasks.reduce<string | null>(
+    (latest, item) =>
+      item.task.scheduled_date && (!latest || item.task.scheduled_date > latest)
+        ? item.task.scheduled_date
+        : latest,
+    null,
+  );
+}
+
+/**
+ * Lowers repeat counts until the placed dates end inside the period. Minutes
+ * can fit while dates do not: stages run one after another, a repeated task
+ * takes one day per session, and some tasks are tied to weekdays. Sessions
+ * are chosen the same way as fitSessions. If the dates still overrun with
+ * every repeat down to one, nothing is changed and the caller reports the
+ * overrun. `windowEnd` is exclusive. Returns the number of sessions removed.
+ */
+function fitDates(
+  model: ModelPlan,
+  capacity: DailyCapacity,
+  startDate: string,
+  windowEnd: string,
+): number {
+  const sessions = model.stages.map((stage) =>
+    stage.tasks.map((task) => task.sessions)
+  );
+  const all = sessions.map((_, index) => index);
+  const candidate = structuredClone(model);
+  for (let removed = 0;; removed += 1) {
+    applySessions(candidate, sessions);
+    const tasks = expandTasks(candidate);
+    assignDates(tasks, capacity, startDate);
+    const end = lastScheduledDate(tasks);
+    if (!end || end < windowEnd) {
+      if (removed > 0) applySessions(model, sessions);
+      return removed;
+    }
+    const best = mostRepeated(sessions, all);
+    if (!best) return 0;
+    sessions[best[0]][best[1]] -= 1;
+  }
 }
 
 /**
@@ -750,10 +808,18 @@ export function buildDraft(
     ? capacityBetween(capacity, input.startDate, windowEnd)
     : null;
   // An unrealistic scope stays infeasible with the plan as written.
-  const trimmedSessions =
+  let trimmedSessions =
     windowCapacity !== null && model.scope_assessment.level !== "unrealistic"
       ? fitCapacity(fitted, windowCapacity * PLANNING_BUFFER, windowCapacity)
       : 0;
+  // Minutes that fit can still be placed past the period; trim for dates too.
+  if (
+    capacity && windowEnd && windowCapacity !== null &&
+    model.scope_assessment.level !== "unrealistic" &&
+    planMinutes(fitted) <= windowCapacity
+  ) {
+    trimmedSessions += fitDates(fitted, capacity, input.startDate, windowEnd);
+  }
   if (trimmedSessions > 0) {
     warnings.push(
       `기간 안에 맞추기 위해 반복 횟수를 ${trimmedSessions}회 줄였습니다. 더 하고 싶으면 기간이나 시간을 늘려 주세요.`,
@@ -779,14 +845,8 @@ export function buildDraft(
     );
   }
 
-  const projectedEnd = tasks.reduce<string | null>(
-    (latest, item) =>
-      item.task.scheduled_date && (!latest || item.task.scheduled_date > latest)
-        ? item.task.scheduled_date
-        : latest,
-    null,
-  );
-  const verdict = judgeFeasibility(
+  const projectedEnd = lastScheduledDate(tasks);
+  let verdict = judgeFeasibility(
     totalMinutes,
     windowCapacity,
     model.scope_assessment.level,
@@ -795,6 +855,12 @@ export function buildDraft(
     warnings.push(
       `정한 기간 안에 끝나지 않습니다. 이 속도라면 ${projectedEnd}에 끝납니다.`,
     );
+    // The minutes can fit while the dates do not: stages run one after
+    // another and some tasks are tied to weekdays. The preview must not say
+    // "feasible" next to an end date past the period.
+    if (verdict.feasibility === "feasible") {
+      verdict = { ...verdict, feasibility: "tight" };
+    }
   }
 
   const stages: DraftStage[] = model.stages.map((stage, stageIndex) => {

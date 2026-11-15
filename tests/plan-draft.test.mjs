@@ -256,6 +256,50 @@ test("a quote joined from separate lines is grounded only when every piece is in
   assert.ok(!schedule.quoteAppears(source, "수 / 영"));
 });
 
+test("a plan whose dates run past the period is never called feasible", () => {
+  // 2 weeks of weekday 30 min + Saturday 60 min is 420 minutes; four 30-minute
+  // Saturday sessions are only 120, but they need four Saturdays.
+  const input = "2주 동안 평일 하루 30분, 토요일 1시간";
+  const model = extraction({
+    availability: {
+      known: true,
+      blocks: [{ scope: "weekdays", per: "day", sessions: null, minutes: 30 }, { scope: "sat", per: "day", sessions: null, minutes: 60 }],
+      rest_days: ["sun"],
+      source_quote: "평일 하루 30분, 토요일 1시간",
+    },
+    horizon: { value: 2, unit: "weeks", source_quote: "2주 동안" },
+  });
+  model.stages = [
+    { title: "준비", goal: "", done_when: "", tasks: [task({ title: "준비", minutes_min: 20, minutes_max: 20 })] },
+    { title: "토요일", goal: "", done_when: "", tasks: [task({ title: "세션", minutes_min: 30, minutes_max: 30, sessions: 4, days: ["sat"] })] },
+  ];
+  const fitted = schedule.buildDraft(contract.parseModelPlan(model), { goal: input, startDate: "2026-08-03" });
+  // Two Saturdays fit in two weeks, so two of the four sessions are dropped
+  // with a warning rather than dating the plan past the period.
+  assert.equal(fitted.analysis.window_end_date, "2026-08-16");
+  assert.equal(fitted.analysis.projected_end_date, "2026-08-15");
+  assert.equal(fitted.analysis.trimmed_sessions, 2);
+  assert.equal(fitted.analysis.feasibility, "feasible");
+  assert.ok(fitted.analysis.warnings.some((warning) => warning.includes("반복 횟수를 2회 줄였습니다")));
+  assert.ok(!fitted.analysis.warnings.some((warning) => warning.includes("정한 기간 안에 끝나지 않습니다")));
+  // One-off tasks cannot be trimmed: the overrun is reported and the plan is
+  // tight, never feasible.
+  const fixed = structuredClone(model);
+  fixed.stages[1].tasks = [1, 2, 3, 4].map((n) => task({ title: `세션 ${n}`, minutes_min: 60, minutes_max: 60, days: ["sat"] }));
+  const late = schedule.buildDraft(contract.parseModelPlan(fixed), { goal: input, startDate: "2026-08-03" });
+  assert.equal(late.analysis.projected_end_date, "2026-08-29");
+  assert.equal(late.analysis.trimmed_sessions, 0);
+  assert.ok(late.analysis.total_minutes < late.analysis.window_capacity_minutes * 0.85);
+  assert.equal(late.analysis.feasibility, "tight");
+  assert.equal(late.analysis.feasibility_basis, "capacity");
+  assert.ok(late.analysis.warnings.some((warning) => warning.includes("정한 기간 안에 끝나지 않습니다")));
+  // The same work without the weekday tie fits, and stays feasible.
+  model.stages[1].tasks[0].days = [];
+  const fits = schedule.buildDraft(contract.parseModelPlan(model), { goal: input, startDate: "2026-08-03" });
+  assert.ok(fits.analysis.projected_end_date <= "2026-08-16");
+  assert.equal(fits.analysis.feasibility, "feasible");
+});
+
 test("bounds the output schema cannot carry are repaired, not rejected", () => {
   // Claude structured outputs take no range or length keywords, so the model
   // can answer 2-minute tasks or 40 repeats. Each used to fail the whole plan.
