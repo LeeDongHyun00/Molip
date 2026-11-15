@@ -242,6 +242,20 @@ test("feasibility is computed from minutes and can only be tightened by scope", 
   assert.ok(analysis.warnings.some((warning) => warning.includes("기간 안에 끝나지 않습니다")));
 });
 
+test("a quote joined from separate lines is grounded only when every piece is in the input", () => {
+  const source = "월 수 금 - 수영 1시간\n화 목 - 필라테스 50분\n이렇게 3개월 동안 유지하고 싶어";
+  assert.ok(schedule.quoteAppears(source, "월 수 금 - 수영 1시간"));
+  assert.ok(schedule.quoteAppears(source, "월 수 금 - 수영 1시간 / 화 목 - 필라테스 50분"));
+  assert.ok(schedule.quoteAppears(source, "월 수 금 - 수영 1시간\n화 목 - 필라테스 50분"));
+  assert.ok(schedule.quoteAppears(source, "수영 1시간 ... 필라테스 50분"));
+  assert.ok(schedule.quoteAppears(source, "월 수 금: 수영 1시간"));
+  // One invented piece fails the whole quote.
+  assert.ok(!schedule.quoteAppears(source, "월 수 금 - 수영 1시간 / 주말 2시간"));
+  assert.ok(!schedule.quoteAppears(source, "수영 2시간"));
+  assert.ok(!schedule.quoteAppears(source, " / "));
+  assert.ok(!schedule.quoteAppears(source, "수 / 영"));
+});
+
 test("bounds the output schema cannot carry are repaired, not rejected", () => {
   // Claude structured outputs take no range or length keywords, so the model
   // can answer 2-minute tasks or 40 repeats. Each used to fail the whole plan.
@@ -352,7 +366,7 @@ test("generatePlanDraft sends one schema-constrained Haiku request and returns a
   assert.equal(body.system, prompt.SYSTEM_INSTRUCTION);
   assert.equal(body.messages.length, 1);
   assert.equal(body.messages[0].role, "user");
-  assert.equal(body.output_config.effort, "medium");
+  assert.equal(body.output_config.effort, "low");
   assert.equal(body.output_config.format.type, "json_schema");
   assert.deepEqual(body.output_config.format.schema, contract.MODEL_PLAN_SCHEMA);
   // Haiku 5.5 rejects non-default sampling parameters and explicit budgets.

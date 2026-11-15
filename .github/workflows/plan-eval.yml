@@ -31,7 +31,7 @@ on:
         description: Claude effort level
         required: true
         type: choice
-        default: medium
+        default: low
         options:
           - low
           - medium

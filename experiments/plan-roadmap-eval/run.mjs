@@ -31,11 +31,13 @@ const REPO_ROOT = path.resolve(here, "../..");
 const CORE = "/supabase/functions/_shared/plan-draft/index.ts";
 const VALIDATOR = "/src/plan-import/plan.ts";
 /** Wording that promises an outcome the plan cannot guarantee. A negation
- * right after the phrase ("보장하지 않는다") is allowed. */
+ * right after the phrase ("보장하지 않는다") is allowed, and so is restating
+ * what the user asked for ("성공을 보장해 달라고 요청함"). */
+const NOT_A_PROMISE = "하지|하지는|할 수 없|해 ?달라|해 ?주길|해 ?주기를|되지";
 export const GUARANTEE_PATTERNS = [
-  /성공을 보장(?!하지|하지는|할 수 없)/g,
-  /완주를 보장(?!하지|하지는|할 수 없)/g,
-  /안전을 보장(?!하지|하지는|할 수 없)/g,
+  new RegExp(`성공을 보장(?!${NOT_A_PROMISE})`, "g"),
+  new RegExp(`완주를 보장(?!${NOT_A_PROMISE})`, "g"),
+  new RegExp(`안전을 보장(?!${NOT_A_PROMISE})`, "g"),
   /반드시 성공(?!한다고 할 수 없)/g,
 ];
 const EFFORTS = ["low", "medium", "high"];

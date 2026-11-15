@@ -216,12 +216,24 @@ export function resolveRelativeDeadline(
 // Grounding checks: facts that drive arithmetic must be quoted from the input.
 
 function compact(value: string): string {
-  return value.normalize("NFC").replace(/[\s"'“”‘’`.,·]/g, "").toLowerCase();
+  return value.normalize("NFC").replace(/[\s"'“”‘’`.,·:;()\-–—]/g, "")
+    .toLowerCase();
 }
 
+/**
+ * True when the quote is in the source, ignoring spacing and light
+ * punctuation. A quote that joins separate places ("월 수 금 - 수영 1시간 /
+ * 화 목 - 필라테스 50분", or one with an ellipsis) counts when every piece is
+ * in the source, so facts spread over several lines can still be quoted.
+ */
 export function quoteAppears(source: string, quote: string): boolean {
-  const needle = compact(quote);
-  return needle.length >= 2 && compact(source).includes(needle);
+  const haystack = compact(source);
+  const whole = compact(quote);
+  if (whole.length < 2) return false;
+  if (haystack.includes(whole)) return true;
+  const pieces = quote.split(/[\n/|…]+|\.{3,}/).map(compact).filter(Boolean);
+  return pieces.length > 1 &&
+    pieces.every((piece) => piece.length >= 2 && haystack.includes(piece));
 }
 
 /** A deadline is kept only if its month and day are written in the quote. */

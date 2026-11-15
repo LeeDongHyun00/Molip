@@ -39,9 +39,11 @@ export type {
 export { PROMPT_VERSION } from "./prompt.ts";
 
 export const DEFAULT_PLAN_MODEL = "claude-haiku-5-5";
-/** Haiku 5.5's own default, pinned so a provider default change cannot
- * silently move cost or quality. */
-export const DEFAULT_PLAN_EFFORT: PlanEffort = "medium";
+/** Pinned so a provider default change cannot silently move cost or quality.
+ * Measured 2026-11-16 on 70 cases x 3 samples: low and medium both passed
+ * 207 of 210, and low answered in about 10 s against 17 s with roughly half
+ * the output tokens. See docs/PLAN_GENERATION.md. */
+export const DEFAULT_PLAN_EFFORT: PlanEffort = "low";
 
 export interface GeneratePlanDraftOptions {
   apiKey: string;
