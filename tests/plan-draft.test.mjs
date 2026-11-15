@@ -242,12 +242,57 @@ test("feasibility is computed from minutes and can only be tightened by scope", 
   assert.ok(analysis.warnings.some((warning) => warning.includes("기간 안에 끝나지 않습니다")));
 });
 
+test("bounds the output schema cannot carry are repaired, not rejected", () => {
+  // Claude structured outputs take no range or length keywords, so the model
+  // can answer 2-minute tasks or 40 repeats. Each used to fail the whole plan.
+  const loose = extraction({
+    assumptions: Array.from({ length: 8 }, (_, index) => `가정 ${index + 1}`),
+    questions: ["하나", "둘", "셋", "넷"],
+    safety_notes: ["가".repeat(400)],
+  });
+  loose.stages[0].goal = "나".repeat(350);
+  loose.stages[0].tasks = [
+    task({ title: "짧은 일", minutes_min: 2, minutes_max: 3 }),
+    task({ title: "뒤집힌 범위", minutes_min: 60, minutes_max: 30 }),
+    task({ title: "긴 일", minutes_min: 30, minutes_max: 900 }),
+    task({ title: "많은 반복", sessions: 40 }),
+    task({ title: "0회", sessions: 0 }),
+    task({ title: "소수", minutes_min: 12.4, minutes_max: 20.6, notes: "다".repeat(320) }),
+  ];
+  const parsed = contract.parseModelPlan(loose);
+  const [short, inverted, long, many, none, fractional] = parsed.stages[0].tasks;
+  assert.deepEqual([short.minutes_min, short.minutes_max], [5, 5]);
+  assert.deepEqual([inverted.minutes_min, inverted.minutes_max], [30, 60]);
+  assert.deepEqual([long.minutes_min, long.minutes_max], [30, 600]);
+  assert.equal(many.sessions, 12);
+  assert.equal(none.sessions, 1);
+  assert.deepEqual([fractional.minutes_min, fractional.minutes_max], [12, 21]);
+  assert.equal(fractional.notes.length, 300);
+  assert.equal(parsed.stages[0].goal.length, 300);
+  assert.deepEqual(parsed.assumptions, ["가정 1", "가정 2", "가정 3", "가정 4", "가정 5"]);
+  assert.deepEqual(parsed.questions, ["하나", "둘", "셋"]);
+  assert.equal(parsed.safety_notes[0].length, 300);
+  const draft = schedule.buildDraft(parsed, { goal, startDate: "2026-08-03" });
+  assert.doesNotThrow(() => importer.validatePlan(draft.plan));
+  // The limits the model must follow are stated where it can read them.
+  const taskSchema = contract.MODEL_PLAN_SCHEMA.properties.stages.items.properties.tasks.items.properties;
+  assert.match(taskSchema.minutes_min.description, /5 이상 600 이하/);
+  assert.match(taskSchema.sessions.description, /1 이상 12 이하/);
+  assert.match(prompt.SYSTEM_INSTRUCTION, /sessions는 1 이상 12 이하다/);
+  assert.match(prompt.SYSTEM_INSTRUCTION, /둘 다 5 이상 600 이하/);
+});
+
 test("the model contract rejects unknown keys, bad values and oversized expansions", () => {
   assert.throws(() => contract.parseModelPlan({ ...extraction(), extra: 1 }), /is not allowed/);
   assert.throws(() => contract.parseModelPlan(extraction({ scope_assessment: { level: "easy", reason: "" } })), /must be one of/);
-  const inverted = extraction();
-  inverted.stages[0].tasks[0] = task({ minutes_min: 60, minutes_max: 30 });
-  assert.throws(() => contract.parseModelPlan(inverted), /minutes_max/);
+  // Shape stays strict: wrong types and stage or task counts still fail.
+  const wrongType = extraction();
+  wrongType.stages[0].tasks[0] = task({ sessions: "3" });
+  assert.throws(() => contract.parseModelPlan(wrongType), /sessions: must be a number/);
+  assert.throws(() => contract.parseModelPlan(extraction({ stages: [extraction().stages[0]] })), /\$\.stages: must be an array of 2 to 6/);
+  const tooManyTasks = extraction();
+  tooManyTasks.stages[0].tasks = Array.from({ length: 13 }, () => task());
+  assert.throws(() => contract.parseModelPlan(tooManyTasks), /tasks: must be an array of 1 to 12/);
   // Too many repeats are trimmed from the most repeated task, with a warning,
   // instead of discarding an otherwise valid answer.
   const crowded = extraction();

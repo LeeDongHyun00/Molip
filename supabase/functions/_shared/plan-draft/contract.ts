@@ -116,11 +116,23 @@ export const LIMITS = {
 } as const;
 
 // Claude structured outputs reject length, range and pattern keywords, so the
-// schema below carries only shape, types and enums. parseModelPlan enforces
-// every LIMITS bound on the decoded answer instead.
+// schema below carries only shape, types and enums. The model therefore never
+// sees a bound unless a description or the prompt states it: the task fields
+// that broke most often carry theirs as descriptions, and parseModelPlan
+// brings near misses back inside LIMITS instead of failing the whole answer.
 const stringSchema = { type: "string" };
 const stringListSchema = { type: "array", items: stringSchema };
 const integerSchema = { type: "integer" };
+const taskMinutesSchema = {
+  type: "integer",
+  description:
+    `한 번에 드는 분. ${LIMITS.taskMinutes.min} 이상 ${LIMITS.taskMinutes.max} 이하`,
+};
+const taskSessionsSchema = {
+  type: "integer",
+  description:
+    `반복 횟수. ${LIMITS.sessions.min} 이상 ${LIMITS.sessions.max} 이하`,
+};
 const nullable = (schema: Record<string, unknown>) => ({
   anyOf: [schema, { type: "null" }],
 });
@@ -208,9 +220,9 @@ export const MODEL_PLAN_SCHEMA = {
               properties: {
                 title: stringSchema,
                 notes: stringSchema,
-                minutes_min: integerSchema,
-                minutes_max: integerSchema,
-                sessions: integerSchema,
+                minutes_min: taskMinutesSchema,
+                minutes_max: taskMinutesSchema,
+                sessions: taskSessionsSchema,
                 priority: { type: "integer", enum: [1, 2, 3] },
                 days: {
                   type: "array",
@@ -316,6 +328,28 @@ function integer(
   return value;
 }
 
+/** A number outside the range is brought to the nearest bound and a fraction
+ * is rounded. Only a value that is not a number at all fails. */
+function clampedInteger(
+  value: unknown,
+  path: string,
+  min: number,
+  max: number,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new ModelOutputError(path, "must be a number");
+  }
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/** Like text, but an over-long value is cut instead of rejected. */
+function clippedText(value: unknown, path: string, max: number): string {
+  if (typeof value !== "string") {
+    throw new ModelOutputError(path, "must be a string");
+  }
+  return value.trim().slice(0, max).trim();
+}
+
 function oneOf<T extends string>(
   value: unknown,
   path: string,
@@ -342,13 +376,27 @@ function list(
   return value;
 }
 
+/** Extra items beyond `max` are dropped; the first ones matter most. */
 function strings(value: unknown, path: string, max: number): string[] {
-  return list(value, path, 0, max)
-    .map((item, index) => text(item, `${path}[${index}]`, LIMITS.shortText))
-    .filter(Boolean);
+  if (!Array.isArray(value)) {
+    throw new ModelOutputError(path, "must be an array");
+  }
+  return value
+    .map((item, index) =>
+      clippedText(item, `${path}[${index}]`, LIMITS.shortText)
+    )
+    .filter(Boolean)
+    .slice(0, max);
 }
 
-/** Strictly decodes model JSON. Unknown keys or out-of-range values fail. */
+/**
+ * Decodes model JSON. Shape is strict: unknown keys, wrong types, bad enums,
+ * and stage or task counts outside LIMITS fail. Bounds the output schema
+ * cannot carry are repaired instead, because the answer is still usable and a
+ * retry costs the user another full generation: task minutes and sessions are
+ * clamped, a reversed minutes range is swapped, over-long notes and list items
+ * are cut, and extra list items are dropped.
+ */
 export function parseModelPlan(value: unknown): ModelPlan {
   const root = object(value, "$", MODEL_PLAN_SCHEMA.required);
 
@@ -443,8 +491,12 @@ export function parseModelPlan(value: unknown): ModelPlan {
       const stage = object(raw, path, ["title", "goal", "done_when", "tasks"]);
       return {
         title: text(stage.title, `${path}.title`, 120, false),
-        goal: text(stage.goal, `${path}.goal`, LIMITS.shortText),
-        done_when: text(stage.done_when, `${path}.done_when`, LIMITS.shortText),
+        goal: clippedText(stage.goal, `${path}.goal`, LIMITS.shortText),
+        done_when: clippedText(
+          stage.done_when,
+          `${path}.done_when`,
+          LIMITS.shortText,
+        ),
         tasks: list(
           stage.tasks,
           `${path}.tasks`,
@@ -462,24 +514,20 @@ export function parseModelPlan(value: unknown): ModelPlan {
             "days",
           ]);
           const { min, max } = LIMITS.taskMinutes;
-          const minutesMin = integer(
+          const first = clampedInteger(
             task.minutes_min,
             `${taskPath}.minutes_min`,
             min,
             max,
           );
-          const minutesMax = integer(
+          const second = clampedInteger(
             task.minutes_max,
             `${taskPath}.minutes_max`,
             min,
             max,
           );
-          if (minutesMax < minutesMin) {
-            throw new ModelOutputError(
-              `${taskPath}.minutes_max`,
-              "must not be below minutes_min",
-            );
-          }
+          const minutesMin = Math.min(first, second);
+          const minutesMax = Math.max(first, second);
           return {
             title: text(
               task.title,
@@ -487,10 +535,14 @@ export function parseModelPlan(value: unknown): ModelPlan {
               LIMITS.shortText,
               false,
             ),
-            notes: text(task.notes, `${taskPath}.notes`, LIMITS.shortText),
+            notes: clippedText(
+              task.notes,
+              `${taskPath}.notes`,
+              LIMITS.shortText,
+            ),
             minutes_min: minutesMin,
             minutes_max: minutesMax,
-            sessions: integer(
+            sessions: clampedInteger(
               task.sessions,
               `${taskPath}.sessions`,
               LIMITS.sessions.min,
@@ -511,7 +563,11 @@ export function parseModelPlan(value: unknown): ModelPlan {
 
   return {
     project_name: text(root.project_name, "$.project_name", 120, false),
-    goal_summary: text(root.goal_summary, "$.goal_summary", LIMITS.longText),
+    goal_summary: clippedText(
+      root.goal_summary,
+      "$.goal_summary",
+      LIMITS.longText,
+    ),
     availability: {
       known: availabilityRecord.known,
       blocks,
@@ -526,7 +582,11 @@ export function parseModelPlan(value: unknown): ModelPlan {
     deadline,
     scope_assessment: {
       level: oneOf(scope.level, "$.scope_assessment.level", SCOPE_LEVELS),
-      reason: text(scope.reason, "$.scope_assessment.reason", LIMITS.shortText),
+      reason: clippedText(
+        scope.reason,
+        "$.scope_assessment.reason",
+        LIMITS.shortText,
+      ),
     },
     assumptions: strings(root.assumptions, "$.assumptions", LIMITS.assumptions),
     questions: strings(root.questions, "$.questions", LIMITS.questions),
