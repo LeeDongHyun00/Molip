@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -290,7 +291,9 @@ function RoadmapTaskCard({
         disabled={pending}
         onClick={() => onComplete(task, !task.completed_at)}
       >
-        {task.completed_at ? "✓" : ""}
+        <span className="roadmap-check-glyph" aria-hidden="true">
+          {task.completed_at ? "✓" : ""}
+        </span>
       </button>
       <button
         type="button"
@@ -547,6 +550,209 @@ function StageComposer({
         </button>
       </div>
     </form>
+  );
+}
+
+type RoadmapAddMenuEntry =
+  | {
+      kind: "action";
+      id: string;
+      label: string;
+      disabled?: boolean;
+      onSelect(): void;
+    }
+  | {
+      kind: "link";
+      id: string;
+      label: string;
+      href: string;
+      highlighted?: boolean;
+    }
+  | { kind: "separator"; id: string };
+
+function enabledMenuItems(menu: HTMLElement | null) {
+  return Array.from(
+    menu?.querySelectorAll<HTMLElement>(
+      '[role="menuitem"]:not(:disabled):not([aria-disabled="true"])',
+    ) ?? [],
+  );
+}
+
+function PlusIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} aria-hidden="true" viewBox="0 0 14 14">
+      <path d="M7 2v10M2 7h10" />
+    </svg>
+  );
+}
+
+/**
+ * Menu button for every "create" action on the roadmap page. It follows the
+ * WAI-ARIA menu button pattern: the trigger owns aria-haspopup/aria-expanded,
+ * arrow keys move between enabled items, Escape and outside clicks close it,
+ * and focus returns to the trigger whenever the menu closes from the keyboard
+ * or an item is chosen.
+ */
+function RoadmapAddMenu({ entries }: { entries: readonly RoadmapAddMenuEntry[] }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [initialItem, setInitialItem] = useState<"first" | "last">("first");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const buttonId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const items = enabledMenuItems(menuRef.current);
+    (initialItem === "last" ? items.at(-1) : items[0])?.focus();
+  }, [initialItem, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [open]);
+
+  function openMenu(item: "first" | "last") {
+    setInitialItem(item);
+    setOpen(true);
+  }
+
+  function closeMenu(restoreFocus: boolean) {
+    setOpen(false);
+    if (restoreFocus) buttonRef.current?.focus({ preventScroll: true });
+  }
+
+  function buttonKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      openMenu(event.key === "ArrowUp" ? "last" : "first");
+    }
+  }
+
+  function menuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const items = enabledMenuItems(menuRef.current);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    let next: HTMLElement | undefined;
+    switch (event.key) {
+      case "ArrowDown":
+        next = items[(index + 1) % items.length];
+        break;
+      case "ArrowUp":
+        next = items[(index - 1 + items.length) % items.length];
+        break;
+      case "Home":
+        next = items[0];
+        break;
+      case "End":
+        next = items.at(-1);
+        break;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+        return;
+      case "Tab":
+        setOpen(false);
+        return;
+      case " ":
+        if (index >= 0 && items[index].tagName === "A") {
+          event.preventDefault();
+          items[index].click();
+        }
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    next?.focus();
+  }
+
+  return (
+    <div className="roadmap-add-menu" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        id={buttonId}
+        type="button"
+        className="roadmap-add-menu-button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => (open ? closeMenu(false) : openMenu("first"))}
+        onKeyDown={buttonKeyDown}
+      >
+        <PlusIcon className="roadmap-add-menu-icon" />
+        <span className="roadmap-add-menu-label">{t("추가")}</span>
+        <svg
+          className="roadmap-add-menu-chevron"
+          aria-hidden="true"
+          viewBox="0 0 14 14"
+        >
+          <path d="M3 5l4 4 4-4" />
+        </svg>
+      </button>
+      {open ? (
+        <div
+          ref={menuRef}
+          id={menuId}
+          className="roadmap-add-menu-list"
+          role="menu"
+          aria-labelledby={buttonId}
+          onKeyDown={menuKeyDown}
+        >
+          {entries.map((entry) => {
+            if (entry.kind === "separator") {
+              return (
+                <div
+                  key={entry.id}
+                  role="separator"
+                  className="roadmap-add-menu-separator"
+                />
+              );
+            }
+            if (entry.kind === "link") {
+              return (
+                <a
+                  key={entry.id}
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={[
+                    "roadmap-add-menu-item",
+                    entry.highlighted ? "is-highlighted" : "",
+                  ].filter(Boolean).join(" ")}
+                  href={entry.href}
+                  onClick={() => setOpen(false)}
+                >
+                  {entry.label}
+                </a>
+              );
+            }
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="roadmap-add-menu-item"
+                disabled={entry.disabled}
+                onClick={() => {
+                  closeMenu(true);
+                  entry.onSelect();
+                }}
+              >
+                {entry.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1549,11 +1755,71 @@ export function RoadmapView({
     </section>
   ) : null;
 
+  // The same 760px breakpoint that inlines the path detail also moves the
+  // view switch from the toolbar down beside the "단계" heading, so the
+  // next-task card stays above the fold on phones.
+  const compactLayout = inlineRoadmapPath;
+  const viewSwitcher = (
+    <div
+      className={[
+        "roadmap-view-switcher",
+        compactLayout ? "is-compact" : "",
+      ].filter(Boolean).join(" ")}
+      role="group"
+      aria-label={t("로드맵 보기")}
+    >
+      {(["board", "path", "table"] as const).map((item) => (
+        <button
+          key={item}
+          type="button"
+          aria-pressed={mode === item}
+          onClick={() => changeMode(item)}
+        >
+          {item === "board"
+            ? t("보드")
+            : item === "path" ? t("길") : t("테이블")}
+        </button>
+      ))}
+    </div>
+  );
+  const addMenuEntries: RoadmapAddMenuEntry[] = [
+    {
+      kind: "action",
+      id: "task",
+      label: t("할 일 추가"),
+      disabled: !snapshot || !selectedStage,
+      onSelect: () => {
+        if (selectedStage) openTaskComposer(selectedStage.id);
+      },
+    },
+    {
+      kind: "action",
+      id: "stage",
+      label: t("단계 추가"),
+      disabled: roadmapAvailable !== true || !snapshot,
+      onSelect: () => openStageComposer(stages.at(-1)?.id ?? null),
+    },
+    { kind: "separator", id: "separator" },
+    {
+      kind: "link",
+      id: "ai",
+      label: t("AI로 새 로드맵 만들기"),
+      href: "/import",
+      highlighted: true,
+    },
+    {
+      kind: "link",
+      id: "import",
+      label: t("만든 계획 가져오기"),
+      href: "/import",
+    },
+  ];
+
   return (
     <section className={`roadmap-workspace roadmap-mode-${mode}`}>
       <p className="visually-hidden" aria-live="polite">{announcement}</p>
       <header className="roadmap-local-header">
-        <div>
+        <div className="roadmap-local-project">
           <label className="visually-hidden" htmlFor="roadmap-project">
             {t("프로젝트 로드맵")}
           </label>
@@ -1568,34 +1834,8 @@ export function RoadmapView({
           </select>
         </div>
         <div className="roadmap-local-actions">
-          <a className="roadmap-import-link" href="/import">{t("계획 가져오기")}</a>
-          <div
-            className="roadmap-view-switcher"
-            role="group"
-            aria-label={t("로드맵 보기")}
-          >
-            {(["board", "path", "table"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={mode === item}
-                onClick={() => changeMode(item)}
-              >
-                {item === "board"
-                  ? t("보드")
-                  : item === "path" ? t("길") : t("테이블")}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="roadmap-add-stage-button"
-            onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
-            disabled={roadmapAvailable !== true}
-          >
-            <span aria-hidden="true">+</span>
-            {t("단계 추가")}
-          </button>
+          {compactLayout ? null : viewSwitcher}
+          <RoadmapAddMenu entries={addMenuEntries} />
         </div>
       </header>
 
@@ -1658,13 +1898,23 @@ export function RoadmapView({
               disabled={Boolean(currentTimer && currentTimer.task_id !== nextTask.id)}
               aria-label={t("{title} 집중 시작", { title: nextTask.title })}
               onClick={() => void onStartTask(nextTask)}>
-              {t("집중하기")}
+              <svg aria-hidden="true" viewBox="0 0 16 16">
+                <path d="M4 2.5v11l9-5.5z" />
+              </svg>
+              {t("집중 시작")}
             </button>
             {currentTimer && currentTimer.task_id !== nextTask.id ? (
               <small>{t("진행 중인 집중을 마친 뒤 시작할 수 있어요.")}</small>
             ) : null}
           </div>
         </section>
+      ) : null}
+
+      {compactLayout ? (
+        <div className="roadmap-stages-heading">
+          <h2>{t("단계")}</h2>
+          {viewSwitcher}
+        </div>
       ) : null}
 
       {loading && !snapshot ? (
@@ -1837,10 +2087,11 @@ export function RoadmapView({
             <button
               type="button"
               className="roadmap-ghost-stage"
+              aria-label={t("단계 추가")}
+              title={t("단계 추가")}
               onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
             >
-              <span aria-hidden="true">+</span>
-              <strong>{t("단계 추가")}</strong>
+              <PlusIcon />
             </button>
           ) : null}
         </div>
@@ -1893,9 +2144,11 @@ export function RoadmapView({
             <button
               type="button"
               className="roadmap-path-add"
+              aria-label={t("단계 추가")}
+              title={t("단계 추가")}
               onClick={() => openStageComposer(stages.at(-1)?.id ?? null)}
             >
-              + {t("단계 추가")}
+              <PlusIcon />
             </button>
           ) : null}
           {stageDraft ? (
@@ -1984,7 +2237,9 @@ export function RoadmapView({
                                   aria-pressed={Boolean(task.completed_at)}
                                   onClick={() => completeRoadmapTask(task, !task.completed_at)}
                                 >
-                                  {task.completed_at ? "✓" : ""}
+                                  <span className="roadmap-check-glyph" aria-hidden="true">
+                                    {task.completed_at ? "✓" : ""}
+                                  </span>
                                 </button>
                                 <button
                                   type="button"
