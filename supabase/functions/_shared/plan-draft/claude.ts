@@ -6,6 +6,7 @@ import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 export type PlanModelErrorKind =
   | "configuration"
   | "rate_limited"
+  | "quota_exhausted"
   | "unavailable"
   | "timeout"
   | "blocked"
@@ -13,6 +14,8 @@ export type PlanModelErrorKind =
   | "invalid_json"
   | "invalid_output";
 
+// quota_exhausted is deliberately missing: used-up credits or a long limit
+// window do not come back within any backoff, so callers should stop instead.
 const RETRYABLE: ReadonlySet<PlanModelErrorKind> = new Set([
   "rate_limited",
   "unavailable",
@@ -69,6 +72,19 @@ export interface ClaudeResult {
 
 const MODEL_ID = /^claude-[a-z0-9-]{1,72}$/;
 
+/** A retry-after under 5 minutes is a per-minute limit, not a used-up quota. */
+const SHORT_RETRY_AFTER_MS = 5 * 60_000;
+
+function retryAfterMs(value: string | null | undefined): number | null {
+  if (value === null || value === undefined || value.trim() === "") {
+    return null;
+  }
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
+}
+
 function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
@@ -84,6 +100,15 @@ function mapRequestError(error: unknown, signal?: AbortSignal): never {
     throw new PlanModelError("unavailable", "The model could not be reached");
   }
   if (error instanceof Anthropic.RateLimitError) {
+    // Only read for classification; provider text is never passed on.
+    const wait = retryAfterMs(error.headers?.get("retry-after"));
+    if (wait !== null && wait >= SHORT_RETRY_AFTER_MS) {
+      throw new PlanModelError(
+        "quota_exhausted",
+        "The model provider's quota is exhausted",
+        429,
+      );
+    }
     throw new PlanModelError(
       "rate_limited",
       "The model provider rate-limited the request",
@@ -92,6 +117,14 @@ function mapRequestError(error: unknown, signal?: AbortSignal): never {
   }
   if (error instanceof Anthropic.APIError) {
     const status = typeof error.status === "number" ? error.status : null;
+    // 402 billing_error: the account is out of credit or cannot be charged.
+    if (status === 402) {
+      throw new PlanModelError(
+        "quota_exhausted",
+        "The model provider's quota is exhausted",
+        402,
+      );
+    }
     // 5xx includes 529 (overloaded), which clears on its own.
     if (status !== null && status >= 500) {
       throw new PlanModelError(

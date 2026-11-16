@@ -16,11 +16,22 @@ on:
           - both
           - base
           - holdout
+          - realistic
+          - all
+      samples:
+        description: Calls per case (more samples separate flakiness from real change)
+        required: true
+        type: choice
+        default: "1"
+        options:
+          - "1"
+          - "2"
+          - "3"
       effort:
         description: Claude effort level
         required: true
         type: choice
-        default: medium
+        default: low
         options:
           - low
           - medium
@@ -45,7 +56,7 @@ jobs:
     # CLAUDE_API lives in this environment, so its protection rules (reviewers,
     # main only) apply to every evaluation run as well.
     environment: production
-    timeout-minutes: 20
+    timeout-minutes: 45
 
     steps:
       - name: Allow only the repository owner
@@ -79,6 +90,7 @@ jobs:
         env:
           CLAUDE_API: ${{ secrets.CLAUDE_API }}
           SUITE: ${{ inputs.suite }}
+          SAMPLES: ${{ inputs.samples }}
           EFFORT: ${{ inputs.effort }}
           MODEL: ${{ inputs.model }}
           EVAL_SKIP_ENV_FILE: "1"
@@ -95,17 +107,28 @@ jobs:
             exit 1
           fi
 
-          args=(--effort "$EFFORT" --concurrency 2)
+          args=(--effort "$EFFORT" --concurrency 2 --samples "$SAMPLES")
           [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
           out="$RUNNER_TEMP/plan-eval"
-          if [[ "$SUITE" == "both" || "$SUITE" == "base" ]]; then
-            node experiments/plan-roadmap-eval/run.mjs "${args[@]}" \
-              --results-dir "$out/base"
+          # A used-up quota exits 2 after writing a partial report: keep going
+          # so the summary and artifact steps still publish what ran.
+          run_suite() {
+            node experiments/plan-roadmap-eval/run.mjs "${args[@]}" "$@" || {
+              code=$?
+              [[ $code -eq 2 ]] || exit "$code"
+              echo "::warning::Evaluation stopped early: provider quota exhausted."
+            }
+          }
+          if [[ "$SUITE" == "both" || "$SUITE" == "all" || "$SUITE" == "base" ]]; then
+            run_suite --results-dir "$out/base"
           fi
-          if [[ "$SUITE" == "both" || "$SUITE" == "holdout" ]]; then
-            node experiments/plan-roadmap-eval/run.mjs "${args[@]}" \
-              --cases experiments/plan-roadmap-eval/holdout-cases.json \
+          if [[ "$SUITE" == "both" || "$SUITE" == "all" || "$SUITE" == "holdout" ]]; then
+            run_suite --cases experiments/plan-roadmap-eval/holdout-cases.json \
               --results-dir "$out/holdout"
+          fi
+          if [[ "$SUITE" == "all" || "$SUITE" == "realistic" ]]; then
+            run_suite --cases experiments/plan-roadmap-eval/realistic-cases.json \
+              --results-dir "$out/realistic"
           fi
 
       - name: Publish summary

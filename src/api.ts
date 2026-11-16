@@ -1,3 +1,4 @@
+import type { IntakeField } from "../supabase/functions/_shared/plan-draft/intake";
 import type { Session } from "@supabase/supabase-js";
 
 import { addIsoDate } from "./domain.js";
@@ -226,6 +227,7 @@ export type PlanFeasibility = "feasible" | "tight" | "infeasible";
 
 /** Code-computed facts about a generated draft, shown before saving. */
 export interface PlanDraftAnalysis {
+  missing_inputs: IntakeField[];
   goal_summary: string;
   weekly_capacity_minutes: number | null;
   availability_summary: string | null;
@@ -236,6 +238,12 @@ export interface PlanDraftAnalysis {
   scope: { level: "realistic" | "stretch" | "unrealistic"; reason: string };
   window_end_date: string | null;
   projected_end_date: string | null;
+  /** Repeated sessions code removed so the plan fits the period; 0 when none. */
+  trimmed_sessions: number;
+  /** Goal sentences that addressed the AI and were not sent to the model. */
+  ignored_instructions: number;
+  /** Draft fields that had phrases from those sentences removed. */
+  scrubbed_fields: number;
   assumptions: string[];
   questions: string[];
   safety_notes: string[];
@@ -1043,9 +1051,14 @@ function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
   const analysis = value.analysis;
   const scope = analysis.scope;
   if (
-    !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
+    !Array.isArray(analysis.missing_inputs)
+    || !analysis.missing_inputs.every((field) => field === "availability" || field === "period")
+    || !["feasible", "tight", "infeasible"].includes(analysis.feasibility as string)
     || !["capacity", "scope"].includes(analysis.feasibility_basis as string)
     || !isCount(analysis.total_minutes)
+    || !isCount(analysis.trimmed_sessions)
+    || !isCount(analysis.ignored_instructions)
+    || !isCount(analysis.scrubbed_fields)
     || !isString(analysis.goal_summary)
     || !isObject(scope)
     || !["realistic", "stretch", "unrealistic"].includes(scope.level as string)
@@ -1059,6 +1072,7 @@ function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
   return {
     plan: value.plan,
     analysis: {
+      missing_inputs: analysis.missing_inputs as IntakeField[],
       goal_summary: analysis.goal_summary as string,
       weekly_capacity_minutes: nullableDecoded(
         analysis.weekly_capacity_minutes,
@@ -1086,6 +1100,9 @@ function decodeGeneratedPlan(value: unknown, status: number): GeneratedPlan {
         status,
         "projected_end_date",
       ),
+      trimmed_sessions: analysis.trimmed_sessions as number,
+      ignored_instructions: analysis.ignored_instructions as number,
+      scrubbed_fields: analysis.scrubbed_fields as number,
       assumptions: decodeStringList(analysis.assumptions, status, "assumptions"),
       questions: decodeStringList(analysis.questions, status, "questions"),
       safety_notes: decodeStringList(analysis.safety_notes, status, "safety_notes"),

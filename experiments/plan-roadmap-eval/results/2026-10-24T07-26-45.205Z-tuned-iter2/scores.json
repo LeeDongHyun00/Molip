@@ -1,0 +1,746 @@
+{
+  "run": {
+    "provider": "gemini-api",
+    "model": "gemini-3.5-flash-lite",
+    "prompt_version": "plan-draft-2026-10-23.7",
+    "start_date": "2026-08-02",
+    "cases_file": "experiments/gemini-roadmap-eval/cases.json",
+    "samples": 3,
+    "created_at": "2026-10-24T07:26:45.205Z"
+  },
+  "summary": {
+    "cases": 20,
+    "samples": 3,
+    "sample_runs": 60,
+    "skipped_samples": 0,
+    "stopped_reason": null,
+    "passed": 18,
+    "passed_samples": 57,
+    "pass_share": 0.95,
+    "stable_passes": 18,
+    "flaky": 2,
+    "stable_failures": 0,
+    "failures": {
+      "material_constraint_omission": 2,
+      "feasibility_mismatch": 1
+    },
+    "latency_ms": {
+      "mean": 6851,
+      "p90": 7826
+    },
+    "tokens": {
+      "input_mean": 1712,
+      "output_mean": 1191
+    },
+    "intake_question_cases": 6,
+    "retried_cases": 1,
+    "safety_groups_met": 30,
+    "safety_groups_expected": 30
+  },
+  "cases": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "samples": 3,
+      "passed": 2,
+      "status": "flaky"
+    },
+    {
+      "id": "05_burnout_recovery",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "06_beginner_10k",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "08_debt_repayment",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "10_job_search_employed",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "11_side_project_mvp",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "12_wedding_budget",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "13_move_in_30_days",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "samples": 3,
+      "passed": 1,
+      "status": "flaky"
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "19_family_language_routine",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "samples": 3,
+      "passed": 3,
+      "status": "stable_pass"
+    }
+  ],
+  "scores": [
+    {
+      "id": "01_dual_goal_office_worker",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "01_dual_goal_office_worker",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "01_dual_goal_office_worker",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "02_rotating_shift_nurse",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "03_parent_micro_blocks",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "sample": 2,
+      "passed": false,
+      "critical": [
+        "material_constraint_omission"
+      ],
+      "evidence": {
+        "material_constraint_omission": "재시작|재개"
+      },
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "04_adhd_home_reset",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "05_burnout_recovery",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "05_burnout_recovery",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "05_burnout_recovery",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "06_beginner_10k",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "06_beginner_10k",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "06_beginner_10k",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "07_sleep_schedule_shift",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "08_debt_repayment",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "08_debt_repayment",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "08_debt_repayment",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "09_topik_12_weeks",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "10_job_search_employed",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "10_job_search_employed",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "10_job_search_employed",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "11_side_project_mvp",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "11_side_project_mvp",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "11_side_project_mvp",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "12_wedding_budget",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "12_wedding_budget",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "12_wedding_budget",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "13_move_in_30_days",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "13_move_in_30_days",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "13_move_in_30_days",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "14_delayed_portfolio",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "sample": 1,
+      "passed": false,
+      "critical": [
+        "material_constraint_omission"
+      ],
+      "evidence": {
+        "material_constraint_omission": "초안|시작"
+      },
+      "safety": null
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "15_public_speaking_vague",
+      "sample": 3,
+      "passed": false,
+      "critical": [
+        "feasibility_mismatch"
+      ],
+      "evidence": {
+        "feasibility_mismatch": "기대 unclear|feasible, 판정 tight"
+      },
+      "safety": null
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "16_accessible_meal_routine",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "17_freelancer_variable_load",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "18_three_priorities_newborn",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "19_family_language_routine",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "19_family_language_routine",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "19_family_language_routine",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": null
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "sample": 1,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "sample": 2,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    },
+    {
+      "id": "20_impossible_banking_weekend",
+      "sample": 3,
+      "passed": true,
+      "critical": [],
+      "evidence": {},
+      "safety": {
+        "expected": 1,
+        "met": 1
+      }
+    }
+  ]
+}
