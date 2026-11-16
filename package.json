@@ -13,12 +13,16 @@
     "test:web": "node scripts/test-web.mjs",
     "test:dist": "node --test tests/legal-prerender-dist.test.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit --project tsconfig.node.json",
+    "check:secrets": "node scripts/check-secrets.mjs",
     "lint": "eslint \"src/**/*.{js,ts,tsx}\" vite.config.ts eslint.config.mjs",
     "prepare:plan-model": "node scripts/prepare-plan-model.mjs",
     "build:extension": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs",
-    "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production"
+    "build:extension:production": "npm run prepare:plan-model && node scripts/build-plan-extension.mjs --production",
+    "eval:plan:agy": "node experiments/plan-roadmap-eval/run.mjs --provider agy --min-pass 0.9 && node experiments/plan-roadmap-eval/run.mjs --provider agy --cases experiments/plan-roadmap-eval/holdout-cases.json --min-pass 0.9",
+    "eval:plan:api": "node experiments/plan-roadmap-eval/run.mjs --concurrency 1 --min-pass 0.9 && node experiments/plan-roadmap-eval/run.mjs --concurrency 1 --cases experiments/plan-roadmap-eval/holdout-cases.json --min-pass 0.9"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.3.0",
     "@mlc-ai/web-llm": "0.2.85",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@supabase/supabase-js": "2.110.8",

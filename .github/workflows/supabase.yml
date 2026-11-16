@@ -195,6 +195,38 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
+      # The plan generation key lives only in this GitHub environment as
+      # CLAUDE_API; each release copies it into the Edge runtime, so a rotation
+      # here takes effect on the next release. It runs before any migration so
+      # a malformed key stops the release while nothing has changed. The
+      # feature itself stays off until PLAN_GENERATION_ENABLED=true is set in
+      # Supabase.
+      - name: Sync plan generation API key
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+          CLAUDE_API: ${{ secrets.CLAUDE_API }}
+        run: |
+          # A pasted key often carries a trailing newline.
+          key="$(printf '%s' "$CLAUDE_API" | tr -d '[:space:]')"
+          if [[ -z "$key" ]]; then
+            echo "::warning::CLAUDE_API is not set in the production environment; the Edge Function keeps its current ANTHROPIC_API_KEY."
+            exit 0
+          fi
+          # Also keeps the dotenv line below from smuggling in other secrets.
+          if [[ ! "$key" =~ ^sk-ant-[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::CLAUDE_API does not look like an Anthropic API key (sk-ant-...)."
+            exit 1
+          fi
+          # A file instead of a NAME=value argument keeps the key out of the
+          # runner's process list.
+          umask 077
+          env_file="$(mktemp "$RUNNER_TEMP/plan-key.XXXXXX")"
+          trap 'rm -f "$env_file"' EXIT
+          printf 'ANTHROPIC_API_KEY=%s\n' "$key" > "$env_file"
+          supabase secrets set --env-file "$env_file" --project-ref "$SUPABASE_PROJECT_ID"
+
       - name: Preview pending migrations
         shell: bash
         env:

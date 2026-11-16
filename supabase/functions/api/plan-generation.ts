@@ -14,8 +14,8 @@ import {
 } from "../_shared/validation.ts";
 import {
   type GeneratedPlanDraft,
-  normalizeGoal,
   PlanModelError,
+  prepareGoal,
 } from "../_shared/plan-draft/index.ts";
 
 export interface PlanGenerationRequest {
@@ -76,7 +76,9 @@ export function parsePlanGenerationRequest(
   const raw = stringValue(input.goal, "goal", { trim: true, min: 1 }) ?? "";
   let goal: string;
   try {
-    goal = normalizeGoal(raw);
+    // Rejects a goal that is only instructions for the AI before a quota
+    // unit is reserved; the text kept is still the text as written.
+    goal = prepareGoal(raw).goal;
   } catch (error) {
     throw validationError(
       error instanceof Error ? error.message : "goal is invalid",
@@ -166,12 +168,19 @@ export function planModelApiError(error: PlanModelError): ApiError {
       "plan_generation_configuration",
     );
   }
+  // A used-up provider quota is ours, not the user's: the same 503 as an
+  // outage, but with a long wait, since it lasts until the provider resets it.
+  const retryAfter = error.kind === "quota_exhausted"
+    ? "3600"
+    : error.kind === "rate_limited"
+    ? "60"
+    : "15";
   return new ApiError(
     503,
     "plan_generation_unavailable",
     "The model could not make a plan right now",
     undefined,
-    { "retry-after": error.kind === "rate_limited" ? "60" : "15" },
+    { "retry-after": retryAfter },
   );
 }
 
@@ -255,7 +264,7 @@ export interface PlanGenerationConfig {
 export function planGenerationConfig(
   read: (name: string) => string | undefined,
 ): PlanGenerationConfig {
-  const apiKey = read("GEMINI_API_KEY")?.trim() ?? "";
+  const apiKey = read("ANTHROPIC_API_KEY")?.trim() ?? "";
   const model = read("PLAN_GENERATION_MODEL")?.trim() || undefined;
   return {
     enabled: read("PLAN_GENERATION_ENABLED") === "true" && apiKey !== "",

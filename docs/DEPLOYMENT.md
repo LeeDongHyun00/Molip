@@ -73,6 +73,10 @@ public www smoke artifact가 생성되어야 release를 완료로 봅니다.
 - [ ] Google Authorized redirect URI를 hosted Supabase callback과 정확히 대조
 - [ ] Google-only 정책에서는 custom SMTP를 사용하지 않음을 확인
 - [ ] Edge Function secret `ALLOWED_ORIGINS` 설정
+- [ ] 서버 AI 계획 생성을 쓸 때만 GitHub `production` environment secret
+      `CLAUDE_API`에 Anthropic API 키 설정. 배포 workflow가 Edge Function secret
+      `ANTHROPIC_API_KEY`로 동기화하며, 기능은 `PLAN_GENERATION_ENABLED=true`
+      전까지 꺼져 있음 (`docs/PLAN_GENERATION.md`)
 - [ ] 프런트 호스트에 `VITE_SUPABASE_URL` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_PUBLISHABLE_KEY` 설정
 - [ ] 프런트 호스트에 운영 OAuth client의 `VITE_GOOGLE_CLIENT_ID` 설정

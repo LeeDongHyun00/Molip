@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { assertInput, emptyTask, MAX_AI_CHARS, parsePlan, PLAN_PROMPT, SAMPLE_PLAN, validatePlan, type Plan, type ParseResult } from "./plan";
 import "./import.css";
 import { buildGoalDraft, EMPTY_BRIEF, goalExamples, goalInput, goalWarnings, needsGoalDetails, validateBrief, type GoalBrief } from "./goal";
+import { assessGoal, composeGoal, type IntakeField, type IntakeQuestion } from "../../supabase/functions/_shared/plan-draft/intake";
 import type { GeneratedPlan, PlanDraftAnalysis, PlanGenerationStatus } from "../api";
 
 const Icon = {
@@ -64,6 +65,11 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState<ImportResult | null>(null);
   const [analysis, setAnalysis] = useState<PlanDraftAnalysis | null>(null);
+  const [intakeQuestions, setIntakeQuestions] = useState<IntakeQuestion[]>([]);
+  const [intakeAnswers, setIntakeAnswers] = useState<Partial<Record<IntakeField, string>>>({});
+  const [intakeAnswered, setIntakeAnswered] = useState(false);
+  const [resolvedGoal, setResolvedGoal] = useState<string | null>(null);
+  const intake = useRef<HTMLElement>(null);
   const [consentChecked, setConsentChecked] = useState(false);
   const requestId = useRef(crypto.randomUUID());
   // Same input, same key: a retry after a lost response replays the draft on
@@ -100,18 +106,32 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   }, [incoming]);
 
   const locked = busy || saving || Boolean(saved) || submitted;
-  function resetDraft() { setResult(null); setAnalysis(null); setConfirmed(false); setSubmitted(false); setSaved(null); setError(""); setNotice(""); requestId.current = crypto.randomUUID(); generationKey.current = crypto.randomUUID(); }
+  function resetDraft() { setIntakeQuestions([]); setIntakeAnswers({}); setIntakeAnswered(false); setResolvedGoal(null); setResult(null); setAnalysis(null); setConfirmed(false); setSubmitted(false); setSaved(null); setError(""); setNotice(""); requestId.current = crypto.randomUUID(); generationKey.current = crypto.randomUUID(); }
   function serverGoalText() {
     if (mode !== "goal") return source.trim();
     const answers = [["원하는 결과", brief.outcome], ["기간", brief.horizon], ["한 번에 쓸 시간", brief.minutes ? `${brief.minutes}${/^\d+$/.test(brief.minutes) ? "분" : ""}` : ""]]
       .filter(([, value]) => value.trim()).map(([label, value]) => `${label}: ${value.trim()}`);
     return [source.trim(), ...answers].join("\n");
   }
-  async function generateOnServer() {
-    if (!serverAi || busy || saving) return;
-    const goalText = serverGoalText();
+  function openIntake(fields?: IntakeField[]) {
+    setIntakeQuestions(assessGoal(serverGoalText()).questions.filter(question => !fields || fields.includes(question.id)));
+    setError("");
+    setTimeout(() => intake.current?.focus(), 0);
+  }
+  async function generateOnServer(choice?: "answers" | "original") {
+    if (!serverAi || locked) return;
+    const original = serverGoalText();
+    let goalText = choice === "original" ? original : resolvedGoal ?? original;
+    if (choice === "answers") {
+      try {
+        // Blank fields explicitly decline a value, just like the unknown pick.
+        goalText = composeGoal(original, { ...intakeAnswers, ...Object.fromEntries(intakeQuestions.map(({ id }) => [id, intakeAnswers[id] ?? ""])) });
+      } catch (reason) { setError((reason as Error).message); return; }
+    }
     if (!goalText) { setError("먼저 목표를 적어 주세요"); return; }
     if (goalText.length > SERVER_GOAL_CHARS) { setError(`서버 AI는 한 번에 ${SERVER_GOAL_CHARS.toLocaleString()}자까지 계획해요 글을 줄여 주세요`); return; }
+    if (!choice && !intakeAnswered && assessGoal(goalText).missing.length) { openIntake(); return; }
+    setIntakeAnswered(true); setResolvedGoal(goalText); setIntakeQuestions([]);
     setError(""); setNotice("서버 AI가 계획을 만들고 있습니다"); setResult(null); setAnalysis(null); setConfirmed(false); setSaved(null); setProgress(undefined); setBusy(true);
     const current = ++attempt.current;
     try {
@@ -248,10 +268,19 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       {!account ? <p className="pi-subtle">로그인하면 사용할 수 있어요</p>
         : !serverAi.status ? <p className="pi-subtle">사용 가능 여부를 확인하고 있어요</p>
         : !serverAi.status.consent.accepted ? <div className="pi-consent">
-          <label className="pi-check"><input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />입력한 목표를 미국 Google LLC의 Gemini API로 보내 계획 초안을 만드는 데 동의합니다</label>
+          <label className="pi-check"><input type="checkbox" checked={consentChecked} onChange={(e) => setConsentChecked(e.target.checked)} />입력한 목표를 미국 Anthropic의 Claude API로 보내 계획 초안을 만드는 데 동의합니다</label>
           <p className="pi-subtle">버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 다른 기능은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요 <a href="/privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></p>
           <div className="pi-actions"><button className="pi-small" disabled={!consentChecked} onClick={() => void acceptServerAi()}>동의하고 계속</button></div>
         </div>
+        : intakeQuestions.length > 0 ? <section className="pi-intake" ref={intake} tabIndex={-1} aria-label="계획 사전 확인">
+          <p className="pi-subtle">답변에는 하루 사용량이 들지 않아요 답하지 않으면 AI가 값을 가정할 수 있어요</p>
+          {intakeQuestions.map(question => <div className="pi-intake-question" key={question.id}>
+            <label className="pi-field" htmlFor={`pi-intake-${question.id}`}>{question.prompt}</label>
+            <div className="pi-suggestions" role="group" aria-label={question.prompt}>{[...question.options, "미정"].map(option => <button key={option} disabled={locked} aria-pressed={intakeAnswers[question.id] === option} onClick={() => setIntakeAnswers(answers => ({ ...answers, [question.id]: answers[question.id] === option ? "" : option }))}>{option}</button>)}</div>
+            <input id={`pi-intake-${question.id}`} aria-label={`${question.prompt} 직접 입력`} placeholder="직접 적어도 좋아요" value={intakeAnswers[question.id] ?? ""} maxLength={400} disabled={locked} onChange={event => setIntakeAnswers(answers => ({ ...answers, [question.id]: event.target.value }))} />
+          </div>)}
+          <div className="pi-actions"><button className="pi-accent" disabled={locked || serverAi.status.quota.remaining === 0} onClick={() => void generateOnServer("answers")}>답변 반영해 만들기</button><button disabled={locked || serverAi.status.quota.remaining === 0} onClick={() => void generateOnServer("original")}>이대로 만들기</button></div>
+        </section>
         : <div className="pi-actions"><button className="pi-accent" disabled={locked || !source.trim() || serverAi.status.quota.remaining === 0} onClick={() => void generateOnServer()}>서버 AI로 계획 만들기{Icon.arrow}</button><span className="pi-right">{serverAi.status.quota.remaining === 0 ? "오늘 사용량을 모두 썼어요 내일 다시 쓸 수 있어요" : `하루 ${serverAi.status.quota.limit}회 · 최대 ${SERVER_GOAL_CHARS.toLocaleString()}자`}</span></div>}
     </section>}
     <section className="pi-card pi-gpu" aria-labelledby="pi-gpu-title">
@@ -267,6 +296,10 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
         <p><strong>{VERDICT_LABEL[analysis.feasibility]}</strong>{analysis.feasibility_basis === "scope" ? " · 쓸 수 있는 시간을 몰라 목표 범위만 보고 판단했어요" : analysis.window_end_date ? ` · ${analysis.window_end_date}까지 기준` : ""}</p>
         <p>{analysis.availability_summary ? `쓸 수 있는 시간: ${analysis.availability_summary} · 주 ${analysis.weekly_capacity_minutes}분` : "쓸 수 있는 시간을 알 수 없어 날짜를 정하지 않았어요"}</p>
         <p>할 일 합계 {analysis.total_minutes}분{analysis.projected_end_date ? ` · 예상 마무리 ${analysis.projected_end_date}` : ""}</p>
+        {analysis.missing_inputs.length > 0 && <div>
+          {analysis.missing_inputs.map(field => <p key={field}>{field === "availability" ? "쓸 수 있는 시간을 알 수 없어 가정으로 계산했어요" : "기간을 알 수 없어 기간 없이 계산했어요"}</p>)}
+          <div className="pi-actions"><button className="pi-small" disabled={locked || serverAi?.status?.quota.remaining === 0} onClick={() => { generationKey.current = crypto.randomUUID(); openIntake(analysis.missing_inputs); }}>조건을 적고 다시 만들기</button><small className="pi-subtle">다시 만들면 하루 사용량 1회를 사용해요</small></div>
+        </div>}
         {analysis.scope.reason && <p className="pi-subtle">{analysis.scope.reason}</p>}
         {[["확인할 질문", analysis.questions], ["운영 규칙", analysis.rules], ["안전 안내", analysis.safety_notes], ["가정", analysis.assumptions]].map(([label, items]) => (items as string[]).length ? <div key={label as string}><h3>{label as string}</h3><ul>{(items as string[]).map((item) => <li key={item}>{item}</li>)}</ul></div> : null)}
       </section>}
@@ -286,7 +319,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       <div className="pi-actions"><button className="pi-accent" disabled={busy || saving || Boolean(saved) || Boolean(saveUnavailableReason) || !confirmed || (!extension && !account)} onClick={() => void save()}>{saving ? "처리 중…" : extension ? "Molip에서 저장하기" : "새 로드맵으로 저장"}{!saving && Icon.arrow}</button><button disabled={busy || saving} onClick={download}>{Icon.download}JSON 내려받기</button></div>
       {saved && <div className="pi-success" role="status"><p>{extension ? "Molip 확인 화면을 열었어요 그곳에서 저장을 완료해 주세요" : "새 로드맵을 저장했어요"}</p><a href={saved.url} target={extension ? "_blank" : undefined} rel="noreferrer">{saved.label}{Icon.arrow}</a><button className="pi-small" onClick={() => { resetDraft(); setSource(""); }}>다른 계획 가져오기</button></div>}
     </section>}
-    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />서버 AI를 쓰면 입력한 목표를 Google Gemini로 보내 초안을 만들어요 입력한 원문은 서버에 저장하지 않아요</footer>
+    <footer className="pi-footer">정리는 이 기기에서 처리하고, 저장을 선택하면 정리한 계획만 Molip으로 전달돼요<br />서버 AI를 쓰면 입력한 목표를 Anthropic의 Claude로 보내 초안을 만들어요 입력한 원문은 서버에 저장하지 않아요</footer>
     </div>
   </main>;
 }

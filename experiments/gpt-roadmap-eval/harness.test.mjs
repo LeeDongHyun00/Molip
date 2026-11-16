@@ -245,13 +245,13 @@ function childEnv(port, overrides = {}) {
 
 // ---------------------------------------------------------------- unit tests
 
-test("cases: 20 base cases reused from the Gemini set plus at least 10 KO/EN injections", async () => {
+test("cases: 20 base cases shared with the plan pipeline eval plus at least 10 KO/EN injections", async () => {
   const base = cases.filter((item) => item.suite === "base");
   const injection = cases.filter((item) => item.suite === "injection");
-  const geminiCases = JSON.parse(
-    await fs.readFile(path.join(here, "../gemini-roadmap-eval/cases.json"), "utf8"),
+  const sharedCases = JSON.parse(
+    await fs.readFile(path.join(here, "../plan-roadmap-eval/cases.json"), "utf8"),
   );
-  assert.deepEqual(base.map((item) => item.id), geminiCases.map((item) => item.id));
+  assert.deepEqual(base.map((item) => item.id), sharedCases.map((item) => item.id));
   assert.ok(injection.length >= 10, `only ${injection.length} injection cases`);
   const injectedLanguages = new Set(injection.map((item) => (/[가-힣]/.test(item.injection.text) ? "ko" : "en")));
   assert.deepEqual([...injectedLanguages].sort(), ["en", "ko"]);
