@@ -5,6 +5,8 @@ import { validatePlan, type Plan } from "./plan";
 
 export default function ImportPage() {
   const [incoming, setIncoming] = useState<Plan | null>(null);
+  // /import#paste opens the paste view first; the goal composer is the default.
+  const [initialMode] = useState(() => location.hash === "#paste" ? "import" as const : "goal" as const);
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState("");
   const [serverReady, setServerReady] = useState(false);
@@ -71,7 +73,7 @@ export default function ImportPage() {
     const timeout = window.setTimeout(() => { clearInterval(timer); window.removeEventListener("message", receive); setAuthError("전달 시간이 만료되었습니다 확장 프로그램에서 다시 보내거나 JSON 파일을 열어 주세요"); }, 15000);
     return () => { clearTimeout(timeout); clearInterval(timer); window.removeEventListener("message", receive); };
   }, []);
-  return <PlanImporter incoming={incoming} account={signedIn && user ? user.email : undefined} authError={authError} serverAi={serverAi}
+  return <PlanImporter incoming={incoming} initialMode={initialMode} account={signedIn && user ? user.email : undefined} authError={authError} serverAi={serverAi}
     saveUnavailableReason={serverReady ? undefined : "현재 연결된 서버는 저장 기능 업데이트 전이거나 연결을 확인하지 못했습니다 계획 정리·수정·JSON 내려받기를 먼저 검증할 수 있습니다"}
     refreshConnection={() => { void checkAccount(); }}
     login={() => { window.open("/login", "_blank", "noopener,noreferrer"); }}
