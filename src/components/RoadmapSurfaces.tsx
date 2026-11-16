@@ -1811,7 +1811,9 @@ export function RoadmapView({
       kind: "link",
       id: "import",
       label: t("만든 계획 가져오기"),
-      href: "/import",
+      // The import page opens on the goal composer; #paste selects the
+      // paste view this entry promises.
+      href: "/import#paste",
     },
   ];
 

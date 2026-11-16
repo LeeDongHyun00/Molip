@@ -199,8 +199,16 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
     if (!ai || !status || locked) return;
     if (!status.consent.accepted) {
       if (!consentChecked) { setError("서버 AI로 만들려면 먼저 동의해 주세요"); return; }
-      try { setError(""); await ai.accept(); }
+      // Lock the composer while consent is saved. Otherwise an edit made
+      // during a slow save would be shown, while this call still generates
+      // (and spends quota on) the goal as it was when the button was pressed.
+      setError(""); setNotice("동의를 저장하고 있습니다"); setBusy(true); setBusyKind("server");
+      try { await ai.accept(); }
       catch (reason) { setError(reason instanceof Error ? reason.message : "동의를 저장하지 못했습니다"); return; }
+      // Released in the same update that generateOnServer locks again, so the
+      // composer never becomes editable in between; its early exits (a
+      // missing answer, an over-long goal) leave it unlocked.
+      finally { setBusy(false); setBusyKind(null); setNotice(""); }
     }
     await generateOnServer();
   }
