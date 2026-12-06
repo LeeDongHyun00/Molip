@@ -128,10 +128,11 @@ claude --model claude-fable-5-2 --effort max
 | 대상 | 거부 | 사용자 확인 |
 | --- | --- | --- |
 | 이 저장소의 모든 세션(`repo`) | Supabase 함수 배포·DB push·secrets 변경, Vercel 배포·승격·환경 변수, GitHub secret 변경, 운영 release workflow 실행, 운영 배포 승인, 저장소 삭제 | main push, force push, 원격 브랜치 삭제, PR 병합·승인, 다른 workflow 실행·취소, variable·environment·저장소 설정 변경, GraphQL mutation |
-| AI 운영팀(`ops`) | 위의 거부·확인 항목 전부, 허용 목록 밖의 GitHub 쓰기, `claude/*` 밖으로 push, 호스팅 서비스 관리 API, 보호 파일 수정, 다른 브랜치 checkout, 셸로 숨긴 명령, `ops-*` 밖의 에이전트 호출과 model·effort 변경, 허용 목록 밖의 도구 | — |
+| AI 운영팀·개발팀(`ops`) | 위의 거부·확인 항목 전부, 허용 목록 밖의 GitHub 쓰기, `claude/*` 밖으로 push, 호스팅 서비스 관리 API, 보호 파일 수정, 메인 checkout의 브랜치 이동·병합(linked worktree에서는 허용), 셸로 숨긴 명령, `ops-*`·`dev-*` 밖의 에이전트 호출과 model·effort 변경, 허용 목록 밖의 도구 | — |
 
-- `ops` profile은 `ops-*` 에이전트(hook 입력의 `agent_type`)와, `/ops-run` 실행
-  이후의 메인 스레드(skill hook)에 적용됩니다.
+- `ops` profile은 `ops-*`·`dev-*` 에이전트(hook 입력의 `agent_type`)와,
+  `/ops-run`이나 [`/dev-run`](AI_DEVELOPMENT.md) 실행 이후의 메인 스레드(skill
+  hook)에 적용됩니다.
 - 보호 파일은 `.claude/`, `.github/workflows/`, `.github/actions/`, `CODEOWNERS`,
   법률 문서(`src/legal.ts`, `src/LegalPage.tsx`, `src/locales/legal.ts`,
   `docs/DATA_RETENTION.md`), `.env*`, `.git/`입니다. 가드 자신과 이 설정도 AI가
