@@ -21,10 +21,11 @@
 
 매일 03:23(KST)에 `Database Backup` workflow가 다음 순서로 실행됩니다.
 
-1. 운영 DB의 role, schema, data를 `supabase db dump`로 받습니다.
+1. 운영 DB의 role, schema, data를 `supabase db dump`로 받고, pg_cron 작업 정의를
+   `cron-jobs.sql`로 함께 저장합니다.
 2. 세 파일과 manifest, 테이블별 행 수를 묶어 age 공개키로 암호화합니다.
 3. 암호화 파일만 workflow artifact로 올리고 7일 뒤 GitHub가 자동 삭제합니다.
-4. 빈 로컬 Supabase를 띄워 백업을 복원합니다(복원 연습).
+4. 빈 로컬 Supabase를 띄워 백업 중 `auth`, `public` 스키마를 복원합니다(복원 연습).
 5. 복원된 테이블별 행 수가 dump와 같은지 `scripts/backup/restore-check.mjs`로
    비교합니다.
 6. 성공·실패와 관계없이 runner의 평문 파일을 지웁니다.
@@ -95,15 +96,34 @@ gh run download <run-id> --repo <owner>/<repo> --dir backup
 # 2. 복호화와 압축 해제
 age --decrypt -i molip-backup.key -o backup.tar.gz backup/*/molip-backup-*.tar.gz.age
 mkdir restore && tar -xzf backup.tar.gz -C restore
-# 3. 새 Supabase 프로젝트(또는 로컬 DB)에 복원
+# 3. Molip 데이터가 있는 auth, public만 골라내기(다른 스키마에 행이 있으면 멈춤)
+node scripts/backup/restore-check.mjs filter restore/data.sql restore/data.app.sql auth,public
+# 4. 새 Supabase 프로젝트(또는 로컬 DB)에 복원
 psql --single-transaction --variable ON_ERROR_STOP=1 \
   --file restore/roles.sql \
   --file restore/schema.sql \
   --command 'SET session_replication_role = replica' \
-  --file restore/data.sql \
+  --file restore/data.app.sql \
   --dbname "<새 프로젝트의 session pooler 연결 문자열>"
-# 4. 행 수 확인
-node scripts/backup/restore-check.mjs verify restore/data.sql "<같은 연결 문자열>"
+# 5. 백업 시점의 pg_cron 정리 작업 다시 등록
+psql --variable ON_ERROR_STOP=1 --file restore/cron-jobs.sql --dbname "<같은 연결 문자열>"
+# 6. 행 수 확인
+node scripts/backup/restore-check.mjs verify restore/data.app.sql "<같은 연결 문자열>"
+```
+
+storage 같은 Supabase 관리 스키마는 서비스 전용 role이 소유해 `postgres`로 쓸 수
+없고, Molip은 그곳에 데이터를 두지 않으므로 복원에서 뺍니다. 제외한 스키마에
+행이 생기면 3번 단계와 매일의 복원 연습이 실패하므로, 그때는 백업 범위를 먼저
+넓힙니다.
+
+새 프로젝트에는 migration 이력이 없습니다. 새 프로젝트를 `supabase link`한 뒤
+`manifest.json`의 `migration_head`까지를 적용된 것으로 표시해야 다음 운영 배포가
+migration을 다시 실행하지 않습니다.
+
+```bash
+head="$(node -p 'require("./restore/manifest.json").migration_head')"
+supabase migration repair --status applied \
+  $(ls supabase/migrations | cut -d_ -f1 | awk -v h="$head" '$1 <= h')
 ```
 
 새 프로젝트로 옮길 때는 데이터 외에 Google Auth provider 설정, Edge Function

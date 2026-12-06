@@ -19,5 +19,11 @@ supabase db dump --db-url "$db_url" --data-only --use-copy -f "$out/data.sql"
 psql --no-psqlrc -At --dbname "$db_url" \
   -c 'select max(version) from supabase_migrations.schema_migrations' \
   > "$out/migration-head.txt"
+# pg_cron jobs live in the cron schema, which the dump leaves out. Keeping them
+# as re-runnable statements lets a restore schedule the same cleanup jobs.
+psql --no-psqlrc -At --dbname "$db_url" \
+  -c "select format('select cron.schedule(%L, %L, %L);', jobname, schedule, command)
+        from cron.job order by jobname" \
+  > "$out/cron-jobs.sql"
 
 wc -c "$out"/*.sql

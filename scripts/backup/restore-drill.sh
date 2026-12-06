@@ -23,6 +23,11 @@ cp -R supabase/functions "$drill/supabase/functions"
 supabase start --workdir "$drill" \
   --exclude edge-runtime,logflare,mailpit,postgres-meta,realtime,studio,supavisor,vector
 
+# Molip keeps its data in auth and public. Supabase-managed schemas such as
+# storage belong to service roles the postgres role cannot write, so they are
+# left out, and the filter fails if any of them ever holds rows.
+node scripts/backup/restore-check.mjs filter "$work/data.sql" "$work/data.app.sql" auth,public
+
 errors="$(mktemp)"
 if ! psql --no-psqlrc --quiet \
   --single-transaction \
@@ -30,7 +35,7 @@ if ! psql --no-psqlrc --quiet \
   --file "$work/roles.sql" \
   --file "$work/schema.sql" \
   --command 'SET session_replication_role = replica' \
-  --file "$work/data.sql" \
+  --file "$work/data.app.sql" \
   --dbname "$local_db" \
   > /dev/null 2> "$errors"
 then
@@ -44,4 +49,4 @@ then
 fi
 rm -f "$errors"
 
-node scripts/backup/restore-check.mjs verify "$work/data.sql" "$local_db"
+node scripts/backup/restore-check.mjs verify "$work/data.app.sql" "$local_db"

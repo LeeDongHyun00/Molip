@@ -9,6 +9,7 @@ import {
   buildCountQuery,
   compareCounts,
   countCopyRows,
+  filterDump,
   formatSummary,
   parseCountOutput,
   splitQualifiedName,
@@ -131,3 +132,63 @@ test("the verify command compares against the restored database through psql", a
     assert.match(bad.stdout, /Restore FAILED/);
   });
 });
+
+const mixedDump = [
+  "SET statement_timeout = 0;",
+  "COPY \"auth\".\"users\" (\"id\") FROM stdin;",
+  "11111111-1111-4111-8111-111111111111",
+  "\\.",
+  "COPY \"storage\".\"buckets_vectors\" (\"id\") FROM stdin;",
+  "\\.",
+  "COPY \"public\".\"tasks\" (\"id\") FROM stdin;",
+  "1",
+  "\\.",
+  "SELECT pg_catalog.setval('\"storage\".\"seq\"', 1, false);",
+  "SELECT pg_catalog.setval('\"public\".\"seq\"', 5, true);",
+];
+
+async function collect(lines) {
+  const out = [];
+  for await (const line of lines) out.push(line);
+  return out;
+}
+
+test("filterDump keeps auth and public and reports what it left out", async () => {
+  const skipped = new Map();
+  const kept = await collect(filterDump(mixedDump, new Set(["auth", "public"]), skipped));
+  assert.deepEqual(Object.fromEntries(await countCopyRows(kept)), {
+    "auth.users": 1,
+    "public.tasks": 1,
+  });
+  assert.ok(kept.includes("SET statement_timeout = 0;"));
+  assert.ok(kept.some((line) => line.includes("'\"public\".\"seq\"'")));
+  assert.ok(!kept.some((line) => line.includes("storage")));
+  assert.deepEqual(Object.fromEntries(skipped), { "storage.buckets_vectors": 0 });
+});
+
+test("the filter command refuses to drop rows outside the restored schemas", async () => {
+  await withTempDir(async (dir) => {
+    const run = async (lines) => {
+      const dataPath = join(dir, "data.sql");
+      const outPath = join(dir, "data.app.sql");
+      await writeFile(dataPath, `${lines.join("\n")}\n`);
+      const result = spawnSync(
+        process.execPath,
+        [script, "filter", dataPath, outPath, "auth,public"],
+        { encoding: "utf8" },
+      );
+      return { result, output: await readFile(outPath, "utf8") };
+    };
+
+    const empty = await run(mixedDump);
+    assert.equal(empty.result.status, 0, empty.result.stderr);
+    assert.doesNotMatch(empty.output, /storage/);
+
+    const withRows = mixedDump.slice();
+    withRows.splice(5, 0, "42");
+    const refused = await run(withRows);
+    assert.equal(refused.result.status, 1);
+    assert.match(refused.result.stderr, /storage\.buckets_vectors \(1\)/);
+  });
+});
+

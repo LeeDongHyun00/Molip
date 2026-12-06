@@ -4,6 +4,9 @@
 //
 //   node scripts/backup/restore-check.mjs counts <data.sql>
 //     Prints {"schema.table": rows} for every COPY block in the data dump.
+//   node scripts/backup/restore-check.mjs filter <data.sql> <out.sql> auth,public
+//     Writes the dump restricted to those schemas and fails if a left-out
+//     table holds rows.
 //   node scripts/backup/restore-check.mjs verify <data.sql> <database-url>
 //     Counts the same tables in the restored database and fails on a mismatch.
 //
@@ -11,7 +14,8 @@
 // or the job summary.
 
 import { spawnSync } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { once } from "node:events";
+import { createReadStream, createWriteStream } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
@@ -59,6 +63,41 @@ export async function countCopyRows(lines) {
     throw new Error(`COPY block for ${current} never ended; the dump is truncated.`);
   }
   return counts;
+}
+
+const SETVAL = /^SELECT pg_catalog\.setval\('("(?:[^"]|"")+"|[A-Za-z0-9_$]+)\./;
+
+/**
+ * Keeps only the COPY blocks and sequence positions of the given schemas.
+ * Supabase-managed schemas such as storage belong to service roles that the
+ * restoring postgres role cannot write, and Molip keeps no data there, so a
+ * restore carries auth and public only. Excluded tables are reported with
+ * their row counts so a caller can refuse to drop real data.
+ */
+export async function* filterDump(lines, schemas, skipped = new Map()) {
+  let skipping = null;
+  for await (const line of lines) {
+    if (skipping !== null) {
+      if (line === "\\.") skipping = null;
+      else skipped.set(skipping, skipped.get(skipping) + 1);
+      continue;
+    }
+    const copy = COPY_START.exec(line);
+    if (copy) {
+      const { schema, table } = splitQualifiedName(copy[1]);
+      if (!schemas.has(schema)) {
+        skipping = `${schema}.${table}`;
+        if (!skipped.has(skipping)) skipped.set(skipping, 0);
+        continue;
+      }
+    }
+    const setval = SETVAL.exec(line);
+    if (setval && !schemas.has(unquote(setval[1]))) continue;
+    yield line;
+  }
+  if (skipping !== null) {
+    throw new Error(`COPY block for ${skipping} never ended; the dump is truncated.`);
+  }
 }
 
 function quoteIdentifier(name) {
@@ -123,6 +162,28 @@ function readLines(path) {
 
 async function main(argv) {
   const [command, dataPath, databaseUrl] = argv;
+  if (command === "filter" && dataPath && argv[2] && argv[3]) {
+    const [, , outputPath, schemaList] = argv;
+    const schemas = new Set(schemaList.split(",").map((name) => name.trim()).filter(Boolean));
+    const skipped = new Map();
+    const output = createWriteStream(outputPath, { encoding: "utf8", mode: 0o600 });
+    for await (const line of filterDump(readLines(dataPath), schemas, skipped)) {
+      if (!output.write(`${line}\n`)) await once(output, "drain");
+    }
+    output.end();
+    await once(output, "finish");
+    const withRows = [...skipped].filter(([, rows]) => rows > 0);
+    console.log(`Restoring schemas ${[...schemas].join(", ")}; left out ${skipped.size} tables.`);
+    if (withRows.length > 0) {
+      console.error(
+        `::error::Rows exist outside the restored schemas: ${withRows
+          .map(([table, rows]) => `${table} (${rows})`)
+          .join(", ")}. Extend the backup scope in docs/OPERATIONS.md before relying on it.`,
+      );
+      return 1;
+    }
+    return 0;
+  }
   if (command === "counts" && dataPath) {
     const counts = await countCopyRows(readLines(dataPath));
     process.stdout.write(`${JSON.stringify(Object.fromEntries(counts), null, 2)}\n`);
@@ -155,7 +216,8 @@ async function main(argv) {
     return result.ok ? 0 : 1;
   }
   console.error(
-    "Usage: restore-check.mjs counts <data.sql> | verify <data.sql> <database-url>",
+    "Usage: restore-check.mjs counts <data.sql> | filter <data.sql> <out.sql> <schemas>"
+      + " | verify <data.sql> <database-url>",
   );
   return 2;
 }
