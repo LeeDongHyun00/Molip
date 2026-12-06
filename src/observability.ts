@@ -116,6 +116,31 @@ function stripQuery(value: string): string {
   return cut === -1 ? value : value.slice(0, cut);
 }
 
+const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g;
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const LONG_TOKEN_PATTERN = /[A-Za-z0-9_-]{32,}/g;
+const LONG_NUMBER_PATTERN = /\d{6,}/g;
+// Double quotes only: JSON values of a rejected payload use them, while V8
+// property names in messages ("reading 'title'") use single quotes and stay.
+const DOUBLE_QUOTED_PATTERN = /"(?:[^"\\]|\\.){1,200}"/g;
+
+/**
+ * Masks values that identify a person before a report leaves the browser. The
+ * privacy policy promises that error reports carry no emails or identifiers,
+ * and a rejected promise can carry a whole API payload in its message.
+ */
+export function redactSensitiveText(value: string): string {
+  return value
+    .replace(JWT_PATTERN, "[token]")
+    .replace(EMAIL_PATTERN, "[email]")
+    .replace(UUID_PATTERN, "[id]")
+    .replace(LONG_TOKEN_PATTERN, "[token]")
+    .replace(LONG_NUMBER_PATTERN, "[number]")
+    .replace(DOUBLE_QUOTED_PATTERN, "\"[value]\"");
+}
+
 export function parseSentryDsn(value: string | undefined): SentryDsn | null {
   const raw = value?.trim();
   if (!raw) return null;
@@ -191,7 +216,7 @@ export function sanitizeExtra(
     }
     if (isPrimitive(value)) {
       result[key] = typeof value === "string"
-        ? value.slice(0, MAX_EXTRA_STRING_LENGTH)
+        ? redactSensitiveText(value).slice(0, MAX_EXTRA_STRING_LENGTH)
         : value;
       continue;
     }
@@ -224,13 +249,16 @@ export function buildErrorReport(
     exception: {
       values: [{
         type: event.name || "Error",
-        value: event.message.slice(0, MAX_MESSAGE_LENGTH),
+        value: redactSensitiveText(event.message).slice(0, MAX_MESSAGE_LENGTH),
         ...(frames.length ? { stacktrace: { frames } } : {}),
       }],
     },
-    tags: { source: event.context.source, path: stripQuery(event.path) },
+    tags: {
+      source: event.context.source,
+      path: redactSensitiveText(stripQuery(event.path)),
+    },
     extra,
-    request: { url: stripQuery(currentUrl()) },
+    request: { url: redactSensitiveText(stripQuery(currentUrl())) },
   };
 }
 
