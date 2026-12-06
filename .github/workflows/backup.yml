@@ -1,0 +1,207 @@
+name: Database Backup
+
+# Daily encrypted backup of the production database, with a restore drill.
+#
+# The privacy policy discloses this job: GitHub Actions makes the dump,
+# restores it into a throwaway local database to prove it is usable, and keeps
+# only an age-encrypted copy as a workflow artifact for 7 days. The decryption
+# key never enters GitHub; the operator keeps it offline. Changing what is
+# dumped, where it is kept, or for how long requires updating the privacy
+# policy and docs/DATA_RETENTION.md first. Setup and restore steps live in
+# docs/OPERATIONS.md.
+
+on:
+  schedule:
+    # 03:23 KST. Runs scheduled off the hour are delayed least.
+    - cron: "23 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump, encrypt, upload, and restore drill
+    # Defense in depth next to the environment's own branch rule: only main may
+    # read the production database credentials.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Holds the BACKUP_DATABASE_URL secret and the BACKUP_AGE_RECIPIENT variable.
+    environment: backup
+    timeout-minutes: 45
+
+    steps:
+      - name: Check backup configuration
+        shell: bash
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          missing=()
+          [[ -n "$BACKUP_DATABASE_URL" ]] || missing+=("secret BACKUP_DATABASE_URL")
+          [[ -n "$BACKUP_AGE_RECIPIENT" ]] || missing+=("variable BACKUP_AGE_RECIPIENT")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::The backup environment is not configured. Missing: ${missing[*]}"
+            exit 1
+          fi
+          # An age X25519 public key: "age1" and 58 bech32 characters.
+          if [[ ! "$BACKUP_AGE_RECIPIENT" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+            echo "::error::BACKUP_AGE_RECIPIENT must be an age public key (age1...), never the private key."
+            exit 1
+          fi
+          # pg_dump needs a session connection; the transaction pooler (6543)
+          # cannot serve it. GitHub runners also lack IPv6, so the direct host
+          # works only with the IPv4 add-on.
+          if [[ ! "$BACKUP_DATABASE_URL" =~ ^postgres(ql)?://[^@]+@[^/:]+:5432/ ]]; then
+            echo "::error::BACKUP_DATABASE_URL must be a session connection string on port 5432."
+            exit 1
+          fi
+          if [[ ! "$BACKUP_DATABASE_URL" =~ @[^/:]*pooler\.supabase\.com: ]]; then
+            echo "::warning::BACKUP_DATABASE_URL is not the session pooler; it fails without IPv4 access."
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@b60b5899c73b63a2d2d651b1e90db8d4c9392f51 # v1.6.0
+        with:
+          version: 2.109.1
+
+      - name: Install age
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          age --version
+          psql --version
+
+      # The runner is an ephemeral single-tenant VM and GitHub masks the secret
+      # in logs, so the connection string may appear in this job's argv.
+      - name: Dump production roles, schema, and data
+        shell: bash
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          umask 077
+          work="$RUNNER_TEMP/molip-backup"
+          mkdir -p "$work"
+          supabase db dump --db-url "$BACKUP_DATABASE_URL" --role-only -f "$work/roles.sql"
+          supabase db dump --db-url "$BACKUP_DATABASE_URL" -f "$work/schema.sql"
+          supabase db dump --db-url "$BACKUP_DATABASE_URL" --data-only --use-copy \
+            -f "$work/data.sql"
+          head="$(psql --no-psqlrc -At --dbname "$BACKUP_DATABASE_URL" \
+            -c 'select max(version) from supabase_migrations.schema_migrations')"
+          echo "MIGRATION_HEAD=$head" >> "$GITHUB_ENV"
+          wc -c "$work"/*.sql
+
+      - name: Encrypt backup
+        id: encrypt
+        shell: bash
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          umask 077
+          work="$RUNNER_TEMP/molip-backup"
+          out="$RUNNER_TEMP/molip-backup-artifact"
+          mkdir -p "$out"
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          node scripts/backup/restore-check.mjs counts "$work/data.sql" \
+            > "$work/table-counts.json"
+          STAMP="$stamp" SUPABASE_CLI="$(supabase --version)" node -e '
+            const manifest = {
+              created_at: process.env.STAMP,
+              migration_head: process.env.MIGRATION_HEAD || null,
+              commit: process.env.GITHUB_SHA,
+              supabase_cli: process.env.SUPABASE_CLI,
+              files: ["roles.sql", "schema.sql", "data.sql", "table-counts.json"],
+              restore: "docs/OPERATIONS.md",
+            };
+            process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");
+          ' > "$work/manifest.json"
+          name="molip-backup-$stamp.tar.gz.age"
+          tar -C "$work" -czf - manifest.json table-counts.json roles.sql schema.sql data.sql \
+            | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$out/$name"
+          sha256="$(sha256sum "$out/$name" | cut -d' ' -f1)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "path=$out/$name" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Encrypted backup"
+            echo ""
+            echo "- File: \`$name\` ($(du -h "$out/$name" | cut -f1))"
+            echo "- SHA-256: \`$sha256\`"
+            echo "- Production migration head: \`${MIGRATION_HEAD:-unknown}\`"
+            echo "- Kept 7 days as a workflow artifact, then deleted by GitHub."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Uploaded before the drill, so a drill failure never costs a backup.
+      - name: Upload encrypted backup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.encrypt.outputs.name }}
+          path: ${{ steps.encrypt.outputs.path }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+      # An empty project directory: no migrations and no seed, like a new
+      # Supabase project that a disaster restore would target.
+      - name: Start an empty local Supabase for the restore drill
+        shell: bash
+        run: |
+          drill="$RUNNER_TEMP/restore-drill"
+          mkdir -p "$drill/supabase"
+          cp supabase/config.toml "$drill/supabase/config.toml"
+          : > "$drill/supabase/seed.sql"
+          supabase start --workdir "$drill" \
+            --exclude edge-runtime,logflare,mailpit,postgres-meta,realtime,studio,supavisor,vector
+
+      - name: Restore the backup into the empty database
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/molip-backup"
+          errors="$RUNNER_TEMP/restore-errors.log"
+          if ! psql --no-psqlrc --quiet \
+            --single-transaction \
+            --variable ON_ERROR_STOP=1 \
+            --file "$work/roles.sql" \
+            --file "$work/schema.sql" \
+            --command 'SET session_replication_role = replica' \
+            --file "$work/data.sql" \
+            --dbname "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            > /dev/null 2> "$errors"
+          then
+            # DETAIL lines quote row values, so only ERROR lines are shown, with
+            # quoted values masked.
+            echo "::error::The backup did not restore into an empty database."
+            grep -E 'ERROR:' "$errors" | head -5 \
+              | sed -E "s/\"[^\"]*\"/\"…\"/g; s/'[^']*'/'…'/g; s/\([^)]*\)=\([^)]*\)/(…)=(…)/g"
+            exit 1
+          fi
+
+      - name: Compare restored rows with the dump
+        run: >-
+          node scripts/backup/restore-check.mjs verify
+          "$RUNNER_TEMP/molip-backup/data.sql"
+          postgresql://postgres:postgres@127.0.0.1:54322/postgres
+
+      - name: Remove plaintext copies and stop local services
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/molip-backup" "$RUNNER_TEMP/molip-backup-artifact" \
+            "$RUNNER_TEMP/restore-errors.log"
+          if [[ -d "$RUNNER_TEMP/restore-drill" ]]; then
+            supabase stop --workdir "$RUNNER_TEMP/restore-drill" --no-backup || true
+          fi
