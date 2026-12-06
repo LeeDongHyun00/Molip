@@ -101,10 +101,13 @@ test("the implementer edits only inside its own worktree", async () => {
   assert.ok(!list(data.tools).includes("Agent"));
 });
 
-test("the orchestrator skill is owner-started, pinned to Fable at max effort and guarded", async () => {
+test("the orchestrator skill runs on the owner's request, pinned to Fable at max effort and guarded", async () => {
   const { data, body } = await definition(".claude/skills/ops-run/SKILL.md");
   assert.equal(data.name, "ops-run");
-  assert.equal(data["disable-model-invocation"], "true");
+  // Claude must be able to invoke it: a cloud session's first message cannot
+  // start with a slash, and only an invoked skill registers its guard hook.
+  assert.equal(data["disable-model-invocation"], undefined);
+  assert.match(data.description, /Use only when the owner explicitly asks/);
   assert.equal(data.model, "claude-fable-5-2");
   assert.equal(data.effort, "max");
   assertGuardHook(data.hooks, "ops-run");

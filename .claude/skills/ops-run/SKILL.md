@@ -1,8 +1,7 @@
 ---
 name: ops-run
-description: Run the Molip AI ops team (12 area auditors) and file one Korean GitHub issue, or turn owner-approved findings into draft pull requests. Started only by the owner.
+description: Run the Molip AI ops team (12 area auditors) and file one Korean GitHub issue, or turn owner-approved findings into draft pull requests. Use only when the owner explicitly asks for an AI ops run or types /ops-run; it starts many max-effort agents.
 argument-hint: "baseline | weekly | release | areas <CODE,...> | fix <issue#> <ID ...>"
-disable-model-invocation: true
 model: claude-fable-5-2
 effort: max
 hooks:
