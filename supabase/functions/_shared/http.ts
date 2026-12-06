@@ -1,3 +1,5 @@
+import { reportServerError } from "./error-reporting.ts";
+
 export interface RequestContext {
   requestId: string;
   origin: string | null;
@@ -217,6 +219,13 @@ export function errorResponse(
   );
 
   if (!(error instanceof ApiError) || apiError.status >= 500) {
+    const category = error instanceof ApiError
+      ? error.logCategory ?? error.name
+      : error instanceof Error
+      ? error.name
+      : "NonError";
+    const errorName = error instanceof Error ? error.name : "NonError";
+    const durationMs = requestDurationMs(context);
     // Message text is deliberately absent: it can quote database or user
     // content. Frames, method, path, and latency are enough to locate a bug.
     console.error(JSON.stringify({
@@ -225,15 +234,25 @@ export function errorResponse(
       path: context.path ?? "",
       status: apiError.status,
       code: apiError.code,
-      category: error instanceof ApiError
-        ? error.logCategory ?? error.name
-        : error instanceof Error
-        ? error.name
-        : "NonError",
-      error_name: error instanceof Error ? error.name : "NonError",
-      duration_ms: requestDurationMs(context),
+      category,
+      error_name: errorName,
+      duration_ms: durationMs,
       stack: error instanceof Error ? redactedStackFrames(error.stack) : [],
     }));
+    // The same fields go to Sentry when SENTRY_DSN is set. Only an ApiError's
+    // developer-written message is included, and it is redacted again there.
+    reportServerError({
+      requestId: context.requestId,
+      method: context.method ?? "UNKNOWN",
+      path: context.path ?? "",
+      status: apiError.status,
+      code: apiError.code,
+      category,
+      errorName,
+      message: error instanceof ApiError ? error.message : undefined,
+      stack: error instanceof Error ? error.stack : undefined,
+      durationMs,
+    });
   }
 
   return jsonResponse(

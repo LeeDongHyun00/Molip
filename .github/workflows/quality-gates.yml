@@ -88,9 +88,10 @@ jobs:
           supabase/functions/api/api_test.ts
           supabase/functions/api/mcp_test.ts
           supabase/functions/api/plan_generation_test.ts
+          supabase/functions/api/error_reporting_test.ts
 
       - name: Test
-        run: deno test --allow-env supabase/functions/api/api_test.ts supabase/functions/api/mcp_test.ts supabase/functions/api/plan_generation_test.ts
+        run: deno test --allow-env supabase/functions/api/api_test.ts supabase/functions/api/mcp_test.ts supabase/functions/api/plan_generation_test.ts supabase/functions/api/error_reporting_test.ts
 
   database:
     name: Database
@@ -148,6 +149,13 @@ jobs:
 
       - name: Run pgTAP tests
         run: supabase test db
+
+      # Keeps the operator metrics query valid as the schema changes.
+      - name: Run product metrics query against the migrated schema
+        run: >-
+          psql --no-psqlrc -v ON_ERROR_STOP=1 -At
+          --dbname postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          -f supabase/ops/product_metrics.sql
 
       - name: Run OAuth and Action concurrency tests
         env:

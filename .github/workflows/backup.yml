@@ -1,0 +1,265 @@
+name: Database Backup
+
+# Daily encrypted backup of the production database, with a restore drill.
+#
+# The privacy policy discloses this job: GitHub Actions makes the dump,
+# restores it into a throwaway local database to prove it is usable, and keeps
+# only an age-encrypted copy as a workflow artifact for 7 days. The decryption
+# key never enters GitHub; the operator keeps it offline. Changing what is
+# dumped, where it is kept, or for how long requires updating the privacy
+# policy and docs/DATA_RETENTION.md first. Setup and restore steps live in
+# docs/OPERATIONS.md.
+
+on:
+  schedule:
+    # 03:23 KST. Runs scheduled off the hour are delayed least.
+    - cron: "23 18 * * *"
+  workflow_dispatch:
+  # Pull requests run only the rehearsal job below, on synthetic data.
+  pull_request:
+    paths:
+      - .github/workflows/backup.yml
+      - scripts/backup/**
+      - supabase/config.toml
+      - supabase/fixtures/backup_rehearsal.sql
+      - supabase/migrations/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Production backups are opt-in: they start only once the repository
+  # variable BACKUP_ENABLED is "true", set on the day the privacy policy that
+  # discloses them takes effect. The main-only condition is defense in depth
+  # next to the environment's own branch rule.
+  backup:
+    name: Dump, encrypt, upload, and restore drill
+    if: github.ref == 'refs/heads/main' && vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    # Holds the BACKUP_DATABASE_URL secret and the BACKUP_AGE_RECIPIENT variable.
+    environment: backup
+    timeout-minutes: 45
+
+    steps:
+      - name: Check backup configuration
+        shell: bash
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          missing=()
+          [[ -n "$BACKUP_DATABASE_URL" ]] || missing+=("secret BACKUP_DATABASE_URL")
+          [[ -n "$BACKUP_AGE_RECIPIENT" ]] || missing+=("variable BACKUP_AGE_RECIPIENT")
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::The backup environment is not configured. Missing: ${missing[*]}"
+            exit 1
+          fi
+          # An age X25519 public key: "age1" and 58 bech32 characters.
+          if [[ ! "$BACKUP_AGE_RECIPIENT" =~ ^age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$ ]]; then
+            echo "::error::BACKUP_AGE_RECIPIENT must be an age public key (age1...), never the private key."
+            exit 1
+          fi
+          # A raw @, /, ?, # or % in the password splits the URL in the wrong
+          # place and surfaces later as an unrelated connection error, so the
+          # password is checked before anything else about the URL.
+          rest="${BACKUP_DATABASE_URL#*://}"
+          userinfo="${rest%@*}"
+          password="${userinfo#*:}"
+          forbidden='[][@/?#[:space:]"<>\\^`{|}]'
+          bad_percent='%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)'
+          if [[ "$userinfo" == "$rest" || "$password" == "$userinfo" || -z "$password" ]]; then
+            echo "::error::BACKUP_DATABASE_URL has no password."
+            exit 1
+          fi
+          if [[ "$password" == *YOUR-PASSWORD* ]]; then
+            echo "::error::Replace [YOUR-PASSWORD] in BACKUP_DATABASE_URL with the database password."
+            exit 1
+          fi
+          if [[ "$password" =~ $forbidden || "$password" =~ $bad_percent ]]; then
+            echo "::error::Percent-encode special characters in the BACKUP_DATABASE_URL password (for example @ as %40); see docs/OPERATIONS.md."
+            exit 1
+          fi
+          # pg_dump needs a session connection; the transaction pooler (6543)
+          # cannot serve it. GitHub runners also lack IPv6, so the direct host
+          # works only with the IPv4 add-on.
+          if [[ ! "$BACKUP_DATABASE_URL" =~ ^postgres(ql)?://[^@]+@[^/:]+:5432/ ]]; then
+            echo "::error::BACKUP_DATABASE_URL must be a session connection string on port 5432."
+            exit 1
+          fi
+          if [[ ! "$BACKUP_DATABASE_URL" =~ @[^/:]*pooler\.supabase\.com: ]]; then
+            echo "::warning::BACKUP_DATABASE_URL is not the session pooler; it fails without IPv4 access."
+          fi
+
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@b60b5899c73b63a2d2d651b1e90db8d4c9392f51 # v1.6.0
+        with:
+          version: 2.109.1
+
+      - name: Install age
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          age --version
+          psql --version
+
+      # The runner is an ephemeral single-tenant VM and GitHub masks the secret
+      # in logs, so the connection string may appear in this job's argv.
+      - name: Dump production roles, schema, and data
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: scripts/backup/dump.sh "$BACKUP_DATABASE_URL" "$RUNNER_TEMP/molip-backup"
+
+      - name: Encrypt backup
+        id: encrypt
+        shell: bash
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          out="$RUNNER_TEMP/molip-backup-artifact"
+          mkdir -p "$out"
+          name="molip-backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.age"
+          scripts/backup/encrypt.sh "$RUNNER_TEMP/molip-backup" "$BACKUP_AGE_RECIPIENT" "$out/$name"
+          sha256="$(sha256sum "$out/$name" | cut -d' ' -f1)"
+          head="$(cat "$RUNNER_TEMP/molip-backup/migration-head.txt")"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "path=$out/$name" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Encrypted backup"
+            echo ""
+            echo "- File: \`$name\` ($(du -h "$out/$name" | cut -f1))"
+            echo "- SHA-256: \`$sha256\`"
+            echo "- Production migration head: \`${head:-unknown}\`"
+            echo "- Kept 7 days as a workflow artifact, then deleted by GitHub."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Uploaded before the drill, so a drill failure never costs a backup.
+      - name: Upload encrypted backup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.encrypt.outputs.name }}
+          path: ${{ steps.encrypt.outputs.path }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Restore drill in an empty local Supabase
+        run: scripts/backup/restore-drill.sh "$RUNNER_TEMP/molip-backup"
+
+      - name: Remove plaintext copies and stop local services
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/molip-backup" "$RUNNER_TEMP/molip-backup-artifact"
+          if [[ -d "$RUNNER_TEMP/restore-drill" ]]; then
+            supabase stop --workdir "$RUNNER_TEMP/restore-drill" --no-backup || true
+          fi
+
+  # Keeps a switched-off backup visible in the Actions list instead of silent.
+  backups-off:
+    name: Production backups are off
+    if: github.event_name != 'pull_request' && vars.BACKUP_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report the switch
+        run: >-
+          echo "::warning::Production backups are off. Set the repository variable
+          BACKUP_ENABLED to true once the privacy policy that discloses them is in
+          effect; see docs/OPERATIONS.md."
+
+  # Runs the same dump, encryption, and restore scripts against a local
+  # database seeded with synthetic rows, so a pull request proves the backup
+  # path end to end without production data, secrets, or the backup
+  # environment. It also restores from the decrypted archive, which checks the
+  # encryption round trip that a real restore depends on.
+  rehearsal:
+    name: Rehearse backup and restore with synthetic data
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.23.4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@b60b5899c73b63a2d2d651b1e90db8d4c9392f51 # v1.6.0
+        with:
+          version: 2.109.1
+
+      - name: Install age
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          age --version
+          psql --version
+
+      - name: Start a source database with every migration
+        run: >-
+          supabase start
+          --exclude edge-runtime,logflare,mailpit,postgres-meta,realtime,studio,supavisor,vector
+
+      - name: Add synthetic rows
+        run: >-
+          psql --no-psqlrc --quiet -v ON_ERROR_STOP=1
+          --dbname postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          -f supabase/fixtures/backup_rehearsal.sql
+
+      - name: Dump the source database
+        run: >-
+          scripts/backup/dump.sh
+          postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          "$RUNNER_TEMP/molip-backup"
+
+      - name: Stop the source database
+        run: supabase stop --no-backup
+
+      - name: Encrypt, then decrypt with a throwaway key
+        shell: bash
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/rehearsal.key"
+          age-keygen -o "$key" 2> /dev/null
+          recipient="$(age-keygen -y "$key")"
+          scripts/backup/encrypt.sh "$RUNNER_TEMP/molip-backup" "$recipient" \
+            "$RUNNER_TEMP/rehearsal.tar.gz.age"
+          mkdir -p "$RUNNER_TEMP/restored"
+          age --decrypt -i "$key" "$RUNNER_TEMP/rehearsal.tar.gz.age" \
+            | tar -xzf - -C "$RUNNER_TEMP/restored"
+          test -s "$RUNNER_TEMP/restored/manifest.json"
+          cat "$RUNNER_TEMP/restored/table-counts.json"
+
+      - name: Restore drill from the decrypted archive
+        run: scripts/backup/restore-drill.sh "$RUNNER_TEMP/restored"
+
+      - name: Stop local services
+        if: always()
+        shell: bash
+        run: |
+          supabase stop --no-backup || true
+          if [[ -d "$RUNNER_TEMP/restore-drill" ]]; then
+            supabase stop --workdir "$RUNNER_TEMP/restore-drill" --no-backup || true
+          fi

@@ -97,7 +97,7 @@ test("reports keep only primitive context and never include query strings", asyn
             attempt: 2,
             taskId: "11111111-1111-4111-8111-111111111111",
             task: { title: "PRIVATE_TASK_TITLE" },
-            long: "x".repeat(500),
+            long: "word ".repeat(100),
             missing: null,
           },
         },
@@ -114,6 +114,7 @@ test("reports keep only primitive context and never include query strings", asyn
     assert.equal(report.extra.attempt, 2);
     assert.equal(report.extra.task, "[object]");
     assert.equal(report.extra.long.length, 200);
+    assert.equal(report.extra.taskId, "[id]");
     assert.equal(report.extra.missing, null);
     assert.equal(report.extra.component_stack.includes("TaskList"), true);
     assert.equal(JSON.stringify(report).includes("PRIVATE_TASK_TITLE"), false);
@@ -273,6 +274,43 @@ test("reportClientError hands every event to the configured sink", async () => {
     console.error = originalConsoleError;
     globalThis.window = originalWindow;
     globalThis.CustomEvent = originalCustomEvent;
+    await vite.close();
+  }
+});
+
+test("reports mask emails, identifiers, tokens, and JSON values in free text", async () => {
+  const { vite, buildErrorReport, redactSensitiveText } = await observabilityModule();
+  try {
+    const report = buildErrorReport(
+      clientErrorEvent({
+        message:
+          'Request failed for jane@example.com: {"title":"PRIVATE_TASK_TITLE"} '
+          + "task 11111111-1111-4111-8111-111111111111 "
+          + "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln phone 01012345678",
+        path: "/tasks/22222222-2222-4222-8222-222222222222",
+        context: { source: "api", extra: { detail: "owner jane@example.com" } },
+      }),
+      { environment: "production", eventId: "e".repeat(32) },
+    );
+    const serialized = JSON.stringify(report);
+    for (const secret of [
+      "jane@example.com",
+      "PRIVATE_TASK_TITLE",
+      "11111111-1111",
+      "22222222-2222",
+      "eyJhbGci",
+      "01012345678",
+    ]) {
+      assert.equal(serialized.includes(secret), false, `${secret} leaked`);
+    }
+    assert.equal(report.tags.path, "/tasks/[id]");
+    assert.equal(report.extra.detail, "owner [email]");
+    // V8 property names use single quotes and stay readable for debugging.
+    assert.equal(
+      redactSensitiveText("Cannot read properties of undefined (reading 'title')"),
+      "Cannot read properties of undefined (reading 'title')",
+    );
+  } finally {
     await vite.close();
   }
 });
