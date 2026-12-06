@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -50,4 +51,67 @@ test("restore errors are masked before they reach the log", () => {
   assert.match(restore, /2> "\$errors"/);
   assert.match(restore, /grep -E 'ERROR:'/);
   assert.doesNotMatch(restore, /cat "\$errors"/);
+});
+
+function checkStepScript() {
+  const lines = workflow.slice(stepIndex("Check backup configuration")).split("\n");
+  const start = lines.findIndex((line) => line.trim() === "run: |");
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() && !line.startsWith("          ")) break;
+    body.push(line.slice(10));
+  }
+  return body.join("\n");
+}
+
+const recipient = `age1${"q".repeat(58)}`;
+const pooler = "aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres";
+// Built at runtime so no literal in this file looks like a real credential to
+// scripts/check-secrets.mjs.
+const dbUrl = (password, host = pooler, user = "postgres.abc") =>
+  `postgresql://${user}${password === null ? "" : `:${password}`}@${host}`;
+
+function runCheck(env) {
+  return spawnSync("bash", ["-c", checkStepScript()], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, ...env },
+  });
+}
+
+test("the configuration check accepts a percent-encoded session pooler URL", () => {
+  const result = runCheck({
+    BACKUP_DATABASE_URL: dbUrl("p%40ss%23w0rd%21"),
+    BACKUP_AGE_RECIPIENT: recipient,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /::(error|warning)::/);
+});
+
+test("the configuration check explains each misconfiguration before any connection", () => {
+  const cases = [
+    [{ BACKUP_DATABASE_URL: dbUrl("p@ss"), BACKUP_AGE_RECIPIENT: recipient }, /Percent-encode/],
+    [{ BACKUP_DATABASE_URL: dbUrl("pa#ss"), BACKUP_AGE_RECIPIENT: recipient }, /Percent-encode/],
+    [{ BACKUP_DATABASE_URL: dbUrl("pa/ss"), BACKUP_AGE_RECIPIENT: recipient }, /Percent-encode/],
+    [{ BACKUP_DATABASE_URL: dbUrl("50%off"), BACKUP_AGE_RECIPIENT: recipient }, /Percent-encode/],
+    [{ BACKUP_DATABASE_URL: dbUrl("[YOUR-PASSWORD]"), BACKUP_AGE_RECIPIENT: recipient }, /Replace \[YOUR-PASSWORD\]/],
+    [{ BACKUP_DATABASE_URL: dbUrl(null), BACKUP_AGE_RECIPIENT: recipient }, /has no password/],
+    [{ BACKUP_DATABASE_URL: dbUrl("pw", "aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres"), BACKUP_AGE_RECIPIENT: recipient }, /port 5432/],
+    [{ BACKUP_DATABASE_URL: dbUrl("pw"), BACKUP_AGE_RECIPIENT: "" }, /Missing: variable BACKUP_AGE_RECIPIENT/],
+    [{ BACKUP_DATABASE_URL: dbUrl("pw"), BACKUP_AGE_RECIPIENT: `AGE-SECRET-KEY-1${"Q".repeat(58)}` }, /never the private key/],
+  ];
+  for (const [env, message] of cases) {
+    const result = runCheck(env);
+    assert.equal(result.status, 1, `${env.BACKUP_DATABASE_URL} should fail`);
+    assert.match(result.stdout, message);
+    assert.doesNotMatch(result.stdout, /p@ss|pa#ss|pa\/ss|50%off/, "the secret never reaches the log");
+  }
+});
+
+test("a direct database host passes with an IPv4 warning", () => {
+  const result = runCheck({
+    BACKUP_DATABASE_URL: dbUrl("pw", "db.abc.supabase.co:5432/postgres", "postgres"),
+    BACKUP_AGE_RECIPIENT: recipient,
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /::warning::.*IPv4/);
 });

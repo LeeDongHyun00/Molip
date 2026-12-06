@@ -53,6 +53,26 @@ jobs:
             echo "::error::BACKUP_AGE_RECIPIENT must be an age public key (age1...), never the private key."
             exit 1
           fi
+          # A raw @, /, ?, # or % in the password splits the URL in the wrong
+          # place and surfaces later as an unrelated connection error, so the
+          # password is checked before anything else about the URL.
+          rest="${BACKUP_DATABASE_URL#*://}"
+          userinfo="${rest%@*}"
+          password="${userinfo#*:}"
+          forbidden='[][@/?#[:space:]"<>\\^`{|}]'
+          bad_percent='%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)'
+          if [[ "$userinfo" == "$rest" || "$password" == "$userinfo" || -z "$password" ]]; then
+            echo "::error::BACKUP_DATABASE_URL has no password."
+            exit 1
+          fi
+          if [[ "$password" == *YOUR-PASSWORD* ]]; then
+            echo "::error::Replace [YOUR-PASSWORD] in BACKUP_DATABASE_URL with the database password."
+            exit 1
+          fi
+          if [[ "$password" =~ $forbidden || "$password" =~ $bad_percent ]]; then
+            echo "::error::Percent-encode special characters in the BACKUP_DATABASE_URL password (for example @ as %40); see docs/OPERATIONS.md."
+            exit 1
+          fi
           # pg_dump needs a session connection; the transaction pooler (6543)
           # cannot serve it. GitHub runners also lack IPv6, so the direct host
           # works only with the IPv4 add-on.

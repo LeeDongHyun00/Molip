@@ -57,6 +57,20 @@
 
    GitHub-hosted runner는 IPv6를 쓰지 못하므로 direct connection 대신 Session
    pooler를 씁니다. Transaction pooler(6543)는 `pg_dump`를 처리하지 못합니다.
+
+   비밀번호에 `@`, `#`, `/`, `?`, `%`, 공백 같은 특수문자가 있으면 연결 문자열에
+   넣기 전에 퍼센트 인코딩합니다. 아래 명령은 입력을 화면과 셸 기록에 남기지 않고
+   인코딩한 값만 출력합니다. 출력값으로 `[YOUR-PASSWORD]`를 바꿉니다. workflow는
+   인코딩하지 않은 비밀번호를 연결 전에 찾아 알려 줍니다.
+
+   ```bash
+   python3 -c 'import getpass, urllib.parse; print(urllib.parse.quote(getpass.getpass("DB password: "), safe=""))'
+   ```
+
+   DB 비밀번호를 재설정했다면 GitHub `production` environment의
+   `SUPABASE_DB_PASSWORD`도 새 비밀번호로 바꿉니다. 이 값은 인코딩하지 않은 원래
+   비밀번호입니다. 바꾸지 않으면 다음 운영 배포가 프로젝트 연결 단계에서 멈춥니다.
+   웹앱과 Edge Function은 DB 비밀번호를 쓰지 않아 영향이 없습니다.
 4. 이 workflow가 `main`에 병합된 뒤 Actions → Database Backup → Run workflow로
    한 번 실행해 summary의 "Restore verified"를 확인합니다.
 
@@ -89,6 +103,8 @@ node scripts/backup/restore-check.mjs verify restore/data.sql "<같은 연결 �
 | 증상 | 확인할 것 |
 | --- | --- |
 | `The backup environment is not configured` | `backup` environment의 secret과 variable 이름 |
+| `Percent-encode special characters` | 비밀번호의 특수문자를 위 명령으로 인코딩했는지 |
+| `Replace [YOUR-PASSWORD]` | 복사한 문자열의 자리표시자를 비밀번호로 바꿨는지 |
 | `BACKUP_DATABASE_URL must be a session connection string` | 포트 5432의 Session pooler 문자열인지 |
 | dump 단계 연결 실패 | DB 비밀번호 변경 여부, Supabase 프로젝트 일시정지 여부 |
 | `The backup did not restore into an empty database` | 출력된 `ERROR` 줄. 로컬 CLI와 운영의 Auth·Storage 버전 차이일 수 있으므로 같은 날 artifact로 수동 복원을 시험합니다 |
