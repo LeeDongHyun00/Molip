@@ -126,7 +126,7 @@ try {
     ${
       index < 2
         ? `insert into public.account_consents(user_id,terms_version,privacy_version,locale,age_confirmed_14_plus,terms_accepted,privacy_acknowledged)
-      values (${quote(user)},'2026-08-02','2026-08-02','en',true,true,true);`
+      values (${quote(user)},public._molip_current_legal_version(),public._molip_current_legal_version(),'en',true,true,true);`
         : ""
     }
     with g as (insert into public.oauth_action_grants(user_id,client_id) values (${
