@@ -163,6 +163,31 @@ test("ops agents write only issues, comments, labels and draft pull requests", (
   ]);
 });
 
+test("request bodies the guard cannot read count as unknown, not as absent", () => {
+  const body = "/nonexistent/molip-guard/body.md";
+  check([
+    // An unreadable body file hides only the body; draft is still explicit.
+    [`gh api repos/o/r/pulls -f title=t -f head=claude/x -f base=main -F body=@${body} -F draft=true`, "allow", "allow"],
+    ["gh api -X PATCH repos/o/r/issues/7 -F body=@/nonexistent/b.md", "allow", "allow"],
+    // An unreadable --input could carry any key.
+    ["gh api repos/o/r/pulls --input /nonexistent/pr.json", "allow", "deny"],
+    ["gh api -X PATCH repos/o/r/issues/7 --input /nonexistent/patch.json", "allow", "deny"],
+    ["gh api repos/o/r/pulls/3/reviews --input /nonexistent/review.json", "ask", "deny"],
+    ["gh api repos/o/r/pulls/3/reviews -f body=looks-good", "allow", "deny"],
+    ["gh api -X PUT repos/o/r/contents/a.md --input /nonexistent/c.json", "ask", "deny"],
+  ]);
+  const previous = process.env.MOLIP_GUARD_TEST_DIR;
+  process.env.MOLIP_GUARD_TEST_DIR = ".claude";
+  try {
+    // Environment variables in paths resolve the way the shell would resolve them.
+    assert.deepEqual(decisions("echo x > $MOLIP_GUARD_TEST_DIR/settings.json"), ["allow", "deny"]);
+    assert.deepEqual(decisions("echo x > ${MOLIP_GUARD_TEST_DIR}/../notes.txt"), ["allow", "allow"]);
+  } finally {
+    if (previous === undefined) delete process.env.MOLIP_GUARD_TEST_DIR;
+    else process.env.MOLIP_GUARD_TEST_DIR = previous;
+  }
+});
+
 test("hosted Supabase and Vercel changes are the owner's", () => {
   check([
     ["supabase functions deploy api", "deny", "deny"],

@@ -468,9 +468,12 @@ const HOSTED_HOSTS = [
 const HOSTED_HOST_TEXT = /api\.github\.com|uploads\.github\.com|api\.vercel\.com|api\.supabase\.com|\.supabase\.co|sentry\.io|api\.anthropic\.com/;
 const PROTECTED_TEXT = /\.claude\/|\.github\/workflows|CODEOWNERS|src\/legal\.ts|LegalPage\.tsx|locales\/legal\.ts|DATA_RETENTION\.md/;
 
+// Variables set earlier in the same command win; otherwise the hook's own
+// environment, which Claude Code passes through (TMPDIR, HOME, ...).
 function expandVariables(text, vars) {
   return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, a, b) => {
-    const value = vars.get(a ?? b);
+    const name = a ?? b;
+    const value = vars.has(name) ? vars.get(name) : process.env[name];
     return value === undefined ? match : value;
   });
 }
@@ -1210,13 +1213,18 @@ function parseHttpClient(name, args) {
 // ---------------------------------------------------------------------------
 // gh api
 
-/** Method, endpoint and body fields of a `gh api` call. */
+/**
+ * Method, endpoint and body fields of a `gh api` call. `value(key)` is
+ * undefined when the request certainly lacks the key, and contains DYNAMIC
+ * when the guard cannot read it (a file it cannot open, or an unreadable
+ * `--input` body that might hold any key).
+ */
 export function parseGhApi(args, { stdin = "", readFile = () => null } = {}) {
   let endpoint = null;
   let method = null;
   const fields = new Map();
   let body = null;
-  let bodyKnown = true;
+  let inputUnknown = false;
   let hasParams = false;
   const valueFlags = new Set(["-H", "--header", "-q", "--jq", "-t", "--template", "--cache", "--hostname", "-p", "--preview"]);
   const addField = (pair, typed) => {
@@ -1226,8 +1234,7 @@ export function parseGhApi(args, { stdin = "", readFile = () => null } = {}) {
     const key = pair.slice(0, eq);
     let value = pair.slice(eq + 1);
     if (typed && value.startsWith("@")) {
-      const file = value === "@-" ? stdin : readFile(value.slice(1));
-      if (file === null) bodyKnown = false;
+      const file = value === "@-" ? (stdin || null) : readFile(value.slice(1));
       value = file ?? DYNAMIC;
     }
     fields.set(key, value);
@@ -1253,15 +1260,12 @@ export function parseGhApi(args, { stdin = "", readFile = () => null } = {}) {
       if (arg === "--input") i += 1;
       hasParams = true;
       const text = path === "-" ? (stdin || null) : readFile(path ?? "");
-      if (text === null) {
-        bodyKnown = false;
-      } else {
-        try {
-          body = JSON.parse(text);
-        } catch {
-          bodyKnown = false;
-        }
+      try {
+        body = text === null ? null : JSON.parse(text);
+      } catch {
+        body = null;
       }
+      if (body === null || typeof body !== "object") inputUnknown = true;
     } else if (valueFlags.has(arg)) {
       i += 1;
     } else if (!arg.startsWith("-") && endpoint === null) {
@@ -1276,15 +1280,12 @@ export function parseGhApi(args, { stdin = "", readFile = () => null } = {}) {
   const value = (key) => {
     if (fields.has(key)) return fields.get(key);
     if (body && typeof body === "object" && key in body) return body[key];
-    return undefined;
+    return inputUnknown ? DYNAMIC : undefined;
   };
-  return {
-    endpoint: normalized,
-    method: method ?? (hasParams ? "POST" : "GET"),
-    value,
-    bodyKnown: bodyKnown && !(fields.size > 0 && [...fields.values()].some((v) => typeof v === "string" && v.includes(DYNAMIC))),
-  };
+  return { endpoint: normalized, method: method ?? (hasParams ? "POST" : "GET"), value };
 }
+
+const unknown = (value) => typeof value === "string" && value.includes(DYNAMIC);
 
 const REPO = "repos/[^/]+/[^/]+";
 const re = (pattern) => new RegExp(`^${pattern}$`);
@@ -1295,7 +1296,7 @@ const GH_API_RULES = [
   { id: "github.merge", re: re(`${REPO}/merges`), methods: ["POST"], repo: "ask", reason: "Merging branches is the owner's decision." },
   {
     id: "github.approve", re: re(`${REPO}/pulls/[^/]+/reviews(/[^/]+/events)?`), methods: ["POST"], repo: "ask",
-    when: (r) => !r.bodyKnown || String(r.value("event") ?? "").toUpperCase() === "APPROVE",
+    when: (r) => unknown(r.value("event")) || String(r.value("event") ?? "").toUpperCase() === "APPROVE",
     reason: "Approving a pull request is the owner's decision.",
   },
   { id: "github.secrets", re: /(^|\/)(actions|dependabot|codespaces|agents)\/secrets(\/|$)|\/environments\/[^/]+\/secrets(\/|$)/, methods: [...WRITE_METHODS], repo: "deny", reason: `Secrets are set by the owner in GitHub settings. ${OWNER_STEP}` },
@@ -1314,29 +1315,36 @@ const GH_API_RULES = [
   { id: "github.ref-main", re: re(`${REPO}/git/refs/heads/(main|master)`), methods: ["PATCH"], repo: "ask", reason: "Changes reach main only through a reviewed pull request." },
   {
     id: "github.contents-main", re: re(`${REPO}/contents/.+`), methods: ["PUT", "DELETE"], repo: "ask",
-    when: (r) => { const branch = r.value("branch"); return !branch || PROTECTED_BRANCHES.has(String(branch)); },
+    when: (r) => {
+      const branch = r.value("branch");
+      return !branch || unknown(branch) || PROTECTED_BRANCHES.has(String(branch));
+    },
     reason: "Committing through the contents API without a branch writes to main.",
   },
   { id: "github.release", re: re(`${REPO}/releases(/.*)?`), methods: [...WRITE_METHODS], repo: "ask", reason: "Releases are published by the owner." },
   { id: "github.status", re: re(`${REPO}/statuses/[^/]+`), methods: ["POST"], repo: "ask", reason: "Commit statuses decide whether checks look green." },
   {
     id: "github.graphql-mutation", re: /^graphql$/, methods: ["POST"], repo: "ask",
-    when: (r) => !r.bodyKnown || /\bmutation\b/.test(String(r.value("query") ?? "mutation")),
+    when: (r) => isMutation(r.value("query")),
     reason: "GraphQL mutations can change anything the token reaches.",
   },
 ];
+
+function isMutation(query) {
+  return query === undefined || unknown(query) || /\bmutation\b/.test(String(query));
+}
 
 // Writes the ops profile allows; every other write is denied.
 const GH_API_OPS_WRITES = [
   { re: re(`${REPO}/issues`), methods: ["POST"] },
   { re: re(`${REPO}/issues/\\d+/comments`), methods: ["POST"] },
   { re: re(`${REPO}/issues/comments/\\d+`), methods: ["PATCH"] },
-  { re: re(`${REPO}/issues/\\d+`), methods: ["PATCH"], when: (r) => r.bodyKnown && r.value("state") === undefined && r.value("state_reason") === undefined },
+  { re: re(`${REPO}/issues/\\d+`), methods: ["PATCH"], when: (r) => r.value("state") === undefined && r.value("state_reason") === undefined },
   { re: re(`${REPO}/issues/\\d+/labels`), methods: ["POST"] },
   { re: re(`${REPO}/labels`), methods: ["POST"] },
-  { re: re(`${REPO}/pulls`), methods: ["POST"], when: (r) => r.bodyKnown && String(r.value("draft")) === "true" },
-  { re: re(`${REPO}/pulls/\\d+`), methods: ["PATCH"], when: (r) => r.bodyKnown && r.value("state") === undefined && r.value("base") === undefined },
-  { re: /^graphql$/, methods: ["POST"], when: (r) => r.bodyKnown && !/\bmutation\b/.test(String(r.value("query") ?? "mutation")) },
+  { re: re(`${REPO}/pulls`), methods: ["POST"], when: (r) => String(r.value("draft")) === "true" },
+  { re: re(`${REPO}/pulls/\\d+`), methods: ["PATCH"], when: (r) => r.value("state") === undefined && r.value("base") === undefined },
+  { re: /^graphql$/, methods: ["POST"], when: (r) => !isMutation(r.value("query")) },
 ];
 
 export function ghApiHits(request) {
