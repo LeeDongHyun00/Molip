@@ -163,6 +163,9 @@ jobs:
           drill="$RUNNER_TEMP/restore-drill"
           mkdir -p "$drill/supabase"
           cp supabase/config.toml "$drill/supabase/config.toml"
+          # [functions.api] in the config expects its directory even though
+          # edge-runtime is excluded below; it holds code only, no data.
+          cp -R supabase/functions "$drill/supabase/functions"
           : > "$drill/supabase/seed.sql"
           supabase start --workdir "$drill" \
             --exclude edge-runtime,logflare,mailpit,postgres-meta,realtime,studio,supavisor,vector
