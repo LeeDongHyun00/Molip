@@ -2,6 +2,8 @@
 -- Every value is made up; this file never holds production data. The notes
 -- carry tabs, newlines, backslashes, quotes, Korean text, and an emoji so the
 -- dump, the encryption round trip, and the restore must keep them intact.
+-- Columns a row does not care about take DEFAULT: notes, estimate_minutes and
+-- priority are NOT NULL with defaults.
 
 insert into auth.users(id, email, raw_user_meta_data)
 values
@@ -71,9 +73,9 @@ values
         '11111111-1111-4111-8111-111111111111',
         null,
         'Rehearsal completed task',
-        null,
-        null,
-        null,
+        default,
+        default,
+        default,
         clock_timestamp() - interval '1 hour'
     ),
     (
@@ -82,8 +84,8 @@ values
         null,
         'Bob''s rehearsal task',
         E'\\. looks like the end of a COPY block but is data',
-        null,
-        null,
+        default,
+        default,
         null
     );
 
