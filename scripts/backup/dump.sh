@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Dumps roles, schema, and data the way Supabase documents for moving a
+# project, plus the migration head the dump was taken at.
+#
+#   scripts/backup/dump.sh <database-url> <output-dir>
+#
+# The production run and the pull request rehearsal both call this, so the
+# rehearsal exercises the same commands that back up production.
+set -euo pipefail
+
+db_url="$1"
+out="$2"
+umask 077
+mkdir -p "$out"
+
+supabase db dump --db-url "$db_url" --role-only -f "$out/roles.sql"
+supabase db dump --db-url "$db_url" -f "$out/schema.sql"
+supabase db dump --db-url "$db_url" --data-only --use-copy -f "$out/data.sql"
+psql --no-psqlrc -At --dbname "$db_url" \
+  -c 'select max(version) from supabase_migrations.schema_migrations' \
+  > "$out/migration-head.txt"
+
+wc -c "$out"/*.sql

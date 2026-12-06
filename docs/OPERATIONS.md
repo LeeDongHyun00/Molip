@@ -29,6 +29,16 @@
    비교합니다.
 6. 성공·실패와 관계없이 runner의 평문 파일을 지웁니다.
 
+운영 백업은 저장소 variable `BACKUP_ENABLED`가 `true`일 때만 돌고, 꺼져 있으면
+"Production backups are off" 경고만 남깁니다. 개정 처리방침이 시행되기 전에
+운영 데이터를 백업하지 않기 위한 스위치입니다.
+
+PR에서 workflow, `scripts/backup/`, migration, `supabase/config.toml`이 바뀌면
+리허설 job이 같은 스크립트(`dump.sh`, `encrypt.sh`, `restore-drill.sh`)로
+`supabase/fixtures/backup_rehearsal.sql`의 합성 데이터를 덤프하고, 임시 키로
+암호화·복호화한 뒤 빈 DB에 복원해 행 수를 비교합니다. 리허설은 운영 비밀값과
+`backup` environment를 쓰지 않습니다.
+
 암호화 파일을 먼저 올리고 복원 연습을 하므로, 복원 연습이 실패해도 그날의
 백업은 남습니다. 로그와 job summary에는 테이블 이름과 행 수만 나옵니다. 복원
 오류는 `ERROR` 줄만, 따옴표 안의 값을 가린 채로 출력합니다.
@@ -71,8 +81,11 @@
    `SUPABASE_DB_PASSWORD`도 새 비밀번호로 바꿉니다. 이 값은 인코딩하지 않은 원래
    비밀번호입니다. 바꾸지 않으면 다음 운영 배포가 프로젝트 연결 단계에서 멈춥니다.
    웹앱과 Edge Function은 DB 비밀번호를 쓰지 않아 영향이 없습니다.
-4. 이 workflow가 `main`에 병합된 뒤 Actions → Database Backup → Run workflow로
-   한 번 실행해 summary의 "Restore verified"를 확인합니다.
+4. 개정 처리방침이 시행되는 날, 저장소 Settings → Secrets and variables →
+   Actions → Variables에 `BACKUP_ENABLED`=`true`를 추가합니다. environment가 아닌
+   저장소 variable이어야 job 실행 조건에서 읽힙니다.
+5. Actions → Database Backup → Run workflow로 첫 백업을 실행해 summary의
+   "Restore verified"를 확인합니다. 이후에는 매일 예약 실행됩니다.
 
 ### 백업 받기와 복원하기
 
@@ -102,6 +115,7 @@ node scripts/backup/restore-check.mjs verify restore/data.sql "<같은 연결 �
 
 | 증상 | 확인할 것 |
 | --- | --- |
+| `Production backups are off` 경고 | 저장소 variable `BACKUP_ENABLED`가 `true`인지. 처리방침 시행 전이면 정상입니다 |
 | `The backup environment is not configured` | `backup` environment의 secret과 variable 이름 |
 | `Percent-encode special characters` | 비밀번호의 특수문자를 위 명령으로 인코딩했는지 |
 | `Replace [YOUR-PASSWORD]` | 복사한 문자열의 자리표시자를 비밀번호로 바꿨는지 |

@@ -194,7 +194,9 @@ required로 지정합니다.
 [운영 문서](docs/OPERATIONS.md)에 정리합니다.
 
 - 백업: `backup.yml`이 매일 DB를 dump해 age로 암호화한 파일만 7일 보관하고, 빈
-  로컬 Supabase에 복원해 테이블별 행 수를 비교합니다.
+  로컬 Supabase에 복원해 테이블별 행 수를 비교합니다. 운영 백업은 저장소
+  variable `BACKUP_ENABLED`로 켜며, PR에서는 같은 스크립트로 합성 데이터를
+  백업·복원하는 리허설이 돕니다.
 - 오류 모니터링: 브라우저와 Edge Function이 SDK 없이 Sentry envelope를 보냅니다.
   DSN이 없으면 꺼져 있고, 메시지의 이메일·식별자는 가린 뒤 보냅니다.
 - 가동 감시: 외부 uptime 서비스가 웹과 `/health`를 5분마다 확인합니다.
