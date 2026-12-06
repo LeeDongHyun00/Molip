@@ -81,12 +81,18 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
 │   ├── quality-gates.yml        Web·Edge·DB 재사용 검사
 │   ├── backup.yml               매일 암호화 DB 백업과 복원 연습
 │   └── supabase.yml             production backend release와 Vercel handoff
+├── .claude/
+│   ├── agents/                  AI 운영팀 영역 감사관 12개와 구현자
+│   ├── skills/                  /ops-run 오케스트레이터와 공통 운영 규칙
+│   ├── hooks/ops-guard.mjs      운영 경계 가드(PreToolUse hook)
+│   └── settings.json            가드 등록과 운영자 전용 명령 차단
 ├── apple/                       별도 Apple 프로토타입
 └── docs/
     ├── SUPABASE.md              Supabase 설정과 사용자 작업
     ├── DEPLOYMENT.md            전체 배포·검증 체크리스트
     ├── DATA_RETENTION.md        데이터별 보유·파기 기준과 운영 확인 항목
     ├── OPERATIONS.md            백업·오류 모니터링·가동 감시·지표 운영
+    ├── AI_OPERATIONS.md         AI 운영팀 구성·실행·안전장치
     ├── DESIGN_REFERENCES.md     레퍼런스 조사와 채택·배제 결정
     └── STATE_SYNC.md            Task 상태·자동 저장·충돌 계약
 ```
@@ -202,6 +208,13 @@ required로 지정합니다.
 - 가동 감시: 외부 uptime 서비스가 웹과 `/health`를 5분마다 확인합니다.
 - 지표: `supabase/ops/product_metrics.sql`이 활성 사용자, 집중 시간, 계획 생성
   토큰 같은 집계 수치만 반환합니다.
+
+## AI 운영팀
+
+운영 12개 영역을 AI 에이전트가 점검하고 결과를 GitHub 이슈 하나로 정리합니다.
+Claude Code에서 `/ops-run baseline`으로 시작하며, AI는 분석과 초안 PR까지만 맡고
+병합·배포는 운영자가 합니다. 가드 hook이 배포, 병합, 비밀값 변경, main push를
+막습니다. 구성과 안전장치는 [AI 운영 문서](docs/AI_OPERATIONS.md)에 정리합니다.
 
 ## Supabase 운영 배포
 
