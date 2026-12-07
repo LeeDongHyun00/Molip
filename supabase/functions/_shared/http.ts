@@ -201,7 +201,8 @@ export function emptyResponse(
 export function optionsResponse(context: RequestContext): Response {
   requireAllowedOrigin(context);
   return emptyResponse(context, 204, {
-    "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    // PUT is only PUT /push/subscriptions, an upsert by endpoint.
+    "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers":
       "authorization, content-type, idempotency-key, apikey, x-client-info, mcp-protocol-version",
     "access-control-max-age": "600",
