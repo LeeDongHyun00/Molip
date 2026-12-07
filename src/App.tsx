@@ -75,6 +75,17 @@ import {
 } from "./reportCache.js";
 import { reportClientError } from "./observability";
 import {
+  DARK_FEATURE_FLAGS,
+  FeatureFlagsContext,
+  featureFlagsFromCapabilities,
+  type FeatureFlags,
+} from "./featureFlags";
+import {
+  clearPushOnThisDevice,
+  pushOnSignOut,
+  syncPushOnStart,
+} from "./push";
+import {
   createBusyOperationRegistry,
   type BusyOperationRegistry,
 } from "./operationState";
@@ -445,6 +456,10 @@ export default function App() {
     ),
   );
   const [user, setUser] = useState<User | null>(null);
+  // Null until /health has been read for a signed-in workspace. Consumers see
+  // the dark defaults until then, and the start-up push sync waits for it.
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlags | null>(null);
+  const pushStartSyncedOwnerRef = useRef<string | null>(null);
   // Inside the workspace TimerRuntime names the tab after the view. This
   // parent effect runs after the child's, so writing the default title there
   // too would replace the view title on every language change.
@@ -2544,6 +2559,10 @@ export default function App() {
 
   async function logout() {
     await perform(async () => {
+      const signingOutOwnerId = focusOwnerRef.current;
+      // Before the session is cleared: the server delete still needs it.
+      // pushOnSignOut never throws and waits for the server at most 3 s.
+      if (signingOutOwnerId) await pushOnSignOut(signingOutOwnerId);
       const result = await runForCurrentAccount((ownerId) =>
         api.logout({ expectedOwnerId: ownerId })
       );
@@ -3322,6 +3341,61 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, [loadDashboard, resetAccountState, showRetryableError]);
+
+  const signedInOwnerId = session === "authenticated"
+    && user
+    && !user.consent_required
+    ? user.id
+    : null;
+
+  // Dark-launched features follow /health. The bootstrap already warmed the
+  // capability cache, so this read normally shares that request.
+  useEffect(() => {
+    if (!signedInOwnerId) return;
+    let active = true;
+    api.cachedCapabilities().then(
+      (capabilities) => {
+        if (!active) return;
+        const next = featureFlagsFromCapabilities(capabilities);
+        setFeatureFlags((current) =>
+          current
+            && current.pushReminders === next.pushReminders
+            && current.planGeneration === next.planGeneration
+            ? current
+            : next
+        );
+      },
+      () => {
+        // Unknown stays dark, and the start-up sync waits for a reading.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [signedInOwnerId]);
+
+  // Once per owner and page load: send this device's subscription again, or
+  // remove a worker the server no longer backs.
+  useEffect(() => {
+    if (!signedInOwnerId || !featureFlags) return;
+    if (pushStartSyncedOwnerRef.current === signedInOwnerId) return;
+    pushStartSyncedOwnerRef.current = signedInOwnerId;
+    void syncPushOnStart(signedInOwnerId, featureFlags.pushReminders)
+      .catch(() => {
+        // The next start or the Settings switch tries again.
+      });
+  }, [featureFlags, signedInOwnerId]);
+
+  // Nobody is signed in, after a sign-out elsewhere, an expired session or a
+  // deleted account: no reminder of the last account may keep arriving here.
+  // Local only; without a worker this reads the registrations and stops.
+  useEffect(() => {
+    if (session !== "anonymous") return;
+    pushStartSyncedOwnerRef.current = null;
+    void clearPushOnThisDevice().catch(() => {});
+  }, [session]);
+
+  const featureFlagValue = featureFlags ?? DARK_FEATURE_FLAGS;
 
   // A legal version published while the app is open makes every data route
   // answer 403 consent_required. Route the signed-in owner to the consent gate
@@ -4503,6 +4577,7 @@ export default function App() {
       : null;
     const focusDockTask = focusSelectedTask ?? focusTasks[0] ?? null;
     return (
+      <FeatureFlagsContext value={featureFlagValue}>
       <div
         className={[
           "focus-route-shell",
@@ -4582,6 +4657,7 @@ export default function App() {
           onRetry={() => void retryLastRead()}
         />
       </div>
+      </FeatureFlagsContext>
     );
   }
 
@@ -4591,6 +4667,7 @@ export default function App() {
     && Boolean(timer);
 
   return (
+    <FeatureFlagsContext value={featureFlagValue}>
     <div
       className={[
         "molip-app",
@@ -5120,5 +5197,6 @@ export default function App() {
         />
       </div>
     </div>
+    </FeatureFlagsContext>
   );
 }
