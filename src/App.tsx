@@ -162,6 +162,7 @@ import {
   type AnonymousSurface,
 } from "./publicEntryRoute";
 import { dateTimeFormat } from "./intlCache.js";
+import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
 const IntroScreen = lazy(() =>
@@ -336,44 +337,6 @@ function apiFilters(filters: Filters): TaskFilters {
     due_after: filters.dueFrom || undefined,
     due_before: filters.dueTo || undefined,
   };
-}
-
-function dateTimeDateInTimeZone(
-  value: string | null,
-  timezone: string,
-): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = dateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((item) => item.type === type)?.value;
-  const year = part("year");
-  const month = part("month");
-  const day = part("day");
-  return year && month && day ? `${year}-${month}-${day}` : null;
-}
-
-function taskBelongsToDay(
-  task: Task,
-  date: string,
-  timezone: string,
-): boolean {
-  return task.scheduled_date === date
-    || (
-      task.end_day_offset === 1
-      && task.scheduled_date !== null
-      && addIsoDate(task.scheduled_date, 1) === date
-    )
-    || (
-      !task.scheduled_date
-      && dateTimeDateInTimeZone(task.due_at, timezone) === date
-  );
 }
 
 function taskMatchesFilters(
