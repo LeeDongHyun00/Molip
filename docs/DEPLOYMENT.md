@@ -399,13 +399,17 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
 - post-promotion smoke가 실패해도 이전 Vercel/Edge로 되돌리지 않습니다. 먼저 www
   alias가 handoff의 exact deployment를 가리키는지 확인하고, 같은 current deployment
   재승격 또는 새 forward-fix를 거친 뒤 smoke phase를 같은 값으로 다시 실행합니다.
-- 운영 플랜에는 자동 백업과 PITR이 없습니다. 대신 release job이 migration 직전
-  schema·role snapshot(`schema-before-<commit>` artifact, 30일 보관)을 남기므로,
-  함수·정책·권한이 깨진 경우 그 파일로 복구 SQL을 만들 수 있습니다. 이 snapshot은
-  행 데이터를 포함하지 않습니다.
-- 기존 행을 바꾸거나 지우는 migration을 배포하기 전에는 운영자가 직접 데이터
-  export를 뜨고 복원까지 시험합니다. artifact에는 개인정보를 올리지 않으므로
-  데이터 dump는 운영자 관리 기기에 보관하고, 데이터 보유·파기 기준
+- 운영 플랜에는 Supabase 자동 백업과 PITR이 없습니다. 대신
+  `.github/workflows/backup.yml`이 매일 암호화 백업을 만들어 7일 보관하고, 빈
+  로컬 DB에 복원해 행 수까지 확인합니다. 설정과 복원 절차는
+  [운영 문서](OPERATIONS.md)를 따릅니다.
+- release job은 migration 직전 schema·role snapshot(`schema-before-<commit>`
+  artifact, 30일 보관)을 따로 남기므로, 함수·정책·권한이 깨진 경우 그 파일로
+  복구 SQL을 만들 수 있습니다. 이 snapshot은 행 데이터를 포함하지 않습니다.
+- 기존 행을 바꾸거나 지우는 migration을 배포하기 전에는 Database Backup
+  workflow를 수동 실행해 "Restore verified"를 확인한 뒤 배포합니다. 평문 데이터
+  dump는 artifact, 저장소, 공유 드라이브에 올리지 않습니다. 운영자가 직접
+  export를 떠야 할 때는 운영자 관리 기기에만 두고, 데이터 보유·파기 기준
   (`docs/DATA_RETENTION.md`)에 맞춰 시험이 끝나면 삭제합니다.
 
   ```bash

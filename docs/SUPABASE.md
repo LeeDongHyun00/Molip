@@ -357,9 +357,30 @@ Dashboard secret으로만 관리합니다.
 | `VITE_APP_RELEASE` | 릴리스 식별자(예: git SHA) | 리포트에 태그로 붙습니다 |
 
 리포트에는 오류 이름·메시지·스택 프레임·`source` 태그·쿼리를 제거한 경로만
-담습니다. `extra`의 원시값이 아닌 값은 타입 이름으로 치환하고 문자열은 200자로
-자르므로 할 일 제목이나 메모 같은 사용자 내용은 전송되지 않습니다. 세션당 전송
-상한과 중복 억제 창이 있어 오류 루프가 사용자 네트워크를 소모하지 않습니다.
+담습니다. 메시지, 경로, `extra` 문자열의 이메일, UUID, 토큰, 긴 숫자와 큰따옴표
+JSON 값은 `[email]`, `[id]` 같은 표시로 가립니다. `extra`의 원시값이 아닌 값은
+타입 이름으로 치환하고 문자열은 200자로 자르므로 할 일 제목이나 메모 같은 사용자
+내용은 전송되지 않습니다. 세션당 전송 상한과 중복 억제 창이 있어 오류 루프가
+사용자 네트워크를 소모하지 않습니다.
+
+## Edge Function 오류 리포팅
+
+`supabase/functions/_shared/error-reporting.ts`는 `errorResponse`가 5xx 또는
+예상하지 못한 오류를 기록할 때 같은 필드를 Sentry envelope로 보냅니다. 아래
+Function secret이 없으면 아무것도 보내지 않습니다.
+
+| Secret | 값 | 비고 |
+| --- | --- | --- |
+| `SENTRY_DSN` | Sentry 프로젝트 DSN | HTTPS DSN만 받습니다 |
+| `SENTRY_ENVIRONMENT` | 환경 이름 | 기본 `production` |
+| `SENTRY_RELEASE` | 릴리스 식별자 | 선택 |
+
+이벤트에는 요청 ID, 메서드, 식별자를 `:id`로 바꾼 경로, 상태, 오류 코드와 분류,
+스택 프레임, 처리 시간만 담습니다. 예상하지 못한 오류의 원문 메시지는 DB나
+이용자 내용을 인용할 수 있으므로 보내지 않고, `ApiError`의 개발자 작성 메시지도
+다시 가린 뒤 보냅니다. 전송은 `EdgeRuntime.waitUntil`로 응답 뒤에 끝나며 실패해도
+API 응답에 영향을 주지 않습니다. 켜는 순서는 [운영 문서](OPERATIONS.md)를
+따릅니다.
 
 `vercel.json`의 `Content-Security-Policy`는 강제 적용됩니다. 새 리포트 host를
 쓰려면 그 origin을 `connect-src`에 먼저 추가해야 하며, 추가하지 않으면 브라우저가

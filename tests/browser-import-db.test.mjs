@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
 // Runs the actual migration and identity/consent helpers in PostgreSQL WASM.
@@ -14,6 +14,17 @@ function extract(sql, name) {
   const end = sql.indexOf("\n$$;", start);
   assert.ok(start >= 0 && end > start);
   return sql.slice(start, end + 4);
+}
+// A legal revision redefines the consent helpers in a new migration, so read
+// the newest definition instead of naming the file.
+async function latestDefinition(name) {
+  const marker = `create or replace function public.${name}(`;
+  const files = (await readdir("supabase/migrations")).filter((file) => file.endsWith(".sql")).sort().reverse();
+  for (const file of files) {
+    const sql = await readFile(`supabase/migrations/${file}`, "utf8");
+    if (sql.includes(marker)) return extract(sql.slice(sql.lastIndexOf(marker)), name);
+  }
+  throw new Error(`no migration defines ${name}`);
 }
 async function identity(user = alice, extra = {}) {
   await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: user, app_metadata: { provider: "google", providers: ["google"] }, ...extra })]);
@@ -37,15 +48,12 @@ test.before(async () => {
     create table tasks(id uuid primary key default gen_random_uuid(),user_id uuid,project_id uuid references projects(id),roadmap_stage_id uuid references roadmap_stages(id),roadmap_position bigint,title text,notes text,estimate_minutes integer,priority smallint,scheduled_date date);
     create table idempotency_keys(user_id uuid,key text,method text,path text,request_hash bytea,status_code integer,response_body jsonb,resource_kind text,resource_id uuid,created_at timestamptz default clock_timestamp(),expires_at timestamptz default clock_timestamp()+interval '24 hours',primary key(user_id,key));
     insert into profiles values ('${alice}'),('${bob}');
-    insert into account_consents values ('${alice}','2026-08-02','2026-08-02'),('${bob}','2026-08-02','2026-08-02');
   `);
   const original = await readFile("supabase/migrations/20260802010000_gpt_roadmap_import.sql", "utf8");
   const initial = await readFile("supabase/migrations/20260726082843_20260726000000_molip_initial.sql", "utf8");
-  for (const name of ["_molip_require_user", "_molip_require_google_web_user", "api_require_current_consent"]) {
-    // The latest consent definition is the final occurrence in this migration.
-    const source = name === "api_require_current_consent" ? original.slice(original.lastIndexOf(`create or replace function public.${name}(`)) : original;
-    await db.exec(extract(source, name));
-  }
+  for (const name of ["_molip_require_user", "_molip_require_google_web_user"]) await db.exec(extract(original, name));
+  for (const name of ["_molip_current_legal_version", "api_require_current_consent"]) await db.exec(await latestDefinition(name));
+  await db.exec(`insert into account_consents select id, public._molip_current_legal_version(), public._molip_current_legal_version() from profiles`);
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20260930010000_browser_roadmap_import.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261005010000_roadmap_import_numeric_casts.sql", "utf8"));
@@ -75,9 +83,10 @@ test("rejects action identities, non-Google identities and absent session", asyn
   await identity();
 });
 test("requires current consent", async () => {
-  await db.query("update account_consents set terms_version='old' where user_id=$1",[bob]); await identity(bob);
+  // 2026-08-02 is the document pair the current revision replaced.
+  await db.query("update account_consents set terms_version='2026-08-02' where user_id=$1",[bob]); await identity(bob);
   await assert.rejects(run(payload,"browser-consent-01"), /MOLIP_CONSENT_REQUIRED/);
-  await db.query("update account_consents set terms_version='2026-08-02' where user_id=$1",[bob]); await identity();
+  await db.query("update account_consents set terms_version=public._molip_current_legal_version() where user_id=$1",[bob]); await identity();
 });
 test("same key is isolated per user and cannot overwrite existing data", async () => {
   await identity(bob); const created=await run();

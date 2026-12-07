@@ -57,3 +57,8 @@ next-env.d.ts
 !/experiments/*-roadmap-eval/results/*/report*.md
 !/experiments/*-roadmap-eval/results/*/scores*.json
 !/experiments/*-roadmap-eval/results/*/manual-review*.md
+
+# Claude Code local state
+/.claude/settings.local.json
+/.claude/worktrees/
+/.claude/ops-guard-probe

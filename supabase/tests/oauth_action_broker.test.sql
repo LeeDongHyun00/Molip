@@ -29,8 +29,8 @@ insert into public.account_consents(
 values
     (
         'b9111111-1111-4111-8111-111111111111',
-        '2026-08-02',
-        '2026-08-02',
+        public._molip_current_legal_version(),
+        public._molip_current_legal_version(),
         'en',
         true,
         true,
@@ -38,8 +38,8 @@ values
     ),
     (
         'b9222222-2222-4222-8222-222222222222',
-        '2026-08-02',
-        '2026-08-02',
+        public._molip_current_legal_version(),
+        public._molip_current_legal_version(),
         'en',
         true,
         true,
