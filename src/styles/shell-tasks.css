@@ -998,6 +998,10 @@
   content: "·";
 }
 
+.task-schedule-date + .task-schedule-time::before {
+  content: " · ";
+}
+
 .task-schedule.is-overdue {
   color: #9a625d;
   font-weight: 560;

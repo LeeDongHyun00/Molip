@@ -1293,14 +1293,15 @@ const TaskRow = memo(function TaskRow({
         task.end_day_offset === 1 ? `${t("다음 날")} ` : ""
       }${task.end_time.slice(0, 5)}`
     : "";
-  const schedule = task.scheduled_date
-    ? [
-        formatCivilDate(task.scheduled_date, { month: "short", day: "numeric" }),
-        timeRange,
-      ].filter(Boolean).join(" · ")
-    : task.due_at
-      ? formatDateTimeInTimeZone(task.due_at, timezone, intlLocale())
-      : "";
+  // The date and the time range are separate elements so a narrow day list
+  // can drop the date its own heading already shows and keep the time.
+  const scheduleDate = task.scheduled_date
+    ? formatCivilDate(task.scheduled_date, { month: "short", day: "numeric" })
+    : "";
+  const scheduleTime = task.scheduled_date ? timeRange : "";
+  const dueLabel = !task.scheduled_date && task.due_at
+    ? formatDateTimeInTimeZone(task.due_at, timezone, intlLocale())
+    : "";
   const stoppedCountdown = taskCountdownState(task, {
     elapsedSeconds: task.tracked_seconds,
     timeZone: timezone,
@@ -1519,9 +1520,22 @@ const TaskRow = memo(function TaskRow({
                   </span>
                 </span>
               ) : null}
-              {schedule ? (
+              {scheduleDate ? (
+                <span
+                  className={[
+                    "task-schedule",
+                    overdue ? "is-overdue" : "",
+                    scheduleTime ? "" : "is-date-only",
+                  ].filter(Boolean).join(" ")}
+                >
+                  <span className="task-schedule-date">{scheduleDate}</span>
+                  {scheduleTime ? (
+                    <span className="task-schedule-time">{scheduleTime}</span>
+                  ) : null}
+                </span>
+              ) : dueLabel ? (
                 <span className={overdue ? "task-schedule is-overdue" : "task-schedule"}>
-                  {schedule}
+                  {dueLabel}
                 </span>
               ) : null}
             </span>

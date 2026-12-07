@@ -722,8 +722,21 @@
     font-size: 14px;
   }
 
-  .task-subline span:nth-child(n + 3) {
+  /* A planned time is what a phone user scans the list for, so it keeps its
+     width and the project name gives way instead. */
+  .task-subline > .task-schedule {
+    flex: 0 0 auto;
+  }
+
+  /* The day switcher above this list already names its date. Other lists
+     mix dates, so they keep the date next to the time. */
+  .day-current-panel .task-schedule-date,
+  .day-current-panel .task-schedule.is-date-only {
     display: none;
+  }
+
+  .day-current-panel .task-schedule-date + .task-schedule-time::before {
+    content: none;
   }
 
   .task-duration small {
@@ -970,10 +983,6 @@
 
   .task-selection-bar .text-button {
     padding-inline: 8px;
-  }
-
-  .task-subline > span:not(.task-priority):nth-child(n + 2) {
-    display: none;
   }
 
   .day-switcher {

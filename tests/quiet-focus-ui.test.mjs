@@ -460,6 +460,27 @@ test("a blocked focus start names its reason on every start surface", async () =
   );
 });
 
+test("a task row keeps its planned time on a phone", async () => {
+  const [app, css] = await Promise.all([readApplicationUi(), readStyles()]);
+
+  // The date and the time are separate elements, so the day list can drop the
+  // date its heading already shows and keep the time.
+  assert.match(app, /className="task-schedule-date"/);
+  assert.match(app, /className="task-schedule-time"/);
+  assert.match(
+    css,
+    /\.day-current-panel \.task-schedule-date,\s*\.day-current-panel \.task-schedule\.is-date-only\s*\{\s*display: none;/,
+  );
+  assert.match(css, /\.task-subline > \.task-schedule\s*\{\s*flex: 0 0 auto;/);
+  // These phone rules hid every subline item after the project name, which
+  // removed the time range with it.
+  assert.doesNotMatch(css, /\.task-subline span:nth-child\(n \+ 3\)/);
+  assert.doesNotMatch(
+    css,
+    /\.task-subline > span:not\(\.task-priority\):nth-child\(n \+ 2\)/,
+  );
+});
+
 test("task conflicts and atomic completion reconcile targeted server state", async () => {
   const [app, draftSync] = await Promise.all([
     readApplicationUi(),
