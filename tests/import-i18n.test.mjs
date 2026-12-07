@@ -10,6 +10,7 @@ let messages;
 let runtime;
 let localize;
 let shownIn;
+let routeMessages;
 let plan;
 let goal;
 let compose;
@@ -32,6 +33,7 @@ test.before(async () => {
   const route = await vite.ssrLoadModule("/src/plan-import/i18n.ts");
   route.registerImportMessages(planImportMessages);
   shownIn = route.translate;
+  routeMessages = planImportMessages;
   plan = await vite.ssrLoadModule("/src/plan-import/plan.ts");
   goal = await vite.ssrLoadModule("/src/plan-import/goal.ts");
   compose = await vite.ssrLoadModule("/src/plan-import/compose.ts");
@@ -158,6 +160,25 @@ test("values inside translated sentences keep what the person wrote", () => {
     "이미 번역된 문장이 아닌 서버 문장",
   );
   assert.equal(localize("Server message", shownIn), "Server message");
+});
+
+test("the translated copy keeps the promises the Korean source makes", () => {
+  // A saved plan reaches Molip, so no sentence may promise that the goal or
+  // the text stays on the device; the Korean source only says it is not sent
+  // to make the draft.
+  for (const [key, value] of Object.entries(routeMessages.en)) {
+    assert.doesNotMatch(value, /leaves this device/, key);
+  }
+  assert.match(
+    routeMessages
+      .en["적은 목표를 미국 Anthropic의 Claude로 보내 초안을 만드는 데 동의해요. 원문은 저장하지 않아요."],
+    // The consent sentence must name who does not store the text.
+    /Molip does not store the original text\./,
+  );
+  // 재무 covers finances in general, not only a household budget (家計).
+  for (const [key, value] of Object.entries(routeMessages.ja)) {
+    assert.doesNotMatch(value, /家計/, key);
+  }
 });
 
 test("the paste path asks for AI answers without naming another product", async () => {

@@ -74,9 +74,9 @@ export const planImportMessages: MessageSegment = {
     "이 기기에서만 만들기": "Create on this device only",
     "자유로운 글도 정리해요": "Free-form text works too",
     "목표를 밖으로 보내지 않아요 이 기기의 브라우저 AI가 목표 유형별 예시 행동 가운데 맞는 것을 골라요":
-      "Your goal never leaves this device. The browser AI here picks fitting actions from the examples for each goal type",
+      "Your goal isn’t sent anywhere to make the draft. The browser AI here picks fitting actions from the examples for each goal type",
     "표나 자유로운 문장은 이 기기의 브라우저 AI로 양식에 맞춰 정리해요 글은 밖으로 보내지 않아요":
-      "The browser AI on this device organizes tables and free-form text into the format. Your text never leaves this device",
+      "The browser AI on this device organizes tables and free-form text into the format. Your text isn’t sent anywhere to organize it",
     "모델을 내려받아 이 기기에서 AI 사용": "Download the model and use AI on this device",
     "처음 한 번 약 0.9 GB를 내려받아요 · Qwen 2.5 1.5B · GPU 메모리 약 1.6 GB":
       "About 0.9 GB is downloaded once, the first time · Qwen 2.5 1.5B · About 1.6 GB of GPU memory",
@@ -118,7 +118,7 @@ export const planImportMessages: MessageSegment = {
     "이대로 만들기": "Create as is",
     "답변 반영해 만들기": "Create with my answers",
     "적은 목표를 미국 Anthropic의 Claude로 보내 초안을 만드는 데 동의해요. 원문은 저장하지 않아요.":
-      "I agree to send the goal I write to Anthropic’s Claude in the United States to create a draft. The original text is not stored.",
+      "I agree to send the goal I write to Anthropic’s Claude in the United States to create a draft. Molip does not store the original text.",
     "자세히": "Details",
     "버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 아래 다른 방법은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요":
       "The goal is sent only when you press the button. Molip does not store the original goal and keeps the created draft for only 24 hours so the same request can be answered again. Without agreeing, you can still use the other ways below. We recommend not writing sensitive information such as health or finances",
@@ -129,7 +129,7 @@ export const planImportMessages: MessageSegment = {
     "AI 답변, 메모, 체크리스트를 그대로 가져와요 JSON 파일도 열 수 있어요":
       "Bring in AI answers, notes or checklists as they are. You can also open a JSON file",
     "목표를 밖으로 보내지 않아요. 처음 한 번 약 0.9GB를 내려받아요":
-      "Your goal never leaves this device. About 0.9GB is downloaded the first time",
+      "Your goal isn’t sent anywhere to make the draft. About 0.9GB is downloaded the first time",
     "AI 없이 기본 초안으로 시작": "Start with a basic draft, no AI",
     "목표 유형에 맞는 예시 행동으로 빈 틀을 채워요":
       "Fills an empty outline with example actions for the goal type",
@@ -472,7 +472,7 @@ export const planImportMessages: MessageSegment = {
       "入力した目標を米国AnthropicのClaudeに送信して下書きを作成することに同意します。原文は保存しません。",
     "자세히": "詳細",
     "버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 아래 다른 방법은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요":
-      "ボタンを押したときだけ、その目標を送信します。Molipは目標の原文を保存せず、作成した下書きは同じリクエストに再度応えられるよう24時間だけ保管します。同意しなくても、下のほかの方法はそのまま使えます。健康や家計などの機微な情報は書かないことをおすすめします",
+      "ボタンを押したときだけ、その目標を送信します。Molipは目標の原文を保存せず、作成した下書きは同じリクエストに再度応えられるよう24時間だけ保管します。同意しなくても、下のほかの方法はそのまま使えます。健康や財務などの機微な情報は書かないことをおすすめします",
     "만드는 중 · {seconds}초": "作成中 · {seconds}秒",
     "계획 만들기": "計画を作成",
     "다른 방법으로 시작하기": "ほかの方法で始める",
