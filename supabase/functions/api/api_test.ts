@@ -2217,7 +2217,7 @@ const DARK_ENVIRONMENTS: Array<Record<string, string | undefined>> = [
   }),
 ];
 
-/** A not_after as _molip_push_claim_batch writes it, `aheadMs` from `now`. */
+/** A not_after as _molip_push_claim_batches writes it, `aheadMs` from `now`. */
 function notAfterText(aheadMs = 60_000, now = Date.now()): string {
   return `${new Date(now + aheadMs).toISOString().slice(0, 19)}Z`;
 }

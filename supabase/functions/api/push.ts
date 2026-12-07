@@ -328,7 +328,7 @@ export async function dispatchSecretMatches(
   return difference === 0;
 }
 
-/** One reminder for one device, as _molip_push_claim_batch builds it. */
+/** One reminder for one device, as _molip_push_claim_batches builds it. */
 export interface PushDispatchMessage extends ReminderCopyInput {
   delivery_id: string;
   endpoint: string;
