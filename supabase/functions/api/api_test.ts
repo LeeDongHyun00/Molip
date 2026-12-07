@@ -56,6 +56,24 @@ import {
   parseOAuthGrantRevocationResponse,
   requireEmptyOAuthGrantRevokeBody,
 } from "./oauth-grant-revoke.ts";
+import {
+  base64UrlDecode,
+  base64UrlEncode,
+  createVapidSigner,
+  encryptPushMessage,
+  isAllowedPushEndpoint,
+  MAX_PUSH_PLAINTEXT_BYTES,
+  pushOutcome,
+  PushSubscriptionKeyError,
+  sendPushMessage,
+  VAPID_TOKEN_TTL_SECONDS,
+  VapidKeyError,
+} from "../_shared/web-push.ts";
+import {
+  PUSH_MESSAGE_KEYS,
+  pushMessages,
+  reminderNotification,
+} from "../_shared/push-copy.ts";
 
 function assert(
   condition: unknown,
@@ -1558,5 +1576,560 @@ Deno.test("slow request logging is silent below the threshold", () => {
     assert(recorded() === 1);
   } finally {
     console.warn = original;
+  }
+});
+
+// Web Push reminders: message encryption, VAPID and notification copy.
+
+function assertSameJson(
+  actual: unknown,
+  expected: unknown,
+  message?: string,
+): void {
+  const actualJson = JSON.stringify(actual);
+  const expectedJson = JSON.stringify(expected);
+  assert(
+    actualJson === expectedJson,
+    message ?? `expected ${expectedJson}, got ${actualJson}`,
+  );
+}
+
+async function rejectsWith(
+  run: () => Promise<unknown>,
+  check: (error: unknown) => boolean,
+): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    assert(check(error), `unexpected error: ${String(error)}`);
+    return;
+  }
+  throw new Error("expected a rejection");
+}
+
+const textBytes = (value: string) => new TextEncoder().encode(value);
+const decodedText = (value: string) =>
+  new TextDecoder().decode(base64UrlDecode(value));
+
+// RFC 8291 section 5 and appendix A. Published test vectors, not credentials.
+const RFC8291 = {
+  plaintext: "When I grow up, I want to be a watermelon",
+  authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
+  receiverPublicKey:
+    "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+  receiverPrivateKey: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
+  senderPublicKey:
+    "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+  senderPrivateKey: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
+  salt: "DGv6ra1nlYgDCS1FRnbzlw",
+  body:
+    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+};
+
+/** A browser's side of one subscription, in the format browsers report. */
+interface TestReceiver {
+  publicKey: string;
+  privateKey: string;
+  auth: string;
+}
+
+async function testReceiver(): Promise<TestReceiver> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return {
+    publicKey: base64UrlEncode(
+      new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    ),
+    privateKey: jwk.d as string,
+    auth: base64UrlEncode(crypto.getRandomValues(new Uint8Array(16))),
+  };
+}
+
+/** A VAPID key pair in the format scripts/generate-push-keys.mjs prints. */
+async function testVapidKeys(): Promise<
+  { publicKey: string; privateKey: string }
+> {
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  return {
+    publicKey: base64UrlEncode(
+      new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    ),
+    privateKey: jwk.d as string,
+  };
+}
+
+async function testHkdf(
+  salt: Uint8Array<ArrayBuffer>,
+  inputKey: Uint8Array<ArrayBuffer>,
+  info: string | Uint8Array<ArrayBuffer>,
+  length: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    inputKey,
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  return new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt,
+        info: typeof info === "string" ? textBytes(info) : info,
+      },
+      key,
+      length * 8,
+    ),
+  );
+}
+
+/**
+ * Decrypts a push message the way a browser does (RFC 8291), written apart
+ * from web-push.ts so the two can check each other.
+ */
+async function decryptPushMessage(
+  body: Uint8Array<ArrayBuffer>,
+  receiver: TestReceiver,
+): Promise<string> {
+  const salt = body.slice(0, 16);
+  assert(new DataView(body.buffer).getUint32(16) === 4096, "record size");
+  assert(body[20] === 65, "key id length");
+  const senderPublicKey = body.slice(21, 86);
+  const receiverPublicKey = base64UrlDecode(receiver.publicKey);
+  const privateKey = await crypto.subtle.importKey(
+    "jwk",
+    {
+      kty: "EC",
+      crv: "P-256",
+      d: receiver.privateKey,
+      x: base64UrlEncode(receiverPublicKey.subarray(1, 33)),
+      y: base64UrlEncode(receiverPublicKey.subarray(33)),
+    },
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    ["deriveBits"],
+  );
+  const senderKey = await crypto.subtle.importKey(
+    "raw",
+    senderPublicKey,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const shared = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "ECDH", public: senderKey },
+      privateKey,
+      256,
+    ),
+  );
+  const keyInfo = new Uint8Array([
+    ...textBytes("WebPush: info\0"),
+    ...receiverPublicKey,
+    ...senderPublicKey,
+  ]);
+  const keyMaterial = await testHkdf(
+    base64UrlDecode(receiver.auth),
+    shared,
+    keyInfo,
+    32,
+  );
+  const contentKey = await crypto.subtle.importKey(
+    "raw",
+    await testHkdf(salt, keyMaterial, "Content-Encoding: aes128gcm\0", 16),
+    "AES-GCM",
+    false,
+    ["decrypt"],
+  );
+  const record = new Uint8Array(
+    await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: await testHkdf(salt, keyMaterial, "Content-Encoding: nonce\0", 12),
+      },
+      contentKey,
+      body.slice(86),
+    ),
+  );
+  assert(record[record.length - 1] === 2, "last-record delimiter");
+  return new TextDecoder().decode(record.subarray(0, -1));
+}
+
+Deno.test("push encryption reproduces the RFC 8291 example", async () => {
+  const body = await encryptPushMessage(
+    textBytes(RFC8291.plaintext),
+    { p256dh: RFC8291.receiverPublicKey, auth: RFC8291.authSecret },
+    {
+      salt: base64UrlDecode(RFC8291.salt),
+      senderPublicKey: base64UrlDecode(RFC8291.senderPublicKey),
+      senderPrivateKey: base64UrlDecode(RFC8291.senderPrivateKey),
+    },
+  );
+  assert(base64UrlEncode(body) === RFC8291.body);
+
+  // The example also proves the decryption helper the other tests rely on.
+  const decrypted = await decryptPushMessage(
+    base64UrlDecode(RFC8291.body),
+    {
+      publicKey: RFC8291.receiverPublicKey,
+      privateKey: RFC8291.receiverPrivateKey,
+      auth: RFC8291.authSecret,
+    },
+  );
+  assert(decrypted === RFC8291.plaintext);
+});
+
+Deno.test("every push message gets a fresh salt and sender key", async () => {
+  const receiver = await testReceiver();
+  const keys = { p256dh: receiver.publicKey, auth: receiver.auth };
+  const first = await encryptPushMessage(textBytes("reminder"), keys);
+  const second = await encryptPushMessage(textBytes("reminder"), keys);
+  assert(
+    base64UrlEncode(first.subarray(0, 16)) !==
+      base64UrlEncode(second.subarray(0, 16)),
+    "salt is reused",
+  );
+  assert(
+    base64UrlEncode(first.subarray(21, 86)) !==
+      base64UrlEncode(second.subarray(21, 86)),
+    "sender key is reused",
+  );
+  for (const body of [first, second]) {
+    assert(body.length === 86 + "reminder".length + 1 + 16);
+    assert(body[21] === 4, "uncompressed sender key");
+    assert(await decryptPushMessage(body, receiver) === "reminder");
+  }
+});
+
+Deno.test("unusable subscription keys and oversized messages are refused", async () => {
+  const receiver = await testReceiver();
+  const offCurve = base64UrlEncode(
+    new Uint8Array([4, ...new Array(64).fill(1)]),
+  );
+  for (
+    const keys of [
+      { p256dh: receiver.publicKey.slice(0, 86), auth: receiver.auth },
+      { p256dh: `${receiver.publicKey.slice(0, 86)}=`, auth: receiver.auth },
+      { p256dh: offCurve, auth: receiver.auth },
+      { p256dh: receiver.publicKey, auth: receiver.auth.slice(0, 21) },
+      { p256dh: receiver.publicKey, auth: `${receiver.auth}AA` },
+    ]
+  ) {
+    await rejectsWith(
+      () => encryptPushMessage(textBytes("x"), keys),
+      (error) => error instanceof PushSubscriptionKeyError,
+    );
+  }
+
+  const keys = { p256dh: receiver.publicKey, auth: receiver.auth };
+  await rejectsWith(
+    () =>
+      encryptPushMessage(new Uint8Array(MAX_PUSH_PLAINTEXT_BYTES + 1), keys),
+    (error) => error instanceof RangeError,
+  );
+  // The largest message still fits the 4096 bytes every push service takes.
+  const largest = await encryptPushMessage(
+    new Uint8Array(MAX_PUSH_PLAINTEXT_BYTES),
+    keys,
+  );
+  assert(largest.length === 4096);
+});
+
+Deno.test("VAPID tokens verify with the public key and name the push service", async () => {
+  const keys = await testVapidKeys();
+  const now = Date.parse("2027-03-02T00:00:00Z");
+  const signer = await createVapidSigner(
+    { ...keys, subject: "https://www.molip.app" },
+    () => now,
+  );
+  const header = await signer.authorization("https://fcm.googleapis.com");
+  const match =
+    /^vapid t=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+), k=([A-Za-z0-9_-]+)$/
+      .exec(header);
+  assert(match, "expected vapid t=<jwt>, k=<key>");
+  const [, encodedHeader, encodedClaims, encodedSignature, key] = match;
+  assert(key === keys.publicKey);
+  assertSameJson(JSON.parse(decodedText(encodedHeader)), {
+    typ: "JWT",
+    alg: "ES256",
+  });
+  const claims = JSON.parse(decodedText(encodedClaims));
+  assertSameJson(Object.keys(claims).sort(), ["aud", "exp", "sub"]);
+  assert(claims.aud === "https://fcm.googleapis.com");
+  assert(claims.sub === "https://www.molip.app");
+  assert(claims.exp === now / 1000 + VAPID_TOKEN_TTL_SECONDS);
+  assert(claims.exp > now / 1000 && claims.exp <= now / 1000 + 24 * 60 * 60);
+
+  const signature = base64UrlDecode(encodedSignature);
+  assert(signature.length === 64, "JWS uses the raw r || s signature");
+  const verifier = await crypto.subtle.importKey(
+    "raw",
+    base64UrlDecode(keys.publicKey),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  assert(
+    await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      verifier,
+      signature,
+      textBytes(`${encodedHeader}.${encodedClaims}`),
+    ),
+  );
+});
+
+Deno.test("VAPID keys that are malformed or not one pair are refused", async () => {
+  const keys = await testVapidKeys();
+  const other = await testVapidKeys();
+  for (
+    const credentials of [
+      { publicKey: other.publicKey, privateKey: keys.privateKey },
+      { publicKey: keys.publicKey, privateKey: keys.privateKey.slice(0, 42) },
+      { publicKey: keys.publicKey.slice(1), privateKey: keys.privateKey },
+      { publicKey: `${keys.publicKey}=`, privateKey: keys.privateKey },
+      { publicKey: "", privateKey: "" },
+    ]
+  ) {
+    await rejectsWith(
+      () =>
+        createVapidSigner({ ...credentials, subject: "https://www.molip.app" }),
+      (error) => error instanceof VapidKeyError,
+    );
+  }
+});
+
+Deno.test("push service answers map to delivery outcomes", () => {
+  const expected: Record<string, number[]> = {
+    sent: [200, 201, 202],
+    gone: [404, 410],
+    retry: [429, 500, 502, 503, 504],
+    failed: [0, 204, 301, 302, 400, 401, 403, 413],
+  };
+  for (const [outcome, statuses] of Object.entries(expected)) {
+    for (const status of statuses) {
+      assert(pushOutcome(status) === outcome, `${status} should be ${outcome}`);
+    }
+  }
+});
+
+Deno.test("only the four browser push services are allowed endpoints", () => {
+  for (
+    const endpoint of [
+      "https://fcm.googleapis.com/fcm/send/abc:APA91b-x_y",
+      "https://web.push.apple.com/QGf3x_abc-def",
+      "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABh",
+      "https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB%2b",
+      `https://fcm.googleapis.com/${"a".repeat(997)}`,
+    ]
+  ) {
+    assert(isAllowedPushEndpoint(endpoint), `should allow ${endpoint}`);
+  }
+  for (
+    const endpoint of [
+      "http://fcm.googleapis.com/fcm/send/abc",
+      "https://fcm.googleapis.com:443/fcm/send/abc",
+      "https://user@fcm.googleapis.com/fcm/send/abc",
+      "https://FCM.googleapis.com/fcm/send/abc",
+      "https://fcm.googleapis.com.example.com/fcm/send/abc",
+      "https://example.com/fcm.googleapis.com/send/abc",
+      "https://notify.windows.com/w/?token=abc",
+      "https://a.notify.windows.com.example.com/w",
+      "https://fcm.googleapis.com",
+      "https://fcm.googleapis.com/fcm/send/a b",
+      "https://fcm.googleapis.com/fcm/send/abc#fragment",
+      `https://fcm.googleapis.com/${"a".repeat(998)}`,
+    ]
+  ) {
+    assert(!isAllowedPushEndpoint(endpoint), `should refuse ${endpoint}`);
+  }
+});
+
+Deno.test("a push request posts the encrypted body with VAPID and never follows redirects", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/abc";
+  const body = new Uint8Array([1, 2, 3]);
+  const seen: Request[] = [];
+  for (const status of [201, 410, 503, 400, 302]) {
+    const attempt = await sendPushMessage(
+      endpoint,
+      body,
+      "vapid t=a.b.c, k=key",
+      {
+        fetch: (input, init) => {
+          seen.push(new Request(input, init));
+          return Promise.resolve(new Response("ignored", { status }));
+        },
+      },
+    );
+    assert(attempt.outcome === pushOutcome(status));
+    assert(attempt.httpStatus === status);
+  }
+  const request = seen[0];
+  assert(request.url === endpoint);
+  assert(request.method === "POST");
+  assert(request.redirect === "manual");
+  assert(request.headers.get("ttl") === "600");
+  assert(request.headers.get("urgency") === "high");
+  assert(request.headers.get("content-encoding") === "aes128gcm");
+  assert(request.headers.get("content-type") === "application/octet-stream");
+  assert(request.headers.get("authorization") === "vapid t=a.b.c, k=key");
+  assertSameJson([...new Uint8Array(await request.arrayBuffer())], [1, 2, 3]);
+
+  const unreachable = await sendPushMessage(endpoint, body, "vapid", {
+    fetch: () => Promise.reject(new TypeError("connection refused")),
+  });
+  assertSameJson(unreachable, { outcome: "retry", httpStatus: null });
+
+  const slow = await sendPushMessage(endpoint, body, "vapid", {
+    timeoutMs: 5,
+    fetch: (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("aborted", "AbortError"));
+        });
+      }),
+  });
+  assertSameJson(slow, { outcome: "retry", httpStatus: null });
+});
+
+const PUSH_TASK_ID = "2f1d4c9e-8a7b-4c3d-9e1f-0a1b2c3d4e5f";
+// ICU versions differ on the space before AM/PM.
+const plainSpaces = (value: string) => value.replace(/[  ]/g, " ");
+
+Deno.test("reminder copy follows the catalog in every language, with and without the title", () => {
+  const cases = [
+    {
+      locale: "ko",
+      timeZone: "Asia/Seoul",
+      app: "몰입",
+      soon: "오전 9:00에 시작해요",
+      now: "지금 시작할 시간이에요",
+      hiddenSoon: "오전 9:00에 시작하는 할 일이 있어요",
+      hiddenNow: "지금 시작하는 할 일이 있어요",
+    },
+    {
+      locale: "en",
+      timeZone: "America/New_York",
+      app: "Molip",
+      soon: "Starts at 7:00 PM",
+      now: "Time to start",
+      hiddenSoon: "You have a task starting at 7:00 PM",
+      hiddenNow: "A task is starting now",
+    },
+    {
+      locale: "ja",
+      timeZone: "Asia/Tokyo",
+      app: "Molip",
+      soon: "9:00に開始",
+      now: "開始の時間です",
+      hiddenSoon: "9:00に始まるタスクがあります",
+      hiddenNow: "今から始まるタスクがあります",
+    },
+    {
+      locale: "zh-CN",
+      timeZone: "Asia/Shanghai",
+      app: "Molip",
+      soon: "8:00 开始",
+      now: "该开始了",
+      hiddenSoon: "有一项任务将在 8:00 开始",
+      hiddenNow: "有一项任务现在开始",
+    },
+  ] as const;
+
+  for (const expected of cases) {
+    const base = {
+      task_id: PUSH_TASK_ID,
+      locale: expected.locale,
+      time_zone: expected.timeZone,
+      starts_at: "2027-03-02T00:00:00Z",
+    };
+    const shown = { title: "보고서 초안" };
+    const hidden = { title: null };
+    for (
+      const [input, title, body] of [
+        [
+          { ...base, ...shown, offset_minutes: 10 },
+          "보고서 초안",
+          expected.soon,
+        ],
+        [{ ...base, ...shown, offset_minutes: 0 }, "보고서 초안", expected.now],
+        [
+          { ...base, ...hidden, offset_minutes: 10 },
+          expected.app,
+          expected.hiddenSoon,
+        ],
+        [
+          { ...base, ...hidden, offset_minutes: 0 },
+          expected.app,
+          expected.hiddenNow,
+        ],
+      ] as const
+    ) {
+      const notification = reminderNotification(input);
+      assertSameJson(
+        { ...notification, body: plainSpaces(notification.body) },
+        {
+          v: 1,
+          title,
+          body,
+          tag: `task-${PUSH_TASK_ID}`,
+          url: "/today",
+          lang: expected.locale,
+        },
+      );
+    }
+  }
+
+  // A zone Intl does not know is read as UTC, as the database does.
+  const unknownZone = {
+    task_id: PUSH_TASK_ID,
+    locale: "en",
+    time_zone: "posixrules",
+    title: null,
+    starts_at: "2027-03-02T13:05:00Z",
+    offset_minutes: 5,
+  } as const;
+  const fallback = reminderNotification(unknownZone);
+  assert(plainSpaces(fallback.body) === "You have a task starting at 1:05 PM");
+
+  // The longest title still leaves the payload far below the 4 KB limit.
+  const longest = reminderNotification({
+    ...unknownZone,
+    title: "\u{1F600}".repeat(100),
+  });
+  assert(textBytes(JSON.stringify(longest)).length <= 2048);
+});
+
+Deno.test("the push copy catalog has every key in every language with the same placeholders", () => {
+  const placeholders = (value: string) =>
+    [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((match) => match[1])
+      .sort();
+  const keys = [...PUSH_MESSAGE_KEYS].sort();
+  assert(new Set(keys).size === keys.length, "duplicate catalog keys");
+  for (const locale of ["en", "ja", "zh-CN"] as const) {
+    assertSameJson(Object.keys(pushMessages[locale]).sort(), keys);
+    for (const key of keys) {
+      const value = pushMessages[locale][key];
+      assert(
+        typeof value === "string" && value.trim() !== "",
+        `${locale} is empty for: ${key}`,
+      );
+      assertSameJson(
+        placeholders(value),
+        placeholders(key),
+        `${locale} placeholders differ for: ${key}`,
+      );
+    }
   }
 });
