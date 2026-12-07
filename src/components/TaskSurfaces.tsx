@@ -776,6 +776,11 @@ interface TaskListProps {
   currentTimer: Timer | null;
   selectedTaskIds: ReadonlySet<string>;
   busy: boolean;
+  /**
+   * Keeps the header's selection actions off beyond `busy`, while a
+   * move-to-today batch reads refused tasks again. Rows stay usable.
+   */
+  selectionBusy?: boolean;
   pendingTaskIds: ReadonlySet<string>;
   onSelect(task: Task): void;
   onEdit(task: Task): void;
@@ -979,7 +984,7 @@ export function TaskList(props: TaskListProps) {
                 count: formatNumber(props.selectedMoveCount),
               })}
               data-count={formatNumber(props.selectedMoveCount)}
-              disabled={props.busy}
+              disabled={props.busy || props.selectionBusy}
               onClick={() => void props.onMoveSelectedToToday?.()}
             >
               <span>{t("오늘로")}</span>
@@ -993,7 +998,7 @@ export function TaskList(props: TaskListProps) {
                 count: formatNumber(props.selectedTaskIds.size),
               })}
               data-count={formatNumber(props.selectedTaskIds.size)}
-              disabled={props.busy}
+              disabled={props.busy || props.selectionBusy}
               onClick={() => void props.onDeleteSelected()}
             >
               <TrashIcon />
@@ -1756,6 +1761,7 @@ function QuickPropertyIcon({
 export function TaskSelectionBar({
   count,
   busy,
+  movingToToday = false,
   onClear,
   moveCount = 0,
   onMoveToToday,
@@ -1763,6 +1769,11 @@ export function TaskSelectionBar({
 }: {
   count: number;
   busy: boolean;
+  /**
+   * A move-to-today batch is running. It outlives the writes it sends,
+   * because a refused move reads the task again afterwards.
+   */
+  movingToToday?: boolean;
   onClear(): void;
   /** Selected tasks a move to today would send; no button when 0. */
   moveCount?: number;
@@ -1790,7 +1801,7 @@ export function TaskSelectionBar({
           <button
             type="button"
             className="selection-move-button"
-            disabled={busy}
+            disabled={busy || movingToToday}
             aria-label={t("선택한 할 일 {count}개를 오늘로 옮기기", {
               count: formatNumber(moveCount),
             })}
@@ -1802,7 +1813,7 @@ export function TaskSelectionBar({
         <button
           type="button"
           className="selection-delete-button"
-          disabled={busy}
+          disabled={busy || movingToToday}
           aria-label={t("선택한 할 일 {count}개 삭제", {
             count: formatNumber(count),
           })}
@@ -1836,6 +1847,7 @@ export function QuickEditPanel({
   projects,
   currentTimer,
   busy,
+  movingToToday = false,
   onClose,
   onDeleteSelected,
   moveToTodayCount = 0,
@@ -1853,6 +1865,11 @@ export function QuickEditPanel({
   projects: Project[];
   currentTimer: Timer | null;
   busy: boolean;
+  /**
+   * A move-to-today batch is running. It outlives the writes it sends,
+   * because a refused move reads the task again afterwards.
+   */
+  movingToToday?: boolean;
   onClose(): void;
   onDeleteSelected(): Promise<void>;
   /**
@@ -2153,7 +2170,7 @@ export function QuickEditPanel({
             <button
               type="button"
               className="icon-button quick-delete-button"
-              disabled={busy || selectedCount === 0}
+              disabled={busy || movingToToday || selectedCount === 0}
               aria-label={t("선택한 할 일 {count}개 삭제", {
                 count: formatNumber(selectedCount),
               })}
@@ -2187,7 +2204,7 @@ export function QuickEditPanel({
                 <button
                   type="button"
                   className="quick-panel-move-button"
-                  disabled={busy}
+                  disabled={busy || movingToToday}
                   aria-label={t("선택한 할 일 {count}개를 오늘로 옮기기", {
                     count: formatNumber(moveToTodayCount),
                   })}
@@ -2415,7 +2432,9 @@ export function QuickEditPanel({
           <button
             type="button"
             className="icon-button quick-delete-button"
-            disabled={busy || saving || isTimed || selectedCount === 0}
+            disabled={
+              busy || movingToToday || saving || isTimed || selectedCount === 0
+            }
             aria-label={t("선택한 할 일 {count}개 삭제", {
               count: formatNumber(selectedCount),
             })}

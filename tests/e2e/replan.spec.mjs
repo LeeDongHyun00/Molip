@@ -457,3 +457,51 @@ test("the phone list header offers the move next to delete without sideways scro
   );
   await expectNoSidewaysScroll(page);
 });
+
+test("the selection controls stay off until the move has read the refused task", async ({ page, world }, testInfo) => {
+  seed(world, DATE_ONLY, TIME_RANGE, RECURRING);
+  // The refused move reads the task again after the PATCH has answered, so
+  // the batch outlives its writes.
+  failRequests(world, "PATCH", `/tasks/${TIME_RANGE.id}`, 409, { times: 1 });
+  let release = () => {};
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  // The held read never reaches the fake, so it is counted here.
+  let rereads = 0;
+  await page.route(`**/tasks/${TIME_RANGE.id}`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    rereads += 1;
+    await held;
+    return route.fallback();
+  });
+  await openView(page, "/today");
+  await showDay(page, "어제");
+  await select(page, DATE_ONLY, TIME_RANGE, RECURRING);
+
+  const phone = isPhone(testInfo);
+  const move = page.locator(
+    phone ? ".list-selection-move" : ".quick-panel-move-button",
+  );
+  const remove = page.locator(
+    phone ? ".list-selection-delete" : ".quick-delete-button",
+  );
+  await move.scrollIntoViewIfNeeded();
+  await move.click();
+
+  // One task moved, the other was refused and is being read again.
+  await expect.poll(() => rereads).toBe(1);
+  await expect(move).toBeDisabled();
+  await expect(remove).toBeDisabled();
+  // Nothing else was sent while the controls were off.
+  expect(writeLines(world)).toStrictEqual(
+    [DATE_ONLY, TIME_RANGE].map((entry) => `PATCH /tasks/${entry.id}`).sort(),
+  );
+
+  release();
+  await expect(statusMessage(page)).toContainText(
+    "1개는 옮기지 못해 선택 상태로 남겼습니다.",
+  );
+  await expect(remove).toBeEnabled();
+  await expect(move).toBeEnabled();
+});

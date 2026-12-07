@@ -108,6 +108,115 @@ test("today's list ends with the week, and the activity view reuses it", async (
   await expect(errorArea(page)).toHaveCount(0);
 });
 
+const BURST_TITLES = ["오답 노트 정리", "주간 회고 쓰기", "영어 단어 30개 암기"];
+
+/** The round control of a row; the checkbox under it is a 1px hidden input. */
+function completeControl(page, title) {
+  return page.locator(".quiet-task-row", { hasText: title })
+    .locator(".task-check");
+}
+
+function completedBox(page, title) {
+  return page.getByRole("checkbox", { name: `${title} 완료 취소`, exact: true });
+}
+
+/** A promise the test resolves, plus the route body that waits for it. */
+function gate() {
+  let release = () => {};
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  return { held, release: () => release() };
+}
+
+test("a burst of changes reads the week once more, and only the summary", async ({ page, world }) => {
+  await openView(page, "/today");
+  await expect(summary(page)).toContainText("집중 04:15:00");
+  expect(reads(world, WEEK_READ)).toBe(1);
+  expect(reads(world, WEEK_ACTIVITY_READ)).toBe(1);
+
+  // Hold the three completions so their answers land together: the page then
+  // sees one burst of changes, as it does on a busy screen.
+  const { held, release } = gate();
+  await page.route("**/tasks/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await held;
+    return route.fallback();
+  });
+  // What the refresh will find, so the new value is told apart from the old.
+  Object.assign(world.weeklyReport, {
+    total_seconds: 18_000,
+    completed_tasks: 9,
+  });
+
+  for (const title of BURST_TITLES) {
+    await completeControl(page, title).scrollIntoViewIfNeeded();
+    await completeControl(page, title).click();
+  }
+  release();
+  for (const title of BURST_TITLES) {
+    await expect(completedBox(page, title)).toBeChecked();
+  }
+  // The card is never empty while the changes arrive.
+  await expect(summary(page)).toBeVisible();
+
+  await expect.poll(() => reads(world, WEEK_READ)).toBe(2);
+  // And nothing more, however long the page is then left alone.
+  await settle(page);
+  expect(reads(world, WEEK_READ)).toBe(2);
+  // The activity report belongs to the activity view, which reads the week
+  // itself when it opens.
+  expect(reads(world, WEEK_ACTIVITY_READ)).toBe(1);
+  await expect(summary(page)).toContainText("집중 05:00:00");
+  await expect(summary(page)).toContainText("완료 9개");
+  await expect(errorArea(page)).toHaveCount(0);
+});
+
+test("the card keeps its value while the week is being read again", async ({ page, world }) => {
+  const { held, release } = gate();
+  let started = 0;
+  await page.route("**/reports/weekly**", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    started += 1;
+    // Hold the refresh, not the first read.
+    if (started > 1) await held;
+    return route.fallback();
+  });
+
+  await openView(page, "/today");
+  await expect(summary(page)).toContainText("집중 04:15:00");
+  Object.assign(world.weeklyReport, {
+    total_seconds: 18_000,
+    completed_tasks: 9,
+  });
+
+  await completeControl(page, BURST_TITLES[0]).click();
+  await expect(completedBox(page, BURST_TITLES[0])).toBeChecked();
+  await page.clock.runFor(2_000);
+  await expect.poll(() => started).toBe(2);
+  await expect(summary(page)).toBeVisible();
+  await expect(summary(page)).toContainText("집중 04:15:00");
+
+  release();
+  await expect(summary(page)).toContainText("집중 05:00:00");
+  await expect(errorArea(page)).toHaveCount(0);
+});
+
+test("a failed refresh leaves the last summary in place and says nothing", async ({ page, world }) => {
+  await openView(page, "/today");
+  await expect(summary(page)).toContainText("집중 04:15:00");
+  failRequests(world, "GET", "/reports/weekly", 500);
+
+  await completeControl(page, BURST_TITLES[0]).click();
+  await expect(completedBox(page, BURST_TITLES[0])).toBeChecked();
+  await settle(page);
+
+  await expect.poll(() => reads(world, WEEK_READ)).toBe(2);
+  await expect(summary(page)).toContainText("집중 04:15:00");
+  await expect(summary(page)).toContainText("완료 6개");
+  await expect(errorArea(page)).toHaveCount(0);
+});
+
 test.describe("a week without focus or completions", () => {
   test.use({ worldOptions: { weeklyReport: ZERO_WEEK } });
 

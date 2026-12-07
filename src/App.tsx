@@ -398,6 +398,9 @@ interface CachedActivityBundle {
 }
 
 const REPORT_CACHE_TTL_MS = 60_000;
+// A completion, a timer stop and an edit in a row are one change as far as
+// today's weekly summary is concerned.
+const WEEKLY_SUMMARY_REFRESH_MS = 1_000;
 const ALL_FOCUS_TASKS_REFRESH_KEY = "__all_focus_tasks__";
 const MOBILE_CHROME_EXIT_MS = 200;
 
@@ -508,8 +511,10 @@ export default function App() {
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  // One move-to-today batch at a time: its controls stay disabled until the
-  // batch settles, so a second press cannot send a stale base version.
+  // One move-to-today batch at a time: the selection controls stay disabled
+  // until the whole batch settles, including the reads that follow a refused
+  // move, so a second press cannot send a stale base version and a deletion
+  // cannot race a read that would put the task back.
   const [movingToToday, setMovingToToday] = useState(false);
   const movingToTodayRef = useRef(false);
   // "Close" on yesterday's notice lasts until reload. It is kept in memory
@@ -2148,10 +2153,31 @@ export default function App() {
     && dayOffset === 0
     && !firstRunGuideShown
     && dayPlansLoaded(dayPlans, [dayDates[-1], dayDates[0], dayDates[1]]);
-  const weeklySummaryReport = useMemo(
+  const cachedWeeklySummary = useMemo(
     () => activityCache.current.get(weeklySummaryKey)?.focus ?? null,
     [reportRevision, weeklySummaryKey],
   );
+  // Every task change drops this week's cache entry, so the card would blink
+  // out on each completion. It keeps the value it last read for this week
+  // while the refresh below runs, and through a refresh that fails.
+  const [keptWeeklySummary, setKeptWeeklySummary] = useState<
+    { key: string; report: Report } | null
+  >(null);
+  const keptWeeklySummaryKey = useRef<string | null>(null);
+  const weeklySummaryReport = cachedWeeklySummary
+    ?? (keptWeeklySummary?.key === weeklySummaryKey
+      ? keptWeeklySummary.report
+      : null);
+  useEffect(() => {
+    if (!cachedWeeklySummary) return;
+    keptWeeklySummaryKey.current = weeklySummaryKey;
+    setKeptWeeklySummary((current) =>
+      current?.key === weeklySummaryKey
+        && current.report === cachedWeeklySummary
+        ? current
+        : { key: weeklySummaryKey, report: cachedWeeklySummary }
+    );
+  }, [cachedWeeklySummary, weeklySummaryKey]);
   useEffect(() => {
     if (
       !weeklySummaryWanted
@@ -2159,14 +2185,43 @@ export default function App() {
     ) {
       return;
     }
-    void fetchReportBundle("week", weeklySummaryAnchor).catch(() => {
-      // The summary is optional: a failed, aborted or malformed read only
-      // keeps it hidden. Invalidation bumps reportRevision and reads again,
-      // and the activity view reports its own failures when opened.
-    });
+    if (keptWeeklySummaryKey.current !== weeklySummaryKey) {
+      void fetchReportBundle("week", weeklySummaryAnchor).catch(() => {
+        // The summary is optional: a failed, aborted or malformed first read
+        // only keeps it hidden, and the activity view reports its own
+        // failures when opened.
+      });
+      return;
+    }
+    // The week has already been read once, so a change only needs the summary
+    // again: the activity report belongs to the activity view, which loads
+    // the week itself. A half bundle in the cache would starve it, hence the
+    // plain read into this card's own value. The timer, cleared when another
+    // change arrives, holds one read per burst of changes.
+    let cancelled = false;
+    const controller = new AbortController();
+    const refresh = window.setTimeout(() => {
+      api.weekly(weeklySummaryAnchor, {
+        signal: controller.signal,
+        expectedOwnerId: user?.id,
+      }).then((report) => {
+        if (cancelled) return;
+        keptWeeklySummaryKey.current = weeklySummaryKey;
+        setKeptWeeklySummary({ key: weeklySummaryKey, report });
+      }).catch(() => {
+        // Keep showing the last value instead of an error the card has no
+        // room for; the activity view reads the week again when opened.
+      });
+    }, WEEKLY_SUMMARY_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(refresh);
+      controller.abort();
+    };
   }, [
     fetchReportBundle,
     reportRevision,
+    user?.id,
     weeklySummaryAnchor,
     weeklySummaryKey,
     weeklySummaryWanted,
@@ -4605,6 +4660,7 @@ export default function App() {
                     currentTimer: timer,
                     selectedTaskIds,
                     busy: busy || timerPending,
+                    selectionBusy: movingToToday,
                     pendingTaskIds,
                     onSelect: toggleTaskSelection,
                     onEdit: openCompactTaskEditor,
@@ -4658,6 +4714,7 @@ export default function App() {
                       && selectedTasks.some((task) => task.id === timer.task_id)
                     )
                   }
+                  movingToToday={movingToToday}
                   onClose={clearTaskSelection}
                   onDeleteSelected={
                     compactLayout && compactEditingTask
@@ -4709,6 +4766,7 @@ export default function App() {
                       && selectedTasks.some((task) => task.id === timer.task_id)
                     )
                   }
+                  movingToToday={movingToToday}
                   onClear={clearTaskSelection}
                   moveCount={selectedMoveCount}
                   onMoveToToday={moveSelectedTasksToToday}
@@ -4727,6 +4785,7 @@ export default function App() {
                   currentTimer={timer}
                   selectedTaskIds={selectedTaskIds}
                   busy={busy || timerPending}
+                  selectionBusy={movingToToday}
                   pendingTaskIds={pendingTaskIds}
                   onSelect={toggleTaskSelection}
                   onEdit={openCompactTaskEditor}
