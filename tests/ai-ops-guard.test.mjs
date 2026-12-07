@@ -226,7 +226,12 @@ test("ops agents cannot edit the guardrails, workflows or legal texts from the s
   ]);
 });
 
-test("hidden routes into a shell or interpreter are checked or denied", () => {
+test("hidden routes into a shell or interpreter are checked or denied", (t) => {
+  // The AI teams run `npm test` inside linked worktrees, where checkout and
+  // pull are allowed, so these rules are judged in a main checkout of their own.
+  const main = mkdtempSync(join(tmpdir(), "molip-guard-main-"));
+  t.after(() => rmSync(main, { recursive: true, force: true }));
+  mkdirSync(join(main, ".git"));
   check([
     ["cat <<EOF | bash\ngit push origin main\nEOF", "ask", "deny"],
     ["echo 'git push origin main' | sh", "ask", "deny"],
@@ -243,7 +248,7 @@ test("hidden routes into a shell or interpreter are checked or denied", () => {
     ["git remote set-url origin https://example.com/x.git", "allow", "deny"],
     ["git config core.hooksPath /tmp/hooks", "allow", "deny"],
     ["git config --get user.name", "allow", "allow"],
-  ]);
+  ], { cwd: main });
 });
 
 test("package scripts and shell scripts are read and checked", () => {
