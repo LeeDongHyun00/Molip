@@ -447,6 +447,13 @@ textarea,
   color: var(--muted);
 }
 
+/* Underlined like the server AI consent's policy link, not by color alone. */
+.settings-push-privacy a {
+  color: var(--ink);
+  font-weight: 700;
+  text-underline-offset: 2px;
+}
+
 @media (max-width: 520px) {
   .settings-push-row:first-child {
     grid-template-columns: minmax(0, 1fr);

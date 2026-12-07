@@ -4,6 +4,7 @@ import {
   EMPTY_ACCOUNT,
   PLAN_GENERATION,
   PUSH_REMINDERS,
+  PUSH_REMINDERS_WITH_DEVICE,
   TASKS,
   TODAY,
   shiftDate,
@@ -268,13 +269,18 @@ test.describe("task reminders in Settings", () => {
     });
   }
 
-  test("the receiving state has no serious accessibility violations", async ({ page }) => {
-    await installFakePush(page, { permission: "granted", subscribed: true });
-    await leaveWorkerFromEarlierVisit(page);
-    await openView(page, "/settings");
-    await expect(reminders(page).getByRole("button", { name: "이 기기에서 알림 끄기" }))
-      .toBeVisible();
-    expect(await seriousViolations(page)).toEqual([]);
+  test.describe("for a device the server already holds", () => {
+    // The start-up refresh renews only a row this account holds.
+    test.use({ worldOptions: { push: PUSH_REMINDERS_WITH_DEVICE } });
+
+    test("the receiving state has no serious accessibility violations", async ({ page }) => {
+      await installFakePush(page, { permission: "granted", subscribed: true });
+      await leaveWorkerFromEarlierVisit(page);
+      await openView(page, "/settings");
+      await expect(reminders(page).getByRole("button", { name: "이 기기에서 알림 끄기" }))
+        .toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
   });
 
   test.describe("on an iPhone outside the Home Screen", () => {

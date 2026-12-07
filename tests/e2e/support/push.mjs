@@ -5,13 +5,24 @@
 
 import { readFile } from "node:fs/promises";
 
-import { SUPABASE_URL, VAPID_PUBLIC_KEY } from "./backend.mjs";
+import {
+  BROWSER_PUSH_ENDPOINT,
+  SUPABASE_URL,
+  VAPID_PUBLIC_KEY,
+} from "./backend.mjs";
 
 export const IPHONE_SAFARI =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 
 /** Runs in the page before any of its scripts. */
-function fakeBrowserPush({ permission, prompt, subscribed, pushManager, vapidKey }) {
+function fakeBrowserPush({
+  permission,
+  prompt,
+  subscribed,
+  pushManager,
+  vapidKey,
+  endpoint,
+}) {
   const log = [];
   window.__pushLog = log;
   const toBase64Url = (value) => {
@@ -74,7 +85,7 @@ function fakeBrowserPush({ permission, prompt, subscribed, pushManager, vapidKey
   let subscription = null;
   function fakeSubscription(key) {
     const value = {
-      endpoint: "https://fcm.googleapis.com/fcm/send/browser-test-device",
+      endpoint,
       expirationTime: null,
       options: {
         userVisibleOnly: true,
@@ -123,6 +134,7 @@ export async function installFakePush(page, options = {}) {
     subscribed: false,
     pushManager: true,
     vapidKey: VAPID_PUBLIC_KEY,
+    endpoint: BROWSER_PUSH_ENDPOINT,
     ...options,
   });
 }

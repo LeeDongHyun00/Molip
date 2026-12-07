@@ -228,6 +228,12 @@ export interface PushSubscriptionInput {
   keys: { p256dh: string; auth: string };
   /** Epoch milliseconds, or null when the push service sets no expiry. */
   expiration_time: number | null;
+  /**
+   * true from the start-up refresh: the server only renews a row this account
+   * already holds and answers 404 not_found otherwise, so another account's
+   * device never moves without a click. false from the "알림 켜기" click.
+   */
+  refresh_only: boolean;
 }
 
 /** The server's record of one device. Endpoint and keys never come back. */
@@ -2950,6 +2956,7 @@ export const api = {
             auth: subscription.keys.auth,
           },
           expiration_time: subscription.expiration_time,
+          refresh_only: subscription.refresh_only,
         }),
       },
       options,

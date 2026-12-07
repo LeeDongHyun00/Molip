@@ -1,5 +1,8 @@
 import {
+  BROWSER_PUSH_ENDPOINT,
+  OTHER_USER_ID,
   PUSH_REMINDERS,
+  PUSH_REMINDERS_WITH_DEVICE,
   VAPID_PUBLIC_KEY,
   failRequests,
 } from "./support/backend.mjs";
@@ -22,6 +25,7 @@ const UNSUPPORTED = "이 브라우저는 웹 알림을 지원하지 않아요";
 const HOME_SCREEN =
   "iPhone과 iPad에서는 Safari 공유 메뉴의 '홈 화면에 추가'로 설치한 뒤 알림을 켤 수 있어요";
 const SUBSCRIPTIONS_PUT = "PUT /push/subscriptions";
+const TITLE_SWITCH = "알림에 할 일 제목 표시";
 
 function section(page) {
   return page.getByRole("region", { name: SECTION });
@@ -93,12 +97,14 @@ test.describe("with reminders on", () => {
     ]);
     expect(writes(world, SUBSCRIPTIONS_PUT)).toHaveLength(1);
     expect(writes(world, SUBSCRIPTIONS_PUT)[0].body).toEqual({
-      endpoint: "https://fcm.googleapis.com/fcm/send/browser-test-device",
+      endpoint: BROWSER_PUSH_ENDPOINT,
       keys: {
         p256dh: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/),
         auth: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
       },
       expiration_time: null,
+      // The click, unlike the start-up refresh, may create the row.
+      refresh_only: false,
     });
     expect(await workerScopes(page)).toEqual([`${new URL(baseURL).origin}/`]);
     const [stored] = world.push.subscriptions;
@@ -126,6 +132,24 @@ test.describe("with reminders on", () => {
     ]);
     expect(writes(world, SUBSCRIPTIONS_PUT)).toEqual([]);
     expect(await workerScopes(page)).toEqual([]);
+  });
+
+  test("the section names the push services and links the privacy policy", async ({ page }) => {
+    await installFakePush(page);
+    await openView(page, "/settings");
+    const reminders = section(page);
+    await expect(reminders.getByText(
+      "알림을 켜 둔 할 일은 시작 전이나 시작 시각에 이 기기로 알려 드려요",
+    )).toBeVisible();
+    await expect(reminders.getByRole("switch", { name: TITLE_SWITCH }))
+      .toHaveAccessibleDescription(
+        "계정의 모든 기기에 적용돼요. 끄면 알림에 할 일 제목을 보내지 않아요",
+      );
+    await expect(reminders.getByText(
+      "알림은 암호화되어 브라우저가 쓰는 푸시 서비스(Google, Apple, Mozilla, Microsoft 중 하나)를 거쳐 전달돼요",
+    )).toBeVisible();
+    await expect(reminders.getByRole("link", { name: "개인정보 처리방침" }))
+      .toHaveAttribute("href", "/privacy");
   });
 
   test("a blocked site shows the same help before any click", async ({ page }) => {
@@ -164,7 +188,7 @@ test.describe("with reminders on", () => {
   test("the task title switch saves once and rolls back when saving fails", async ({ page, world }) => {
     await installFakePush(page);
     await openView(page, "/settings");
-    const titles = section(page).getByRole("switch", { name: "알림에 할 일 제목 표시" });
+    const titles = section(page).getByRole("switch", { name: TITLE_SWITCH });
     await expect(titles).toHaveAttribute("aria-checked", "true");
 
     await titles.click();
@@ -177,19 +201,93 @@ test.describe("with reminders on", () => {
     failRequests(world, "PATCH", "/push/settings", 500, { times: 1 });
     await titles.click();
     await expect(section(page).getByRole("alert"))
-      .toHaveText("서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      .toHaveText("알림 설정을 저장하지 못했습니다.");
     await expect(titles).toHaveAttribute("aria-checked", "false");
     expect(world.push.showTaskTitle).toBe(false);
   });
 
+  test("a reminder click in an open window routes it without a reload", async ({ page, baseURL }) => {
+    await installFakePush(page);
+    await openView(page, "/settings");
+    await expect(section(page).getByRole("button", { name: "알림 켜기" })).toBeVisible();
+    await page.evaluate(() => {
+      window.__sameDocument = true;
+    });
+    const origin = new URL(baseURL).origin;
+    // What public/sw.js posts after it focuses this window.
+    const post = (url) =>
+      page.evaluate((data) => {
+        navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data }));
+      }, { type: "molip:navigate", url });
+
+    await post("https://evil.example/today");
+    await post(`${origin}//evil.example/today`);
+    await expect(page).toHaveURL(/\/settings$/);
+
+    await post(`${origin}/today`);
+    await expect(page).toHaveURL(/\/today$/);
+    await expect(page.locator("#main-content")).toBeVisible();
+    expect(await page.evaluate(() => window.__sameDocument)).toBe(true);
+  });
+
+  test.describe("in a browser another account turned reminders on in", () => {
+    test.use({
+      worldOptions: {
+        push: {
+          ...PUSH_REMINDERS,
+          subscriptions: [{ endpoint: BROWSER_PUSH_ENDPOINT, user_id: OTHER_USER_ID }],
+        },
+      },
+    });
+
+    test("the start-up refresh clears the device and shows it off until a click", async ({ page, world }) => {
+      const theirs = structuredClone(world.push.subscriptions);
+      await installFakePush(page, { permission: "granted", subscribed: true });
+      await leaveWorkerFromEarlierVisit(page);
+
+      await openView(page, "/settings");
+      const reminders = section(page);
+      await expect.poll(() => workerScopes(page)).toEqual([]);
+      await expect(reminders.getByText(OFF).first()).toBeVisible();
+      const enable = reminders.getByRole("button", { name: "알림 켜기" });
+      await expect(enable).toBeVisible();
+      // One refresh, answered 404, and no other request about the device.
+      expect(writes(world, SUBSCRIPTIONS_PUT).map((write) => write.body.refresh_only))
+        .toEqual([true]);
+      const log = await pushLog(page);
+      expect(log.filter((line) => line.startsWith("fetch ") && !line.endsWith("/push/settings")))
+        .toEqual([`fetch ${SUBSCRIPTIONS_PUT}`]);
+      expect(log).toContain("unsubscribe");
+      expect(log).not.toContain("requestPermission");
+      // The other account's row did not move.
+      expect(world.push.subscriptions).toEqual(theirs);
+
+      // The click is what takes this browser over.
+      await enable.click();
+      await expect(reminders.getByText(RECEIVING).first()).toBeVisible();
+      expect(writes(world, SUBSCRIPTIONS_PUT).map((write) => write.body.refresh_only))
+        .toEqual([true, false]);
+      expect(world.push.subscriptions.map(({ user_id, endpoint }) => ({ user_id, endpoint })))
+        .toEqual([{ user_id: world.profile.id, endpoint: BROWSER_PUSH_ENDPOINT }]);
+    });
+  });
+});
+
+test.describe("with reminders on for a device the server already holds", () => {
+  test.use({ worldOptions: { push: PUSH_REMINDERS_WITH_DEVICE } });
+
   test("a device that already allowed reminders syncs once at start and is cleared at sign-out", async ({ page, world }) => {
+    const [held] = world.push.subscriptions;
     await installFakePush(page, { permission: "granted", subscribed: true });
     await leaveWorkerFromEarlierVisit(page);
 
     await openView(page, "/settings");
     await expect(section(page).getByText(RECEIVING)).toBeVisible();
     await expect.poll(() => writes(world, SUBSCRIPTIONS_PUT).length).toBe(1);
+    // The refresh renews the row this account holds and never creates one.
+    expect(writes(world, SUBSCRIPTIONS_PUT)[0].body.refresh_only).toBe(true);
     const [stored] = world.push.subscriptions;
+    expect(stored.id).toBe(held.id);
     expect(await pushLog(page)).not.toContain("requestPermission");
 
     await page.getByRole("button", { name: "로그아웃" }).click();
@@ -216,5 +314,22 @@ test.describe("with reminders on", () => {
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect.poll(() => workerScopes(page)).toEqual([]);
     expect(await pushLog(page)).toContain("unsubscribe");
+  });
+
+  test("sign-out after the server turned reminders off still deletes the device", async ({ page, world }) => {
+    await installFakePush(page, { permission: "granted", subscribed: true });
+    await leaveWorkerFromEarlierVisit(page);
+    await openView(page, "/settings");
+    await expect(section(page).getByText(RECEIVING)).toBeVisible();
+    await expect.poll(() => writes(world, SUBSCRIPTIONS_PUT).length).toBe(1);
+    const [stored] = world.push.subscriptions;
+    // Every other push route answers 404 from here on; the delete still works.
+    world.push.enabled = false;
+
+    await page.getByRole("button", { name: "로그아웃" }).click();
+    await expect.poll(() => workerScopes(page)).toEqual([]);
+    expect(await pushLog(page))
+      .toContain(`fetch DELETE /push/subscriptions/${stored.id}`);
+    expect(world.push.subscriptions).toEqual([]);
   });
 });

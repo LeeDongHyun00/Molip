@@ -13,12 +13,19 @@ import {
  *
  * The server id of this device's subscription is the only state, and it is
  * kept in memory, never in browser storage. When it is lost (a reload), the
- * start-up PUT or the next upsert hands it back.
+ * start-up refresh hands it back.
  */
 
 export const SERVICE_WORKER_PATH = "/sw.js";
 /** Sign-out waits this long for the server delete, then carries on. */
 export const SIGN_OUT_DELETE_TIMEOUT_MS = 3_000;
+/**
+ * Sign-out as a whole, browser calls included, gives up after this long so
+ * logging out never hangs on a push API that does not answer.
+ */
+export const SIGN_OUT_TIMEOUT_MS = 5_000;
+/** What public/sw.js posts to an open window when a reminder is clicked. */
+export const REMINDER_NAVIGATE_MESSAGE = "molip:navigate";
 const WORKER_ACTIVATION_TIMEOUT_MS = 10_000;
 
 /**
@@ -37,7 +44,7 @@ export type PushSupport =
 export interface PushBrowser {
   serviceWorker?: Pick<
     ServiceWorkerContainer,
-    "register" | "getRegistrations" | "ready"
+    "register" | "getRegistrations"
   >;
   notification?: {
     readonly permission: NotificationPermission;
@@ -84,6 +91,23 @@ interface DeviceSubscription {
 }
 
 let deviceSubscription: DeviceSubscription | null = null;
+const deviceListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` after this module changed the device outside a Settings
+ * click: the start-up refresh removed a subscription the server does not hold
+ * for this account. Settings reads the device again. Returns the unsubscribe.
+ */
+export function onPushDeviceChange(listener: () => void): () => void {
+  deviceListeners.add(listener);
+  return () => {
+    deviceListeners.delete(listener);
+  };
+}
+
+function announceDeviceChange() {
+  for (const listener of [...deviceListeners]) listener();
+}
 
 export function currentPushBrowser(): PushBrowser {
   const hasWindow = typeof window !== "undefined";
@@ -162,9 +186,14 @@ export function applicationServerKey(vapidPublicKey: string): Uint8Array<ArrayBu
   return bytes;
 }
 
-/** PUT /push/subscriptions's body for a browser subscription. */
+/**
+ * PUT /push/subscriptions's body for a browser subscription. `refreshOnly` is
+ * true for the start-up refresh, which may only renew a row this account
+ * already holds, and false for the "알림 켜기" click.
+ */
 export function subscriptionInput(
   subscription: PushSubscription,
+  refreshOnly: boolean,
 ): PushSubscriptionInput {
   const p256dh = subscription.getKey("p256dh");
   const auth = subscription.getKey("auth");
@@ -178,6 +207,7 @@ export function subscriptionInput(
     expiration_time: typeof expires === "number" && Number.isFinite(expires)
       ? Math.max(0, Math.floor(expires))
       : null,
+    refresh_only: refreshOnly,
   };
 }
 
@@ -214,6 +244,17 @@ async function subscriptionOf(
   }
 }
 
+/** Resolves when `work` settles or after `milliseconds`, whichever is first. */
+function settleWithin(work: Promise<unknown>, milliseconds: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, milliseconds);
+    work.catch(() => undefined).finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
 function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
@@ -233,23 +274,35 @@ function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
   });
 }
 
-async function serverId(
-  ownerId: string,
-  subscription: PushSubscription,
-  server: PushServer,
-): Promise<string> {
-  if (
-    deviceSubscription?.ownerId === ownerId
-    && deviceSubscription.endpoint === subscription.endpoint
-  ) {
-    return deviceSubscription.id;
+/**
+ * The registration once it has an active worker, which subscribe() needs.
+ * This waits on what register() returned rather than on
+ * navigator.serviceWorker.ready: Chromium never resolves ready on a page
+ * whose controlling registration was unregistered and registered again,
+ * which is what "알림 켜기" does after the start-up refresh cleared the
+ * device.
+ */
+function whenActive(
+  registration: ServiceWorkerRegistration,
+): Promise<ServiceWorkerRegistration> {
+  if (registration.active) return Promise.resolve(registration);
+  const worker = registration.installing ?? registration.waiting;
+  if (!worker) {
+    return Promise.reject(new Error("The service worker has nothing to activate"));
   }
-  const record = await server.putPushSubscription(
-    subscriptionInput(subscription),
-    { expectedOwnerId: ownerId },
-  );
-  deviceSubscription = { ownerId, id: record.id, endpoint: subscription.endpoint };
-  return record.id;
+  return new Promise((resolve, reject) => {
+    const settle = () => {
+      if (registration.active) {
+        worker.removeEventListener("statechange", settle);
+        resolve(registration);
+      } else if (worker.state === "redundant") {
+        worker.removeEventListener("statechange", settle);
+        reject(new Error("The service worker could not be installed"));
+      }
+    };
+    worker.addEventListener("statechange", settle);
+    settle();
+  });
 }
 
 /** What Settings shows for this device. Asks nothing and registers nothing. */
@@ -303,12 +356,11 @@ export async function enablePush(
   if (permission !== "granted") {
     return permission === "denied" ? "denied" : "default";
   }
-  await browser.serviceWorker.register(SERVICE_WORKER_PATH, {
-    scope: "/",
-    updateViaCache: "none",
-  });
   const registration = await withTimeout(
-    browser.serviceWorker.ready,
+    browser.serviceWorker.register(SERVICE_WORKER_PATH, {
+      scope: "/",
+      updateViaCache: "none",
+    }).then(whenActive),
     WORKER_ACTIVATION_TIMEOUT_MS,
   );
   let subscription = await registration.pushManager.getSubscription();
@@ -320,8 +372,10 @@ export async function enablePush(
     userVisibleOnly: true,
     applicationServerKey: key,
   });
+  // A click may also take this browser over from another account that used
+  // it; the start-up refresh never does.
   const record = await server.putPushSubscription(
-    subscriptionInput(subscription),
+    subscriptionInput(subscription, false),
     { expectedOwnerId: ownerId },
   );
   deviceSubscription = { ownerId, id: record.id, endpoint: subscription.endpoint };
@@ -332,6 +386,12 @@ export async function enablePush(
  * Turns reminders off for this device: the server row first, so a failure
  * leaves everything as it was for another try, then the browser's
  * subscription and the worker.
+ *
+ * Only a row whose id this page load holds is deleted. Without the id the
+ * device is turned off locally: finding the row would take a PUT, which needs
+ * current consent, and the push service answers "gone" for the unsubscribed
+ * endpoint at the next reminder, which removes the row (the 90-day purge
+ * catches the rest).
  */
 export async function disablePush(
   ownerId: string,
@@ -341,16 +401,20 @@ export async function disablePush(
   const server = dependencies.server ?? api;
   const registrations = await reminderRegistrations(browser);
   const subscription = await subscriptionOf(registrations[0]);
-  if (subscription) {
-    const id = await serverId(ownerId, subscription, server);
+  const known = deviceSubscription?.ownerId === ownerId
+    ? deviceSubscription
+    : null;
+  if (known) {
     try {
-      await server.deletePushSubscription(id, { expectedOwnerId: ownerId });
+      await server.deletePushSubscription(known.id, {
+        expectedOwnerId: ownerId,
+      });
     } catch (error) {
-      // 404: the server already removed the row, or the feature is off there.
+      // 404: the server already removed the row.
       if (!isMissingEndpointError(error)) throw error;
     }
-    await subscription.unsubscribe();
   }
+  if (subscription) await subscription.unsubscribe();
   deviceSubscription = null;
   await Promise.all(
     registrations.map((registration) => registration.unregister()),
@@ -359,10 +423,13 @@ export async function disablePush(
 
 /**
  * Runs once when a signed-in workspace opens. With the feature on, a device
- * that already allowed notifications and holds a subscription sends it with
- * one PUT (which also moves it from another account that used it) and is
- * never asked for permission. With the feature off, a worker left behind is
- * removed.
+ * that already allowed notifications and holds a subscription refreshes it
+ * with one PUT and is never asked for permission. The refresh only renews a
+ * row this account already holds: a 404 means none does (another account
+ * turned reminders on in this browser, or the row was removed), so the
+ * subscription and the worker are cleared here without another request and
+ * Settings shows the device as off. With the feature off, a worker left
+ * behind is removed.
  */
 export async function syncPushOnStart(
   ownerId: string,
@@ -380,10 +447,18 @@ export async function syncPushOnStart(
   if (browser.notification?.permission !== "granted") return;
   const subscription = await subscriptionOf(registrations[0]);
   if (!subscription) return;
-  const record = await server.putPushSubscription(
-    subscriptionInput(subscription),
-    { expectedOwnerId: ownerId },
-  );
+  let record: PushSubscriptionRecord;
+  try {
+    record = await server.putPushSubscription(
+      subscriptionInput(subscription, true),
+      { expectedOwnerId: ownerId },
+    );
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
+    await clearPushOnThisDevice(dependencies);
+    announceDeviceChange();
+    return;
+  }
   deviceSubscription = { ownerId, id: record.id, endpoint: subscription.endpoint };
 }
 
@@ -391,11 +466,24 @@ export async function syncPushOnStart(
  * Sign-out, which matters most on a shared device. The browser's
  * subscription goes first because that needs no network: this account's
  * reminders stop arriving here even offline. Then the server row, for at most
- * SIGN_OUT_DELETE_TIMEOUT_MS, then the worker. Never throws.
+ * SIGN_OUT_DELETE_TIMEOUT_MS, then the worker. The whole of it gives up after
+ * SIGN_OUT_TIMEOUT_MS, so sign-out goes on even when a browser call never
+ * answers; the signed-out app clears whatever is left when it starts. Never
+ * throws.
  */
-export async function pushOnSignOut(
+export function pushOnSignOut(
   ownerId: string,
   dependencies: PushDependencies = {},
+): Promise<void> {
+  return settleWithin(
+    clearDeviceForSignOut(ownerId, dependencies),
+    SIGN_OUT_TIMEOUT_MS,
+  );
+}
+
+async function clearDeviceForSignOut(
+  ownerId: string,
+  dependencies: PushDependencies,
 ): Promise<void> {
   const browser = dependencies.browser ?? currentPushBrowser();
   const server = dependencies.server ?? api;
@@ -441,4 +529,62 @@ export async function clearPushOnThisDevice(
     await subscription?.unsubscribe().catch(() => false);
     await registration.unregister().catch(() => false);
   }
+}
+
+/**
+ * The path a reminder click asks this window to show, or null. public/sw.js
+ * posts {type: "molip:navigate", url} to an open Molip window instead of
+ * reloading it; the URL is checked here again and must be absolute and on
+ * `origin`.
+ */
+export function reminderNavigationPath(
+  data: unknown,
+  origin: string,
+): string | null {
+  if (typeof data !== "object" || data === null) return null;
+  const message = data as { type?: unknown; url?: unknown };
+  if (
+    message.type !== REMINDER_NAVIGATE_MESSAGE
+    || typeof message.url !== "string"
+  ) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(message.url);
+  } catch {
+    return null;
+  }
+  if (url.origin !== origin || /^\/[/\\]/.test(url.pathname)) return null;
+  return url.pathname;
+}
+
+type ServiceWorkerMessages = Pick<
+  ServiceWorkerContainer,
+  "addEventListener" | "removeEventListener"
+>;
+
+function currentServiceWorkerMessages(): ServiceWorkerMessages | undefined {
+  return typeof navigator !== "undefined" && "serviceWorker" in navigator
+    ? navigator.serviceWorker
+    : undefined;
+}
+
+/**
+ * Calls `navigate` with the path of each reminder click the service worker
+ * hands to this window. Where there can be no service worker there is
+ * nothing to listen to. Returns the cleanup.
+ */
+export function listenForReminderNavigation(
+  navigate: (path: string) => void,
+  messages: ServiceWorkerMessages | undefined = currentServiceWorkerMessages(),
+  origin: string = typeof window === "undefined" ? "" : window.location.origin,
+): () => void {
+  if (!messages || !origin) return () => {};
+  const listener = (event: MessageEvent) => {
+    const path = reminderNavigationPath(event.data, origin);
+    if (path !== null) navigate(path);
+  };
+  messages.addEventListener("message", listener);
+  return () => messages.removeEventListener("message", listener);
 }

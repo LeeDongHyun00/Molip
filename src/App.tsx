@@ -82,6 +82,7 @@ import {
 } from "./featureFlags";
 import {
   clearPushOnThisDevice,
+  listenForReminderNavigation,
   pushOnSignOut,
   syncPushOnStart,
 } from "./push";
@@ -2561,7 +2562,8 @@ export default function App() {
     await perform(async () => {
       const signingOutOwnerId = focusOwnerRef.current;
       // Before the session is cleared: the server delete still needs it.
-      // pushOnSignOut never throws and waits for the server at most 3 s.
+      // pushOnSignOut never throws and gives up after 5 s in all, so sign-out
+      // always goes on; the signed-out app clears what is left.
       if (signingOutOwnerId) await pushOnSignOut(signingOutOwnerId);
       const result = await runForCurrentAccount((ownerId) =>
         api.logout({ expectedOwnerId: ownerId })
@@ -3385,6 +3387,18 @@ export default function App() {
         // The next start or the Settings switch tries again.
       });
   }, [featureFlags, signedInOwnerId]);
+
+  // A reminder clicked while Molip is open: the worker focuses this window
+  // and names the page instead of reloading it, which would drop unsaved
+  // input. Only workspace views are routed; any other page stays as it is.
+  const pushRemindersOn = featureFlags?.pushReminders === true;
+  useEffect(() => {
+    if (!signedInOwnerId || !pushRemindersOn) return;
+    return listenForReminderNavigation((path) => {
+      const route = appRouteForPath(path);
+      if (route) applyAppRouteRef.current(route);
+    });
+  }, [pushRemindersOn, signedInOwnerId]);
 
   // Nobody is signed in, after a sign-out elsewhere, an expired session or a
   // deleted account: no reminder of the last account may keep arriving here.

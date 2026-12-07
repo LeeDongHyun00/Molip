@@ -4221,6 +4221,7 @@ const PUSH_INPUT = {
     auth: Buffer.from(new Array(16).fill(9)).toString("base64url"),
   },
   expiration_time: null,
+  refresh_only: false,
 };
 
 function pushHarnessFetch(calls, responses) {
@@ -4306,6 +4307,59 @@ test("push settings and subscriptions keep the wire contract and decode strictly
       () => api.putPushSubscription(PUSH_INPUT, options),
     ]) {
       await assert.rejects(malformed(), ApiInvalidResponseError);
+    }
+    assert.equal(responses.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("the start-up refresh sends refresh_only and its 404 reads as a missing row", async () => {
+  const { vite, client, api, isMissingEndpointError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const record = {
+    id: PUSH_SUBSCRIPTION_ID,
+    created_at: "2026-12-07T01:00:00.000Z",
+    updated_at: "2026-12-07T01:00:00.000Z",
+  };
+  const responses = [
+    [200, { subscription: record }],
+    [404, { error: { code: "not_found", message: "Push subscription" } }],
+    [500, { error: { code: "internal_error", message: "Internal error" } }],
+  ];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", PUSH_OWNER) },
+      error: null,
+    });
+    globalThis.fetch = pushHarnessFetch(calls, responses);
+    const options = { expectedOwnerId: PUSH_OWNER };
+    const refresh = { ...PUSH_INPUT, refresh_only: true };
+
+    assert.deepEqual(await api.putPushSubscription(refresh, options), record);
+    assert.equal(
+      calls[0].init.body,
+      JSON.stringify({
+        endpoint: PUSH_INPUT.endpoint,
+        keys: PUSH_INPUT.keys,
+        expiration_time: null,
+        refresh_only: true,
+      }),
+    );
+    await assert.rejects(
+      api.putPushSubscription(refresh, options),
+      (error) => isMissingEndpointError(error),
+    );
+    // Only not_found clears a device; a server failure is not a missing row.
+    await assert.rejects(
+      api.putPushSubscription(refresh, options),
+      (error) => !isMissingEndpointError(error) && error.status === 500,
+    );
+    for (const call of calls) {
+      assert.equal(JSON.parse(call.init.body).refresh_only, true);
     }
     assert.equal(responses.length, 0);
   } finally {

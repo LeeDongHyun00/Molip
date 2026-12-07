@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import {
   disablePush,
   enablePush,
+  onPushDeviceChange,
   pushSupport,
   readPushDevice,
   type PushSupport,
@@ -33,6 +34,9 @@ export function PushSettings({ userId }: { userId: string }) {
   const [savingTitle, setSavingTitle] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  // Bumped when the start-up refresh clears this device, so the state below
+  // is read again instead of still saying it receives reminders.
+  const [deviceRevision, setDeviceRevision] = useState(0);
   const ownerRef = useRef(userId);
   ownerRef.current = userId;
   const vapidPublicKey = settings?.vapid_public_key ?? null;
@@ -54,6 +58,11 @@ export function PushSettings({ userId }: { userId: string }) {
     };
   }, [userId]);
 
+  useEffect(
+    () => onPushDeviceChange(() => setDeviceRevision((value) => value + 1)),
+    [],
+  );
+
   useEffect(() => {
     let active = true;
     readPushDevice(vapidPublicKey).then(
@@ -69,7 +78,7 @@ export function PushSettings({ userId }: { userId: string }) {
     return () => {
       active = false;
     };
-  }, [vapidPublicKey, userId]);
+  }, [vapidPublicKey, userId, deviceRevision]);
 
   const isCurrentOwner = (ownerId: string) => ownerRef.current === ownerId;
 
@@ -134,16 +143,12 @@ export function PushSettings({ userId }: { userId: string }) {
       (value) => {
         if (isCurrentOwner(ownerId)) setSettings(value);
       },
-      (nextError: unknown) => {
+      () => {
         if (!isCurrentOwner(ownerId)) return;
         setSettings((current) =>
           current ? { ...current, show_task_title: previous } : current
         );
-        setError(
-          nextError instanceof Error
-            ? nextError.message
-            : t("알림 설정을 불러오지 못했습니다."),
-        );
+        setError(t("알림 설정을 저장하지 못했습니다."));
       },
     ).finally(() => {
       if (isCurrentOwner(ownerId)) setSavingTitle(false);
@@ -183,7 +188,7 @@ export function PushSettings({ userId }: { userId: string }) {
                 : t("이 기기에서는 알림이 꺼져 있어요")}
             </strong>
             <small id={DEVICE_HELP_ID}>
-              {t("알림을 켜 둔 할 일은 시작 전에 이 기기로 알려 드려요")}
+              {t("알림을 켜 둔 할 일은 시작 전이나 시작 시각에 이 기기로 알려 드려요")}
             </small>
           </span>
           {subscribed ? (
@@ -217,7 +222,7 @@ export function PushSettings({ userId }: { userId: string }) {
                 {t("알림에 할 일 제목 표시")}
               </strong>
               <small id={TASK_TITLE_HELP_ID}>
-                {t("끄면 잠금 화면에 할 일 제목 없이 시작 시각만 보여요")}
+                {t("계정의 모든 기기에 적용돼요. 끄면 알림에 할 일 제목을 보내지 않아요")}
               </small>
             </span>
             <button
@@ -242,8 +247,11 @@ export function PushSettings({ userId }: { userId: string }) {
       </p>
       <p className="settings-push-privacy">
         {t(
-          "알림은 암호화되어 브라우저 회사(Google, Apple, Mozilla, Microsoft)의 푸시 서비스를 거쳐 전달돼요",
-        )}
+          "알림은 암호화되어 브라우저가 쓰는 푸시 서비스(Google, Apple, Mozilla, Microsoft 중 하나)를 거쳐 전달돼요",
+        )}{" "}
+        <a href="/privacy" target="_blank" rel="noreferrer">
+          {t("개인정보 처리방침")}
+        </a>
       </p>
       <p
         className="settings-connection-status"

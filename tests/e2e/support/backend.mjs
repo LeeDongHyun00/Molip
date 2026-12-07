@@ -237,10 +237,32 @@ export const VAPID_PUBLIC_KEY = Buffer.from([
 
 /**
  * A `push` override: the server advertises Web Push reminders, and the
- * account shows task titles in them. Every push route is 404 otherwise, as on
- * a server whose PUSH_REMINDERS_ENABLED is not true.
+ * account shows task titles in them. Every push route but DELETE
+ * /push/subscriptions/:id is 404 otherwise, as on a server whose
+ * PUSH_REMINDERS_ENABLED is not true.
+ *
+ * `subscriptions` seeds stored rows as {endpoint, user_id?}; a row belongs to
+ * the signed-in account unless `user_id` names another (OTHER_USER_ID).
+ * `enabled: false` keeps the rows while the server has the feature off.
  */
 export const PUSH_REMINDERS = { showTaskTitle: true };
+
+/** The endpoint support/push.mjs's fake browser subscribes with. */
+export const BROWSER_PUSH_ENDPOINT =
+  "https://fcm.googleapis.com/fcm/send/browser-test-device";
+
+/** An account other than the signed-in one, for rows it holds. */
+export const OTHER_USER_ID = "22222222-2222-4222-8222-222222222222";
+
+/**
+ * A device that turned reminders on in an earlier visit: the server already
+ * holds its subscription for the signed-in account, so the start-up refresh
+ * (refresh_only) renews it.
+ */
+export const PUSH_REMINDERS_WITH_DEVICE = {
+  ...PUSH_REMINDERS,
+  subscriptions: [{ endpoint: BROWSER_PUSH_ENDPOINT }],
+};
 
 // The hosts api_upsert_push_subscription accepts (contract D of #37 stage 3).
 const PUSH_HOSTS = [
@@ -262,8 +284,14 @@ function hasOnlyKeys(value, required, optional = []) {
 
 /** The checks PUT /push/subscriptions makes before the row is written. */
 function invalidPushSubscription(input) {
-  if (!hasOnlyKeys(input, ["endpoint", "keys"], ["expiration_time"])) {
-    return "Only endpoint, keys and expiration_time are allowed";
+  if (
+    !hasOnlyKeys(input, ["endpoint", "keys"], ["expiration_time", "refresh_only"])
+  ) {
+    return "Only endpoint, keys, expiration_time and refresh_only are allowed";
+  }
+  // Absent means false; null or any other type is refused.
+  if ("refresh_only" in input && typeof input.refresh_only !== "boolean") {
+    return "refresh_only must be a boolean";
   }
   let endpoint;
   try {
@@ -301,8 +329,8 @@ function invalidPushSubscription(input) {
  * `overrides.weeklyReport` replaces fields of the weekly report's body.
  * `overrides.planGeneration` turns the server AI of /import on with that
  * status; it is off otherwise. `overrides.push` turns Web Push reminders on
- * (see PUSH_REMINDERS); `world.push.subscriptions` then lists what PUT
- * stored, and a DELETE removes the row.
+ * (see PUSH_REMINDERS); `world.push.subscriptions` then lists the stored rows
+ * ({id, user_id, endpoint, created_at, updated_at}), and a DELETE removes one.
  */
 export function createWorld(overrides = {}) {
   const createdAt = new Date(NOW).toISOString();
@@ -317,9 +345,16 @@ export function createWorld(overrides = {}) {
     planGeneration: overrides.planGeneration ?? null,
     push: overrides.push
       ? {
+        enabled: overrides.push.enabled ?? true,
         showTaskTitle: overrides.push.showTaskTitle ?? true,
-        subscriptions: [],
-        nextSubscriptionSequence: 1,
+        subscriptions: (overrides.push.subscriptions ?? []).map((entry, index) => ({
+          id: pushSubscriptionId(index + 1),
+          user_id: USER_ID,
+          created_at: createdAt,
+          updated_at: createdAt,
+          ...entry,
+        })),
+        nextSubscriptionSequence: (overrides.push.subscriptions?.length ?? 0) + 1,
       }
       : null,
     // POST /tasks numbers new tasks above the fixtures' ids.
@@ -655,6 +690,10 @@ function applyTimerAction(world, action, input) {
   }
 }
 
+function pushSubscriptionId(sequence) {
+  return `66666666-6666-4666-8666-${String(sequence).padStart(12, "0")}`;
+}
+
 function pushSettings(world) {
   return {
     vapid_public_key: VAPID_PUBLIC_KEY,
@@ -662,9 +701,27 @@ function pushSettings(world) {
   };
 }
 
-/** The /push routes, which answer 404 not_found while the feature is off. */
+/**
+ * The /push routes. DELETE /push/subscriptions/:id answers whether or not the
+ * feature is on, so a device can always be removed; the others answer 404
+ * not_found while it is off.
+ */
 function pushResponse(world, method, apiPath, input) {
-  if (!world.push) return errorResponse(404, "Route not found");
+  const subscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(apiPath);
+  if (subscriptionMatch && method === "DELETE") {
+    if (!UUID_PATTERN.test(subscriptionMatch[1])) {
+      return errorResponse(422, "subscription id must be a UUID");
+    }
+    // api_delete_push_subscription removes only the caller's own row.
+    const rows = world.push?.subscriptions ?? [];
+    const index = rows.findIndex((item) =>
+      item.id === subscriptionMatch[1] && item.user_id === USER_ID
+    );
+    if (index < 0) return errorResponse(404, "Push subscription not found");
+    rows.splice(index, 1);
+    return [204, null];
+  }
+  if (!world.push?.enabled) return errorResponse(404, "Route not found");
   if (apiPath === "/push/settings" && method === "GET") {
     return [200, pushSettings(world)];
   }
@@ -683,22 +740,30 @@ function pushResponse(world, method, apiPath, input) {
     if (invalid) return errorResponse(422, invalid);
     const at = now(world).toISOString();
     // An upsert by endpoint, as api_upsert_push_subscription keys it.
-    let entry = world.push.subscriptions.find((item) =>
-      item.endpoint === input.endpoint
-    );
+    const rows = world.push.subscriptions;
+    let entry = rows.find((item) => item.endpoint === input.endpoint);
+    if (input.refresh_only === true && entry?.user_id !== USER_ID) {
+      // The start-up refresh renews only a row this account holds; it never
+      // creates one or takes another account's device.
+      return errorResponse(404, "Push subscription not found");
+    }
+    if (entry && entry.user_id !== USER_ID) {
+      // The "알림 켜기" click takes the browser over: that account's row goes.
+      rows.splice(rows.indexOf(entry), 1);
+      entry = undefined;
+    }
     if (entry) {
       entry.updated_at = at;
     } else {
       entry = {
-        id: `66666666-6666-4666-8666-${
-          String(world.push.nextSubscriptionSequence).padStart(12, "0")
-        }`,
+        id: pushSubscriptionId(world.push.nextSubscriptionSequence),
+        user_id: USER_ID,
         endpoint: input.endpoint,
         created_at: at,
         updated_at: at,
       };
       world.push.nextSubscriptionSequence += 1;
-      world.push.subscriptions.push(entry);
+      rows.push(entry);
     }
     return [200, {
       subscription: {
@@ -707,18 +772,6 @@ function pushResponse(world, method, apiPath, input) {
         updated_at: entry.updated_at,
       },
     }];
-  }
-  const subscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(apiPath);
-  if (subscriptionMatch && method === "DELETE") {
-    if (!UUID_PATTERN.test(subscriptionMatch[1])) {
-      return errorResponse(422, "subscription id must be a UUID");
-    }
-    const index = world.push.subscriptions.findIndex((item) =>
-      item.id === subscriptionMatch[1]
-    );
-    if (index < 0) return errorResponse(404, "Push subscription not found");
-    world.push.subscriptions.splice(index, 1);
-    return [204, null];
   }
   return null;
 }
@@ -739,7 +792,7 @@ function apiResponse(world, method, apiPath, url, input) {
         browser_roadmap_import: true,
         bootstrap: true,
         plan_generation: world.planGeneration !== null,
-        push_reminders: world.push !== null,
+        push_reminders: world.push?.enabled === true,
       },
     }];
   }
