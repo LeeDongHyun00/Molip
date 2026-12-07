@@ -288,7 +288,10 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
 3. 위 "평가"의 두 평가를 Haiku 5.5로 실행하고 결과를 남긴다. GitHub Actions의
    "Plan Generation Evaluation"을 `suite=both`로 실행하면 된다.
 4. 아래 개인정보 처리방침 개정을 법률 검토 후 반영한다. 법률 문서 버전을 올리면
-   모든 사용자가 다시 동의해야 하므로 공지 시점을 정한다.
+   모든 사용자가 다시 동의해야 하므로 공지 시점을 정한다. 검토 대상은 동의 문구의
+   한국어 원문과 locale 카탈로그의 `en`·`ja`·`zh-CN` 번역 네 가지 모두이고,
+   이용자가 있는 지역마다 국외 이전 고지 규칙이 다르므로 각 언어가 그 지역 규칙을
+   만족하는지 함께 본다.
 5. Anthropic Console에서 이 기능 전용 워크스페이스를 만들고, 월 지출 한도와 알림을
    건 뒤 그 워크스페이스의 API 키를 GitHub `production` 환경 비밀값 `CLAUDE_API`에
    넣는다.
@@ -330,6 +333,13 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
 동의 문구는 `PlanImporter.tsx`에, 동의 버전은 마이그레이션의
 `_molip_plan_generation_consent_version()`에 있다. 전송 대상이나 보관 기간이 바뀌면
 둘 다 고치고 새 마이그레이션으로 버전을 올린다.
+
+동의 문구에는 locale 카탈로그(`src/locales/planImport.ts`)의 `en`·`ja`·`zh-CN`
+번역도 포함된다. 네 언어 가운데 하나라도 동의 문장의 뜻이 달라지면(전송 대상,
+저장 주체, 보관 기간, 거부했을 때의 영향) 새 마이그레이션으로
+`_molip_plan_generation_consent_version()`을 올려 다시 동의를 받는다. 뜻이 같은
+표현만 다듬는 수정은 버전을 올리지 않는다. 법률 검토는 네 언어를 모두 보고, 지역마다
+다른 국외 이전 고지 규칙에 각 언어가 맞는지 확인한다.
 
 ## 비용
 
