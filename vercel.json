@@ -46,7 +46,7 @@
       "destination": "/support/index.html"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|models/).*)",
       "destination": "/index.html"
     }
   ],

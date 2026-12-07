@@ -4,6 +4,7 @@ import test from "node:test";
 import { elapsedFromServerObservation } from "../src/domain.js";
 import {
   advanceDurationTimerAccounting,
+  countdownBlockMessage,
   countdownProgress,
   countdownSeconds,
   durationElapsedSeconds,
@@ -12,6 +13,7 @@ import {
   taskCountdownState,
   taskEndDeadlineMs,
   timerDocumentTitle,
+  viewDocumentTitle,
 } from "../src/focus.js";
 
 test("counts down from the planned duration and clamps at zero", () => {
@@ -393,6 +395,201 @@ test("invalid DST gap deadlines remain unavailable", () => {
   });
   assert.equal(state.mode, "end_time");
   assert.equal(state.available, false);
+  assert.equal(state.reason, "invalid_window");
+});
+
+test("date-only and unscheduled end-time plans budget their estimate", () => {
+  const dateOnly = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    start_time: null,
+    end_time: null,
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 0,
+    timeZone: "Asia/Seoul",
+  });
+  assert.deepEqual(dateOnly, {
+    mode: "end_time",
+    available: true,
+    deadlineMs: null,
+    totalSeconds: 1_800,
+    elapsedSeconds: 0,
+    remainingSeconds: 1_800,
+    progress: { ratio: 1, percent: 100 },
+    reason: null,
+  });
+
+  const unscheduled = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: null,
+    end_time: null,
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 0,
+    timeZone: "Asia/Seoul",
+  });
+  assert.deepEqual(unscheduled, dateOnly);
+
+  const partlyUsed = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 600,
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(partlyUsed.remainingSeconds, 1_200);
+  assert.equal(partlyUsed.reason, null);
+});
+
+test("an undated clock window budgets its own length without a deadline", () => {
+  const sameDay = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: "21:00",
+    end_time: "21:20",
+    estimate_minutes: 90,
+  }, {
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(sameDay.available, true);
+  assert.equal(sameDay.deadlineMs, null);
+  assert.equal(sameDay.totalSeconds, 1_200);
+  assert.equal(sameDay.remainingSeconds, 1_200);
+  assert.equal(sameDay.reason, null);
+
+  const overnight = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: "23:30",
+    end_time: "00:15",
+    end_day_offset: 1,
+  }, {
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(overnight.totalSeconds, 2_700);
+  assert.equal(overnight.deadlineMs, null);
+  assert.equal(overnight.reason, null);
+});
+
+test("incomplete or impossible end-time windows block focus with a reason", () => {
+  const blocked = {
+    mode: "end_time",
+    available: false,
+    deadlineMs: null,
+    totalSeconds: 0,
+    elapsedSeconds: 0,
+    remainingSeconds: 0,
+    progress: { ratio: 0, percent: 0 },
+    reason: "invalid_window",
+  };
+  const base = {
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    // A half-entered window must not fall back to the estimate.
+    estimate_minutes: 30,
+  };
+  for (const window of [
+    { start_time: "09:00", end_time: null },
+    { start_time: null, end_time: "10:00" },
+    { start_time: "10:00", end_time: "10:00" },
+    { start_time: "10:00", end_time: "09:00", end_day_offset: 0 },
+  ]) {
+    for (const scheduledDate of ["2026-12-07", null]) {
+      assert.deepEqual(
+        taskCountdownState({
+          ...base,
+          ...window,
+          scheduled_date: scheduledDate,
+        }, {
+          elapsedSeconds: 120,
+          timeZone: "Asia/Seoul",
+        }),
+        blocked,
+        JSON.stringify({ ...window, scheduled_date: scheduledDate }),
+      );
+    }
+  }
+});
+
+test("a plan without any budget reports no_budget", () => {
+  for (const task of [
+    {
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: null,
+      end_time: null,
+      estimate_minutes: 0,
+    },
+    {
+      schedule_input_mode: "duration",
+      duration_minutes: null,
+      estimate_minutes: 0,
+    },
+  ]) {
+    const state = taskCountdownState(task, { timeZone: "Asia/Seoul" });
+    assert.equal(state.available, false);
+    assert.equal(state.totalSeconds, 0);
+    assert.equal(state.remainingSeconds, 0);
+    assert.equal(state.reason, "no_budget");
+  }
+});
+
+test("a used-up budget reports budget_used in both input modes", () => {
+  for (const [task, totalSeconds] of [
+    [{
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: null,
+      end_time: null,
+      estimate_minutes: 30,
+    }, 1_800],
+    [{
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: "21:00",
+      end_time: "21:20",
+    }, 1_200],
+    [{
+      schedule_input_mode: "duration",
+      duration_minutes: 25,
+      estimate_minutes: 99,
+    }, 1_500],
+  ]) {
+    for (const elapsedSeconds of [totalSeconds, totalSeconds + 4_000]) {
+      const state = taskCountdownState(task, {
+        elapsedSeconds,
+        timeZone: "Asia/Seoul",
+      });
+      assert.equal(state.available, true);
+      assert.equal(state.totalSeconds, totalSeconds);
+      assert.equal(state.remainingSeconds, 0);
+      assert.equal(state.reason, "budget_used");
+    }
+    const oneSecondLeft = taskCountdownState(task, {
+      elapsedSeconds: totalSeconds - 1,
+      timeZone: "Asia/Seoul",
+    });
+    assert.equal(oneSecondLeft.remainingSeconds, 1);
+    assert.equal(oneSecondLeft.reason, null);
+  }
+});
+
+test("each block reason maps to the instruction that unblocks it", () => {
+  assert.equal(
+    countdownBlockMessage("invalid_window"),
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.",
+  );
+  assert.equal(
+    countdownBlockMessage("no_budget"),
+    "예상 시간을 정한 뒤 시작해 주세요.",
+  );
+  assert.equal(
+    countdownBlockMessage("budget_used"),
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  );
 });
 
 test("ambiguous DST deadlines use the domain's deterministic first instant", () => {
@@ -458,4 +655,23 @@ test("derives browser titles from explicit timer lifecycle states", () => {
   assert.equal(timerDocumentTitle("idle", 0), "몰입");
   assert.equal(timerDocumentTitle(null, 0), "몰입");
   assert.equal(timerDocumentTitle(undefined, 0, "Molip"), "Molip");
+});
+
+test("each workspace view titles the tab until a timer state takes over", () => {
+  assert.equal(viewDocumentTitle("today", "오늘"), "오늘 · 몰입");
+  assert.equal(viewDocumentTitle("today", "어제"), "어제 · 몰입");
+  assert.equal(viewDocumentTitle("today", "내일"), "내일 · 몰입");
+  assert.equal(viewDocumentTitle("inbox", "오늘"), "검색 · 몰입");
+  assert.equal(viewDocumentTitle("roadmap", "오늘"), "로드맵 · 몰입");
+  assert.equal(viewDocumentTitle("calendar", "오늘"), "기록 · 몰입");
+  assert.equal(viewDocumentTitle("focus", "오늘"), "집중 · 몰입");
+  assert.equal(viewDocumentTitle("settings", "오늘"), "설정 · 몰입");
+
+  // The view title is only the idle title: a running, paused or just-ended
+  // timer keeps its own title, and the view title returns once that ends.
+  const viewTitle = viewDocumentTitle("roadmap", "오늘");
+  assert.equal(timerDocumentTitle("running", 1_500, viewTitle), "25:00");
+  assert.equal(timerDocumentTitle("paused", 1_500, viewTitle), "일시정지");
+  assert.equal(timerDocumentTitle("stopped", 0, viewTitle), "종료");
+  assert.equal(timerDocumentTitle("idle", 0, viewTitle), "로드맵 · 몰입");
 });

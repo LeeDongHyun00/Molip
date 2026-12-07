@@ -4,9 +4,9 @@ export const appMessages: MessageSegment = {
   en: {
     "알 수 없는 오류가 발생했습니다.": "An unknown error occurred.",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "A web app that turns ideas into reality. Plan tasks and roadmaps, track focus time, and keep today's work moving forward.",
-    "몰입 홈": "Molip home",
     "생각을": "Turn ideas",
     "실제로": "into reality",
     "로그인 화면으로 이동": "Go to sign in",
@@ -71,10 +71,12 @@ export const appMessages: MessageSegment = {
       "Check the latest timer state, then try again.",
     "다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다.":
       "The timer changed on another device and has been brought up to date.",
-    "종료 시각이 지났거나 시간 설정이 올바르지 않습니다.":
-      "The end time has passed or the schedule is invalid.",
-    "설정한 소요 시간을 모두 사용했습니다.":
-      "All of the planned duration has been used.",
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.":
+      "Check the start and end times before starting focus.",
+    "예상 시간을 정한 뒤 시작해 주세요.":
+      "Set an estimated time before starting focus.",
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
+      "All of the planned time has been used. Add more time, then start again.",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "Wait for the changes to finish saving before starting focus.",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -227,9 +229,9 @@ export const appMessages: MessageSegment = {
   ja: {
     "알 수 없는 오류가 발생했습니다.": "不明なエラーが発生しました。",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "考えを形にするウェブアプリ。タスクとロードマップを計画し、集中時間を記録して、今日の実行を前へ進めましょう。",
-    "몰입 홈": "Molip ホーム",
     "생각을": "考えを",
     "실제로": "かたちに",
     "로그인 화면으로 이동": "ログイン画面へ進む",
@@ -293,9 +295,12 @@ export const appMessages: MessageSegment = {
       "タイマーの最新状態を確認してから、もう一度お試しください。",
     "다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다.":
       "別の端末でタイマーが変更されたため、最新状態に更新しました。",
-    "종료 시각이 지났거나 시간 설정이 올바르지 않습니다.":
-      "終了時刻を過ぎているか、時間設定が正しくありません。",
-    "설정한 소요 시간을 모두 사용했습니다.": "設定した所要時間を使い切りました。",
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.":
+      "開始時刻と終了時刻を確認してから集中を開始してください。",
+    "예상 시간을 정한 뒤 시작해 주세요.":
+      "予定時間を設定してから集中を開始してください。",
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
+      "予定した時間を使い切りました。時間を延ばしてから、もう一度開始してください。",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "変更の保存が完了してから集中を開始してください。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -447,9 +452,9 @@ export const appMessages: MessageSegment = {
   "zh-CN": {
     "알 수 없는 오류가 발생했습니다.": "发生未知错误。",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "把想法变成现实的网页应用。规划任务与路线图，记录专注时间，推动今天的行动持续向前。",
-    "몰입 홈": "Molip 首页",
     "생각을": "让想法",
     "실제로": "成为现实",
     "로그인 화면으로 이동": "前往登录页面",
@@ -513,9 +518,12 @@ export const appMessages: MessageSegment = {
       "请确认计时器的最新状态后重试。",
     "다른 기기에서 타이머 상태가 변경되어 최신 상태로 맞췄습니다.":
       "计时器已在其他设备上更改，当前状态已同步。",
-    "종료 시각이 지났거나 시간 설정이 올바르지 않습니다.":
-      "结束时间已过或时间设置无效。",
-    "설정한 소요 시간을 모두 사용했습니다.": "计划时长已全部用完。",
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.":
+      "请确认开始时间和结束时间后再开始专注。",
+    "예상 시간을 정한 뒤 시작해 주세요.":
+      "请先设置预计时间，再开始专注。",
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
+      "计划时间已全部用完。请延长时间后重新开始。",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "请等待更改保存完成后再开始专注。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":

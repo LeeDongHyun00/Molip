@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -11,6 +12,7 @@ import {
 } from "../domain.js";
 import {
   advanceDurationTimerAccounting,
+  countdownBlockMessage,
   taskCountdownState,
   timerDocumentTitle,
 } from "../focus.js";
@@ -122,6 +124,20 @@ function useTaskCountdown(
   });
 }
 
+/**
+ * A disabled start button gives no hint about what to fix, so the plan's own
+ * block reason is shown next to it. Transient blockers (a pending save or a
+ * running command) clear by themselves and stay silent.
+ */
+function startBlockMessage(
+  task: Task | null | undefined,
+  timer: Timer | null,
+  countdown: TaskCountdownState,
+): string | null {
+  if (timer || !task || task.completed_at || !countdown.reason) return null;
+  return countdownBlockMessage(countdown.reason);
+}
+
 export function TimerRuntime({
   timer,
   task,
@@ -130,6 +146,7 @@ export function TimerRuntime({
   timerEnded,
   timerPending,
   durationSessionBaselineSeconds,
+  viewTitle,
   onElapsed,
 }: {
   timer: Timer | null;
@@ -139,6 +156,8 @@ export function TimerRuntime({
   timerEnded: boolean;
   timerPending: boolean;
   durationSessionBaselineSeconds: number | null;
+  /** Tab title of the shown view, used while no timer state takes over. */
+  viewTitle: string;
   onElapsed(): Promise<boolean>;
 }) {
   const { locale } = useI18n();
@@ -159,9 +178,9 @@ export function TimerRuntime({
     document.title = timerDocumentTitle(
       timer?.status ?? (timerEnded ? "stopped" : "idle"),
       remainingSeconds,
-      t("몰입"),
+      viewTitle,
     );
-  }, [locale, remainingSeconds, timer?.status, timerEnded]);
+  }, [locale, remainingSeconds, timer?.status, timerEnded, viewTitle]);
   useEffect(() => () => {
     autoStopGenerationRef.current += 1;
     elapsedTimerIdRef.current = null;
@@ -273,6 +292,8 @@ export function TimerDock({
   );
   const visibleRemainingSeconds = countdown.remainingSeconds;
   const labeledPrimaryAction = context === "focus";
+  const blockedMessage = startBlockMessage(fallbackTask, timer, countdown);
+  const blockedMessageId = useId();
 
   return (
     <section
@@ -354,6 +375,8 @@ export function TimerDock({
                 ? t("{title} 집중 시작", { title: fallbackTask.title })
                 : t("집중할 할 일을 선택하세요")
             }
+            aria-describedby={blockedMessage ? blockedMessageId : undefined}
+            title={blockedMessage ?? undefined}
           >
             <span className="timer-primary-symbol" aria-hidden="true">
               <img src="/assets/figma/icon-play-white.svg" alt="" />
@@ -381,6 +404,13 @@ export function TimerDock({
           <span>{t("닫기")}</span>
         </button>
       </div>
+      {blockedMessage ? (
+        // The dock has no room for a sentence; the focus screen shows it in
+        // full, and here it stays reachable as the button's description.
+        <span className="visually-hidden" id={blockedMessageId}>
+          {blockedMessage}
+        </span>
+      ) : null}
       <span className="visually-hidden" aria-live="polite">
         {timerLifecycleAnnouncement(timer, timerEnded, timerPending)}
       </span>
@@ -436,6 +466,7 @@ export function FocusView({
   );
   const remainingSeconds = countdown.remainingSeconds;
   const progress = countdown.progress;
+  const blockedMessage = startBlockMessage(displayTask, timer, countdown);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -581,11 +612,25 @@ export function FocusView({
                 || remainingSeconds <= 0
               }
               onClick={() => displayTask && void onStart(displayTask)}
+              aria-describedby={
+                blockedMessage ? "focus-start-blocked" : undefined
+              }
             >
               {timerEnded ? t("다시 집중") : t("집중 시작")}
             </button>
           )}
         </div>
+        {blockedMessage ? (
+          // Outside the action row on purpose: compact layouts hide that row
+          // and start from the dock, but the reason still has to be visible.
+          <p
+            className="focus-start-blocked"
+            id="focus-start-blocked"
+            role="status"
+          >
+            {blockedMessage}
+          </p>
+        ) : null}
       </section>
       <aside className="focus-controls" aria-label={t("집중 할 일")}>
         <div className="focus-task-picker">

@@ -56,9 +56,11 @@ import {
   todayInTimeZone,
 } from "./domain.js";
 import {
+  countdownBlockMessage,
   durationElapsedSeconds,
   isFocusTaskCandidate,
   taskCountdownState,
+  viewDocumentTitle,
 } from "./focus.js";
 import {
   normalizeLocale,
@@ -448,7 +450,6 @@ export default function App() {
     const description = t(
       "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.",
     );
-    document.title = title;
     document.querySelector<HTMLMetaElement>('meta[name="description"]')
       ?.setAttribute("content", description);
     document.querySelector<HTMLMetaElement>('meta[property="og:title"]')
@@ -472,6 +473,15 @@ export default function App() {
     ),
   );
   const [user, setUser] = useState<User | null>(null);
+  // Inside the workspace TimerRuntime names the tab after the view. This
+  // parent effect runs after the child's, so writing the default title there
+  // too would replace the view title on every language change.
+  const workspaceShown = session === "authenticated"
+    && user !== null
+    && !user.consent_required;
+  useEffect(() => {
+    if (!workspaceShown) document.title = t("몰입 Molip");
+  }, [locale, workspaceShown]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [taskEntityState, setTaskEntityState] = useState<TaskEntityState>(
     () => createTaskEntityState(),
@@ -2053,6 +2063,7 @@ export default function App() {
   }, [localToday, user?.timezone]);
   const selectedDayDate = dayDates[dayOffset];
   const selectedDayName = relativeDayName(dayOffset);
+  const viewTitle = viewDocumentTitle(activeView, selectedDayName);
   const selectedDayLabel = useMemo(() => {
     const value = selectedDayDate;
     const [year, month, day] = value.split("-").map(Number);
@@ -3885,12 +3896,8 @@ export default function App() {
       elapsedSeconds: task.tracked_seconds,
       timeZone: user?.timezone ?? "UTC",
     });
-    if (!countdown.available || countdown.remainingSeconds <= 0) {
-      setError(
-        countdown.mode === "end_time"
-          ? t("종료 시각이 지났거나 시간 설정이 올바르지 않습니다.")
-          : t("설정한 소요 시간을 모두 사용했습니다."),
-      );
+    if (countdown.reason) {
+      setError(countdownBlockMessage(countdown.reason));
       return;
     }
     await runTimerMutation("start", task);
@@ -4168,6 +4175,7 @@ export default function App() {
           timerPending={timerPending}
           durationSessionBaselineSeconds={durationSessionBaselineSeconds}
           timeZone={user.timezone}
+          viewTitle={viewTitle}
           onElapsed={autoStopTimer}
         />
         <a className="skip-link" href="#main-content">
@@ -4254,6 +4262,7 @@ export default function App() {
         timerPending={timerPending}
         durationSessionBaselineSeconds={durationSessionBaselineSeconds}
         timeZone={user.timezone}
+        viewTitle={viewTitle}
         onElapsed={autoStopTimer}
       />
       <a className="skip-link" href="#main-content">

@@ -1033,9 +1033,6 @@ export function TodayRoadmapFocus({
                   type="button"
                   className="today-roadmap-project-link"
                   onClick={() => onOpenRoadmap(group.project.id)}
-                  aria-label={t("{project} 로드맵 열기", {
-                    project: group.project.name,
-                  })}
                 >
                   <span className="today-roadmap-project-mark" aria-hidden="true" />
                   <strong id={`today-roadmap-${group.project.id}`}>

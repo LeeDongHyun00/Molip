@@ -206,6 +206,14 @@ kbd {
   line-height: 21px;
 }
 
+.focus-start-blocked {
+  max-width: 520px;
+  margin: 14px 0 0;
+  color: #ded4a2;
+  font-size: 13px;
+  line-height: 21px;
+}
+
 .focus-content h1 {
   max-width: 760px;
   margin-bottom: 10px;

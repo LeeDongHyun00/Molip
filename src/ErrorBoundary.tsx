@@ -4,36 +4,63 @@ import {
   type ReactNode,
 } from "react";
 
+import { chunkReloadCheck } from "./chunkReload";
 import { translate as t } from "./i18n";
 import { reportClientError } from "./observability";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
+  /** Shown instead of the error while it may still end in a reload. */
+  reloadingFallback?: ReactNode;
 }
 
 interface ErrorBoundaryState {
   error: Error | null;
+  awaitingReload: boolean;
 }
 
 export default class ErrorBoundary extends Component<
   ErrorBoundaryProps,
   ErrorBoundaryState
 > {
-  state: ErrorBoundaryState = { error: null };
+  state: ErrorBoundaryState = { error: null, awaitingReload: false };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { error };
+    const check = chunkReloadCheck(error);
+    return {
+      error,
+      awaitingReload: Boolean(check && check.reloading !== false),
+    };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    reportClientError(error, {
-      source: "react-error-boundary",
-      componentStack: info.componentStack ?? undefined,
+    const report = () => {
+      reportClientError(error, {
+        source: "react-error-boundary",
+        componentStack: info.componentStack ?? undefined,
+      });
+    };
+    const check = chunkReloadCheck(error);
+    if (!check) {
+      report();
+      return;
+    }
+    // The server is asked whether a deploy removed the chunk. A reload
+    // replaces this page, so it gets neither the error nor a report;
+    // otherwise both follow as usual. The answer can land between React's
+    // render and this commit (React holds a retry's commit for a moment), so
+    // the state rendered while waiting is settled here, not in the render.
+    void check.decided.then((reloading) => {
+      if (reloading) return;
+      if (this.state.error === error && this.state.awaitingReload) {
+        this.setState({ awaitingReload: false });
+      }
+      report();
     });
   }
 
   private retry = () => {
-    this.setState({ error: null });
+    this.setState({ error: null, awaitingReload: false });
   };
 
   private reload = () => {
@@ -43,6 +70,9 @@ export default class ErrorBoundary extends Component<
   render() {
     if (!this.state.error) {
       return this.props.children;
+    }
+    if (this.state.awaitingReload) {
+      return this.props.reloadingFallback ?? null;
     }
 
     return (

@@ -180,7 +180,7 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
       destination: "/support/index.html",
     },
     {
-      source: "/(.*)",
+      source: "/((?!assets/|models/).*)",
       destination: "/index.html",
     },
   ]);
@@ -248,6 +248,38 @@ test("Vercel serves prerendered legal pages before the SPA fallback", async () =
   assert.doesNotMatch(policy, /'unsafe-eval'/);
   assert.doesNotMatch(policy, /script-src[^;]*'unsafe-inline'/);
   assert.equal(config.cleanUrls, undefined);
+});
+
+test("Vercel answers missing build assets and model files with 404, not the SPA shell", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../vercel.json", import.meta.url), "utf8"),
+  );
+  // A stale tab that asks for a chunk removed by a deploy must get a 404, a
+  // load error the app recovers from by reloading, instead of index.html
+  // served as JavaScript. App routes keep the SPA fallback.
+  const fallback = config.rewrites.at(-1);
+  assert.equal(fallback.destination, "/index.html");
+  const pattern = new RegExp(`^${fallback.source}$`);
+  for (const path of [
+    "/",
+    "/today",
+    "/settings",
+    "/roadmap/11111111-1111-4111-8111-111111111111",
+    "/import",
+    "/oauth/consent",
+    "/assets",
+    "/assets-old/App-AbCd1234.js",
+  ]) {
+    assert.match(path, pattern, `${path} keeps the SPA fallback`);
+  }
+  for (const path of [
+    "/assets/App-AbCd1234.js",
+    "/assets/index-AbCd1234.css",
+    "/assets/figma/missing.svg",
+    "/models/plan-model.wasm",
+  ]) {
+    assert.doesNotMatch(path, pattern, `${path} must not fall back`);
+  }
 });
 
 test("privacy, terms, and support pages render complete documents in all supported languages", async () => {
