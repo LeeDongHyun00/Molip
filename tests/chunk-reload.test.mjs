@@ -16,6 +16,8 @@ const ENTRY = `${ORIGIN}/assets/index-Old12345.js`;
  * A window whose server answers each HEAD from `answers`: a status, an error
  * to reject with, or "hang" for a request that only ends when aborted. Any
  * other file is there (200). Timers only run when a test fires them.
+ * `reloadPage` stands for the page a reload brings: a new window without
+ * listeners, in the same tab, so session storage and the server carry over.
  */
 async function withFakeWindow(run) {
   const vite = await createServer({
@@ -29,7 +31,7 @@ async function withFakeWindow(run) {
   const checks = [];
   const answers = new Map();
   const timers = [];
-  globalThis.window = Object.assign(new EventTarget(), {
+  const openPage = () => Object.assign(new EventTarget(), {
     sessionStorage: {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => values.set(key, String(value)),
@@ -57,10 +59,23 @@ async function withFakeWindow(run) {
       if (timers[id - 1]) timers[id - 1].cleared = true;
     },
   });
+  globalThis.window = openPage();
   try {
     const module = await vite.ssrLoadModule("/src/chunkReload.ts");
     const load = (path) => vite.ssrLoadModule(path);
-    await run({ ...module, load, values, reloads, checks, answers, timers });
+    const reloadPage = () => {
+      globalThis.window = openPage();
+    };
+    await run({
+      ...module,
+      load,
+      reloadPage,
+      values,
+      reloads,
+      checks,
+      answers,
+      timers,
+    });
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
@@ -86,7 +101,7 @@ function settle() {
 }
 
 test("a chunk the server reports gone reloads once and leaves a repeat within a minute to the error screen", async () => {
-  await withFakeWindow(async ({ installChunkReload, values, reloads, checks, answers }) => {
+  await withFakeWindow(async ({ installChunkReload, reloadPage, values, reloads, checks, answers }) => {
     installChunkReload(ENTRY);
     answers.set(CHUNK, 404);
 
@@ -101,6 +116,9 @@ test("a chunk the server reports gone reloads once and leaves a repeat within a 
     // The hashed files are cached for a year, so the cache must not answer.
     assert.deepEqual(checks, [{ url: CHUNK, method: "HEAD", cache: "no-store" }]);
 
+    // The reloaded page installs its own listener; only the record is left.
+    reloadPage();
+    installChunkReload(ENTRY);
     const repeat = failChunkLoad();
     await settle();
     assert.equal(reloads.length, 1, "no second reload within 60 seconds");
@@ -193,18 +211,69 @@ test("a failure that names no file asks whether the running build is gone", asyn
   });
 });
 
-test("several failures of one screen reload the tab once", async () => {
-  await withFakeWindow(async ({ installChunkReload, reloads, checks, answers }) => {
-    installChunkReload(ENTRY);
-    answers.set(CHUNK, 404);
-    answers.set(STYLESHEET, 404);
+test("a second load of a removed screen joins the first one's reload without the error screen", async () => {
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    await withFakeWindow(async ({ installChunkReload, load, reloads, checks, answers }) => {
+      const { reports, catchError } = await errorBoundary(load);
+      installChunkReload(ENTRY);
+      answers.set(STYLESHEET, 404);
+      answers.set(CHUNK, 404);
 
-    failChunkLoad(new Error(`Unable to preload CSS for ${STYLESHEET}`));
-    failChunkLoad();
-    await settle();
-    assert.deepEqual(checks.map((check) => check.url), [STYLESHEET, CHUNK]);
-    assert.equal(reloads.length, 1);
-  });
+      // The intro is loaded twice, as a prefetch and as the lazy screen.
+      // Vite stops the first load at its failed stylesheet and skips that
+      // stylesheet in the second, which then fails on the module itself.
+      failChunkLoad(new Error(`Unable to preload CSS for ${STYLESHEET}`));
+      const screenError = chromiumImportError(CHUNK);
+      failChunkLoad(screenError);
+      const caught = catchError(screenError);
+      await settle();
+      assert.deepEqual(checks.map((check) => check.url), [STYLESHEET, CHUNK]);
+      assert.equal(reloads.length, 1, "the page reloads once");
+      assert.equal(caught.screen(), "loading");
+      assert.deepEqual(reports, [], "a page that is reloading reports nothing");
+
+      // A check that settles while the page goes, here one whose request
+      // fails, describes the leaving page too.
+      const lateChunk = `${ORIGIN}/assets/Intro-Old12345.js`;
+      answers.set(lateChunk, new TypeError("Failed to fetch"));
+      const lateError = chromiumImportError(lateChunk);
+      failChunkLoad(lateError);
+      const late = catchError(lateError);
+      await settle();
+      assert.equal(late.screen(), "loading");
+      assert.deepEqual(reports, []);
+      assert.equal(reloads.length, 1);
+    });
+  } finally {
+    console.error = consoleError;
+  }
+});
+
+test("a check that cannot finish still ends in the error screen and its report", async () => {
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    await withFakeWindow(async ({ installChunkReload, load, reloads, answers }) => {
+      const { reports, catchError } = await errorBoundary(load);
+      installChunkReload(ENTRY);
+      answers.set(CHUNK, 404);
+      window.setTimeout = () => {
+        throw new TypeError("Timers are unavailable.");
+      };
+
+      const error = chromiumImportError(CHUNK);
+      failChunkLoad(error);
+      const caught = catchError(error);
+      await settle();
+      assert.equal(reloads.length, 0);
+      assert.equal(caught.screen(), "error");
+      assert.deepEqual(reports, ["react-error-boundary"]);
+    });
+  } finally {
+    console.error = consoleError;
+  }
 });
 
 test("the failed file is read from the error each browser and Vite raise", async () => {
@@ -277,7 +346,7 @@ test("the error boundary shows loading and holds its report while the tab may st
   const consoleError = console.error;
   console.error = () => {};
   try {
-    await withFakeWindow(async ({ installChunkReload, load, values, reloads, answers }) => {
+    await withFakeWindow(async ({ installChunkReload, load, reloadPage, values, reloads, answers }) => {
       const { reports, catchError, renderError } = await errorBoundary(load);
       installChunkReload(ENTRY);
 
@@ -294,6 +363,8 @@ test("the error boundary shows loading and holds its report while the tab may st
 
       // The same failure on the reloaded page within the minute: no reload,
       // so the error screen and its report follow the check.
+      reloadPage();
+      installChunkReload(ENTRY);
       error = chromiumImportError(CHUNK);
       failChunkLoad(error);
       caught = catchError(error);

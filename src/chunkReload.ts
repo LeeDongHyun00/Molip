@@ -9,8 +9,13 @@ const RELOAD_INTERVAL_MS = 60_000;
 const CHECK_TIMEOUT_MS = 5_000;
 
 export interface ChunkReloadCheck {
-  /** Null until the server answers, then whether the tab reloads. */
+  /**
+   * Null until the check settles, then whether this page is reloading. Once
+   * a check of the page started the reload, every check that settles later
+   * is true as well, whatever its own answer: the page is being replaced.
+   */
   reloading: boolean | null;
+  /** Never rejects, so whoever waits for it always gets an answer. */
   decided: Promise<boolean>;
 }
 
@@ -106,6 +111,12 @@ export async function isChunkGone(url: string): Promise<boolean> {
  * removed any of them also renamed, and removed, the entry.
  */
 export function installChunkReload(entryUrl = import.meta.url): void {
+  // A page installs this once, so this is the page's own reload. A check
+  // that settles after it started belongs to a page on its way out: the
+  // claim would refuse it, its file may have survived the deploy, or its
+  // request may fail as the page goes. None of that may bring up the error
+  // screen or a report, and the page reloads only once.
+  let reloadStarted = false;
   window.addEventListener("vite:preloadError", (event) => {
     // Offline, a reload would trade the error screen for the browser's own
     // offline page.
@@ -114,11 +125,23 @@ export function installChunkReload(entryUrl = import.meta.url): void {
     const url = failedChunkUrl(payload) ?? entryUrl;
     const check: ChunkReloadCheck = {
       reloading: null,
-      decided: isChunkGone(url).then((gone) => {
-        check.reloading = gone && claimChunkReload();
-        if (check.reloading) window.location.reload();
-        return check.reloading;
-      }),
+      decided: isChunkGone(url)
+        .then((gone) => {
+          if (!reloadStarted && gone && claimChunkReload()) {
+            window.location.reload();
+            // Only after reload() returned: one that throws leaves the page
+            // here, where the error screen still has to come.
+            reloadStarted = true;
+          }
+          return reloadStarted;
+        })
+        // A check that cannot finish counts as a lost connection unless the
+        // page is already reloading: never a loading screen without buttons.
+        .catch(() => reloadStarted)
+        .then((reloading) => {
+          check.reloading = reloading;
+          return reloading;
+        }),
     };
     if (typeof payload === "object" && payload !== null) {
       checks.set(payload, check);
