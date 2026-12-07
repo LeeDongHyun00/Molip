@@ -45,7 +45,7 @@ export const taskMessages = {
     "오늘로 옮기기": "Move to today",
     "오늘로": "To today",
     "선택한 할 일 {count}개를 오늘로 옮기기":
-      "Move to today ({count} selected tasks)",
+      "Move to today ({count} selected)",
     "어제 끝내지 못한 할 일 {count}개": "Unfinished from yesterday: {count}",
     "어제 할 일 안내 닫기": "Close the notice about yesterday's tasks",
     "삭제": "Delete",

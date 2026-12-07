@@ -58,15 +58,22 @@ test("the web app manifest describes the installed app", async () => {
 });
 
 test("the launch colours follow the app's background", async () => {
-  const [manifest, foundations] = await Promise.all([
+  const [manifest, foundations, html] = await Promise.all([
     readManifest(),
     readFile(new URL("../src/styles/foundations.css", import.meta.url), "utf8"),
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
   ]);
   const background = foundations.match(/--background:\s*(#[0-9a-f]{6});/i)?.[1];
+  // The browser paints the document's own theme colour around the page, so a
+  // meta tag that drifts from the manifest shows a seam next to the app.
+  const meta = html.match(
+    /<meta name="theme-color" content="(#[0-9a-f]{6})" \/>/i,
+  )?.[1];
 
   assert.ok(background, "the app background token moved");
   assert.equal(manifest.background_color, background.toLowerCase());
   assert.equal(manifest.theme_color, background.toLowerCase());
+  assert.equal(meta?.toLowerCase(), manifest.theme_color);
 });
 
 test("every install icon is a PNG of its declared size", async () => {

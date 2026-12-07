@@ -65,7 +65,11 @@ export function IntroFooter() {
   return (
     <footer className="intro-footer">
       <nav aria-label={t("서비스 정보")}>
-        <a href="/privacy">{t("개인정보 처리방침")}</a>
+        {/* Korean privacy guidance asks the first screen's privacy policy
+            link to stand out from the links beside it. */}
+        <a className="intro-footer-privacy" href="/privacy">
+          {t("개인정보 처리방침")}
+        </a>
         <a href="/terms">{t("이용약관")}</a>
         <a href="/support">{t("고객지원")}</a>
       </nav>

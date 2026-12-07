@@ -126,9 +126,22 @@ test.describe("signed-out landing", () => {
     await page.goto("/");
     const footer = page.getByRole("contentinfo");
     await footer.scrollIntoViewIfNeeded();
-    await expectServiceLinks(
-      footer.getByRole("navigation", { name: "서비스 정보" }),
+    const navigation = footer.getByRole("navigation", { name: "서비스 정보" });
+    await expectServiceLinks(navigation);
+
+    // Korean privacy guidance: the privacy policy link on a first screen is
+    // set apart from the links beside it, here by weight and colour.
+    const styles = await navigation.getByRole("link").evaluateAll((links) =>
+      links.map((link) => {
+        const style = getComputedStyle(link);
+        return { weight: Number(style.fontWeight), color: style.color };
+      })
     );
+    const [privacy, ...others] = styles;
+    for (const other of others) {
+      expect(privacy.weight).toBeGreaterThan(other.weight);
+      expect(privacy.color).not.toBe(other.color);
+    }
 
     await footer.getByRole("link", { name: "고객지원" }).click();
     await expect(page).toHaveURL(/\/support$/);
