@@ -264,6 +264,31 @@ test("withdrawing deletes the caller's drafts at once; records and other users' 
   assert.deepEqual(replay.replay, { plan: { project: { name: "bob draft" } } }, "another user's draft still replays");
 });
 
+test("a generation that finishes after withdrawal keeps its record and quota unit but stores no draft", async () => {
+  await db.exec("delete from plan_generation_requests");
+  await as(alice);
+  await accept(consentVersion);
+  const stored = async (key) => (await db.query(`select status, response, model, prompt_version, input_tokens, output_tokens
+    from plan_generation_requests where idempotency_key = $1`, [key])).rows;
+  const record = { status: "completed", model: "claude-test", prompt_version: "v1", input_tokens: 10, output_tokens: 20 };
+  const kept = await reserve("late-finish-01");
+  await complete(kept.request_id, { plan: { project: { name: "kept draft" } } });
+  assert.deepEqual(await stored("late-finish-01"), [{ ...record, response: { plan: { project: { name: "kept draft" } } } }],
+    "with the consent in place the draft is stored");
+  // Another tab withdraws while this generation is still running.
+  const running = await reserve("late-finish-02");
+  await withdraw();
+  const quota = await complete(running.request_id, { plan: { project: { name: "late draft" } } });
+  assert.deepEqual(quota, { limit: 5, used: 2, remaining: 3, usage_date: running.quota.usage_date });
+  assert.deepEqual(await stored("late-finish-02"), [{ ...record, response: null }]);
+  await assert.rejects(complete(running.request_id), /MOLIP_NOT_FOUND/, "the late completion cannot be repeated to store the draft");
+  const grants = (await db.query(`select
+    has_function_privilege('public', 'public.api_complete_plan_generation(uuid,jsonb,jsonb)', 'execute') as public,
+    has_function_privilege('anon', 'public.api_complete_plan_generation(uuid,jsonb,jsonb)', 'execute') as anon,
+    has_function_privilege('authenticated', 'public.api_complete_plan_generation(uuid,jsonb,jsonb)', 'execute') as authenticated`)).rows[0];
+  assert.deepEqual(grants, { public: false, anon: false, authenticated: true }, "the redefinition keeps the grants");
+});
+
 test("drafts go after 24 hours and records after 30 days, even for users who never generate again", async () => {
   await db.exec("delete from plan_generation_requests");
   const now = "2027-06-01T12:00:00Z";

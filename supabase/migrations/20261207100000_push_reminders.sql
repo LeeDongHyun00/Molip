@@ -18,6 +18,8 @@
 --   * a delivery row holds ids, times and outcomes, never task content,
 --   * a task title leaves the database only for users who allow it, cut to
 --     100 characters,
+--   * withdrawing the server AI consent deletes the caller's drafts at once,
+--     and a generation still running then stores none when it finishes,
 --   * _molip_purge_expired_feature_data() bounds every table below and also
 --     enforces the server AI draft (24 hours) and record (30 days) retention
 --     for users who never generate a plan again.
@@ -463,6 +465,14 @@ as $$
 declare
     v_user uuid := public._molip_require_google_web_user();
 begin
+    -- api_complete_plan_generation takes the same lock, so a generation
+    -- finishing in another tab either commits first, and its draft is
+    -- cleared below, or waits and then finds no consent.
+    perform 1
+      from public.profiles as profile
+     where profile.id = v_user
+       for update;
+
     delete from public.ai_feature_consents as consent
      where consent.user_id = v_user
        and consent.feature = 'plan_generation';
@@ -471,6 +481,88 @@ begin
        set response = null
      where item.user_id = v_user
        and item.response is not null;
+end;
+$$;
+
+-- Redefines the completion from 20261023010000_plan_generation.sql with one
+-- change: the draft is stored for replay only while the caller still holds
+-- the current server AI consent. A generation that was running in another tab
+-- when the consent was withdrawn still completes, with its tokens and its
+-- quota unit, but stores no draft. CREATE OR REPLACE keeps the owner and the
+-- grants from that migration.
+create or replace function public.api_complete_plan_generation(
+    request_id uuid,
+    response jsonb,
+    meta jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+    v_user uuid := public._molip_require_google_web_user();
+    v_request_id uuid := request_id;
+    v_response jsonb := response;
+    v_meta jsonb := meta;
+    v_usage_date date;
+begin
+    if v_response is null
+       or jsonb_typeof(v_response) <> 'object'
+       or octet_length(v_response::text) > 131072
+    then
+        raise exception using
+            errcode = '22023',
+            message = 'MOLIP_VALIDATION: response must be an object of at most 128 KiB';
+    end if;
+    if v_meta is null
+       or jsonb_typeof(v_meta) <> 'object'
+       or (v_meta - array['model', 'prompt_version', 'input_tokens', 'output_tokens']::text[]) <> '{}'::jsonb
+       or char_length(coalesce(v_meta ->> 'model', '')) > 80
+       or char_length(coalesce(v_meta ->> 'prompt_version', '')) > 80
+       or coalesce(jsonb_typeof(v_meta -> 'input_tokens'), 'number') <> 'number'
+       or coalesce(jsonb_typeof(v_meta -> 'output_tokens'), 'number') <> 'number'
+    then
+        raise exception using
+            errcode = '22023',
+            message = 'MOLIP_VALIDATION: invalid generation metadata';
+    end if;
+
+    -- The lock api_withdraw_plan_generation_consent takes first: a withdrawal
+    -- either commits before the consent is read below, or waits for this
+    -- completion and then clears the draft stored here. Account deletion and
+    -- api_reserve_plan_generation also take the profile row first.
+    perform 1
+      from public.profiles as profile
+     where profile.id = v_user
+       for update;
+
+    update public.plan_generation_requests as item
+       set status = 'completed',
+           response = case
+               when exists (
+                   select 1
+                     from public.ai_feature_consents as consent
+                    where consent.user_id = v_user
+                      and consent.feature = 'plan_generation'
+                      and consent.version = public._molip_plan_generation_consent_version()
+               ) then v_response
+           end,
+           model = v_meta ->> 'model',
+           prompt_version = v_meta ->> 'prompt_version',
+           input_tokens = greatest((v_meta ->> 'input_tokens')::numeric, 0)::integer,
+           output_tokens = greatest((v_meta ->> 'output_tokens')::numeric, 0)::integer,
+           updated_at = clock_timestamp()
+     where item.id = v_request_id
+       and item.user_id = v_user
+       and item.status = 'reserved'
+    returning item.usage_date into v_usage_date;
+    if not found then
+        raise exception using
+            errcode = 'P0002',
+            message = 'MOLIP_NOT_FOUND: Plan generation request';
+    end if;
+    return public._molip_plan_generation_quota(v_user, v_usage_date);
 end;
 $$;
 
