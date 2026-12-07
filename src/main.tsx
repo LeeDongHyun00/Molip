@@ -5,12 +5,15 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 
+import { installChunkReload } from "./chunkReload";
 import ErrorBoundary from "./ErrorBoundary";
 import { I18nProvider, prepareLocale, useI18n } from "./i18n";
 import { resolveLegalPage } from "./legal";
 import { installGlobalErrorReporting } from "./observability";
 import { isOAuthConsentPath } from "./oauthConsent";
 import "./styles.css";
+
+installChunkReload();
 
 const pathname = window.location.pathname;
 const isImportRoute = pathname.replace(/\/+$/, "") === "/import";
