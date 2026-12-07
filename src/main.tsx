@@ -59,7 +59,7 @@ function render(root: HTMLElement) {
   createRoot(root).render(
     <StrictMode>
       <I18nProvider>
-        <ErrorBoundary>
+        <ErrorBoundary reloadingFallback={<RouteLoading />}>
           <Suspense fallback={<RouteLoading />}>
             {isImportRoute ? <ImportPage /> : oauthConsentPage
               ? <OAuthConsentPage />

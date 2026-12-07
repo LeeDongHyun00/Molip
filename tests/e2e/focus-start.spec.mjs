@@ -8,7 +8,11 @@ import {
 } from "./support/fixtures.mjs";
 
 // Criteria 6 and 7 of #37: a task with a date but no clock window starts
-// focus on its estimate, and a blocked start says why on every surface.
+// focus on its estimate, and a blocked start says why. On a wide screen the
+// focus screen's start button is disabled with the reason under it, and the
+// list's focus action answers with the same sentence instead of starting. On
+// a phone the list's focus action opens the focus screen, where the reason is
+// printed and describes the dock's disabled start button.
 
 const USED_UP =
   "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.";
@@ -88,11 +92,17 @@ test("starting a used-up task from the list gives the same reason", async ({ pag
   await openView(page, "/today");
   await rowStartButton(page, TASKS.budgetUsed).click();
   if (isPhone(testInfo)) {
-    // A phone row opens the focus screen instead of starting; the reason is
-    // printed there and describes the dock's disabled button.
+    // A phone row opens the task's focus screen instead of starting; the
+    // reason is printed there and describes the dock's disabled button.
+    await expect(page.locator("#focus-task-title")).toHaveText(
+      TASKS.budgetUsed.title,
+    );
     await expect(page.locator("#focus-start-blocked")).toHaveText(USED_UP);
-    await expect(focusStartButton(page)).toBeDisabled();
-    await expect(focusStartButton(page)).toHaveAccessibleDescription(USED_UP);
+    const dockStart = page
+      .getByRole("region", { name: "집중 타이머" })
+      .getByRole("button", { name: /집중 시작$/ });
+    await expect(dockStart).toBeDisabled();
+    await expect(dockStart).toHaveAccessibleDescription(USED_UP);
   } else {
     await expect(page.locator(".global-error")).toContainText(USED_UP);
   }
