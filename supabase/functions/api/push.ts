@@ -43,8 +43,14 @@ export const PUSH_DISPATCH_CONCURRENCY = 10;
  * timeout there always means the answer was lost.
  */
 export const PUSH_DISPATCH_DEADLINE_MS = 20_000;
+/**
+ * The claim sets a batch's not_after one minute ahead. One further ahead than
+ * this did not come from the claim, or the clocks disagree, so it is refused.
+ */
+export const PUSH_DISPATCH_MAX_LEAD_MS = 5 * 60 * 1000;
 
 const DEFAULT_VAPID_SUBJECT = "https://www.molip.app";
+const NOT_AFTER_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const DISPATCH_SECRET_PATTERN = /^[A-Za-z0-9_-]{43,}$/;
 // The formats api_upsert_push_subscription and the table constraints accept.
 const P256DH_PATTERN = /^B[A-P][A-Za-z0-9_-]{85}$/;
@@ -224,13 +230,24 @@ export interface PushSubscriptionArgs {
   p256dh: string;
   auth_secret: string;
   expires_at: string | null;
+  /**
+   * Set by the web's start-up sync: only a row the caller already owns is
+   * refreshed, so opening Molip never moves another account's device without
+   * the "알림 켜기" click.
+   */
+  refresh_only: boolean;
 }
 
 /** PUT /push/subscriptions: a browser PushSubscription in API field names. */
 export function parsePushSubscription(
   input: JsonObject,
 ): PushSubscriptionArgs {
-  assertAllowedKeys(input, ["endpoint", "keys", "expiration_time"]);
+  assertAllowedKeys(input, [
+    "endpoint",
+    "keys",
+    "expiration_time",
+    "refresh_only",
+  ]);
   if (!hasOwn(input, "endpoint") || !hasOwn(input, "keys")) {
     throw validationError("endpoint and keys are required");
   }
@@ -261,6 +278,9 @@ export function parsePushSubscription(
     expires_at: expiration === null ? null : new Date(
       integerValue(expiration, "expiration_time", 0, MAX_EXPIRATION_MS),
     ).toISOString(),
+    refresh_only: hasOwn(input, "refresh_only")
+      ? booleanValue(input.refresh_only, "refresh_only")
+      : false,
   };
 }
 
@@ -317,12 +337,43 @@ export interface PushDispatchMessage extends ReminderCopyInput {
 }
 
 /**
+ * pg_net keeps a request queued for as long as its worker is stalled. A batch
+ * that arrives after its not_after would announce tasks late, so it is
+ * refused before anything is sent, and the database fails it without a
+ * resend. `now` is epoch milliseconds.
+ */
+function assertDispatchNotAfter(value: unknown, now: number): void {
+  const notAfter = typeof value === "string" && NOT_AFTER_PATTERN.test(value)
+    ? Date.parse(value)
+    : Number.NaN;
+  // The round trip also refuses dates like 2027-02-30 that parsing may roll
+  // over to the next month.
+  if (
+    !Number.isFinite(notAfter) ||
+    new Date(notAfter).toISOString() !==
+      `${(value as string).slice(0, 19)}.000Z`
+  ) {
+    throw validationError(
+      "not_after must be a UTC time in the form YYYY-MM-DDTHH:MM:SSZ",
+    );
+  }
+  if (notAfter < now) throw validationError("not_after has passed");
+  if (notAfter - now > PUSH_DISPATCH_MAX_LEAD_MS) {
+    throw validationError("not_after is more than 5 minutes ahead");
+  }
+}
+
+/**
  * The batch comes from the database, so any deviation from its contract is
  * refused whole: the database then fails the batch without sending it again.
  */
-export function parsePushDispatch(input: JsonObject): PushDispatchMessage[] {
-  assertAllowedKeys(input, ["batch_id", "messages"]);
+export function parsePushDispatch(
+  input: JsonObject,
+  now: number = Date.now(),
+): PushDispatchMessage[] {
+  assertAllowedKeys(input, ["batch_id", "not_after", "messages"]);
   uuidValue(input.batch_id, "batch_id");
+  assertDispatchNotAfter(input.not_after, now);
   if (
     !Array.isArray(input.messages) || input.messages.length < 1 ||
     input.messages.length > PUSH_DISPATCH_MAX_MESSAGES

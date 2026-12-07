@@ -77,6 +77,8 @@ import {
 import {
   dispatchPushMessages,
   dispatchSecretMatches,
+  parsePushDispatch,
+  PUSH_DISPATCH_MAX_LEAD_MS,
   pushConfig,
   type PushDispatchMessage,
   resolvePushConfig,
@@ -2201,6 +2203,25 @@ function pushEnvironment(
   };
 }
 
+/** Settings under which both features stay dark. */
+const DARK_ENVIRONMENTS: Array<Record<string, string | undefined>> = [
+  {},
+  pushEnvironment({ PUSH_REMINDERS_ENABLED: "false" }),
+  pushEnvironment({ PUSH_VAPID_PUBLIC_KEY: undefined }),
+  pushEnvironment({ PUSH_VAPID_PRIVATE_KEY: "short" }),
+  pushEnvironment({ PUSH_DISPATCH_SECRET: undefined }),
+  pushEnvironment({ PUSH_DISPATCH_SECRET: "too-short" }),
+  pushEnvironment({ PUSH_VAPID_SUBJECT: "ftp://molip.app" }),
+  pushEnvironment({
+    PUSH_VAPID_PRIVATE_KEY: (await testVapidKeys()).privateKey,
+  }),
+];
+
+/** A not_after as _molip_push_claim_batch writes it, `aheadMs` from `now`. */
+function notAfterText(aheadMs = 60_000, now = Date.now()): string {
+  return `${new Date(now + aheadMs).toISOString().slice(0, 19)}Z`;
+}
+
 interface RecordedCall {
   url: URL;
   method: string;
@@ -2378,7 +2399,7 @@ async function withRoutes(
   }
 }
 
-function testAccessToken(): string {
+function testAccessToken(provider = "google"): string {
   const part = (value: unknown) =>
     base64UrlEncode(textBytes(JSON.stringify(value)));
   return [
@@ -2388,7 +2409,7 @@ function testAccessToken(): string {
       role: "authenticated",
       aud: "authenticated",
       exp: Math.floor(Date.now() / 1000) + 3600,
-      app_metadata: { provider: "google", providers: ["google"] },
+      app_metadata: { provider, providers: [provider] },
     }),
     part("test-signature"),
   ].join(".");
@@ -2569,25 +2590,15 @@ Deno.test("keys from scripts/generate-push-keys.mjs turn the feature on", async 
   assert(again.PUSH_DISPATCH_SECRET !== keys.PUSH_DISPATCH_SECRET);
 });
 
-Deno.test("every new route is a 404 and /health says false while the features are off", async () => {
+Deno.test("every new route but the two DELETEs is a 404 and /health says false while the features are off", async () => {
   const { body: subscription } = await browserSubscription();
   const receiver = await testReceiver();
   const batch = {
     batch_id: PUSH_BATCH_ID,
+    not_after: notAfterText(),
     messages: [dispatchMessage(receiver)],
   };
-  const other = await testVapidKeys();
-  const environments: Array<Record<string, string | undefined>> = [
-    {},
-    pushEnvironment({ PUSH_REMINDERS_ENABLED: "false" }),
-    pushEnvironment({ PUSH_VAPID_PUBLIC_KEY: undefined }),
-    pushEnvironment({ PUSH_VAPID_PRIVATE_KEY: "short" }),
-    pushEnvironment({ PUSH_DISPATCH_SECRET: undefined }),
-    pushEnvironment({ PUSH_DISPATCH_SECRET: "too-short" }),
-    pushEnvironment({ PUSH_VAPID_SUBJECT: "ftp://molip.app" }),
-    pushEnvironment({ PUSH_VAPID_PRIVATE_KEY: other.privateKey }),
-  ];
-  for (const environment of environments) {
+  for (const environment of DARK_ENVIRONMENTS) {
     await withRoutes(environment, {}, async (routes) => {
       const health = await routes.send(apiRequest("GET", "/health"));
       assert(health.status === 200);
@@ -2602,9 +2613,17 @@ Deno.test("every new route is a 404 and /health says false while the features ar
             body: { show_task_title: false },
           }),
           apiRequest("PUT", "/push/subscriptions", { body: subscription }),
-          apiRequest("DELETE", `/push/subscriptions/${PUSH_SUBSCRIPTION_ID}`),
-          apiRequest("DELETE", "/plans/generation/consent"),
+          apiRequest("PUT", "/push/subscriptions", {
+            body: { ...subscription, refresh_only: true },
+          }),
+          // Only DELETE works on a device while the feature is off.
+          apiRequest("GET", `/push/subscriptions/${PUSH_SUBSCRIPTION_ID}`),
           dispatchRequest(batch),
+          apiRequest("GET", "/plans/generation"),
+          apiRequest("POST", "/plans/generation/consent", {
+            body: { version: "2026-10-31" },
+          }),
+          apiRequest("GET", "/plans/generation/consent"),
         ]
       ) {
         const response = await routes.send(request);
@@ -2622,6 +2641,93 @@ Deno.test("every new route is a 404 and /health says false while the features ar
       }
     });
   }
+});
+
+Deno.test("turning a device off and withdrawing the server AI consent work while the features are off", async () => {
+  const missingDevice = "00000000-0000-4000-8000-000000000000";
+  for (const environment of DARK_ENVIRONMENTS) {
+    await withRoutes(environment, {
+      // Both still come before the legal consent gate.
+      legalConsent: false,
+      rpc: {
+        api_delete_push_subscription: (args) =>
+          args.subscription_id === PUSH_SUBSCRIPTION_ID
+            ? new Response(null, { status: 204 })
+            : postgrestError(
+              404,
+              "P0002",
+              "MOLIP_NOT_FOUND: Push subscription",
+            ),
+        api_withdraw_plan_generation_consent: () =>
+          new Response(null, { status: 204 }),
+      },
+    }, async (routes) => {
+      const health = await routes.send(apiRequest("GET", "/health"));
+      const { capabilities } = await health.json();
+      assert(capabilities.push_reminders === false);
+      assert(capabilities.plan_generation === false);
+
+      const removed = await routes.send(
+        apiRequest("DELETE", `/push/subscriptions/${PUSH_SUBSCRIPTION_ID}`),
+      );
+      assert(removed.status === 204, `answered ${removed.status}`);
+      assert(await removed.text() === "");
+      const missing = await routes.send(
+        apiRequest("DELETE", `/push/subscriptions/${missingDevice}`),
+      );
+      assert(missing.status === 404);
+      assert(await errorCode(missing) === "not_found");
+      const malformed = await routes.send(
+        apiRequest("DELETE", "/push/subscriptions/not-a-uuid"),
+      );
+      assert(malformed.status === 422);
+      assert(await errorCode(malformed) === "validation_error");
+
+      const withdrawn = await routes.send(
+        apiRequest("DELETE", "/plans/generation/consent"),
+      );
+      assert(withdrawn.status === 204, `answered ${withdrawn.status}`);
+      assert(await withdrawn.text() === "");
+
+      assertSameJson(routes.rpcCalls(), [
+        {
+          name: "api_delete_push_subscription",
+          args: { subscription_id: PUSH_SUBSCRIPTION_ID },
+        },
+        {
+          name: "api_delete_push_subscription",
+          args: { subscription_id: missingDevice },
+        },
+        { name: "api_withdraw_plan_generation_consent", args: {} },
+      ]);
+      assert(routes.consentChecks() === 0, "the consent gate was consulted");
+      assertSameJson(routes.pushCalls(), []);
+    });
+  }
+
+  // Signed-out and non-Google callers are still refused before any database
+  // function runs.
+  await withRoutes({}, {}, async (routes) => {
+    const emailSession = {
+      signedIn: false,
+      headers: { authorization: `Bearer ${testAccessToken("email")}` },
+    };
+    for (
+      const path of [
+        `/push/subscriptions/${PUSH_SUBSCRIPTION_ID}`,
+        "/plans/generation/consent",
+      ]
+    ) {
+      const signedOut = await routes.send(
+        apiRequest("DELETE", path, { signedIn: false }),
+      );
+      assert(signedOut.status === 401, `answered ${signedOut.status}`);
+      const email = await routes.send(apiRequest("DELETE", path, emailSession));
+      assert(email.status === 401, `answered ${email.status}`);
+      assert(await errorCode(email) === "authentication_provider_not_allowed");
+    }
+    assertSameJson(routes.rpcCalls(), []);
+  });
 });
 
 Deno.test("push settings return the VAPID key and the account's title choice", async () => {
@@ -2743,6 +2849,7 @@ Deno.test("a device subscription is stored without its endpoint or keys coming b
           p256dh: receiver.publicKey,
           auth_secret: receiver.auth,
           expires_at: null,
+          refresh_only: false,
         },
       },
       {
@@ -2752,6 +2859,7 @@ Deno.test("a device subscription is stored without its endpoint or keys coming b
           p256dh: receiver.publicKey,
           auth_secret: receiver.auth,
           expires_at: "2027-06-01T00:00:00.000Z",
+          refresh_only: false,
         },
       },
       {
@@ -2761,6 +2869,7 @@ Deno.test("a device subscription is stored without its endpoint or keys coming b
           p256dh: receiver.publicKey,
           auth_secret: receiver.auth,
           expires_at: null,
+          refresh_only: false,
         },
       },
     ]);
@@ -2826,6 +2935,85 @@ Deno.test("a device subscription is stored without its endpoint or keys coming b
     assert(
       (await response.json()).error.message ===
         "expires_at must be a future time or null",
+    );
+  });
+});
+
+Deno.test("start-up sync sends refresh_only and an unknown or foreign device is a 404", async () => {
+  const { receiver, body } = await browserSubscription();
+  const stored = {
+    id: PUSH_SUBSCRIPTION_ID,
+    created_at: "2027-03-01T23:00:00+00:00",
+    updated_at: "2027-03-01T23:00:00+00:00",
+  };
+  // Like api_upsert_push_subscription: a refresh only touches a row the
+  // caller already owns, and only the "알림 켜기" click creates or takes one.
+  let owned = false;
+  await withRoutes(pushEnvironment(), {
+    rpc: {
+      api_upsert_push_subscription: (args) => {
+        if (args.refresh_only === true && !owned) {
+          return postgrestError(
+            404,
+            "P0002",
+            "MOLIP_NOT_FOUND: Push subscription",
+          );
+        }
+        owned = true;
+        return Response.json(stored);
+      },
+    },
+  }, async (routes) => {
+    const put = (changes: JsonObject) =>
+      routes.send(
+        apiRequest("PUT", "/push/subscriptions", {
+          body: { ...body, ...changes },
+        }),
+      );
+
+    // Start-up sync on a browser this account never turned on, or one
+    // another account owns.
+    const unknown = await put({ refresh_only: true });
+    assert(unknown.status === 404);
+    const text = await unknown.text();
+    assertSameJson(JSON.parse(text).error, {
+      code: "not_found",
+      message: "Push subscription not found",
+    });
+    assert(!text.includes(body.endpoint as string));
+    assert(!text.includes(receiver.auth));
+
+    // The click, start-up sync, and a client that sends no flag.
+    for (
+      const changes of [{ refresh_only: false }, { refresh_only: true }, {}]
+    ) {
+      const response = await put(changes);
+      assert(response.status === 200, JSON.stringify(changes));
+      assertSameJson(await response.json(), { subscription: stored });
+    }
+    const calls = routes.rpcCalls();
+    assertSameJson(
+      calls.map((call) => call.args.refresh_only),
+      [true, false, true, false],
+    );
+    for (const call of calls) {
+      assertSameJson(call.args, {
+        endpoint: body.endpoint,
+        p256dh: receiver.publicKey,
+        auth_secret: receiver.auth,
+        expires_at: null,
+        refresh_only: call.args.refresh_only,
+      });
+    }
+
+    for (const refreshOnly of ["true", 1, 0, null, [], {}]) {
+      const rejected = await put({ refresh_only: refreshOnly });
+      assert(rejected.status === 422, JSON.stringify(refreshOnly));
+      assert(await errorCode(rejected) === "validation_error");
+    }
+    assert(
+      routes.rpcCalls().length === 4,
+      "invalid input reached the database",
     );
   });
 });
@@ -3052,6 +3240,7 @@ Deno.test("dispatch refuses callers without the shared secret before reading the
   const receiver = await testReceiver();
   const batch = {
     batch_id: PUSH_BATCH_ID,
+    not_after: notAfterText(),
     messages: [dispatchMessage(receiver)],
   };
   const lastChanged = `${DISPATCH_SECRET.slice(0, -1)}${
@@ -3086,11 +3275,17 @@ Deno.test("dispatch refuses callers without the shared secret before reading the
 Deno.test("dispatch refuses a batch that breaks the contract and sends nothing", async () => {
   const receiver = await testReceiver();
   const message = dispatchMessage(receiver);
-  const batch = { batch_id: PUSH_BATCH_ID, messages: [message] };
-  const withMessage = (changes: Record<string, unknown>) => ({
+  const batch = {
     batch_id: PUSH_BATCH_ID,
+    not_after: notAfterText(),
+    messages: [message],
+  };
+  const withMessage = (changes: Record<string, unknown>) => ({
+    ...batch,
     messages: [{ ...message, ...changes }],
   });
+  const withoutBatchId: Record<string, unknown> = { ...batch };
+  delete withoutBatchId.batch_id;
   const withoutTitle: Record<string, unknown> = { ...message };
   delete withoutTitle.title;
   await withRoutes(pushEnvironment(), {
@@ -3099,18 +3294,18 @@ Deno.test("dispatch refuses a batch that breaks the contract and sends nothing",
     for (
       const invalid of [
         { ...batch, extra: true },
-        { messages: batch.messages },
-        { batch_id: "not-a-uuid", messages: batch.messages },
-        { batch_id: PUSH_BATCH_ID, messages: [] },
-        { batch_id: PUSH_BATCH_ID, messages: {} },
+        withoutBatchId,
+        { ...batch, batch_id: "not-a-uuid" },
+        { ...batch, messages: [] },
+        { ...batch, messages: {} },
         {
-          batch_id: PUSH_BATCH_ID,
+          ...batch,
           messages: Array.from({ length: 51 }, () => dispatchMessage(receiver)),
         },
-        { batch_id: PUSH_BATCH_ID, messages: [message, { ...message }] },
-        { batch_id: PUSH_BATCH_ID, messages: ["message"] },
+        { ...batch, messages: [message, { ...message }] },
+        { ...batch, messages: ["message"] },
         withMessage({ user_id: PUSH_USER_ID }),
-        { batch_id: PUSH_BATCH_ID, messages: [withoutTitle] },
+        { ...batch, messages: [withoutTitle] },
         withMessage({ delivery_id: "1" }),
         withMessage({ task_id: null }),
         withMessage({
@@ -3156,6 +3351,110 @@ Deno.test("dispatch refuses a batch that breaks the contract and sends nothing",
   });
 });
 
+Deno.test("dispatch refuses a batch whose not_after is missing, malformed, past or too far ahead", async () => {
+  const receiver = await testReceiver();
+  const message = dispatchMessage(receiver);
+  const format =
+    "not_after must be a UTC time in the form YYYY-MM-DDTHH:MM:SSZ";
+  await withRoutes(pushEnvironment(), {
+    pushService: () => new Response(null, { status: 201 }),
+  }, async (routes) => {
+    const soon = notAfterText();
+    const cases: Array<[unknown, string]> = [
+      [undefined, format],
+      [null, format],
+      [Date.now() + 60_000, format],
+      [soon.replace("Z", ".000Z"), format],
+      [soon.replace("Z", "+00:00"), format],
+      [soon.replace("Z", "z"), format],
+      [soon.replace("T", " "), format],
+      [`${soon.slice(0, 16)}Z`, format],
+      // pg_net held the request until its reminders were no longer due.
+      [notAfterText(-10_000), "not_after has passed"],
+      [
+        notAfterText(PUSH_DISPATCH_MAX_LEAD_MS + 10_000),
+        "not_after is more than 5 minutes ahead",
+      ],
+    ];
+    for (const [notAfter, reason] of cases) {
+      const batch: JsonObject = {
+        batch_id: PUSH_BATCH_ID,
+        messages: [message],
+      };
+      if (notAfter !== undefined) batch.not_after = notAfter;
+      const response = await routes.send(dispatchRequest(batch));
+      assert(
+        response.status === 422,
+        `${JSON.stringify(notAfter)} answered ${response.status}`,
+      );
+      assertSameJson((await response.json()).error, {
+        code: "validation_error",
+        message: reason,
+      });
+    }
+    assertSameJson(routes.pushCalls(), []);
+
+    // Just inside both limits.
+    for (const ahead of [5_000, PUSH_DISPATCH_MAX_LEAD_MS - 10_000]) {
+      const response = await routes.send(dispatchRequest({
+        batch_id: PUSH_BATCH_ID,
+        not_after: notAfterText(ahead),
+        messages: [dispatchMessage(receiver)],
+      }));
+      assert(response.status === 200, `answered ${response.status}`);
+      const { results } = await response.json();
+      assert(results.length === 1 && results[0].outcome === "sent");
+    }
+    assert(routes.pushCalls().length === 2);
+    assertSameJson(routes.databaseCalls(), []);
+  });
+});
+
+Deno.test("not_after is accepted from five minutes before it until the moment it names", async () => {
+  const receiver = await testReceiver();
+  const batch = {
+    batch_id: PUSH_BATCH_ID,
+    not_after: "2027-03-02T00:00:00Z",
+    messages: [dispatchMessage(receiver)],
+  };
+  const limit = Date.UTC(2027, 2, 2);
+  const refusal = (changes: JsonObject, now: number): string | null => {
+    try {
+      parsePushDispatch({ ...batch, ...changes }, now);
+      return null;
+    } catch (error) {
+      assert(error instanceof ApiError, "expected ApiError");
+      assert(error.status === 422 && error.code === "validation_error");
+      return error.message;
+    }
+  };
+
+  assert(refusal({}, limit) === null);
+  assert(refusal({}, limit + 1) === "not_after has passed");
+  assert(refusal({}, limit - PUSH_DISPATCH_MAX_LEAD_MS) === null);
+  assert(
+    refusal({}, limit - PUSH_DISPATCH_MAX_LEAD_MS - 1) ===
+      "not_after is more than 5 minutes ahead",
+  );
+  assert(PUSH_DISPATCH_MAX_LEAD_MS === 5 * 60 * 1000);
+
+  // Impossible times are malformed, not merely early or late.
+  for (
+    const [notAfter, now] of [
+      ["2027-02-29T00:00:00Z", Date.UTC(2027, 1, 28, 23, 59, 30)],
+      ["2027-03-01T24:00:00Z", Date.UTC(2027, 2, 1, 23, 59, 30)],
+      ["2027-03-01T23:59:60Z", Date.UTC(2027, 2, 1, 23, 59, 30)],
+      ["2027-13-01T00:00:00Z", limit],
+    ] as const
+  ) {
+    assert(
+      refusal({ not_after: notAfter }, now) ===
+        "not_after must be a UTC time in the form YYYY-MM-DDTHH:MM:SSZ",
+      notAfter,
+    );
+  }
+});
+
 Deno.test("dispatch accepts the largest batch the database can build", async () => {
   const receiver = await testReceiver();
   // Fifty messages with 1024-character endpoints and 100-character titles:
@@ -3171,7 +3470,11 @@ Deno.test("dispatch accepts the largest batch the database can build", async () 
         title: "가".repeat(100),
       }),
   );
-  const body = JSON.stringify({ batch_id: PUSH_BATCH_ID, messages });
+  const body = JSON.stringify({
+    batch_id: PUSH_BATCH_ID,
+    not_after: notAfterText(),
+    messages,
+  });
   assert(textBytes(body).length > 64 * 1024);
   assert(textBytes(body).length < 256 * 1024);
   await withRoutes(pushEnvironment(), {
@@ -3237,7 +3540,11 @@ Deno.test("dispatch encrypts each reminder for its device and answers outcomes o
       new Response(null, { status: statusFor.get(call.url.href) ?? 599 }),
   }, async (routes) => {
     const response = await routes.send(
-      dispatchRequest({ batch_id: PUSH_BATCH_ID, messages }),
+      dispatchRequest({
+        batch_id: PUSH_BATCH_ID,
+        not_after: notAfterText(),
+        messages,
+      }),
     );
     assert(response.status === 200);
     const text = await response.text();

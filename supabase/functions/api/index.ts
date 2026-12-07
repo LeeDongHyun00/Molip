@@ -1049,17 +1049,8 @@ async function handlePlanGeneration(
     );
   }
   if (path === "/plans/generation/consent") {
-    if (request.method === "DELETE") {
-      // Succeeds when there is no consent, so a repeated tap is harmless.
-      await drainRequestBody(request);
-      await rpc(
-        auth.client,
-        "api_withdraw_plan_generation_consent",
-        {},
-        "Plan generation consent",
-      );
-      return emptyResponse(context);
-    }
+    // DELETE never gets here: the router sends it to
+    // handlePlanGenerationConsentWithdrawal.
     requireMethod(request, ["POST", "DELETE"]);
     const version = parseConsentRequest(await readJsonObject(request));
     return jsonResponse(
@@ -1103,6 +1094,25 @@ async function handlePlanGeneration(
   return jsonResponse(context, result.body);
 }
 
+// Withdrawal also deletes the caller's stored drafts. It works whether or not
+// the feature is enabled, so consent and drafts given while it was on can
+// always be taken back.
+async function handlePlanGenerationConsentWithdrawal(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  // Succeeds when there is no consent, so a repeated tap is harmless.
+  await drainRequestBody(request);
+  await rpc(
+    auth.client,
+    "api_withdraw_plan_generation_consent",
+    {},
+    "Plan generation consent",
+  );
+  return emptyResponse(context);
+}
+
 async function currentPushConfig(): Promise<PushConfig> {
   const config = await resolvePushConfig((name) => Deno.env.get(name));
   reportPushConfigProblems(config.problems);
@@ -1133,6 +1143,7 @@ async function handlePushDispatch(
   ) {
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
+  // A malformed or stale batch (not_after) is refused before any push starts.
   const messages = parsePushDispatch(
     await readJsonObject(request, { maxBytes: PUSH_DISPATCH_MAX_BODY_BYTES }),
   );
@@ -1207,7 +1218,10 @@ async function handlePushSubscription(
   auth: AuthContext,
   subscriptionIdValue: string,
 ): Promise<Response> {
-  await enabledPushConfig();
+  // Turning a device off works whether or not the feature is enabled, so rows
+  // stored while it was on can always be removed. Any other method looks like
+  // a deployment without the feature while it is off.
+  if (request.method !== "DELETE") await enabledPushConfig();
   requireMethod(request, ["DELETE"]);
   const subscriptionId = uuidValue(
     subscriptionIdValue,
@@ -2140,7 +2154,8 @@ async function route(
     return handleOAuthGrantRevoke(request, context, auth);
   }
   // For the same reason, turning reminders off on a device (also part of
-  // signing out) and withdrawing the server AI consent stay available.
+  // signing out) and withdrawing the server AI consent stay available, and
+  // both also work while their feature is disabled.
   const pushSubscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(path);
   if (pushSubscriptionMatch) {
     return handlePushSubscription(
@@ -2151,7 +2166,7 @@ async function route(
     );
   }
   if (path === "/plans/generation/consent" && request.method === "DELETE") {
-    return handlePlanGeneration(request, context, auth, path);
+    return handlePlanGenerationConsentWithdrawal(request, context, auth);
   }
 
   if (path === "/auth/me") {
