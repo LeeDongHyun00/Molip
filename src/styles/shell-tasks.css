@@ -380,6 +380,52 @@
   transition: none;
 }
 
+/* Yesterday's unfinished tasks, offered between the day switcher and today's
+   list. The actions wrap under the sentence on narrow screens. */
+.yesterday-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 10px 10px 18px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent-soft) 64%, var(--surface));
+  box-shadow: 0 16px 38px -36px rgba(22, 23, 19, 0.5);
+}
+
+.yesterday-notice > p {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 20px;
+}
+
+.yesterday-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.yesterday-notice-move {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  color: white;
+  background: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.yesterday-notice-move:hover:not(:disabled) {
+  background: #30312c;
+}
+
 .day-switcher {
   position: relative;
   z-index: 3;
@@ -634,10 +680,18 @@
   transition: width 260ms var(--ease-out);
 }
 
-.list-selection-delete {
-  position: absolute;
-  top: 50%;
-  right: 0;
+/* While selecting, the progress gives way to one or two actions. The box
+   grows to fit them so "To today" and "Delete" never cover the title. */
+.list-heading-action.has-selection {
+  display: flex;
+  width: auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.list-selection-delete,
+.list-selection-move {
   display: inline-flex;
   min-width: 88px;
   min-height: 40px;
@@ -645,18 +699,28 @@
   justify-content: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid rgba(167, 48, 48, 0.12);
   border-radius: 12px;
-  color: #a33434;
-  background: rgba(191, 48, 48, 0.07);
   font-size: 11px;
   font-weight: 720;
-  transform: translate(0, -50%) scale(1);
-  animation: list-selection-delete-in 210ms both var(--ease-out);
+  white-space: nowrap;
   transition:
     color 150ms ease,
     background-color 150ms ease,
     transform 150ms var(--ease-out);
+}
+
+.list-selection-delete {
+  border: 1px solid rgba(167, 48, 48, 0.12);
+  color: #a33434;
+  background: rgba(191, 48, 48, 0.07);
+  animation: list-selection-delete-in 210ms both var(--ease-out);
+}
+
+.list-selection-move {
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: var(--surface-soft);
+  animation: list-selection-delete-in 210ms both var(--ease-out);
 }
 
 .list-selection-delete svg {
@@ -669,7 +733,9 @@
   stroke-width: 1.8;
 }
 
-.list-selection-delete small {
+.list-selection-delete::after,
+.list-selection-move::after {
+  content: attr(data-count);
   display: grid;
   min-width: 19px;
   height: 19px;
@@ -680,6 +746,11 @@
   font-size: 9px;
   font-weight: 760;
   font-variant-numeric: tabular-nums;
+}
+
+.list-selection-move::after {
+  color: var(--ink);
+  background: rgba(22, 23, 19, 0.08);
 }
 
 .list-heading-action.has-selection .list-progress {
@@ -693,19 +764,24 @@
   background: rgba(191, 48, 48, 0.11);
 }
 
-.list-selection-delete:active:not(:disabled) {
-  transform: translate(0, -50%) scale(0.97);
+.list-selection-move:hover:not(:disabled) {
+  background: #e2e1da;
+}
+
+.list-selection-delete:active:not(:disabled),
+.list-selection-move:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @keyframes list-selection-delete-in {
   from {
     opacity: 0;
-    transform: translate(10px, -50%) scale(0.96);
+    transform: translateX(10px) scale(0.96);
   }
 
   to {
     opacity: 1;
-    transform: translate(0, -50%) scale(1);
+    transform: none;
   }
 }
 
@@ -1188,6 +1264,89 @@
   line-height: 21px;
 }
 
+/* Getting started, in place of today's empty list. It keeps the empty
+   state's frame so the list area does not change shape when a task arrives;
+   the native list numbers keep the steps announced as an ordered list. */
+.first-run-guide {
+  padding: 28px 28px 26px;
+  border: 1px dashed rgba(29, 29, 31, 0.12);
+  border-radius: 16px;
+}
+
+.first-run-guide h3 {
+  margin: 0 0 18px;
+  font-size: 17px;
+}
+
+.first-run-guide ol {
+  display: grid;
+  gap: 18px;
+  padding-left: 22px;
+  margin: 0;
+}
+
+.first-run-guide li {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 4px;
+  padding-left: 4px;
+}
+
+.first-run-guide li::marker {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.first-run-guide strong {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.first-run-guide p {
+  max-width: 420px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.first-run-guide-add {
+  min-height: 40px;
+  padding: 0 16px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 11px;
+  color: white;
+  background: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.first-run-guide-add:hover {
+  background: #30312c;
+}
+
+.first-run-guide-link {
+  min-height: 32px;
+  padding: 0;
+  margin: -5px 0 -5px;
+  border: 0;
+  color: var(--ink);
+  background: none;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 22px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.first-run-guide-link:hover {
+  text-decoration-thickness: 2px;
+}
+
 /* Quick edit */
 
 .quick-panel {
@@ -1667,6 +1826,27 @@ button.danger {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+.quick-panel-move-button,
+.selection-move-button {
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.quick-panel-move-button {
+  margin-top: 16px;
+}
+
+.quick-panel-move-button:hover:not(:disabled),
+.selection-move-button:hover:not(:disabled) {
+  background: var(--surface-soft);
 }
 
 .quick-panel-empty > p:last-child {

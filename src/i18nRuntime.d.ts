@@ -14,5 +14,6 @@ export function configureI18nRuntime(
 ): void;
 export function setI18nRuntimeLocale(locale: SupportedLocale): void;
 export function getI18nRuntimeLocale(): SupportedLocale;
+export function interpolate(template: string, values?: MessageValues): string;
 export function translate(source: string, values?: MessageValues): string;
 export function intlLocale(locale?: SupportedLocale): string;
