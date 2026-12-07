@@ -1,9 +1,12 @@
 -- Web Push reminders, part 2: the scheduler. Once an operator switches
 -- dispatch on, pg_cron runs _molip_push_dispatch_tick() every minute: it
 -- applies the Edge Function's answers to earlier batches, claims the next
--- batch (20261207100000_push_reminders.sql) and posts it with pg_net. The
+-- batches (20261207100000_push_reminders.sql) and posts each with pg_net. The
 -- Edge Function's address and shared secret live only in Vault, as
 -- molip_push_dispatch_url and molip_push_dispatch_secret.
+--
+-- This migration takes no lock on profiles or tasks: it creates functions,
+-- the pg_net extension and one pg_cron job only.
 --
 -- Ships dark: this migration schedules only the hourly retention job. The
 -- per-minute job exists between _molip_set_push_dispatch(true) and
@@ -45,8 +48,9 @@ begin
 end;
 $$;
 
--- One run applies every answered or overdue batch, then posts at most one new
--- batch. pg_cron never starts a job while its previous run is still going.
+-- One run applies every answered or overdue batch, then posts up to ten
+-- batches of up to 50 messages: 500 reminders a minute. pg_cron never starts a
+-- job while its previous run is still going.
 create or replace function public._molip_push_dispatch_tick()
 returns jsonb
 language plpgsql
@@ -54,6 +58,7 @@ security definer
 set search_path = pg_catalog, public
 as $$
 declare
+    c_max_batches constant integer := 10;
     v_now timestamptz := clock_timestamp();
     v_enabled boolean;
     v_batch_limit integer;
@@ -62,8 +67,11 @@ declare
     v_batch record;
     v_response record;
     v_settled integer := 0;
+    v_waiting boolean;
     v_body jsonb;
     v_request_id bigint;
+    v_posted integer := 0;
+    v_messages integer := 0;
 begin
     select setting.dispatch_enabled, setting.batch_limit
       into v_enabled, v_batch_limit
@@ -105,7 +113,18 @@ begin
             v_settled := v_settled + 1;
         elsif v_batch.created_at <= v_now - interval '3 minutes' then
             -- pg_net gives up after 30 seconds, so a batch still without a
-            -- response after three minutes will never get one.
+            -- response after three minutes will never get one. A request
+            -- pg_net has not even taken yet is removed so it never goes out
+            -- late (the Edge Function would refuse it after not_after anyway).
+            -- The hosted database may refuse postgres this delete; the batch
+            -- is still settled.
+            begin
+                delete from net.http_request_queue as queued
+                 where queued.id = v_batch.net_request_id;
+            exception
+                when others then
+                    raise warning 'molip: a lost push batch was not removed from the pg_net queue (SQLSTATE %)', sqlstate;
+            end;
             perform public._molip_push_apply_results(
                 v_batch.id,
                 null,
@@ -117,31 +136,58 @@ begin
         end if;
     end loop;
 
-    v_body := public._molip_push_claim_batch(v_now, v_batch_limit);
-    if v_body is null then
-        return jsonb_build_object('status', 'idle', 'settled', v_settled);
-    end if;
+    -- Back-pressure: while pg_net has not taken an earlier batch's request,
+    -- more requests would only lengthen its queue, so nothing new is posted.
+    -- Due reminders are still recorded, so one that misses its window shows
+    -- up as a failed delivery with no attempt.
+    select exists (
+        select 1
+          from public.push_dispatch_batches as batch
+          join net.http_request_queue as queued
+            on queued.id = batch.net_request_id
+         where batch.status <> 'applied'
+    )
+      into v_waiting;
 
     -- The Edge Function stops starting pushes after 20 seconds, well inside
-    -- this limit, so a timeout here means the answer was lost, not that
-    -- messages are still going out.
-    v_request_id := net.http_post(
-        url := v_url,
-        body := v_body,
-        headers := jsonb_build_object(
-            'content-type', 'application/json',
-            'x-molip-dispatch-secret', v_secret
-        ),
-        timeout_milliseconds := 30000
-    );
-    update public.push_dispatch_batches as batch
-       set net_request_id = v_request_id
-     where batch.id = (v_body ->> 'batch_id')::uuid;
+    -- the 30-second limit here, so a timeout means the answer was lost, not
+    -- that messages are still going out.
+    for v_body in
+        select claimed.body
+          from jsonb_array_elements(
+              public._molip_push_claim_batches(
+                  v_now,
+                  v_batch_limit,
+                  case when v_waiting then 0 else c_max_batches end
+              )
+          ) as claimed(body)
+    loop
+        v_request_id := net.http_post(
+            url := v_url,
+            body := v_body,
+            headers := jsonb_build_object(
+                'content-type', 'application/json',
+                'x-molip-dispatch-secret', v_secret
+            ),
+            timeout_milliseconds := 30000
+        );
+        update public.push_dispatch_batches as batch
+           set net_request_id = v_request_id
+         where batch.id = (v_body ->> 'batch_id')::uuid;
+        v_posted := v_posted + 1;
+        v_messages := v_messages + jsonb_array_length(v_body -> 'messages');
+    end loop;
 
+    if v_waiting then
+        return jsonb_build_object('status', 'waiting', 'settled', v_settled);
+    elsif v_posted = 0 then
+        return jsonb_build_object('status', 'idle', 'settled', v_settled);
+    end if;
     return jsonb_build_object(
         'status', 'posted',
         'settled', v_settled,
-        'messages', jsonb_array_length(v_body -> 'messages')
+        'batches', v_posted,
+        'messages', v_messages
     );
 end;
 $$;
@@ -254,7 +300,7 @@ revoke all on function public._molip_purge_push_cron_history()
     from public, anon, authenticated, service_role;
 
 comment on function public._molip_push_dispatch_tick() is
-    'Per-minute push dispatch: applies answered batches, then posts at most one new batch through pg_net. A no-op while dispatch is off.';
+    'Per-minute push dispatch: applies answered batches, then posts up to ten new batches through pg_net unless an earlier request is still queued. A no-op while dispatch is off.';
 comment on function public._molip_set_push_dispatch(boolean) is
     'Operator switch for push reminder dispatch: schedules or removes the molip-push-dispatch job.';
 comment on function public._molip_purge_push_cron_history() is

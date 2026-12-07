@@ -7,10 +7,10 @@
 -- route at 404 until PUSH_REMINDERS_ENABLED and its keys are set.
 --
 -- Dispatch keeps database credentials out of the Edge Function: the database
--- picks what is due and builds one batch (_molip_push_claim_batch), pg_net
--- posts it to the Edge Function's internal route, the Edge Function encrypts
--- and sends each message and answers with one outcome per delivery, and the
--- next tick applies that answer (_molip_push_apply_results).
+-- picks what is due and builds the batches (_molip_push_claim_batches), pg_net
+-- posts each batch to the Edge Function's internal route, the Edge Function
+-- encrypts and sends each message and answers with one outcome per delivery,
+-- and the next tick applies that answer (_molip_push_apply_results).
 --
 -- Privacy boundaries:
 --   * no API role can read a device's endpoint or keys; a signed-in user sees
@@ -22,10 +22,25 @@
 --     enforces the server AI draft (24 hours) and record (30 days) retention
 --     for users who never generate a plan again.
 
--- The push services browsers use today. The Edge Function checks the same
--- list before it sends anything, so an endpoint is never an open relay.
--- Ports, user info and other hosts are rejected; hosts must be lower case,
--- which is how browsers report them.
+begin;
+
+-- Every table lock this migration needs, taken first and in the application's
+-- profile -> task order. The new profiles column needs ACCESS EXCLUSIVE on
+-- profiles; the foreign key to tasks and the reminder index need SHARE ROW
+-- EXCLUSIVE on tasks. Taking the strongest lock up front means the profiles
+-- lock is never upgraded mid-transaction, where it could deadlock with live
+-- requests, and a deploy blocked by a long transaction fails after five
+-- seconds instead of queueing every request behind it. The migration is
+-- atomic, so the release can simply be retried.
+set local lock_timeout = '5s';
+lock table public.profiles in access exclusive mode;
+lock table public.tasks in share row exclusive mode;
+
+-- One account-wide choice, shown to the user as "show task titles in
+-- notifications". A constant default only rewrites the catalog, not the table.
+alter table public.profiles
+    add column push_show_task_title boolean not null default true;
+
 create or replace function public._molip_push_endpoint_allowed(p_endpoint text)
 returns boolean
 language sql
@@ -145,6 +160,22 @@ create table public.push_reminder_settings (
 );
 insert into public.push_reminder_settings default values;
 
+-- Dispatch finds candidate tasks by their local fire time: the wall-clock
+-- time, in the task's own day, at which its reminder fires. It differs from
+-- the real fire time only by the profile's UTC offset at the start time, so a
+-- window around now narrows the scan before the exact time is computed (see
+-- _molip_push_claim_batches). Only reminders that can still fire are indexed.
+create index tasks_reminder_local_fire_idx
+    on public.tasks (
+        (
+            (scheduled_date + planned_start_time)
+            - make_interval(mins => reminder_offset_minutes)
+        )
+    )
+    where reminder_enabled
+      and completed_at is null
+      and deleted_at is null;
+
 alter table public.push_subscriptions enable row level security;
 alter table public.reminder_deliveries enable row level security;
 alter table public.push_dispatch_batches enable row level security;
@@ -216,15 +247,24 @@ end;
 $$;
 
 -- Registers this browser for the caller. A browser subscription belongs to one
--- account: when someone else signs in on the same device, the previous
--- account's row (and its delivery history) is deleted and the caller gets a
--- new row, so an earlier account's task titles can never reach them. Each
--- account keeps at most ten devices, newest first.
+-- account: when someone else turns notifications on in the same browser, the
+-- previous account's row (and its delivery history) is deleted and the caller
+-- gets a new row, so an earlier account's task titles can never reach them.
+-- Each account keeps at most ten devices, newest first.
+--
+-- refresh_only is the web app's start-up sync. It only refreshes a row the
+-- caller already owns and changes nothing otherwise, so signing in on a
+-- shared browser never moves another account's device without a click.
+--
+-- failure_count restarts only for a new device or new keys: a device that
+-- keeps failing with the same keys (for example after a VAPID key change)
+-- still reaches the five-failure removal.
 create or replace function public.api_upsert_push_subscription(
     endpoint text,
     p256dh text,
     auth_secret text,
-    expires_at timestamptz
+    expires_at timestamptz,
+    refresh_only boolean default false
 )
 returns jsonb
 language plpgsql
@@ -237,6 +277,7 @@ declare
     v_p256dh text := p256dh;
     v_auth_secret text := auth_secret;
     v_expires_at timestamptz := expires_at;
+    v_refresh_only boolean := refresh_only;
     v_hash bytea;
     v_subscription public.push_subscriptions%rowtype;
 begin
@@ -266,15 +307,68 @@ begin
             errcode = '22023',
             message = 'MOLIP_VALIDATION: expires_at must be a future time or null';
     end if;
+    if v_refresh_only is null then
+        raise exception using
+            errcode = '22023',
+            message = 'MOLIP_VALIDATION: refresh_only must be true or false';
+    end if;
 
     v_hash := pg_catalog.sha256(pg_catalog.convert_to(v_endpoint, 'UTF8'));
+
+    -- The start-up sync runs on every page load. A row of the caller's that
+    -- already holds these keys and was refreshed within a day is returned
+    -- as it is: no write and no account lock.
+    select subscription.*
+      into v_subscription
+      from public.push_subscriptions as subscription
+     where subscription.endpoint_hash = v_hash;
+    if found
+       and v_subscription.user_id = v_user
+       and v_subscription.p256dh = v_p256dh
+       and v_subscription.auth_secret = v_auth_secret
+       and v_subscription.expires_at is not distinct from v_expires_at
+       and v_subscription.updated_at > clock_timestamp() - interval '1 day'
+    then
+        return jsonb_build_object(
+            'id', v_subscription.id,
+            'created_at', v_subscription.created_at,
+            'updated_at', v_subscription.updated_at
+        );
+    end if;
 
     -- Serializes one account's device changes so the ten-device cap holds
     -- when two tabs register at once.
     perform 1
       from public.profiles as profile
      where profile.id = v_user
-     for update;
+       for update;
+
+    if v_refresh_only then
+        update public.push_subscriptions as subscription
+           set p256dh = v_p256dh,
+               auth_secret = v_auth_secret,
+               expires_at = v_expires_at,
+               failure_count = case
+                   when subscription.p256dh = v_p256dh
+                    and subscription.auth_secret = v_auth_secret
+                       then subscription.failure_count
+                   else 0
+               end,
+               updated_at = clock_timestamp()
+         where subscription.endpoint_hash = v_hash
+           and subscription.user_id = v_user
+        returning subscription.* into v_subscription;
+        if not found then
+            raise exception using
+                errcode = 'P0002',
+                message = 'MOLIP_NOT_FOUND: Push subscription';
+        end if;
+        return jsonb_build_object(
+            'id', v_subscription.id,
+            'created_at', v_subscription.created_at,
+            'updated_at', v_subscription.updated_at
+        );
+    end if;
 
     delete from public.push_subscriptions as subscription
      where subscription.endpoint_hash = v_hash
@@ -294,7 +388,12 @@ begin
             p256dh = excluded.p256dh,
             auth_secret = excluded.auth_secret,
             expires_at = excluded.expires_at,
-            failure_count = 0,
+            failure_count = case
+                when subscription.p256dh = excluded.p256dh
+                 and subscription.auth_secret = excluded.auth_secret
+                    then subscription.failure_count
+                else 0
+            end,
             updated_at = clock_timestamp()
       where subscription.user_id = excluded.user_id
     returning subscription.* into v_subscription;
@@ -351,7 +450,10 @@ end;
 $$;
 
 -- Withdrawing consent must always be possible, so neither the current legal
--- consent nor an existing feature consent is required.
+-- consent nor an existing feature consent is required. The caller's stored
+-- drafts (the plans the server AI wrote) go at once instead of after 24
+-- hours; the generation records, which hold dates and token counts but no
+-- content, stay for the 30-day quota and cost window.
 create or replace function public.api_withdraw_plan_generation_consent()
 returns void
 language plpgsql
@@ -364,18 +466,29 @@ begin
     delete from public.ai_feature_consents as consent
      where consent.user_id = v_user
        and consent.feature = 'plan_generation';
+
+    update public.plan_generation_requests as item
+       set response = null
+     where item.user_id = v_user
+       and item.response is not null;
 end;
 $$;
 
--- Builds the next batch for the Edge Function, or returns null when nothing is
--- due. A reminder is due when
+-- Builds one tick's batches for the Edge Function: up to p_max_batches
+-- batches of up to p_batch_size messages, as a JSON array that is empty when
+-- nothing is due. A reminder is due when
 --   fire_at = ((scheduled_date + planned_start_time) at time zone <profile
 --              time zone, UTC when invalid>) - reminder_offset_minutes
 -- lies in (p_now - grace, p_now]. Each (device, task, fire_at) is sent at
 -- most once; a retry reuses the same delivery row, up to three attempts.
-create or replace function public._molip_push_claim_batch(
+--
+-- With p_max_batches = 0 the due reminders are only recorded. The tick does
+-- that while pg_net is behind, so a reminder that misses its window still
+-- shows up, as a failed delivery with no attempt.
+create or replace function public._molip_push_claim_batches(
     p_now timestamptz,
-    p_limit integer
+    p_batch_size integer,
+    p_max_batches integer
 )
 returns jsonb
 language plpgsql
@@ -384,21 +497,32 @@ set search_path = pg_catalog, public
 as $$
 declare
     v_grace interval;
-    v_first_date date;
-    v_last_date date;
-    v_batch_id uuid := gen_random_uuid();
+    v_local_now timestamp;
+    v_zones text[];
+    v_not_after text;
+    v_ids uuid[];
+    v_total integer;
+    v_offset integer := 0;
+    v_slice uuid[];
+    v_batch_id uuid;
     v_count integer;
     v_messages jsonb;
+    v_batches jsonb := '[]'::jsonb;
 begin
     if p_now is null or not isfinite(p_now) then
         raise exception using
             errcode = '22023',
             message = 'MOLIP_VALIDATION: now must be a finite timestamp';
     end if;
-    if p_limit is null or p_limit not between 1 and 50 then
+    if p_batch_size is null or p_batch_size not between 1 and 50 then
         raise exception using
             errcode = '22023',
-            message = 'MOLIP_VALIDATION: limit must be between 1 and 50';
+            message = 'MOLIP_VALIDATION: batch size must be between 1 and 50';
+    end if;
+    if p_max_batches is null or p_max_batches not between 0 and 10 then
+        raise exception using
+            errcode = '22023',
+            message = 'MOLIP_VALIDATION: max batches must be between 0 and 10';
     end if;
 
     select make_interval(mins => setting.grace_minutes)
@@ -407,12 +531,20 @@ begin
      where setting.id;
     v_grace := coalesce(v_grace, interval '10 minutes');
 
-    -- A reminder fires at most 525600 minutes (the task limit) before its
-    -- start, and a local date is less than a day from the UTC date, so these
-    -- dates bound every task that can be due now. The bound lets the existing
-    -- (user_id, scheduled_date) index serve the scan.
-    v_first_date := ((p_now - v_grace) at time zone 'UTC')::date - 1;
-    v_last_date := ((p_now + interval '525600 minutes') at time zone 'UTC')::date + 1;
+    -- The zone database is read once per call, for the zones of accounts
+    -- with a device; every row below only looks its zone up in this list.
+    select coalesce(array_agg(known.name), array[]::text[])
+      into v_zones
+      from pg_catalog.pg_timezone_names as known
+     where known.name in (
+         select profile.timezone
+           from public.profiles as profile
+          where exists (
+              select 1
+                from public.push_subscriptions as subscription
+               where subscription.user_id = profile.id
+          )
+     );
 
     -- Deliveries that can no longer go out on time are closed, unless a batch
     -- holding them is still waiting for its answer.
@@ -428,38 +560,35 @@ begin
               and batch.status = 'posted'
        );
 
-    with subscriber as (
-        select distinct subscription.user_id
-          from public.push_subscriptions as subscription
-         where subscription.expires_at is null
-            or subscription.expires_at > p_now
-    ),
-    zone as (
-        select profile.id as user_id,
-               coalesce(known.name, 'UTC') as time_zone
-          from subscriber
-          join public.profiles as profile
-            on profile.id = subscriber.user_id
-          left join pg_catalog.pg_timezone_names as known
-            on known.name = profile.timezone
-    ),
-    due as (
-        select task.id as task_id,
-               task.user_id,
-               ((task.scheduled_date + task.planned_start_time)
-                   at time zone zone.time_zone)
-                   - make_interval(mins => task.reminder_offset_minutes) as fire_at
-          from zone
-          join public.tasks as task
-            on task.user_id = zone.user_id
-         where task.deleted_at is null
-           and task.completed_at is null
-           and task.reminder_enabled
-           and task.scheduled_date between v_first_date and v_last_date
-    )
+    -- tasks_reminder_local_fire_idx holds the local fire time
+    -- (scheduled_date + planned_start_time) - offset. Read as UTC, it differs
+    -- from fire_at by the zone's UTC offset at the start time, which is
+    -- between -12 and +14 hours. Every task due in (p_now - grace, p_now] for
+    -- a grace of at most an hour therefore lies within 16 hours of now, and
+    -- the exact fire_at is computed only for those tasks.
+    v_local_now := p_now at time zone 'UTC';
     insert into public.reminder_deliveries(user_id, task_id, subscription_id, fire_at)
     select due.user_id, due.task_id, subscription.id, due.fire_at
-      from due
+      from (
+          select task.id as task_id,
+                 task.user_id,
+                 ((task.scheduled_date + task.planned_start_time)
+                     at time zone case
+                         when profile.timezone = any(v_zones) then profile.timezone
+                         else 'UTC'
+                     end)
+                     - make_interval(mins => task.reminder_offset_minutes) as fire_at
+            from public.tasks as task
+            join public.profiles as profile
+              on profile.id = task.user_id
+           where task.reminder_enabled
+             and task.completed_at is null
+             and task.deleted_at is null
+             and (task.scheduled_date + task.planned_start_time)
+                 - make_interval(mins => task.reminder_offset_minutes)
+                 between v_local_now - interval '16 hours'
+                     and v_local_now + interval '16 hours'
+      ) as due
       join public.push_subscriptions as subscription
         on subscription.user_id = due.user_id
      where due.fire_at > p_now - v_grace
@@ -467,111 +596,142 @@ begin
        and (subscription.expires_at is null or subscription.expires_at > p_now)
     on conflict (subscription_id, task_id, fire_at) do nothing;
 
-    -- Picks new deliveries and retries alike. Each is checked against the task
-    -- as it is now, so a task completed, deleted or moved after its delivery
-    -- was queued is not announced at the old time.
-    with recipient as (
-        select profile.id as user_id,
-               coalesce(known.name, 'UTC') as time_zone,
-               profile.locale,
-               profile.push_show_task_title
-          from public.profiles as profile
-          left join pg_catalog.pg_timezone_names as known
-            on known.name = profile.timezone
-         where profile.id in (
-             select waiting.user_id
-               from public.reminder_deliveries as waiting
-              where waiting.status = 'pending'
-                and waiting.batch_id is null
-                and waiting.fire_at > p_now - v_grace
-                and waiting.fire_at <= p_now
-         )
-    ),
-    candidate as (
-        select delivery.id as delivery_id,
-               delivery.task_id,
-               delivery.fire_at,
-               subscription.endpoint,
-               subscription.p256dh,
-               subscription.auth_secret,
-               recipient.locale,
-               recipient.push_show_task_title,
-               recipient.time_zone,
-               task.title,
-               (task.scheduled_date + task.planned_start_time)
-                   at time zone recipient.time_zone as starts_at,
-               task.reminder_offset_minutes
-          from public.reminder_deliveries as delivery
-          join recipient
-            on recipient.user_id = delivery.user_id
-          join public.push_subscriptions as subscription
-            on subscription.id = delivery.subscription_id
-          join public.tasks as task
-            on task.id = delivery.task_id
-         where delivery.status = 'pending'
-           and delivery.batch_id is null
-           and delivery.attempts < 3
-           and delivery.fire_at > p_now - v_grace
-           and delivery.fire_at <= p_now
-           and (subscription.expires_at is null or subscription.expires_at > p_now)
-           and task.deleted_at is null
-           and task.completed_at is null
-           and task.reminder_enabled
-           and ((task.scheduled_date + task.planned_start_time)
-                   at time zone recipient.time_zone)
-               - make_interval(mins => task.reminder_offset_minutes)
-               = delivery.fire_at
-         order by delivery.fire_at, delivery.id
-         limit p_limit
-         for update of delivery skip locked
-    ),
-    claimed as (
-        update public.reminder_deliveries as delivery
-           set batch_id = v_batch_id,
-               attempts = delivery.attempts + 1,
-               updated_at = clock_timestamp()
-          from candidate
-         where delivery.id = candidate.delivery_id
-        returning delivery.id
-    )
-    select count(*)::integer,
-           jsonb_agg(
-               jsonb_build_object(
-                   'delivery_id', candidate.delivery_id,
-                   'task_id', candidate.task_id,
-                   'endpoint', candidate.endpoint,
-                   'p256dh', candidate.p256dh,
-                   'auth', candidate.auth_secret,
-                   'locale', candidate.locale,
-                   'time_zone', candidate.time_zone,
-                   -- Cut here so the full title never waits in the pg_net queue.
-                   'title', case
-                       when not candidate.push_show_task_title then null
-                       when char_length(candidate.title) > 100
-                           then left(candidate.title, 99) || '…'
-                       else candidate.title
-                   end,
-                   'starts_at', to_char(
-                       candidate.starts_at at time zone 'UTC',
-                       'YYYY-MM-DD"T"HH24:MI:SS"Z"'
-                   ),
-                   'offset_minutes', candidate.reminder_offset_minutes
-               )
-               order by candidate.fire_at, candidate.delivery_id
-           )
-      into v_count, v_messages
-      from candidate
-      join claimed
-        on claimed.id = candidate.delivery_id;
-
-    if v_count = 0 then
-        return null;
+    if p_max_batches = 0 then
+        return v_batches;
     end if;
 
-    insert into public.push_dispatch_batches(id, message_count)
-    values (v_batch_id, v_count);
+    -- Picks new deliveries and retries alike, fairly: every account's
+    -- earliest due delivery comes before any account's second, then by time.
+    -- Each is checked against the task as it is now, so a task completed,
+    -- deleted or moved after its delivery was queued is not announced at the
+    -- old time.
+    select coalesce(
+               array_agg(locked.id order by locked.account_rank, locked.fire_at, locked.id),
+               array[]::uuid[]
+           )
+      into v_ids
+      from (
+          select delivery.id, ranked.account_rank, delivery.fire_at
+            from (
+                select candidate.id,
+                       row_number() over (
+                           partition by candidate.user_id
+                           order by candidate.fire_at, candidate.id
+                       ) as account_rank
+                  from public.reminder_deliveries as candidate
+                  join public.profiles as profile
+                    on profile.id = candidate.user_id
+                  join public.push_subscriptions as subscription
+                    on subscription.id = candidate.subscription_id
+                  join public.tasks as task
+                    on task.id = candidate.task_id
+                 where candidate.status = 'pending'
+                   and candidate.batch_id is null
+                   and candidate.attempts < 3
+                   and candidate.fire_at > p_now - v_grace
+                   and candidate.fire_at <= p_now
+                   and (subscription.expires_at is null or subscription.expires_at > p_now)
+                   and task.deleted_at is null
+                   and task.completed_at is null
+                   and task.reminder_enabled
+                   and ((task.scheduled_date + task.planned_start_time)
+                           at time zone case
+                               when profile.timezone = any(v_zones) then profile.timezone
+                               else 'UTC'
+                           end)
+                       - make_interval(mins => task.reminder_offset_minutes)
+                       = candidate.fire_at
+            ) as ranked
+            join public.reminder_deliveries as delivery
+              on delivery.id = ranked.id
+           where delivery.status = 'pending'
+             and delivery.batch_id is null
+           order by ranked.account_rank, delivery.fire_at, delivery.id
+           limit p_batch_size * p_max_batches
+             for update of delivery skip locked
+      ) as locked;
 
-    return jsonb_build_object('batch_id', v_batch_id, 'messages', v_messages);
+    -- Not after a minute from now: the Edge Function refuses a batch that
+    -- reaches it later, so a request pg_net sends late never arrives late.
+    v_not_after := to_char(
+        (p_now + interval '60 seconds') at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS"Z"'
+    );
+    v_total := coalesce(array_length(v_ids, 1), 0);
+    while v_offset < v_total loop
+        v_batch_id := gen_random_uuid();
+        v_slice := v_ids[v_offset + 1 : v_offset + p_batch_size];
+
+        with claimed as (
+            update public.reminder_deliveries as delivery
+               set batch_id = v_batch_id,
+                   attempts = delivery.attempts + 1,
+                   updated_at = clock_timestamp()
+             where delivery.id = any(v_slice)
+            returning delivery.id,
+                      delivery.user_id,
+                      delivery.task_id,
+                      delivery.subscription_id
+        )
+        select count(*)::integer,
+               jsonb_agg(
+                   jsonb_build_object(
+                       'delivery_id', claimed.id,
+                       'task_id', claimed.task_id,
+                       'endpoint', subscription.endpoint,
+                       'p256dh', subscription.p256dh,
+                       'auth', subscription.auth_secret,
+                       'locale', profile.locale,
+                       'time_zone', recipient.time_zone,
+                       -- Cut here so the full title never waits in the pg_net queue.
+                       'title', case
+                           when not profile.push_show_task_title then null
+                           when char_length(task.title) > 100
+                               then left(task.title, 99) || '…'
+                           else task.title
+                       end,
+                       'starts_at', to_char(
+                           ((task.scheduled_date + task.planned_start_time)
+                               at time zone recipient.time_zone)
+                               at time zone 'UTC',
+                           'YYYY-MM-DD"T"HH24:MI:SS"Z"'
+                       ),
+                       'offset_minutes', task.reminder_offset_minutes
+                   )
+                   order by wanted.position
+               )
+          into v_count, v_messages
+          from claimed
+          join unnest(v_slice) with ordinality as wanted(id, position)
+            on wanted.id = claimed.id
+          join public.push_subscriptions as subscription
+            on subscription.id = claimed.subscription_id
+          join public.tasks as task
+            on task.id = claimed.task_id
+          join public.profiles as profile
+            on profile.id = claimed.user_id
+         cross join lateral (
+             select case
+                        when profile.timezone = any(v_zones) then profile.timezone
+                        else 'UTC'
+                    end as time_zone
+         ) as recipient;
+
+        if v_count > 0 then
+            insert into public.push_dispatch_batches(id, message_count)
+            values (v_batch_id, v_count);
+            v_batches := v_batches || jsonb_build_array(
+                jsonb_build_object(
+                    'batch_id', v_batch_id,
+                    'not_after', v_not_after,
+                    'messages', v_messages
+                )
+            );
+        end if;
+        v_offset := v_offset + p_batch_size;
+    end loop;
+
+    return v_batches;
 end;
 $$;
 
@@ -881,7 +1041,7 @@ $$;
 
 revoke all on function public._molip_push_endpoint_allowed(text)
     from public, anon, authenticated, service_role;
-revoke all on function public._molip_push_claim_batch(timestamptz, integer)
+revoke all on function public._molip_push_claim_batches(timestamptz, integer, integer)
     from public, anon, authenticated, service_role;
 revoke all on function public._molip_push_apply_results(
     uuid, integer, text, boolean, timestamptz
@@ -894,7 +1054,7 @@ revoke all on function public.api_push_settings()
 revoke all on function public.api_update_push_settings(boolean)
     from public, anon, service_role;
 revoke all on function public.api_upsert_push_subscription(
-    text, text, text, timestamptz
+    text, text, text, timestamptz, boolean
 ) from public, anon, service_role;
 revoke all on function public.api_delete_push_subscription(uuid)
     from public, anon, service_role;
@@ -903,17 +1063,10 @@ revoke all on function public.api_withdraw_plan_generation_consent()
 grant execute on function public.api_push_settings() to authenticated;
 grant execute on function public.api_update_push_settings(boolean) to authenticated;
 grant execute on function public.api_upsert_push_subscription(
-    text, text, text, timestamptz
+    text, text, text, timestamptz, boolean
 ) to authenticated;
 grant execute on function public.api_delete_push_subscription(uuid) to authenticated;
 grant execute on function public.api_withdraw_plan_generation_consent() to authenticated;
-
--- One account-wide choice, shown to the user as "show task titles in
--- notifications". A constant default only rewrites the catalog, not the
--- table, but the statement still takes an exclusive lock on profiles until
--- this migration commits, so it runs last.
-alter table public.profiles
-    add column push_show_task_title boolean not null default true;
 
 comment on column public.profiles.push_show_task_title is
     'Whether reminder notifications may show the task title; applies to every device of the account.';
@@ -927,3 +1080,5 @@ comment on table public.push_reminder_settings is
     'Singleton dispatch switch and limits. Change dispatch_enabled only through _molip_set_push_dispatch.';
 comment on function public._molip_purge_expired_feature_data(timestamptz) is
     'Private bounded hourly purge for push reminder tables and server AI plan drafts and records.';
+
+commit;

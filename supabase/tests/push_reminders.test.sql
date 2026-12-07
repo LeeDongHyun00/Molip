@@ -62,6 +62,12 @@ select ok(
     'pg_net is installed for the dispatch tick'
 );
 
+select ok(
+    pg_get_indexdef('public.tasks_reminder_local_fire_idx'::regclass)
+        ~ 'make_interval\(.*reminder_offset_minutes.*WHERE \(reminder_enabled AND \(completed_at IS NULL\) AND \(deleted_at IS NULL\)\)',
+    'tasks carry a partial index on the local reminder fire time'
+);
+
 -- Privileges.
 
 select is(
@@ -128,7 +134,7 @@ select is(
           from unnest(array['public', 'anon', 'authenticated', 'service_role']) as grantee(name)
          cross join unnest(array[
              'public._molip_push_endpoint_allowed(text)',
-             'public._molip_push_claim_batch(timestamptz,integer)',
+             'public._molip_push_claim_batches(timestamptz,integer,integer)',
              'public._molip_push_apply_results(uuid,integer,text,boolean,timestamptz)',
              'public._molip_purge_expired_feature_data(timestamptz)',
              'public._molip_push_dispatch_target()',
@@ -153,7 +159,7 @@ select is(
              'public.api_delete_push_subscription(uuid)',
              'public.api_push_settings()',
              'public.api_update_push_settings(boolean)',
-             'public.api_upsert_push_subscription(text,text,text,timestamptz)',
+             'public.api_upsert_push_subscription(text,text,text,timestamptz,boolean)',
              'public.api_withdraw_plan_generation_consent()'
          ]) as routine(signature)
          where has_function_privilege(grantee.name, routine.signature, 'EXECUTE')
@@ -162,7 +168,7 @@ select is(
         'authenticated public.api_delete_push_subscription(uuid)',
         'authenticated public.api_push_settings()',
         'authenticated public.api_update_push_settings(boolean)',
-        'authenticated public.api_upsert_push_subscription(text,text,text,timestamptz)',
+        'authenticated public.api_upsert_push_subscription(text,text,text,timestamptz,boolean)',
         'authenticated public.api_withdraw_plan_generation_consent()'
     ]::text[],
     'only signed-in users can call the push and consent withdrawal RPCs'
@@ -266,6 +272,33 @@ select is(
 );
 
 select throws_ok(
+    $$
+        select public.api_upsert_push_subscription(
+            'https://fcm.googleapis.com/fcm/send/pgtap-never-registered',
+            'BB' || repeat('p', 85),
+            'pgtap-auth-secret-0000',
+            null,
+            true
+        )
+    $$,
+    'P0002',
+    'MOLIP_NOT_FOUND: Push subscription',
+    'start-up sync does not register a browser'
+);
+
+select is(
+    public.api_upsert_push_subscription(
+        'https://fcm.googleapis.com/fcm/send/pgtap-owner-phone',
+        'BB' || repeat('p', 85),
+        'pgtap-auth-secret-0000',
+        null,
+        true
+    ) ->> 'id',
+    (select id::text from public.push_subscriptions),
+    'start-up sync returns the caller''s own device'
+);
+
+select throws_ok(
     $$ select endpoint from public.push_subscriptions $$,
     '42501',
     null,
@@ -280,6 +313,37 @@ select throws_ok(
 );
 
 reset role;
+insert into public.plan_generation_requests(
+    user_id,
+    idempotency_key,
+    request_hash,
+    usage_date,
+    service_date,
+    status,
+    response,
+    input_tokens
+)
+values
+    (
+        'f1111111-1111-4111-8111-111111111111',
+        'pgtap-withdraw-owner',
+        '\x00',
+        '2032-03-01',
+        '2032-03-01',
+        'completed',
+        '{"plan": {}}',
+        7
+    ),
+    (
+        'f2222222-2222-4222-8222-222222222222',
+        'pgtap-withdraw-other',
+        '\x00',
+        '2032-03-01',
+        '2032-03-01',
+        'completed',
+        '{"plan": {}}',
+        7
+    );
 select set_config(
     'molip.test_owner_device',
     (select id::text from public.push_subscriptions),
@@ -329,6 +393,23 @@ select lives_ok(
 );
 
 reset role;
+
+select results_eq(
+    $$
+        select item.user_id::text, item.response is null, item.input_tokens
+          from public.plan_generation_requests as item
+         where item.idempotency_key like 'pgtap-withdraw-%'
+         order by item.idempotency_key
+    $$,
+    $$
+        values
+            ('f2222222-2222-4222-8222-222222222222'::text, true, 7),
+            ('f1111111-1111-4111-8111-111111111111'::text, false, 7)
+    $$,
+    'withdrawal deletes only the caller''s drafts and keeps the generation record'
+);
+
+reset role;
 select set_config(
     'request.jwt.claims',
     '{"sub":"f1111111-1111-4111-8111-111111111111","role":"authenticated","client_id":"pgtap-action-client","app_metadata":{"provider":"google","providers":["google"]}}',
@@ -368,9 +449,15 @@ values (
 );
 
 select is(
-    public._molip_push_claim_batch('2032-03-02 08:49:59+09', 50),
-    null::jsonb,
+    public._molip_push_claim_batches('2032-03-02 08:49:59+09', 50, 10),
+    '[]'::jsonb,
     'a reminder is not due before its time'
+);
+
+select set_config(
+    'molip.test_batches',
+    public._molip_push_claim_batches('2032-03-02 08:50:00+09', 50, 10)::text,
+    true
 );
 
 select results_eq(
@@ -381,7 +468,7 @@ select results_eq(
                (message ->> 'offset_minutes')::integer,
                message ->> 'locale'
           from jsonb_array_elements(
-              public._molip_push_claim_batch('2032-03-02 08:50:00+09', 50) -> 'messages'
+              current_setting('molip.test_batches')::jsonb -> 0 -> 'messages'
           ) as message
     $$,
     $$
@@ -394,6 +481,12 @@ select results_eq(
         )
     $$,
     'Asia/Seoul 09:00 with a 10-minute reminder is due at 08:50 KST'
+);
+
+select is(
+    current_setting('molip.test_batches')::jsonb -> 0 ->> 'not_after',
+    '2032-03-01T23:51:00Z',
+    'a batch carries not_after, a minute after the claim in UTC'
 );
 
 select is(
@@ -615,6 +708,166 @@ select results_eq(
         )
     $$,
     'the request goes to the Vault address with the shared secret and a 30-second limit'
+);
+
+select ok(
+    (
+        select (convert_from(queued.body, 'UTF8')::jsonb ->> 'not_after')::timestamptz
+               between clock_timestamp() + interval '30 seconds'
+                   and clock_timestamp() + interval '61 seconds'
+          from net.http_request_queue as queued
+          join public.push_dispatch_batches as batch
+            on batch.net_request_id = queued.id
+    ),
+    'the posted batch carries not_after, about a minute ahead'
+);
+
+-- pg_net's worker cannot see this uncommitted request, so it stays queued.
+select is(
+    public._molip_push_dispatch_tick(),
+    '{"status": "waiting", "settled": 0}'::jsonb,
+    'nothing more is posted while the request waits in the pg_net queue'
+);
+
+-- The read path with the real pg_net tables: store an answer for the posted
+-- request, as the worker would, and let the next tick apply it.
+do $$
+begin
+    insert into net._http_response(id, status_code, content, timed_out, error_msg)
+    select batch.net_request_id,
+           200,
+           jsonb_build_object(
+               'results',
+               jsonb_agg(
+                   jsonb_build_object(
+                       'delivery_id', delivery.id,
+                       'outcome', 'sent',
+                       'http_status', 201
+                   )
+               )
+           )::text,
+           false,
+           null
+      from public.push_dispatch_batches as batch
+      join public.reminder_deliveries as delivery
+        on delivery.batch_id = batch.id
+     where batch.status = 'posted'
+     group by batch.net_request_id;
+    perform set_config('molip.test_response', 'stored', true);
+exception
+    when insufficient_privilege then
+        perform set_config('molip.test_response', 'refused', true);
+end;
+$$;
+
+select diag('postgres writing net._http_response: ' || current_setting('molip.test_response'));
+
+select case current_setting('molip.test_response')
+    when 'stored' then is(
+        public._molip_push_dispatch_tick(),
+        '{"status": "idle", "settled": 1}'::jsonb,
+        'the tick reads the pg_net response and applies it'
+    )
+    else skip('postgres cannot write net._http_response on this stack', 1)
+end;
+
+select case current_setting('molip.test_response')
+    when 'stored' then results_eq(
+        $q$
+            select delivery.status, batch.status
+              from public.reminder_deliveries as delivery
+              join public.push_dispatch_batches as batch
+                on batch.id = delivery.batch_id
+             where delivery.task_id = 'f1aaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'
+        $q$,
+        $q$ values ('sent'::text, 'applied'::text) $q$,
+        'the answered reminder is sent and its batch applied'
+    )
+    else skip('postgres cannot write net._http_response on this stack', 1)
+end;
+
+-- A batch that never gets an answer. With the first batch applied the tick
+-- posts a second one; otherwise it waits and the first one stays posted.
+insert into public.tasks(
+    id,
+    user_id,
+    title,
+    scheduled_date,
+    planned_start_time,
+    planned_end_time,
+    planned_end_day_offset,
+    reminder_enabled,
+    reminder_offset_minutes
+)
+select
+    'f1aaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
+    'f1111111-1111-4111-8111-111111111111',
+    'pgTAP 응답 없는 알림',
+    soon.start::date,
+    soon.start::time,
+    (soon.start + interval '30 minutes')::time,
+    case
+        when (soon.start + interval '30 minutes')::date > soon.start::date then 1
+        else 0
+    end,
+    true,
+    10
+  from (
+      select date_trunc('minute', clock_timestamp() at time zone 'Asia/Seoul')
+             + interval '6 minutes' as start
+  ) as soon;
+
+select ok(
+    public._molip_push_dispatch_tick() ->> 'status' in ('posted', 'waiting'),
+    'the tick posts the next reminder or waits behind the first request'
+);
+
+update public.push_dispatch_batches
+   set created_at = created_at - interval '4 minutes'
+ where status = 'posted';
+
+select set_config(
+    'molip.test_lost_tick',
+    public._molip_push_dispatch_tick()::text,
+    true
+);
+
+select is(
+    (current_setting('molip.test_lost_tick')::jsonb ->> 'settled')::integer,
+    1,
+    'a batch without an answer for three minutes is settled'
+);
+
+select is(
+    (select count(*)::integer from public.push_dispatch_batches where status = 'lost'),
+    1,
+    'the unanswered batch is marked lost'
+);
+
+select diag(
+    'postgres deleting from net.http_request_queue: '
+    || case
+        when exists (
+            select 1
+              from public.push_dispatch_batches as batch
+              join net.http_request_queue as queued
+                on queued.id = batch.net_request_id
+             where batch.status = 'lost'
+        ) then 'refused'
+        else 'allowed'
+    end
+);
+
+select is(
+    current_setting('molip.test_lost_tick')::jsonb ->> 'status' = 'waiting',
+    exists (
+        select 1
+          from public.push_dispatch_batches as batch
+          join net.http_request_queue as queued
+            on queued.id = batch.net_request_id
+         where batch.status = 'lost'
+    ),
+    'the tick waits exactly while the lost request is still in the pg_net queue'
 );
 
 select is(

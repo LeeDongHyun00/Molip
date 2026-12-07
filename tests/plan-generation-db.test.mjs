@@ -60,7 +60,11 @@ test.before(async () => {
     create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;
     create function extensions.digest(value bytea, algorithm text) returns bytea language sql immutable as $$ select sha256(value) $$;
     create table profiles(id uuid primary key, timezone text not null default 'UTC');
-    create table tasks(id uuid primary key, user_id uuid, unique (id, user_id));
+    create table tasks(
+      id uuid primary key, user_id uuid, scheduled_date date, planned_start_time time,
+      reminder_enabled boolean not null default false, reminder_offset_minutes integer,
+      completed_at timestamptz, deleted_at timestamptz, unique (id, user_id)
+    );
     create table account_consents(user_id uuid,terms_version text,privacy_version text);
     insert into profiles values ('${alice}','UTC'),('${bob}','Not/AZone'),('${seoul}','Asia/Seoul');
   `);
@@ -228,6 +232,36 @@ test("the server AI consent can be withdrawn at any time, and only the caller's 
   await db.query("update account_consents set terms_version = privacy_version where user_id = $1", [bob]);
   await as(alice, { client_id: "mcp-client" });
   await assert.rejects(withdraw(), /MOLIP_FORBIDDEN/);
+});
+
+test("withdrawing deletes the caller's drafts at once; records and other users' drafts stay", async () => {
+  await db.exec("delete from plan_generation_requests");
+  for (const user of [alice, bob]) {
+    await as(user);
+    await accept(consentVersion);
+  }
+  await as(alice);
+  const mine = await reserve("withdraw-draft-01");
+  await complete(mine.request_id, { plan: { project: { name: "alice draft" } } });
+  await reserve("withdraw-running-02");
+  await as(bob);
+  const theirs = await reserve("withdraw-draft-03");
+  await complete(theirs.request_id, { plan: { project: { name: "bob draft" } } });
+  await as(alice);
+  await withdraw();
+  const stored = async () => (await db.query(`select idempotency_key as key, status, response is not null as draft, input_tokens
+    from plan_generation_requests order by idempotency_key`)).rows;
+  assert.deepEqual(await stored(), [
+    { key: "withdraw-draft-01", status: "completed", draft: false, input_tokens: 10 },
+    { key: "withdraw-draft-03", status: "completed", draft: true, input_tokens: 10 },
+    { key: "withdraw-running-02", status: "reserved", draft: false, input_tokens: null },
+  ]);
+  await withdraw();
+  assert.equal((await stored()).length, 3, "withdrawing again deletes no record");
+  await as(bob);
+  await accept(consentVersion);
+  const replay = await reserve("withdraw-draft-03");
+  assert.deepEqual(replay.replay, { plan: { project: { name: "bob draft" } } }, "another user's draft still replays");
 });
 
 test("drafts go after 24 hours and records after 30 days, even for users who never generate again", async () => {

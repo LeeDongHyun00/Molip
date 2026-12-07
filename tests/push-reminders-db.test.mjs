@@ -51,12 +51,17 @@ async function rows(sql, params = []) {
 async function count(table, where = "true", params = []) {
   return (await db.query(`select count(*)::int as n from ${table} where ${where}`, params)).rows[0].n;
 }
-const upsert = (url, { p256dh = P256DH, auth = AUTH, expires = null } = {}) =>
-  call("select public.api_upsert_push_subscription($1, $2, $3, $4::timestamptz) as result", [url, p256dh, auth, expires]);
+const P256DH_2 = `BC${"rotated-p256dh-key".padEnd(85, "s")}`;
+const AUTH_2 = "rotated-auth-secret000";
+const upsert = (url, { p256dh = P256DH, auth = AUTH, expires = null, refresh = false } = {}) =>
+  call("select public.api_upsert_push_subscription($1, $2, $3, $4::timestamptz, $5) as result", [url, p256dh, auth, expires, refresh]);
 const removeDevice = (id) => call("select public.api_delete_push_subscription($1::uuid) as result", [id]);
 const settings = () => call("select public.api_push_settings() as result");
 const updateSettings = (value) => call("select public.api_update_push_settings($1) as result", [value]);
-const claim = (now, limit = 50) => call("select public._molip_push_claim_batch($1::timestamptz, $2) as result", [now, limit]);
+const claimAll = (now, size = 50, max = 10) =>
+  call("select public._molip_push_claim_batches($1::timestamptz, $2, $3) as result", [now, size, max]);
+// One batch, as the first round of a tick would post it, or null when nothing is due.
+const claim = async (now, size = 50) => (await claimAll(now, size, 1))[0] ?? null;
 const apply = (batch, status, content, timedOut, now) =>
   call("select public._molip_push_apply_results($1::uuid, $2, $3, $4, $5::timestamptz) as result", [batch, status, content, timedOut, now]);
 const purge = (now) => call("select public._molip_purge_expired_feature_data($1::timestamptz) as result", [now]);
@@ -90,8 +95,13 @@ async function task(user, values) {
   )).rows[0].id;
 }
 async function reset() {
-  await db.exec("delete from reminder_deliveries; delete from push_dispatch_batches; delete from push_subscriptions; delete from tasks; update profiles set push_show_task_title = true; update push_reminder_settings set grace_minutes = 10, batch_limit = 50");
+  await db.exec(`delete from reminder_deliveries; delete from push_dispatch_batches; delete from push_subscriptions; delete from tasks;
+    update profiles set push_show_task_title = true,
+      timezone = case id when '${seoul}' then 'Asia/Seoul' when '${nowhere}' then 'Not/AZone' else 'UTC' end;
+    update push_reminder_settings set grace_minutes = 10, batch_limit = 50`);
 }
+// The documented count of reminders dropped without being sent (docs/PUSH_REMINDERS.md).
+const DROPPED = "select count(*)::int as dropped from public.reminder_deliveries where status = 'failed' and attempts = 0";
 
 test.before(async () => {
   db = new PGlite();
@@ -134,15 +144,24 @@ test.before(async () => {
     create schema vault;
     create table vault.decrypted_secrets(name text primary key, decrypted_secret text);
     create schema net;
-    create table net.http_calls(
+    -- Like pg_net: a request waits in http_request_queue until the worker takes
+    -- it, and its answer appears in _http_response under the same id. The
+    -- tests play the worker (take); http_calls keeps every post for assertions.
+    create table net.http_request_queue(
       id bigint generated always as identity primary key,
-      url text, body jsonb, params jsonb, headers jsonb, timeout_milliseconds integer
+      method text not null, url text not null, headers jsonb not null, body bytea, timeout_milliseconds integer not null
     );
+    create table net.http_calls(id bigint primary key, url text, body jsonb, params jsonb, headers jsonb, timeout_milliseconds integer);
     create function net.http_post(
       url text, body jsonb default '{}'::jsonb, params jsonb default '{}'::jsonb,
       headers jsonb default '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds integer default 5000
     ) returns bigint language sql as $$
-      insert into net.http_calls(url, body, params, headers, timeout_milliseconds) values ($1, $2, $3, $4, $5) returning id
+      with queued as (
+        insert into net.http_request_queue(method, url, headers, body, timeout_milliseconds)
+        values ('POST', $1, $4, convert_to($2::text, 'UTF8'), $5) returning id
+      )
+      insert into net.http_calls(id, url, body, params, headers, timeout_milliseconds)
+      select queued.id, $1, $2, $3, $4, $5 from queued returning id
     $$;
     create table net._http_response(
       id bigint primary key, status_code integer, content_type text, headers jsonb, content text,
@@ -185,19 +204,104 @@ test("the migration ships dark: dispatch off, defaults in place, tables empty", 
   assert.equal(await count("profiles", "push_show_task_title"), 5, "titles are shown unless the user turns them off");
 });
 
-test("a device registers once per browser; re-registering refreshes it", async () => {
+test("the storage migration takes its locks first, profiles before tasks, with a 5-second limit", async () => {
+  const lines = (await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"))
+    .split("\n").filter((line) => line.trim() && !line.startsWith("--"));
+  assert.deepEqual(lines.slice(0, 4), [
+    "begin;",
+    "set local lock_timeout = '5s';",
+    "lock table public.profiles in access exclusive mode;",
+    "lock table public.tasks in share row exclusive mode;",
+  ]);
+  assert.equal(lines.at(-1), "commit;");
+  const schedule = await readFile("supabase/migrations/20261207100100_push_dispatch_schedule.sql", "utf8");
+  assert.doesNotMatch(schedule, /^\s*(alter|lock) table|create index/im, "the scheduler migration locks no application table");
+});
+
+test("a device registers once per browser; failures restart only for a new device or new keys", async () => {
   await reset();
   await as(alice);
   const first = await upsert(endpoint("alice-phone"));
   assert.deepEqual(Object.keys(first).sort(), ["created_at", "id", "updated_at"]);
+  const stored = async () => (await rows("select id, failure_count, updated_at, p256dh, auth_secret from push_subscriptions"))[0];
   await db.query("update push_subscriptions set failure_count = 4 where id = $1", [first.id]);
-  const second = await upsert(endpoint("alice-phone"));
-  assert.equal(second.id, first.id);
-  assert.equal((await rows("select $1::timestamptz > $2::timestamptz as later", [second.updated_at, first.updated_at]))[0].later, true);
-  assert.equal(second.created_at, first.created_at);
-  assert.deepEqual(await rows("select failure_count from push_subscriptions"), [{ failure_count: 0 }]);
+  assert.deepEqual(await upsert(endpoint("alice-phone")), first, "the same keys within a day are returned as they are");
+  assert.equal((await stored()).failure_count, 4);
+  await db.query("update push_subscriptions set updated_at = updated_at - interval '1 day'");
+  const aged = (await stored()).updated_at;
+  const refreshed = await upsert(endpoint("alice-phone"));
+  assert.equal(refreshed.id, first.id);
+  assert.equal(refreshed.created_at, first.created_at);
+  assert.ok(new Date(refreshed.updated_at) > aged, "a day later the same keys refresh the row");
+  assert.equal((await stored()).failure_count, 4, "the same keys keep counting failures");
+  await upsert(endpoint("alice-phone"), { expires: "2999-01-01T00:00:00Z" });
+  assert.equal((await stored()).failure_count, 4, "a new expiry alone keeps counting failures");
+  await upsert(endpoint("alice-phone"), { expires: "2999-01-01T00:00:00Z", p256dh: P256DH_2, auth: AUTH_2 });
+  assert.deepEqual(
+    { ...(await stored()), updated_at: undefined },
+    { id: first.id, failure_count: 0, updated_at: undefined, p256dh: P256DH_2, auth_secret: AUTH_2 },
+    "new keys restart the count",
+  );
+  await db.query("update push_subscriptions set failure_count = 2");
+  await upsert(endpoint("alice-phone"), { expires: "2999-01-01T00:00:00Z", p256dh: P256DH_2 });
+  assert.equal((await stored()).failure_count, 0, "a new auth secret alone also restarts the count");
   const hash = (await rows("select encode(endpoint_hash, 'hex') as h from push_subscriptions"))[0].h;
   assert.equal(hash, (await rows("select encode(sha256(convert_to($1, 'UTF8')), 'hex') as h", [endpoint("alice-phone")]))[0].h);
+});
+
+test("start-up sync refreshes only the caller's own device and never takes one over", async () => {
+  await reset();
+  await as(alice);
+  await assert.rejects(upsert(endpoint("unknown"), { refresh: true }), /MOLIP_NOT_FOUND: Push subscription/);
+  assert.equal(await count("push_subscriptions"), 0, "nothing is created");
+  const mine = await upsert(endpoint("shared-laptop"));
+  await as(bob);
+  await assert.rejects(upsert(endpoint("shared-laptop"), { refresh: true }), /MOLIP_NOT_FOUND: Push subscription/);
+  await assert.rejects(upsert(endpoint("shared-laptop"), { refresh: true, p256dh: P256DH_2, auth: AUTH_2 }), /MOLIP_NOT_FOUND/);
+  assert.deepEqual(await rows("select id, user_id, p256dh from push_subscriptions"), [{ id: mine.id, user_id: alice, p256dh: P256DH }],
+    "another account's device stays where it is, keys and all");
+  await as(alice);
+  await db.query("update push_subscriptions set failure_count = 3, updated_at = updated_at - interval '2 days'");
+  const refreshed = await upsert(endpoint("shared-laptop"), { refresh: true });
+  assert.equal(refreshed.id, mine.id);
+  assert.deepEqual(await rows("select failure_count, updated_at > clock_timestamp() - interval '1 minute' as recent from push_subscriptions"), [
+    { failure_count: 3, recent: true },
+  ]);
+  await upsert(endpoint("shared-laptop"), { refresh: true, p256dh: P256DH_2, auth: AUTH_2 });
+  assert.deepEqual(await rows("select id, failure_count, p256dh, auth_secret from push_subscriptions"), [
+    { id: mine.id, failure_count: 0, p256dh: P256DH_2, auth_secret: AUTH_2 },
+  ]);
+  await assert.rejects(upsert(endpoint("shared-laptop"), { refresh: null }), /MOLIP_VALIDATION: refresh_only/);
+  // Without refresh_only the call is the "turn on" click, which may take the browser over.
+  await as(bob);
+  const taken = await call("select public.api_upsert_push_subscription($1, $2, $3, null) as result", [endpoint("shared-laptop"), P256DH, AUTH]);
+  assert.notEqual(taken.id, mine.id);
+  assert.deepEqual(await rows("select user_id, failure_count from push_subscriptions"), [{ user_id: bob, failure_count: 0 }]);
+});
+
+test("an unchanged device refreshed within a day is returned without a write or the account lock", async () => {
+  await reset();
+  await as(alice);
+  const first = await upsert(endpoint("alice-phone"));
+  // A row lock leaves the locker in xmax; a fresh row version starts at 0.
+  const unlockAccount = () => db.query("update profiles set locale = locale where id = $1", [alice]);
+  const accountLocked = async () => (await rows("select xmax::text <> '0' as locked from profiles where id = $1", [alice]))[0].locked;
+  const version = async () => (await rows("select xmin::text as v from push_subscriptions where id = $1", [first.id]))[0].v;
+  await db.query("update push_subscriptions set updated_at = clock_timestamp() - interval '1 day' + interval '1 minute'");
+  const [{ recent }] = await rows("select to_jsonb(updated_at) #>> '{}' as recent from push_subscriptions");
+  await unlockAccount();
+  const before = await version();
+  for (const refresh of [true, false]) {
+    assert.deepEqual(await upsert(endpoint("alice-phone"), { refresh }), { ...first, updated_at: recent }, `refresh ${refresh}`);
+  }
+  assert.equal(await version(), before, "the row was not rewritten");
+  assert.equal(await accountLocked(), false, "the account row was not locked");
+  await db.query("update push_subscriptions set updated_at = clock_timestamp() - interval '1 day 1 second'");
+  await unlockAccount();
+  const older = await version();
+  await upsert(endpoint("alice-phone"), { refresh: true });
+  assert.notEqual(await version(), older, "a day-old row is refreshed");
+  assert.equal(await accountLocked(), true, "a refresh takes the account lock");
 });
 
 test("another account signing in on the same browser takes the device over", async () => {
@@ -221,6 +325,10 @@ test("an account keeps at most ten devices, dropping the least recently refreshe
   await as(alice);
   const ids = [];
   for (let index = 1; index <= 10; index += 1) ids.push((await upsert(endpoint(`device-${index}`))).id);
+  // Two days old, device-1 the oldest, so the next registration refreshes it.
+  for (const [index, id] of ids.entries()) {
+    await db.query("update push_subscriptions set updated_at = clock_timestamp() - interval '2 days' + make_interval(secs => $2) where id = $1", [id, index]);
+  }
   await upsert(endpoint("device-1")); // refreshed, so device-2 is now the oldest
   const eleventh = await upsert(endpoint("device-11"));
   assert.equal(await count("push_subscriptions", "user_id = $1", [alice]), 10);
@@ -324,7 +432,8 @@ test("Asia/Seoul 09:00 with a 10-minute reminder is due from 08:50 to 08:59 KST"
   const batch = await claim("2027-03-02T08:50:00+09:00");
   assert.equal(batch.messages.length, 1);
   const message = batch.messages[0];
-  assert.deepEqual(Object.keys(batch).sort(), ["batch_id", "messages"]);
+  assert.deepEqual(Object.keys(batch).sort(), ["batch_id", "messages", "not_after"]);
+  assert.equal(batch.not_after, "2027-03-01T23:51:00Z", "a minute after the claim, in UTC");
   assert.deepEqual(Object.keys(message).sort(), [
     "auth", "delivery_id", "endpoint", "locale", "offset_minutes", "p256dh", "starts_at", "task_id", "time_zone", "title",
   ]);
@@ -409,7 +518,9 @@ test("each device gets its own message, each only once, and a batch holds at mos
   assert.equal((await claim("2027-03-03T12:00:00Z")).messages.length, 50);
   assert.equal((await claim("2027-03-03T12:00:30Z")).messages.length, 10);
   assert.equal(await claim("2027-03-03T12:01:00Z"), null);
-  await assert.rejects(claim("2027-03-03T12:00:00Z", 51), /MOLIP_VALIDATION: limit/);
+  await assert.rejects(claim("2027-03-03T12:00:00Z", 51), /MOLIP_VALIDATION: batch size/);
+  await assert.rejects(claimAll("2027-03-03T12:00:00Z", 50, 11), /MOLIP_VALIDATION: max batches/);
+  await assert.rejects(claimAll("2027-03-03T12:00:00Z", 50, -1), /MOLIP_VALIDATION: max batches/);
   await assert.rejects(claim("infinity", 10), /MOLIP_VALIDATION: now/);
 });
 
@@ -425,6 +536,140 @@ test("a task moved after its reminder was queued is not announced at the old tim
   assert.equal(await claim("2027-03-02T09:00:00Z"), null);
   assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }], "the stale retry closes once its window passes");
   assert.equal((await claim("2027-03-02T14:50:00Z")).messages[0].starts_at, "2027-03-02T15:00:00Z");
+});
+
+test("a claim is fair across accounts: every account's first reminder before any account's second", async () => {
+  await reset();
+  await as(alice);
+  await upsert(endpoint("alice-phone"));
+  await as(bob);
+  await upsert(endpoint("bob-phone"));
+  await db.query(`insert into tasks(user_id, title, scheduled_date, planned_start_time, reminder_enabled, reminder_offset_minutes)
+    select $1, 'alice ' || n, '2027-03-03', '12:00', true, 0 from generate_series(1, 60) as n`, [alice]);
+  await task(bob, { scheduled_date: "2027-03-03", planned_start_time: "12:03", reminder_offset_minutes: 0 });
+  await task(bob, { scheduled_date: "2027-03-03", planned_start_time: "12:04", reminder_offset_minutes: 0 });
+  const first = await claim("2027-03-03T12:05:00Z");
+  const owners = first.messages.map((message) => (message.endpoint === endpoint("bob-phone") ? "bob" : "alice"));
+  assert.equal(owners.length, 50);
+  assert.deepEqual(owners.slice(0, 4), ["alice", "bob", "alice", "bob"], "rank 1 of each account, then rank 2, each by time");
+  assert.equal(owners.filter((owner) => owner === "bob").length, 2, "60 earlier reminders of one account do not crowd out another");
+  const rest = await claimAll("2027-03-03T12:05:00Z");
+  assert.deepEqual(rest.map((batch) => batch.messages.length), [12]);
+  assert.deepEqual(await claimAll("2027-03-03T12:05:30Z"), [], "nothing is left");
+});
+
+test("one call claims up to the batch limit times the batch count, split into batches with their own rows", async () => {
+  await reset();
+  await as(alice);
+  await upsert(endpoint("alice-phone"));
+  await db.query(`insert into tasks(user_id, title, scheduled_date, planned_start_time, reminder_enabled, reminder_offset_minutes)
+    select $1, 'bulk ' || n, '2027-03-03', '12:00', true, 0 from generate_series(1, 120) as n`, [alice]);
+  const two = await claimAll("2027-03-03T12:00:00Z", 50, 2);
+  assert.deepEqual(two.map((batch) => batch.messages.length), [50, 50]);
+  const rest = await claimAll("2027-03-03T12:00:10.900Z", 50, 10);
+  assert.deepEqual(rest.map((batch) => batch.messages.length), [20], "the call stops when nothing more is due");
+  assert.equal(rest[0].not_after, "2027-03-03T12:01:10Z", "whole seconds, never later than a minute after the claim");
+  const batches = [...two, ...rest];
+  assert.equal(new Set(batches.map((batch) => batch.batch_id)).size, 3);
+  assert.deepEqual(
+    await rows("select message_count, status from push_dispatch_batches where id = any($1::uuid[]) order by message_count desc", [batches.map((batch) => batch.batch_id)]),
+    [{ message_count: 50, status: "posted" }, { message_count: 50, status: "posted" }, { message_count: 20, status: "posted" }],
+  );
+  assert.deepEqual(await rows("select count(distinct batch_id)::int as batches, count(*)::int as deliveries, max(attempts) as attempts from reminder_deliveries"), [
+    { batches: 3, deliveries: 120, attempts: 1 },
+  ]);
+  const delivered = new Set(batches.flatMap((batch) => batch.messages.map((message) => message.delivery_id)));
+  assert.equal(delivered.size, 120, "no delivery is in two batches");
+  assert.deepEqual(await claimAll("2027-03-03T12:00:20Z"), []);
+});
+
+test("with no batches allowed, due reminders are only recorded; one that misses its window counts as dropped", async () => {
+  await reset();
+  await as(alice);
+  await upsert(endpoint("alice-phone"));
+  await task(alice, {});
+  assert.deepEqual(await claimAll("2027-03-02T08:50:00Z", 50, 0), []);
+  assert.deepEqual(await rows("select status, attempts, batch_id from reminder_deliveries"), [{ status: "pending", attempts: 0, batch_id: null }]);
+  assert.equal(await count("push_dispatch_batches"), 0);
+  assert.deepEqual(await rows(DROPPED), [{ dropped: 0 }]);
+  assert.deepEqual(await claimAll("2027-03-02T09:00:00Z"), [], "the grace window has passed");
+  assert.deepEqual(await rows("select status, attempts from reminder_deliveries"), [{ status: "failed", attempts: 0 }]);
+  assert.deepEqual(await rows(DROPPED), [{ dropped: 1 }]);
+});
+
+test("fire times are exact at the grace edges, across DST changes, for every offset size and the extreme zones", async () => {
+  // [zone, local start date, local start time, offset minutes, fire_at, starts_at]
+  const cases = [
+    ["UTC", "2027-03-02", "09:00", 0, "2027-03-02T09:00:00Z", "2027-03-02T09:00:00Z"],
+    ["Asia/Seoul", "2027-03-02", "09:00", 10, "2027-03-01T23:50:00Z", "2027-03-02T00:00:00Z"],
+    // An offset is elapsed time, so a day before a DST change is 24 hours, not the same clock time.
+    ["America/New_York", "2027-03-14", "09:00", 1440, "2027-03-13T13:00:00Z", "2027-03-14T13:00:00Z"],
+    // A start the clocks skip is read as standard time; a repeated one as the second, standard, time.
+    ["America/New_York", "2027-03-14", "02:30", 0, "2027-03-14T07:30:00Z", "2027-03-14T07:30:00Z"],
+    ["America/New_York", "2027-11-07", "09:00", 1440, "2027-11-06T14:00:00Z", "2027-11-07T14:00:00Z"],
+    ["America/New_York", "2027-11-07", "01:30", 10, "2027-11-07T06:20:00Z", "2027-11-07T06:30:00Z"],
+    ["Europe/Berlin", "2027-03-28", "09:00", 10, "2027-03-28T06:50:00Z", "2027-03-28T07:00:00Z"],
+    ["Europe/Berlin", "2027-03-29", "09:00", 1440, "2027-03-28T07:00:00Z", "2027-03-29T07:00:00Z"],
+    ["Europe/Berlin", "2027-10-31", "02:30", 0, "2027-10-31T01:30:00Z", "2027-10-31T01:30:00Z"],
+    ["Europe/Berlin", "2027-11-01", "09:00", 1440, "2027-10-31T08:00:00Z", "2027-11-01T08:00:00Z"],
+    ["UTC", "2028-03-02", "09:00", 525600, "2027-03-03T09:00:00Z", "2028-03-02T09:00:00Z"],
+    ["America/New_York", "2028-03-02", "09:00", 525600, "2027-03-03T14:00:00Z", "2028-03-02T14:00:00Z"],
+    // UTC+14 and UTC-12: the local fire time is 14 hours ahead of, or 12 behind, the real one.
+    ["Pacific/Kiritimati", "2027-03-02", "09:00", 0, "2027-03-01T19:00:00Z", "2027-03-01T19:00:00Z"],
+    ["Pacific/Kiritimati", "2027-03-02", "00:05", 10, "2027-03-01T09:55:00Z", "2027-03-01T10:05:00Z"],
+    ["Etc/GMT+12", "2027-03-02", "09:00", 10, "2027-03-02T20:50:00Z", "2027-03-02T21:00:00Z"],
+    ["Etc/GMT+12", "2027-03-02", "23:55", 0, "2027-03-03T11:55:00Z", "2027-03-03T11:55:00Z"],
+  ];
+  const at = (time, seconds) => new Date(Date.parse(time) + seconds * 1000).toISOString();
+  const fresh = async (zone, values, grace = 10) => {
+    await reset();
+    await db.query("update profiles set timezone = $2 where id = $1", [alice, zone]);
+    await db.query("update push_reminder_settings set grace_minutes = $1", [grace]);
+    await as(alice);
+    await upsert(endpoint("alice-phone"));
+    await task(alice, values);
+  };
+  for (const [zone, date, time, offset, fireAt, startsAt] of cases) {
+    const name = `${zone} ${date} ${time} -${offset}m`;
+    const values = { scheduled_date: date, planned_start_time: time, reminder_offset_minutes: offset };
+    await fresh(zone, values);
+    assert.equal(await claim(at(fireAt, -1)), null, `${name}: one second early`);
+    const last = await claim(at(fireAt, 599));
+    assert.deepEqual(last && [last.messages[0].time_zone, last.messages[0].starts_at], [zone, startsAt], `${name}: last second of the grace`);
+    assert.deepEqual(await rows("select fire_at = $1::timestamptz as exact from reminder_deliveries", [fireAt]), [{ exact: true }], name);
+    await fresh(zone, values);
+    assert.equal(await claim(at(fireAt, 600)), null, `${name}: the grace has passed`);
+    await fresh(zone, values);
+    assert.equal((await claim(fireAt))?.messages.length, 1, `${name}: on time`);
+  }
+  // The longest grace with the zone furthest behind UTC is still inside the 16-hour window.
+  await fresh("Etc/GMT+12", { scheduled_date: "2027-03-02", planned_start_time: "09:00", reminder_offset_minutes: 0 }, 60);
+  assert.equal((await claim("2027-03-02T21:59:59Z"))?.messages.length, 1, "UTC-12 at the end of a 60-minute grace");
+  await reset();
+});
+
+test("the claim reads tasks through the reminder index within 16 hours of now, and the zone list once", async () => {
+  const sql = await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8");
+  const claimSql = extract(sql, "_molip_push_claim_batches");
+  const window = `(task.scheduled_date + task.planned_start_time)
+                 - make_interval(mins => task.reminder_offset_minutes)
+                 between v_local_now - interval '16 hours'
+                     and v_local_now + interval '16 hours'`;
+  assert.ok(claimSql.includes(window), "the claim filters on the indexed expression");
+  assert.equal(claimSql.split("pg_timezone_names").length - 1, 1, "the zone database is read once per call");
+  assert.match(
+    (await rows("select pg_get_indexdef('tasks_reminder_local_fire_idx'::regclass) as def"))[0].def,
+    /\(\(scheduled_date \+ planned_start_time\) - make_interval\(.*reminder_offset_minutes.*\)\).*WHERE \(reminder_enabled AND \(completed_at IS NULL\) AND \(deleted_at IS NULL\)\)/,
+  );
+  await db.exec("set enable_seqscan = off");
+  try {
+    const plan = (await rows(`explain select task.id from public.tasks as task
+      where task.reminder_enabled and task.completed_at is null and task.deleted_at is null
+        and ${window.replaceAll("v_local_now", "timestamp '2027-03-02 09:00'")}`)).map((row) => row["QUERY PLAN"]).join("\n");
+    assert.match(plan, /tasks_reminder_local_fire_idx/);
+  } finally {
+    await db.exec("reset enable_seqscan");
+  }
 });
 
 test("results: sent, gone, failed and retries update deliveries and devices", async () => {
@@ -497,6 +742,7 @@ test("no answer, a failed request or a malformed answer fails the batch without 
   const cases = [
     ["timed out or no answer", [null, null, true]],
     ["server error", [500, answer([]), false]],
+    ["batch refused after not_after", [422, JSON.stringify({ error: "validation_failed" }), false]],
     ["not JSON", [200, "<html>gateway</html>", false]],
     ["wrong shape", [200, JSON.stringify({ result: [] }), false]],
     ["unknown outcome", [200, "DELIVERY:delivered", false]],
@@ -583,13 +829,23 @@ test("retention removes old rows at each boundary, at most 5,000 per table per r
   await assert.rejects(purge("infinity"), /MOLIP_VALIDATION/);
 });
 
-test("withdrawing the server AI consent removes only the caller's consent", async () => {
+test("withdrawing the server AI consent removes only the caller's consent and drafts", async () => {
   const version = (await rows("select public._molip_plan_generation_consent_version() as v"))[0].v;
   await db.query("insert into ai_feature_consents(user_id, feature, version) values ($1, 'plan_generation', $3), ($2, 'plan_generation', $3) on conflict do nothing", [alice, bob, version]);
+  await db.exec(`delete from plan_generation_requests;
+    insert into plan_generation_requests(user_id, idempotency_key, request_hash, usage_date, service_date, status, response, input_tokens) values
+    ('${alice}', 'alice-draft-01', '\\x00', '2027-05-31', '2027-05-31', 'completed', '{"plan":{}}', 10),
+    ('${alice}', 'alice-record-01', '\\x00', '2027-05-01', '2027-05-01', 'completed', null, 10),
+    ('${bob}', 'bob-draft-0001', '\\x00', '2027-05-31', '2027-05-31', 'completed', '{"plan":{}}', 10)`);
   await as(alice);
   assert.equal(await call("select public.api_withdraw_plan_generation_consent() as result"), "");
   assert.equal(await call("select public.api_withdraw_plan_generation_consent() as result"), "", "withdrawing twice is harmless");
   assert.deepEqual(await rows("select user_id from ai_feature_consents"), [{ user_id: bob }]);
+  assert.deepEqual(await rows("select idempotency_key as key, response is not null as draft, input_tokens from plan_generation_requests order by idempotency_key"), [
+    { key: "alice-draft-01", draft: false, input_tokens: 10 },
+    { key: "alice-record-01", draft: false, input_tokens: 10 },
+    { key: "bob-draft-0001", draft: true, input_tokens: 10 },
+  ], "the caller's drafts go, every record stays, another user's draft stays");
   await as(stranger);
   assert.equal(await call("select public.api_withdraw_plan_generation_consent() as result"), "", "works before the legal consent too");
 });
@@ -597,7 +853,7 @@ test("withdrawing the server AI consent removes only the caller's consent", asyn
 test("API roles reach only their own device list, and no internal function", async () => {
   const internal = [
     "_molip_push_endpoint_allowed(text)",
-    "_molip_push_claim_batch(timestamptz,integer)",
+    "_molip_push_claim_batches(timestamptz,integer,integer)",
     "_molip_push_apply_results(uuid,integer,text,boolean,timestamptz)",
     "_molip_purge_expired_feature_data(timestamptz)",
     "_molip_push_dispatch_target()",
@@ -608,7 +864,7 @@ test("API roles reach only their own device list, and no internal function", asy
   const api = [
     "api_push_settings()",
     "api_update_push_settings(boolean)",
-    "api_upsert_push_subscription(text,text,text,timestamptz)",
+    "api_upsert_push_subscription(text,text,text,timestamptz,boolean)",
     "api_delete_push_subscription(uuid)",
     "api_withdraw_plan_generation_consent()",
   ];
@@ -647,21 +903,30 @@ test("API roles reach only their own device list, and no internal function", asy
 });
 
 // A reminder due in the current minute, for the tick, which reads the real clock.
-async function dueNow(user = alice) {
+async function dueNow(user = alice, tasks = 1) {
   return (await db.query(`insert into tasks(user_id, title, scheduled_date, planned_start_time, reminder_enabled, reminder_offset_minutes)
     select $1, '지금 알림', soon.start::date, soon.start::time, true, 10
-      from (select date_trunc('minute', clock_timestamp() at time zone 'UTC') + interval '5 minutes' as start) as soon
-    returning id`, [user])).rows[0].id;
+      from (select date_trunc('minute', clock_timestamp() at time zone 'UTC') + interval '5 minutes' as start) as soon,
+           generate_series(1, $2::int)
+    returning id`, [user, tasks])).rows[0].id;
 }
 async function writes() {
   return { deliveries: await count("reminder_deliveries"), batches: await count("push_dispatch_batches"), posts: await count("net.http_calls") };
 }
 async function freshDispatch() {
   await reset();
-  await db.exec("delete from net.http_calls; delete from net._http_response; delete from vault.decrypted_secrets");
+  await db.exec("delete from net.http_calls; delete from net.http_request_queue; delete from net._http_response; delete from vault.decrypted_secrets");
   await as(alice);
   return (await upsert(endpoint("alice-phone"))).id;
 }
+// Plays the pg_net worker: takes a request off the queue and stores its answer.
+async function take(id, status, content, columns = {}) {
+  await db.query("delete from net.http_request_queue where id = $1", [id]);
+  await db.query("insert into net._http_response(id, status_code, content, timed_out, error_msg) values ($1, $2, $3, $4, $5)", [
+    id, status, content, columns.timed_out ?? null, columns.error_msg ?? null,
+  ]);
+}
+const sentAnswer = (body) => answer(body.messages.map((message) => ({ delivery_id: message.delivery_id, outcome: "sent", http_status: 201 })));
 const bothSecrets = { molip_push_dispatch_url: DISPATCH_URL, molip_push_dispatch_secret: DISPATCH_SECRET };
 
 test("the scheduler migration adds only the hourly retention job", async () => {
@@ -718,13 +983,14 @@ test("turning dispatch on needs valid secrets and keeps one per-minute job; turn
   await assert.rejects(setDispatch(null), /MOLIP_VALIDATION/);
 });
 
-test("a tick posts one batch with the shared secret and a 30-second limit; the next tick applies the answer", async () => {
+test("a tick posts a batch with the shared secret, a 30-second limit and not_after; the next tick applies the answer", async () => {
   await freshDispatch();
   const id = await dueNow();
   await secrets(bothSecrets);
   await setDispatch(true);
   try {
-    assert.deepEqual(await tick(), { status: "posted", settled: 0, messages: 1 });
+    const started = Date.now();
+    assert.deepEqual(await tick(), { status: "posted", settled: 0, batches: 1, messages: 1 });
     const posts = await rows("select id, url, headers, timeout_milliseconds, body from net.http_calls");
     assert.equal(posts.length, 1);
     const [post] = posts;
@@ -732,17 +998,63 @@ test("a tick posts one batch with the shared secret and a 30-second limit; the n
     assert.deepEqual(post.headers, { "content-type": "application/json", "x-molip-dispatch-secret": DISPATCH_SECRET });
     assert.equal(post.timeout_milliseconds, 30000);
     assert.equal(post.body.messages[0].task_id, id);
+    assert.deepEqual(Object.keys(post.body).sort(), ["batch_id", "messages", "not_after"]);
+    assert.match(post.body.not_after, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    const ahead = Date.parse(post.body.not_after) - started;
+    assert.ok(ahead > 55_000 && ahead <= 61_000, `not_after is a minute after the claim (${ahead} ms)`);
     const [batch] = await rows("select id, net_request_id::text as request, status from push_dispatch_batches");
     assert.deepEqual(batch, { id: post.body.batch_id, request: String(post.id), status: "posted" });
-    assert.deepEqual(await tick(), { status: "idle", settled: 0 }, "an unanswered batch waits and nothing is sent again");
-    await db.query("insert into net._http_response(id, status_code, content) values ($1, 200, $2)", [
-      post.id,
-      answer([{ delivery_id: post.body.messages[0].delivery_id, outcome: "sent", http_status: 201 }]),
-    ]);
+    assert.deepEqual(await tick(), { status: "waiting", settled: 0 }, "nothing is posted while the request waits in the pg_net queue");
+    await take(post.id, 200, sentAnswer(post.body));
     assert.deepEqual(await tick(), { status: "idle", settled: 1 });
     assert.deepEqual(await rows("select status, attempts from reminder_deliveries"), [{ status: "sent", attempts: 1 }]);
     assert.deepEqual(await rows("select status from push_dispatch_batches"), [{ status: "applied" }]);
     assert.equal(await count("net.http_calls"), 1);
+  } finally {
+    await setDispatch(false);
+  }
+});
+
+test("while an earlier request is still queued, the tick posts nothing but records what is due", async () => {
+  await freshDispatch();
+  await dueNow();
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  try {
+    await tick();
+    const [first] = await rows("select id, body from net.http_calls");
+    const later = await dueNow();
+    assert.deepEqual(await tick(), { status: "waiting", settled: 0 });
+    assert.equal(await count("net.http_calls"), 1);
+    assert.deepEqual(await rows("select status, attempts, batch_id from reminder_deliveries where task_id = $1", [later]), [
+      { status: "pending", attempts: 0, batch_id: null },
+    ]);
+    await take(first.id, 200, sentAnswer(first.body));
+    assert.deepEqual(await tick(), { status: "posted", settled: 1, batches: 1, messages: 1 });
+    const [second] = await rows("select body from net.http_calls where id <> $1", [first.id]);
+    assert.equal(second.body.messages[0].task_id, later);
+  } finally {
+    await setDispatch(false);
+  }
+});
+
+test("one tick posts at most ten batches of 50; the rest goes in the next tick", async () => {
+  await freshDispatch();
+  await dueNow(alice, 520);
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  try {
+    assert.deepEqual(await tick(), { status: "posted", settled: 0, batches: 10, messages: 500 });
+    const posts = await rows("select id, body from net.http_calls order by id");
+    assert.deepEqual(posts.map((post) => post.body.messages.length), Array(10).fill(50));
+    assert.equal(await count("net.http_request_queue"), 10);
+    assert.deepEqual(await tick(), { status: "waiting", settled: 0 });
+    for (const post of posts) await take(post.id, 200, sentAnswer(post.body));
+    assert.deepEqual(await tick(), { status: "posted", settled: 10, batches: 1, messages: 20 });
+    assert.deepEqual(await rows("select status, count(*)::int as n from reminder_deliveries group by status order by status"), [
+      { status: "pending", n: 20 },
+      { status: "sent", n: 500 },
+    ]);
   } finally {
     await setDispatch(false);
   }
@@ -756,25 +1068,53 @@ test("a batch with no answer after three minutes, or a pg_net error, fails witho
   try {
     await tick();
     await db.exec("update push_dispatch_batches set created_at = created_at - interval '2 minutes 30 seconds'");
-    assert.deepEqual(await tick(), { status: "idle", settled: 0 });
+    assert.deepEqual(await tick(), { status: "waiting", settled: 0 });
     await db.exec("update push_dispatch_batches set created_at = created_at - interval '30 seconds'");
-    assert.deepEqual(await tick(), { status: "idle", settled: 1 });
+    assert.deepEqual(await tick(), { status: "idle", settled: 1 }, "the lost batch's request leaves the queue");
+    assert.equal(await count("net.http_request_queue"), 0);
     assert.deepEqual(await rows("select status from push_dispatch_batches"), [{ status: "lost" }]);
-    assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }]);
+    assert.deepEqual(await rows("select status, attempts from reminder_deliveries"), [{ status: "failed", attempts: 1 }]);
 
-    for (const [name, columns] of [["timed out", "timed_out = true"], ["connection error", "error_msg = 'Couldn''t connect to server'"]]) {
+    for (const [name, columns] of [["timed out", { timed_out: true }], ["connection error", { error_msg: "Couldn't connect to server" }]]) {
       await db.exec("delete from reminder_deliveries; delete from push_dispatch_batches; delete from tasks");
       await dueNow();
       await tick();
       const [post] = await rows("select id from net.http_calls order by id desc limit 1");
-      await db.query(`insert into net._http_response(id, status_code, content) values ($1, null, null)`, [post.id]);
-      await db.exec(`update net._http_response set ${columns}`);
+      await take(post.id, null, null, columns);
       assert.deepEqual(await tick(), { status: "idle", settled: 1 }, name);
       assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }], name);
       await db.exec("delete from net._http_response");
     }
     assert.equal(await count("net.http_calls"), 3, "one post per batch, never a resend");
   } finally {
+    await setDispatch(false);
+  }
+});
+
+test("when the queue delete is refused, the lost batch still settles and the tick keeps waiting", async () => {
+  const phone = await freshDispatch();
+  await db.query("update push_subscriptions set failure_count = 2 where id = $1", [phone]);
+  await dueNow();
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  // Stands in for a hosted database that does not let postgres delete from pg_net's queue.
+  await db.exec(`
+    create function net.refuse() returns trigger language plpgsql as $$
+    begin raise exception using errcode = '42501', message = 'permission denied for table http_request_queue'; end $$;
+    create trigger refuse before delete on net.http_request_queue for each statement execute function net.refuse();
+  `);
+  try {
+    await tick();
+    await db.exec("update push_dispatch_batches set created_at = created_at - interval '3 minutes'");
+    assert.deepEqual(await tick(), { status: "waiting", settled: 1 });
+    assert.deepEqual(await rows("select status from push_dispatch_batches"), [{ status: "lost" }]);
+    assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }]);
+    assert.deepEqual(await rows("select failure_count from push_subscriptions"), [{ failure_count: 2 }], "a batch failure is not the device's");
+    await dueNow();
+    assert.deepEqual(await tick(), { status: "waiting", settled: 0 }, "nothing is added behind a request pg_net has not taken");
+    assert.equal(await count("net.http_calls"), 1);
+  } finally {
+    await db.exec("drop trigger refuse on net.http_request_queue; drop function net.refuse()");
     await setDispatch(false);
   }
 });
