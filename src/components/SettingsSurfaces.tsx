@@ -18,6 +18,7 @@ import {
 } from "../i18n";
 import type { SupportedLocale } from "../locales/types";
 import { dateTimeFormat } from "../intlCache.js";
+import { AccountDeletionRetention } from "./AccountDeletionRetention";
 
 const ACCOUNT_TIMEZONE_EDITOR_ID = "account-timezone-editor";
 const ACCOUNT_TIMEZONE_HELP_ID = "account-timezone-help";
@@ -707,9 +708,7 @@ export function AccountSettings({
             {t(
               "보안을 위해 계정 삭제는 로그인 후 10분 안에만 가능합니다. 이전에 로그인했다면 취소한 다음 로그아웃하고 다시 로그인해 주세요.",
             )}{" "}
-            {t(
-              "운영 데이터베이스의 계정 데이터는 즉시 삭제되어 되돌릴 수 없습니다. 암호화된 백업 사본에는 최대 7일 동안 남아 있다가 자동으로 삭제됩니다.",
-            )}
+            <AccountDeletionRetention />
           </p>
           <label htmlFor="delete-account-confirmation">
             {t("확인을 위해 로그인 이메일을 입력하세요.")}
