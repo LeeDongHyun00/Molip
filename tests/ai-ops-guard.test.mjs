@@ -226,7 +226,12 @@ test("ops agents cannot edit the guardrails, workflows or legal texts from the s
   ]);
 });
 
-test("hidden routes into a shell or interpreter are checked or denied", () => {
+test("hidden routes into a shell or interpreter are checked or denied", (t) => {
+  // The AI teams run `npm test` inside linked worktrees, where checkout and
+  // pull are allowed, so these rules are judged in a main checkout of their own.
+  const main = mkdtempSync(join(tmpdir(), "molip-guard-main-"));
+  t.after(() => rmSync(main, { recursive: true, force: true }));
+  mkdirSync(join(main, ".git"));
   check([
     ["cat <<EOF | bash\ngit push origin main\nEOF", "ask", "deny"],
     ["echo 'git push origin main' | sh", "ask", "deny"],
@@ -243,7 +248,7 @@ test("hidden routes into a shell or interpreter are checked or denied", () => {
     ["git remote set-url origin https://example.com/x.git", "allow", "deny"],
     ["git config core.hooksPath /tmp/hooks", "allow", "deny"],
     ["git config --get user.name", "allow", "allow"],
-  ]);
+  ], { cwd: main });
 });
 
 test("package scripts and shell scripts are read and checked", () => {
@@ -289,6 +294,43 @@ test("Write and Edit calls are checked per git worktree", () => {
   }
 });
 
+test("history-moving git commands run only in linked worktrees", () => {
+  const root = mkdtempSync(join(tmpdir(), "molip-guard-wt-"));
+  try {
+    const main = join(root, "main");
+    const wt = join(root, "wt");
+    mkdirSync(join(main, ".git"), { recursive: true });
+    mkdirSync(wt);
+    writeFileSync(join(wt, ".git"), "gitdir: ../main/.git/worktrees/wt\n");
+    const at = (command, cwd) => decisions(command, { cwd, branch: "claude/x" });
+
+    for (const command of [
+      "git checkout main",
+      "git merge origin/main",
+      "git cherry-pick abc123",
+      "git rebase origin/main",
+      "git reset --hard origin/main",
+      "git pull",
+    ]) {
+      assert.deepEqual(at(command, main), ["allow", "deny"], `${command} in the main checkout`);
+      assert.deepEqual(at(command, wt), ["allow", "allow"], `${command} in a linked worktree`);
+    }
+    assert.deepEqual(at(`git -C ${wt} cherry-pick abc123`, main), ["allow", "allow"]);
+    assert.deepEqual(at(`cd ${wt} && git merge --no-ff claude/x`, main), ["allow", "allow"]);
+    // Worktrees do not loosen the protected paths or history rewrites.
+    assert.deepEqual(at("git checkout -- .claude/settings.json", wt), ["allow", "deny"]);
+    assert.deepEqual(at("git filter-branch --all", wt), ["allow", "deny"]);
+
+    assert.deepEqual(at(`git worktree add ${join(root, "new")} -b claude/dev-1 origin/main`, main), ["allow", "allow"]);
+    assert.deepEqual(at("git worktree add .claude/worktrees/w2 -b claude/dev-2", main), ["allow", "allow"]);
+    assert.deepEqual(at("git worktree add inside -b claude/dev-3", main), ["allow", "deny"]);
+    assert.deepEqual(at(`git worktree remove --force ${wt}`, main), ["allow", "allow"]);
+    assert.deepEqual(at("git worktree list", main), ["allow", "allow"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("ops runs start only ops agents on their pinned model and effort", () => {
   const ops = (tool_name, tool_input = {}) => decide(evaluateToolCall({ tool_name, tool_input }), "ops").decision;
   assert.equal(ops("Agent", { subagent_type: "ops-security", prompt: "audit" }), "allow");
@@ -299,6 +341,8 @@ test("ops runs start only ops agents on their pinned model and effort", () => {
   assert.equal(ops("Agent", { subagent_type: "ops-security", effort: "low" }), "deny");
   assert.equal(ops("Agent", { subagent_type: "ops-security", isolation: "remote" }), "deny");
   assert.equal(ops("Agent", { subagent_type: "ops-implementer", isolation: "worktree" }), "allow");
+  assert.equal(ops("Agent", { subagent_type: "dev-frontend", prompt: "build" }), "allow");
+  assert.equal(ops("Agent", { subagent_type: "dev-frontend", model: "sonnet" }), "deny");
   assert.equal(ops("Read"), "allow");
   assert.equal(ops("mcp__claude-code-remote__list_sessions"), "allow");
   assert.equal(ops("mcp__claude-code-remote__create_trigger"), "deny");
@@ -327,6 +371,7 @@ test("the ops profile comes from the --profile flag or an ops-* agent", () => {
   assert.equal(resolveProfile({}, []), "repo");
   assert.equal(resolveProfile({}, ["--profile", "ops"]), "ops");
   assert.equal(resolveProfile({ agent_type: "ops-security" }, []), "ops");
+  assert.equal(resolveProfile({ agent_type: "dev-backend" }, []), "ops");
   assert.equal(resolveProfile({ agent_type: "Explore" }, []), "repo");
 });
 

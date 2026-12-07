@@ -59,7 +59,9 @@ function assertGuardHook(hooks, path) {
 }
 
 test("the team is exactly twelve area auditors and one implementer", async () => {
-  const files = (await readdir(".claude/agents")).filter((name) => name.endsWith(".md")).sort();
+  const files = (await readdir(".claude/agents"))
+    .filter((name) => name.startsWith("ops-") && name.endsWith(".md"))
+    .sort();
   assert.deepEqual(files, [...Object.values(AREAS), "ops-implementer"].map((name) => `${name}.md`).sort());
 });
 

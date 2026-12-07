@@ -4,7 +4,11 @@ import {
   todayInTimeZone,
 } from "./domain.js";
 import { translate as t } from "./i18nRuntime.js";
-import { parseIsoDate, plannedTaskMinutes } from "./schedule.js";
+import {
+  parseIsoDate,
+  plannedMinutesBetween,
+  plannedTaskMinutes,
+} from "./schedule.js";
 
 /**
  * Convert a planned duration and server-derived elapsed time into the remaining
@@ -337,6 +341,39 @@ export function isFocusTaskCandidate(task, timeZone, nowMs = Date.now()) {
 }
 
 /**
+ * A plan may leave its clock window empty: a date-only or unscheduled task is
+ * still planned work, and its estimate is the focus budget. A window that was
+ * entered has to be complete and positive, because guessing a budget from half
+ * a window would start a countdown the user never planned.
+ *
+ * @param {{
+ *   scheduled_date?: string|null,
+ *   start_time?: string|null,
+ *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
+ * }|null|undefined} task
+ * @param {string} timeZone
+ * @param {number|null} deadlineMs
+ */
+function isEndTimeWindowInvalid(task, timeZone, deadlineMs) {
+  const hasStart = Boolean(task?.start_time);
+  const hasEnd = Boolean(task?.end_time);
+  if (!hasStart && !hasEnd) return false;
+  if (!hasStart || !hasEnd) return true;
+  if (!task.scheduled_date) {
+    // No civil date means no instant to resolve, so the two clocks alone have
+    // to describe a positive range.
+    return plannedMinutesBetween(
+      task.start_time,
+      task.end_time,
+      task.end_day_offset,
+    ) === null;
+  }
+  const startMs = taskClockInstantMs(task, timeZone, "start_time");
+  return startMs === null || deadlineMs === null || startMs >= deadlineMs;
+}
+
+/**
  * Derive the focus budget independently from the calendar schedule.
  *
  * `schedule_input_mode` records how a user planned the task. It must not change
@@ -344,6 +381,10 @@ export function isFocusTaskCandidate(task, timeZone, nowMs = Date.now()) {
  * planned effort budget, and only server-tracked focus segments consume it.
  * The civil deadline is returned as schedule metadata but never becomes the
  * focus clock's source of truth.
+ *
+ * `reason` is null exactly when focus can start now. Otherwise it names what
+ * the user has to fix, so every surface can explain a blocked start instead of
+ * silently refusing it.
  *
  * @param {{
  *   schedule_input_mode?: string|null,
@@ -366,26 +407,17 @@ export function taskCountdownState(task, options = {}) {
     ? taskEndDeadlineMs(task, timeZone)
     : null;
 
-  if (endTimeMode) {
-    const startMs = taskClockInstantMs(task, timeZone, "start_time");
-    if (
-      !task?.scheduled_date
-      || !task.start_time
-      || !task.end_time
-      || startMs === null
-      || deadlineMs === null
-      || startMs >= deadlineMs
-    ) {
-      return {
-        mode: "end_time",
-        available: false,
-        deadlineMs: null,
-        totalSeconds: 0,
-        elapsedSeconds: 0,
-        remainingSeconds: 0,
-        progress: { ratio: 0, percent: 0 },
-      };
-    }
+  if (endTimeMode && isEndTimeWindowInvalid(task, timeZone, deadlineMs)) {
+    return {
+      mode: "end_time",
+      available: false,
+      deadlineMs: null,
+      totalSeconds: 0,
+      elapsedSeconds: 0,
+      remainingSeconds: 0,
+      progress: { ratio: 0, percent: 0 },
+      reason: "invalid_window",
+    };
   }
 
   const explicitDuration = Number(task?.duration_minutes);
@@ -399,15 +431,40 @@ export function taskCountdownState(task, options = {}) {
   const totalSeconds = normalizedSeconds(plannedMinutes * 60);
   const remainingSeconds = Math.max(0, totalSeconds - elapsedSeconds);
   const ratio = totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
+  const available = totalSeconds > 0;
   return {
     mode: endTimeMode ? "end_time" : "duration",
-    available: totalSeconds > 0,
+    available,
     deadlineMs,
     totalSeconds,
     elapsedSeconds,
     remainingSeconds,
     progress: { ratio, percent: ratio * 100 },
+    reason: !available
+      ? "no_budget"
+      : remainingSeconds <= 0
+        ? "budget_used"
+        : null,
   };
+}
+
+/**
+ * Tell the user what to change before focus can start. Each reason maps to the
+ * one edit that unblocks it, so the text is an instruction rather than a
+ * status the user can do nothing about.
+ *
+ * @param {"invalid_window"|"no_budget"|"budget_used"} reason
+ */
+export function countdownBlockMessage(reason) {
+  if (reason === "invalid_window") {
+    return t("시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.");
+  }
+  if (reason === "no_budget") {
+    return t("예상 시간을 정한 뒤 시작해 주세요.");
+  }
+  return t(
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  );
 }
 
 /**
@@ -444,4 +501,24 @@ export function timerDocumentTitle(
   if (timerStatus === "paused") return t("일시정지");
   if (timerStatus === "stopped") return t("종료");
   return idleTitle;
+}
+
+/**
+ * Name the tab after the workspace view so tabs and history entries can be
+ * told apart. It serves as the idle title of timerDocumentTitle, so a running,
+ * paused or just-ended timer still takes precedence over it.
+ *
+ * @param {"today"|"inbox"|"roadmap"|"calendar"|"focus"|"settings"} view
+ * @param {string} dayName translated name of the day the today view shows
+ */
+export function viewDocumentTitle(view, dayName) {
+  const names = {
+    today: dayName,
+    inbox: t("검색"),
+    roadmap: t("로드맵"),
+    calendar: t("기록"),
+    focus: t("집중"),
+    settings: t("설정"),
+  };
+  return t("{view} · 몰입", { view: names[view] ?? dayName });
 }

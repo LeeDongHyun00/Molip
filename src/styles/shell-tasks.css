@@ -742,7 +742,7 @@
 }
 
 .task-list-group-heading small {
-  color: #92938d;
+  color: var(--muted-soft);
   font-size: 10px;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
@@ -771,7 +771,8 @@
   z-index: 1;
   display: grid;
   min-height: 72px;
-  grid-template-columns: 44px minmax(0, 1fr) 78px;
+  /* The action column grows for a longer label such as "In progress". */
+  grid-template-columns: 44px minmax(0, 1fr) minmax(78px, max-content);
   align-items: center;
   border-radius: inherit;
   background: inherit;
@@ -854,21 +855,20 @@
     0 14px 28px -22px rgba(74, 64, 0, 0.42);
 }
 
-.quiet-task-row.is-completed {
-  opacity: 0.68;
-}
-
+/* Finished and past rows step back through their title only. Fading the
+   whole row took the small print under it below readable contrast. */
 .quiet-task-row.is-completed .task-copy strong {
+  color: var(--muted);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
 }
 
-.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed) {
-  opacity: 0.82;
+.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed) .task-title-line > strong {
+  color: color-mix(in srgb, var(--ink) 82%, transparent);
 }
 
-.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed):hover {
-  opacity: 1;
+.quiet-task-row.is-overdue:not(.is-selected):not(.is-timed):hover .task-title-line > strong {
+  color: inherit;
 }
 
 .task-check {
@@ -998,6 +998,10 @@
   content: "·";
 }
 
+.task-schedule-date + .task-schedule-time::before {
+  content: " · ";
+}
+
 .task-schedule.is-overdue {
   color: #9a625d;
   font-weight: 560;
@@ -1088,9 +1092,11 @@
   font-weight: 400;
 }
 
+/* Starting focus is the main action of a row, so its label is readable at
+   rest instead of appearing on hover. */
 .task-focus-action {
   display: inline-flex;
-  width: 68px;
+  min-width: 68px;
   min-height: 34px;
   align-items: center;
   justify-content: center;
@@ -1101,11 +1107,10 @@
   border-radius: 9px;
   color: var(--focus-deep);
   background: transparent;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
-  opacity: 0.58;
+  white-space: nowrap;
   transition:
-    opacity 140ms ease,
     border-color 140ms ease,
     background-color 140ms ease,
     transform 140ms var(--ease-out);
@@ -1117,12 +1122,6 @@
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
   border-left: 6px solid currentColor;
-}
-
-.quiet-task-row:hover .task-focus-action,
-.quiet-task-row:focus-within .task-focus-action,
-.quiet-task-row.is-selected .task-focus-action {
-  opacity: 1;
 }
 
 .task-focus-action:hover:not(:disabled) {

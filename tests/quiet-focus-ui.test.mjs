@@ -180,9 +180,11 @@ test("day navigation, compact quick actions, priority signals, and activity cale
   assert.match(app, /task-priority priority-/);
   assert.match(app, /className="task-priority-meter"/);
   assert.match(app, /aria-label=\{t\("중요도 \{priority\}"/);
+  // The row is named by its content, so the priority reaches the row's name
+  // through the priority element's own label.
   assert.match(
     app,
-    /aria-label=\{\[[\s\S]*?task\.priority > 0[\s\S]*?\? t\("중요도 \{priority\}"/,
+    /className="task-row-main"[\s\S]*?className=\{`task-priority priority-\$\{task\.priority\}`\}\s*aria-label=\{t\("중요도 \{priority\}"/,
   );
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
   assert.match(
@@ -401,6 +403,154 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   assert.match(
     timerSurfaces,
     /const scheduleRetry[\s\S]*?elapsedTimerIdRef\.current = null[\s\S]*?setRetryRevision[\s\S]*?void onElapsed\(\)\.then\([\s\S]*?if \(!applied\) scheduleRetry\(\)/,
+  );
+});
+
+test("a blocked focus start names its reason on every start surface", async () => {
+  const [app, timerSurfaces, focus, catalog, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/focus.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/locales/app.ts", import.meta.url), "utf8"),
+    readStyles(),
+  ]);
+
+  // List rows start through App, which reports the reason in the error area.
+  assert.match(
+    app,
+    /if \(countdown\.reason\) \{\s*setError\(countdownBlockMessage\(countdown\.reason\)\);\s*return;/,
+  );
+  // The focus screen shows the sentence and ties it to its disabled button.
+  assert.match(
+    timerSurfaces,
+    /aria-describedby=\{\s*blockedMessage \? "focus-start-blocked" : undefined\s*\}/,
+  );
+  assert.match(
+    timerSurfaces,
+    /className="focus-start-blocked"\s+id="focus-start-blocked"\s+role="status"/,
+  );
+  // The dock keeps the same sentence as the description of its start button.
+  assert.match(
+    timerSurfaces,
+    /aria-describedby=\{blockedMessage \? blockedMessageId : undefined\}/,
+  );
+  assert.match(
+    timerSurfaces,
+    /className="visually-hidden" id=\{blockedMessageId\}/,
+  );
+  assert.match(css, /\.focus-start-blocked\s*\{/);
+
+  for (const message of [
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.",
+    "예상 시간을 정한 뒤 시작해 주세요.",
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  ]) {
+    assert.ok(focus.includes(`"${message}"`), `focus.js lost: ${message}`);
+    assert.equal(
+      catalog.split(`"${message}":`).length - 1,
+      3,
+      `en, ja and zh-CN each translate: ${message}`,
+    );
+  }
+  // The two messages these replace did not say what to change.
+  assert.doesNotMatch(
+    `${app}\n${timerSurfaces}\n${catalog}`,
+    /종료 시각이 지났거나 시간 설정이 올바르지 않습니다|설정한 소요 시간을 모두 사용했습니다/,
+  );
+});
+
+test("a task row keeps its planned time on a phone", async () => {
+  const [app, css] = await Promise.all([readApplicationUi(), readStyles()]);
+
+  // The date and the time are separate elements, so the day list can drop the
+  // date its heading already shows and keep the time.
+  assert.match(app, /className="task-schedule-date"/);
+  assert.match(app, /className="task-schedule-time"/);
+  assert.match(
+    css,
+    /\.day-current-panel \.task-schedule-date,\s*\.day-current-panel \.task-schedule\.is-date-only\s*\{\s*display: none;/,
+  );
+  assert.match(css, /\.task-subline > \.task-schedule\s*\{\s*flex: 0 0 auto;/);
+  // These phone rules hid every subline item after the project name, which
+  // removed the time range with it.
+  assert.doesNotMatch(css, /\.task-subline span:nth-child\(n \+ 3\)/);
+  assert.doesNotMatch(
+    css,
+    /\.task-subline > span:not\(\.task-priority\):nth-child\(n \+ 2\)/,
+  );
+});
+
+test("the row focus action and list small print are readable at rest", async () => {
+  const css = await readStyles();
+  const focusAction = /\.task-focus-action\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+
+  assert.match(focusAction, /font-size: 12px;/);
+  assert.match(focusAction, /color: var\(--focus-deep\);/);
+  // The label used to sit at 58% opacity until the row was hovered.
+  assert.doesNotMatch(focusAction, /opacity/);
+  assert.doesNotMatch(css, /\.quiet-task-row:hover \.task-focus-action/);
+  // Fading a whole row took its 10px print below 4.5:1, so finished and past
+  // rows dim their title only.
+  assert.doesNotMatch(css, /\.quiet-task-row\.is-completed\s*\{[^}]*opacity/);
+  assert.doesNotMatch(
+    css,
+    /\.quiet-task-row\.is-overdue:not\(\.is-selected\):not\(\.is-timed\)\s*\{[^}]*opacity/,
+  );
+  assert.match(
+    css,
+    /\.task-list-group-heading small\s*\{\s*color: var\(--muted-soft\);/,
+  );
+  assert.match(
+    css,
+    /\.focus-session-name,\s*\.focus-session-separator\s*\{\s*color: #979aa6;/,
+  );
+});
+
+test("controls that show text are named by it, not by a separate label", async () => {
+  const [app, reports, roadmap, intro, examples] = await Promise.all([
+    readApplicationUi(),
+    ...[
+      "ReportSurfaces.tsx",
+      "RoadmapSurfaces.tsx",
+      "IntroSurface.tsx",
+      "IntroRoadmapExamples.tsx",
+    ].map((name) =>
+      readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8")
+    ),
+  ]);
+
+  // A task row is named by its content; only what is not on screen is added.
+  assert.doesNotMatch(app, /aria-label=\{\[\s*task\.title,/);
+  assert.match(
+    app,
+    /<span className="visually-hidden">\s*\{\[\s*overdue \? t\("종료 시간 지남"\) : "",\s*isSelected \? t\("선택 해제"\) : t\("선택"\),/,
+  );
+  // Day switch buttons lose their copy on narrow screens, so the name repeats
+  // the day, the date and the count in hidden text.
+  assert.doesNotMatch(app, /aria-label=\{t\("\{day\} 계획 보기"/);
+  assert.match(
+    app,
+    /t\("\{day\} 계획 보기", \{ day: name \}\),\s*dateLabel,\s*t\("할 일 \{count\}개", \{ count \}\),/,
+  );
+  assert.match(app, /className="day-switch-copy" aria-hidden="true"/);
+  assert.match(app, /className="day-switch-count" aria-hidden="true"/);
+  // A calendar cell keeps its full sentence at every screen size.
+  assert.doesNotMatch(reports, /aria-label=\{t\(\s*"\{date\}: 전체/);
+  assert.match(
+    reports,
+    /<span className="visually-hidden">\s*\{t\(\s*"\{date\}: 전체 \{total\}개, 완료 \{completed\}개, 미완료 \{incomplete\}개"/,
+  );
+  assert.doesNotMatch(roadmap, /\{project\} 로드맵 열기/);
+  assert.doesNotMatch(intro, /className="intro-brand" href="\/" aria-label/);
+  assert.match(intro, /aria-label=\{`\$\{index \+ 1\}\. \$\{label\}`\}/);
+  // A naming attribute on a plain span is ignored by assistive technology.
+  assert.doesNotMatch(examples, /<span aria-label="ChatGPT">/);
+  assert.match(
+    examples,
+    /className="intro-examples-kicker" role="img" aria-label="ChatGPT"/,
   );
 });
 
@@ -833,6 +983,40 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   assert.doesNotMatch(
     css,
     /\.timer-primary:hover:not\(:disabled\)[^{]*\{[^}]*transform:\s*scale/,
+  );
+});
+
+test("the workspace tab title follows the view and the timer, not App", async () => {
+  const [app, timerSurfaces] = await Promise.all([
+    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+  ]);
+
+  // TimerRuntime falls back to the view title whenever no timer state applies.
+  assert.match(
+    timerSurfaces,
+    /document\.title = timerDocumentTitle\(\s*timer\?\.status \?\? \(timerEnded \? "stopped" : "idle"\),\s*remainingSeconds,\s*viewTitle,\s*\);\s*\}, \[locale, remainingSeconds, timer\?\.status, timerEnded, viewTitle\]\);/,
+  );
+  // Both workspace shells, the focus route and the main one, pass it in.
+  assert.match(
+    app,
+    /const viewTitle = viewDocumentTitle\(activeView, selectedDayName\);/,
+  );
+  assert.equal(
+    app.match(/<TimerRuntime\b(?:(?!\/>)[\s\S])*?viewTitle=\{viewTitle\}/g)
+      ?.length,
+    2,
+  );
+  // App's effects run after TimerRuntime's. Its default title is therefore
+  // limited to the surfaces around the workspace, or a language change would
+  // overwrite the view title.
+  assert.equal(app.match(/document\.title =/g)?.length, 1);
+  assert.match(
+    app,
+    /const workspaceShown = session === "authenticated"\s*&& user !== null\s*&& !user\.consent_required;\s*useEffect\(\(\) => \{\s*if \(!workspaceShown\) document\.title = t\("몰입 Molip"\);\s*\}, \[locale, workspaceShown\]\);/,
   );
 });
 

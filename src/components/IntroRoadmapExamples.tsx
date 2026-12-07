@@ -95,7 +95,7 @@ function ChatGptScene({ kind }: { kind: StoryCase }) {
       aria-label={moving ? t("ChatGPT에서 이사 로드맵 만들기") : t("ChatGPT에서 자격증 로드맵 만들기")}
     >
       <header className="intro-chatgpt-bar">
-        <span aria-label="ChatGPT"><OpenAiMark /></span>
+        <span aria-hidden="true"><OpenAiMark /></span>
         <strong>ChatGPT</strong>
         <i aria-hidden="true">•••</i>
       </header>
@@ -405,7 +405,7 @@ export function IntroRoadmapExamples({ onContinue }: { onContinue(): void }) {
       aria-labelledby="intro-examples-title"
     >
       <header className="intro-examples-heading">
-        <span className="intro-examples-kicker" aria-label="ChatGPT">
+        <span className="intro-examples-kicker" role="img" aria-label="ChatGPT">
           <OpenAiMark />
         </span>
         <h2 id="intro-examples-title">
