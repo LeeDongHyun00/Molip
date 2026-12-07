@@ -113,7 +113,7 @@ test.before(async () => {
     create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;
     create function extensions.digest(value bytea, algorithm text) returns bytea language sql immutable as $$ select sha256(value) $$;
     create table profiles(id uuid primary key, timezone text not null default 'UTC', locale text not null default 'ko');
-    create table account_consents(user_id uuid, terms_version text, privacy_version text);
+    create table account_consents(user_id uuid, terms_version text, privacy_version text, accepted_at timestamptz);
     create table tasks(
       id uuid primary key default gen_random_uuid(),
       user_id uuid not null references profiles(id) on delete cascade,
@@ -133,9 +133,20 @@ test.before(async () => {
   const gpt = await readFile("supabase/migrations/20260802010000_gpt_roadmap_import.sql", "utf8");
   const initial = await readFile("supabase/migrations/20260726082843_20260726000000_molip_initial.sql", "utf8");
   for (const name of ["_molip_require_user", "_molip_require_google_web_user"]) await db.exec(extract(gpt, name));
-  for (const name of ["_molip_current_legal_version", "api_require_current_consent"]) await db.exec(await latestDefinition(name));
+  // A legal revision adds or removes _molip_current_legal_version(), so load it
+  // only when a migration defines it, and consent to the version the status
+  // reports as required instead of naming one. The status needs a signed-in
+  // caller; the claims are cleared again so every test starts without one.
+  const helper = await latestDefinition("_molip_current_legal_version").catch((error) => {
+    if (!error.message.startsWith("no migration defines")) throw error;
+  });
+  if (helper) await db.exec(helper);
+  for (const name of ["api_current_consent_status", "api_require_current_consent"]) await db.exec(await latestDefinition(name));
+  await as(alice);
+  const version = await call("select public.api_current_consent_status() ->> 'required_version' as result");
+  await db.query("select set_config('request.jwt.claims', '', false)");
   // The stranger never accepted the current legal documents.
-  await db.exec(`insert into account_consents select id, public._molip_current_legal_version(), public._molip_current_legal_version() from profiles where id <> '${stranger}'`);
+  await db.query(`insert into account_consents select id, $1, $1 from profiles where id <> '${stranger}'`, [version]);
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
