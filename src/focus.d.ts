@@ -113,6 +113,18 @@ export function taskCountdownState(
 
 export function countdownBlockMessage(reason: CountdownBlockReason): string;
 
+/** A one-field task PATCH that gives a used-up or empty plan more time. */
+export type BudgetExtensionPatch =
+  | { end_time: string }
+  | { duration_minutes: number }
+  | { estimate_minutes: number };
+
+export function budgetExtensionPatch(
+  task: TimerCountdownTask | null | undefined,
+  elapsedSeconds: number,
+  minutes?: number,
+): BudgetExtensionPatch | null;
+
 export function timerDocumentTitle(
   timerStatus: TimerDocumentStatus,
   remainingSeconds: number,

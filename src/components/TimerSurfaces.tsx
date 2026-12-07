@@ -12,6 +12,7 @@ import {
 } from "../domain.js";
 import {
   advanceDurationTimerAccounting,
+  budgetExtensionPatch,
   countdownBlockMessage,
   taskCountdownState,
   timerDocumentTitle,
@@ -21,6 +22,7 @@ import {
   useI18n,
 } from "../i18n";
 import type {
+  BudgetExtensionPatch,
   DurationTimerAccounting,
   TaskCountdownState,
 } from "../focus.js";
@@ -32,6 +34,8 @@ export type TimerObservation = {
 };
 
 type TimerAction = "pause" | "resume" | "stop";
+// What the focus screen's extend button adds to a used-up or empty plan.
+const FOCUS_EXTENSION_MINUTES = 10;
 type TimerSurfaceView =
   | "today"
   | "inbox"
@@ -433,6 +437,7 @@ export function FocusView({
   onSelect,
   onStart,
   onAction,
+  onExtendBudget,
   onExit,
 }: {
   tasks: Task[];
@@ -449,9 +454,15 @@ export function FocusView({
   onSelect(task: Task): void;
   onStart(task: Task): Promise<void>;
   onAction(action: TimerAction): Promise<void>;
+  /** Saves the extension; resolves true once the task holds the new plan. */
+  onExtendBudget(task: Task, patch: BudgetExtensionPatch): Promise<boolean>;
   onExit(): void;
 }) {
   useI18n();
+  const [extending, setExtending] = useState(false);
+  const [startFocusTaskId, setStartFocusTaskId] = useState<string | null>(
+    null,
+  );
   const displayTask = activeTask
     ?? selectedTask
     ?? tasks.find((task) => !task.completed_at);
@@ -467,6 +478,55 @@ export function FocusView({
   const remainingSeconds = countdown.remainingSeconds;
   const progress = countdown.progress;
   const blockedMessage = startBlockMessage(displayTask, timer, countdown);
+  // Only a plan without time left can be fixed by adding time; a broken
+  // clock window still needs the editor.
+  const extensionPatch = blockedMessage
+    && (countdown.reason === "budget_used" || countdown.reason === "no_budget")
+    ? budgetExtensionPatch(
+      displayTask,
+      countdown.elapsedSeconds,
+      FOCUS_EXTENSION_MINUTES,
+    )
+    : null;
+
+  const extendBudget = async (task: Task, patch: BudgetExtensionPatch) => {
+    setExtending(true);
+    try {
+      if (await onExtendBudget(task, patch)) setStartFocusTaskId(task.id);
+    } finally {
+      setExtending(false);
+    }
+  };
+
+  // The extend button leaves with the reason once the plan has time again,
+  // which would drop keyboard focus to the page. Focus goes to the start
+  // control this layout shows (this screen's own button, or the dock on a
+  // phone) as soon as the saved plan has enabled it.
+  useEffect(() => {
+    if (!startFocusTaskId) return;
+    if (startFocusTaskId !== displayTask?.id || timer) {
+      setStartFocusTaskId(null);
+      return;
+    }
+    if (blockedMessage || startBlocked || timerPending) return;
+    setStartFocusTaskId(null);
+    Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        ".focus-action-primary, .timer-dock .timer-primary",
+      ),
+    )
+      .find((button) =>
+        !button.disabled && button.getClientRects().length > 0
+      )
+      ?.focus();
+  }, [
+    blockedMessage,
+    displayTask?.id,
+    startBlocked,
+    startFocusTaskId,
+    timer,
+    timerPending,
+  ]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -630,6 +690,18 @@ export function FocusView({
           >
             {blockedMessage}
           </p>
+        ) : null}
+        {extensionPatch && displayTask ? (
+          // Here rather than in the list or the dock: this screen shows the
+          // reason it resolves, on every layout.
+          <button
+            className="focus-budget-extend"
+            type="button"
+            disabled={extending || timerPending || startBlocked}
+            onClick={() => void extendBudget(displayTask, extensionPatch)}
+          >
+            {t("+{minutes}분", { minutes: FOCUS_EXTENSION_MINUTES })}
+          </button>
         ) : null}
       </section>
       <aside className="focus-controls" aria-label={t("집중 할 일")}>

@@ -2705,6 +2705,38 @@ export default function App() {
   });
   detachAllDraftsRef.current = taskDraftSync.detachAllDrafts;
 
+  // The focus screen's "+10 min" saves through the same path as an edit, so
+  // the lists, reports and an open draft all see the longer plan.
+  const extendFocusBudget = async (
+    task: Task,
+    patch: TaskPatch,
+  ): Promise<boolean> => {
+    try {
+      const updated = await saveTaskPatch(task.id, patch, {
+        baseVersion: task.version,
+        signal: new AbortController().signal,
+      });
+      taskDraftSync.mergeServerTask(updated);
+      return true;
+    } catch (nextError) {
+      if (nextError instanceof ApiError && nextError.status === 409) {
+        // Another device saved the task first. Showing its current plan lets
+        // the next press extend what the server holds; the conflict message
+        // saveTaskPatch reported stays in the error area.
+        try {
+          const latest = await runForCurrentAccount((ownerId) =>
+            api.task(task.id, { expectedOwnerId: ownerId })
+          );
+          replaceTaskEverywhere(latest);
+          taskDraftSync.mergeServerTask(latest);
+        } catch {
+          // The conflict message already asks to check the latest state.
+        }
+      }
+      return false;
+    }
+  };
+
   const resetAccountState = useCallback((
     nextSession: "anonymous" | "checking",
   ) => {
@@ -4171,6 +4203,7 @@ export default function App() {
           }}
           onStart={startTaskFromSavedState}
           onAction={timerAction}
+          onExtendBudget={extendFocusBudget}
           onExit={() => {
             setTimerEnded(false);
             clearTaskSelection();

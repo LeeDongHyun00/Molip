@@ -77,6 +77,7 @@ export const appMessages: MessageSegment = {
       "Set an estimated time before starting focus.",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "All of the planned time has been used. Add more time, then start again.",
+    "+{minutes}분": "+{minutes} min",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "Wait for the changes to finish saving before starting focus.",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -301,6 +302,7 @@ export const appMessages: MessageSegment = {
       "予定時間を設定してから集中を開始してください。",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "予定した時間を使い切りました。時間を延ばしてから、もう一度開始してください。",
+    "+{minutes}분": "+{minutes}分",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "変更の保存が完了してから集中を開始してください。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -524,6 +526,7 @@ export const appMessages: MessageSegment = {
       "请先设置预计时间，再开始专注。",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "计划时间已全部用完。请延长时间后重新开始。",
+    "+{minutes}분": "+{minutes}分钟",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "请等待更改保存完成后再开始专注。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
