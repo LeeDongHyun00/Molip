@@ -404,6 +404,62 @@ test("timer mutations update optimistically and reconcile unknown outcomes", asy
   );
 });
 
+test("a blocked focus start names its reason on every start surface", async () => {
+  const [app, timerSurfaces, focus, catalog, css] = await Promise.all([
+    readApplicationUi(),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/focus.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/locales/app.ts", import.meta.url), "utf8"),
+    readStyles(),
+  ]);
+
+  // List rows start through App, which reports the reason in the error area.
+  assert.match(
+    app,
+    /if \(countdown\.reason\) \{\s*setError\(countdownBlockMessage\(countdown\.reason\)\);\s*return;/,
+  );
+  // The focus screen shows the sentence and ties it to its disabled button.
+  assert.match(
+    timerSurfaces,
+    /aria-describedby=\{\s*blockedMessage \? "focus-start-blocked" : undefined\s*\}/,
+  );
+  assert.match(
+    timerSurfaces,
+    /className="focus-start-blocked"\s+id="focus-start-blocked"\s+role="status"/,
+  );
+  // The dock keeps the same sentence as the description of its start button.
+  assert.match(
+    timerSurfaces,
+    /aria-describedby=\{blockedMessage \? blockedMessageId : undefined\}/,
+  );
+  assert.match(
+    timerSurfaces,
+    /className="visually-hidden" id=\{blockedMessageId\}/,
+  );
+  assert.match(css, /\.focus-start-blocked\s*\{/);
+
+  for (const message of [
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.",
+    "예상 시간을 정한 뒤 시작해 주세요.",
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  ]) {
+    assert.ok(focus.includes(`"${message}"`), `focus.js lost: ${message}`);
+    assert.equal(
+      catalog.split(`"${message}":`).length - 1,
+      3,
+      `en, ja and zh-CN each translate: ${message}`,
+    );
+  }
+  // The two messages these replace did not say what to change.
+  assert.doesNotMatch(
+    `${app}\n${timerSurfaces}\n${catalog}`,
+    /종료 시각이 지났거나 시간 설정이 올바르지 않습니다|설정한 소요 시간을 모두 사용했습니다/,
+  );
+});
+
 test("task conflicts and atomic completion reconcile targeted server state", async () => {
   const [app, draftSync] = await Promise.all([
     readApplicationUi(),

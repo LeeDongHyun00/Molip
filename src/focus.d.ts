@@ -111,6 +111,8 @@ export function taskCountdownState(
   },
 ): TaskCountdownState;
 
+export function countdownBlockMessage(reason: CountdownBlockReason): string;
+
 export function timerDocumentTitle(
   timerStatus: TimerDocumentStatus,
   remainingSeconds: number,

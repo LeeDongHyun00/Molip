@@ -449,6 +449,25 @@ export function taskCountdownState(task, options = {}) {
 }
 
 /**
+ * Tell the user what to change before focus can start. Each reason maps to the
+ * one edit that unblocks it, so the text is an instruction rather than a
+ * status the user can do nothing about.
+ *
+ * @param {"invalid_window"|"no_budget"|"budget_used"} reason
+ */
+export function countdownBlockMessage(reason) {
+  if (reason === "invalid_window") {
+    return t("시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.");
+  }
+  if (reason === "no_budget") {
+    return t("예상 시간을 정한 뒤 시작해 주세요.");
+  }
+  return t(
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  );
+}
+
+/**
  * @param {number} seconds
  */
 function formatCountdown(seconds) {

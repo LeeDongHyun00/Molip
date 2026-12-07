@@ -4,6 +4,7 @@ import test from "node:test";
 import { elapsedFromServerObservation } from "../src/domain.js";
 import {
   advanceDurationTimerAccounting,
+  countdownBlockMessage,
   countdownProgress,
   countdownSeconds,
   durationElapsedSeconds,
@@ -573,6 +574,21 @@ test("a used-up budget reports budget_used in both input modes", () => {
     assert.equal(oneSecondLeft.remainingSeconds, 1);
     assert.equal(oneSecondLeft.reason, null);
   }
+});
+
+test("each block reason maps to the instruction that unblocks it", () => {
+  assert.equal(
+    countdownBlockMessage("invalid_window"),
+    "시작 시각과 종료 시각을 확인한 뒤 시작해 주세요.",
+  );
+  assert.equal(
+    countdownBlockMessage("no_budget"),
+    "예상 시간을 정한 뒤 시작해 주세요.",
+  );
+  assert.equal(
+    countdownBlockMessage("budget_used"),
+    "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
+  );
 });
 
 test("ambiguous DST deadlines use the domain's deterministic first instant", () => {

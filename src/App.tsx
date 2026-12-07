@@ -56,6 +56,7 @@ import {
   todayInTimeZone,
 } from "./domain.js";
 import {
+  countdownBlockMessage,
   durationElapsedSeconds,
   isFocusTaskCandidate,
   taskCountdownState,
@@ -3885,12 +3886,8 @@ export default function App() {
       elapsedSeconds: task.tracked_seconds,
       timeZone: user?.timezone ?? "UTC",
     });
-    if (!countdown.available || countdown.remainingSeconds <= 0) {
-      setError(
-        countdown.mode === "end_time"
-          ? t("종료 시각이 지났거나 시간 설정이 올바르지 않습니다.")
-          : t("설정한 소요 시간을 모두 사용했습니다."),
-      );
+    if (countdown.reason) {
+      setError(countdownBlockMessage(countdown.reason));
       return;
     }
     await runTimerMutation("start", task);
