@@ -196,3 +196,16 @@ values (
     201,
     clock_timestamp() - interval '59 minutes'
 );
+
+-- What a production database holds once push dispatch is switched on: a
+-- Vault secret and pg_net requests and responses. Both are synthetic; the
+-- request goes to the discard port of the runner itself and fails there. The
+-- dump step then shows whether `supabase db dump --data-only` carries vault
+-- or net rows: the restore keeps only auth and public, and its filter fails
+-- naming any other table that holds rows.
+select vault.create_secret(
+    'https://push-dispatch.invalid/functions/v1/api/api/v1/internal/push/dispatch',
+    'molip_push_dispatch_url'
+) is not null as rehearsal_vault_secret_created;
+
+select net.http_get('http://127.0.0.1:9/') is not null as rehearsal_pg_net_request_queued;
