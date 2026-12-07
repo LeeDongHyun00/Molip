@@ -1,5 +1,6 @@
 import {
   EMPTY_ACCOUNT,
+  SESSION_STORAGE_KEY,
   TODAY,
   ZERO_WEEK,
   failRequests,
@@ -32,6 +33,23 @@ async function showDay(page, name) {
   await expect(
     page.getByRole("heading", { name: `${name}의 할 일`, exact: true }),
   ).toBeVisible();
+}
+
+function mainMenu(page, name) {
+  return page.getByRole("navigation", { name: "주요 메뉴" })
+    .getByRole("button", { name });
+}
+
+/**
+ * Signs the account out of this tab and straight back in, the way the app
+ * meets a sign-out from another tab while this account is still stored here:
+ * it drops everything it held for the account, then loads it again. Supabase
+ * sends such news on a channel named after the session's storage key.
+ */
+async function signOutAndBackIn(page) {
+  await page.evaluate((key) => {
+    new BroadcastChannel(key).postMessage({ event: "SIGNED_OUT", session: null });
+  }, SESSION_STORAGE_KEY);
 }
 
 /**
@@ -129,18 +147,42 @@ function gate() {
   return { held, release: () => release() };
 }
 
+/**
+ * Stops the page clock, so page time moves only when the test says. The
+ * clock cannot stop in its own past, hence a short jump ahead, which fires
+ * whatever falls due in it as `settle` does.
+ */
+async function pauseClock(page) {
+  const pageNow = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(pageNow + 2_000);
+}
+
+/**
+ * Lets the page finish the work it has already queued, such as the effects
+ * of the render the test just saw. React queues that work as messages, so
+ * one more message comes after it, and no timer is needed while the clock
+ * stands still.
+ */
+async function drainQueuedWork(page) {
+  await page.evaluate(() => new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  }));
+}
+
 test("a burst of changes reads the week once more, and only the summary", async ({ page, world }) => {
   await openView(page, "/today");
   await expect(summary(page)).toContainText("집중 04:15:00");
   expect(reads(world, WEEK_READ)).toBe(1);
   expect(reads(world, WEEK_ACTIVITY_READ)).toBe(1);
 
-  // Hold the three completions so their answers land together: the page then
-  // sees one burst of changes, as it does on a busy screen.
-  const { held, release } = gate();
-  await page.route("**/tasks/*", async (route) => {
-    if (route.request().method() !== "PATCH") return route.fallback();
-    await held;
+  // Each completion waits until the test lets its answer through.
+  const answers = new Map();
+  await page.route("**/tasks/*/completion", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    await new Promise((resolve) => answers.set(id, resolve));
     return route.fallback();
   });
   // What the refresh will find, so the new value is told apart from the old.
@@ -153,13 +195,26 @@ test("a burst of changes reads the week once more, and only the summary", async 
     await completeControl(page, title).scrollIntoViewIfNeeded();
     await completeControl(page, title).click();
   }
-  release();
-  for (const title of BURST_TITLES) {
-    await expect(completedBox(page, title)).toBeChecked();
-  }
-  // The card is never empty while the changes arrive.
-  await expect(summary(page)).toBeVisible();
+  await expect.poll(() => answers.size).toBe(BURST_TITLES.length);
 
+  // The answers then land 300 ms of page time apart, inside the summary's
+  // one-second wait, with the clock stopped in between: a burst of changes
+  // however slowly this machine runs, and a separate read for each change if
+  // the summary stopped waiting.
+  await pauseClock(page);
+  for (const title of BURST_TITLES) {
+    answers.get(world.tasks.find((entry) => entry.title === title).id)();
+    // The checkbox takes input again once its answer is in.
+    await expect(completedBox(page, title)).toBeEnabled();
+    await drainQueuedWork(page);
+    await page.clock.runFor(300);
+  }
+  // The card is never empty while the changes arrive, and nothing has been
+  // read yet.
+  await expect(summary(page)).toBeVisible();
+  expect(reads(world, WEEK_READ)).toBe(1);
+
+  await page.clock.resume();
   await expect.poll(() => reads(world, WEEK_READ)).toBe(2);
   // And nothing more, however long the page is then left alone.
   await settle(page);
@@ -169,6 +224,59 @@ test("a burst of changes reads the week once more, and only the summary", async 
   expect(reads(world, WEEK_ACTIVITY_READ)).toBe(1);
   await expect(summary(page)).toContainText("집중 05:00:00");
   await expect(summary(page)).toContainText("완료 9개");
+  await expect(errorArea(page)).toHaveCount(0);
+
+  // That value is the week as it now stands, so bringing the card back asks
+  // for nothing: from yesterday's list, then from another view. The counts
+  // are compared together so a failure shows both.
+  await showDay(page, "어제");
+  await showDay(page, "오늘");
+  await expect(summary(page)).toContainText("집중 05:00:00");
+  await settle(page);
+  const afterYesterday = reads(world, WEEK_READ);
+  await mainMenu(page, /^검색/).click();
+  await expect(summary(page)).toHaveCount(0);
+  await settle(page);
+  await mainMenu(page, /^오늘/).click();
+  await expect(summary(page)).toContainText("집중 05:00:00");
+  await settle(page);
+  expect([afterYesterday, reads(world, WEEK_READ)]).toStrictEqual([2, 2]);
+  await expect(summary(page)).toContainText("완료 9개");
+});
+
+test("signing out forgets the week, so signing back in reads it with the activity view", async ({ page, world }) => {
+  await openView(page, "/today");
+  await expect(summary(page)).toContainText("집중 04:15:00");
+  expect(reads(world, WEEK_READ)).toBe(1);
+  expect(reads(world, WEEK_ACTIVITY_READ)).toBe(1);
+
+  // What the account holds when it comes back, and its week's next read held
+  // so the card can be seen before that read lands.
+  Object.assign(world.weeklyReport, {
+    total_seconds: 18_000,
+    completed_tasks: 9,
+  });
+  const { held, release } = gate();
+  let weekReads = 0;
+  await page.route("**/reports/weekly**", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    weekReads += 1;
+    await held;
+    return route.fallback();
+  });
+
+  await signOutAndBackIn(page);
+  await expect.poll(() => weekReads).toBe(1);
+  await expect(page.locator(".quiet-task-row").first()).toBeVisible();
+  // Nothing of the earlier session is shown while the week is read again.
+  await expect(summary(page)).toHaveCount(0);
+
+  release();
+  await expect(summary(page)).toContainText("집중 05:00:00");
+  await expect(summary(page)).toContainText("완료 9개");
+  // The first read after signing in is the bundle the activity view shares.
+  expect(reads(world, WEEK_READ)).toBe(2);
+  expect(reads(world, WEEK_ACTIVITY_READ)).toBe(2);
   await expect(errorArea(page)).toHaveCount(0);
 });
 

@@ -2153,29 +2153,55 @@ export default function App() {
     && dayOffset === 0
     && !firstRunGuideShown
     && dayPlansLoaded(dayPlans, [dayDates[-1], dayDates[0], dayDates[1]]);
-  const cachedWeeklySummary = useMemo(
-    () => activityCache.current.get(weeklySummaryKey)?.focus ?? null,
-    [reportRevision, weeklySummaryKey],
-  );
+  // A bundle in the cache is current for its week: a change to the week drops
+  // it, and a read that a change overtook is never stored. So the report
+  // generation and the week's revision taken with it here are what it was
+  // read for.
+  const cachedWeeklySummary = useMemo(() => {
+    const report = activityCache.current.get(weeklySummaryKey)?.focus;
+    return report
+      ? {
+        report,
+        generation: activityRequest.current,
+        revision: activityKeyRevision.current.get(weeklySummaryKey) ?? 0,
+      }
+      : null;
+  }, [reportRevision, weeklySummaryKey]);
   // Every task change drops this week's cache entry, so the card would blink
   // out on each completion. It keeps the value it last read for this week
   // while the refresh below runs, and through a refresh that fails.
   const [keptWeeklySummary, setKeptWeeklySummary] = useState<
     { key: string; report: Report } | null
   >(null);
-  const keptWeeklySummaryKey = useRef<string | null>(null);
-  const weeklySummaryReport = cachedWeeklySummary
+  // What the kept value was read for: its week, and that week's generation
+  // and revision then. A change to the week moves one of the two, so while
+  // both match, the kept value is the week as it stands and needs no read.
+  const keptWeeklySummaryRead = useRef<
+    { key: string; generation: number; revision: number } | null
+  >(null);
+  const weeklySummaryReport = cachedWeeklySummary?.report
     ?? (keptWeeklySummary?.key === weeklySummaryKey
       ? keptWeeklySummary.report
       : null);
   useEffect(() => {
-    if (!cachedWeeklySummary) return;
-    keptWeeklySummaryKey.current = weeklySummaryKey;
+    // A new generation since this render means the whole cache was dropped,
+    // as on sign-out, so the bundle is no longer anyone's to keep.
+    if (
+      !cachedWeeklySummary
+      || cachedWeeklySummary.generation !== activityRequest.current
+    ) {
+      return;
+    }
+    const { report, generation, revision } = cachedWeeklySummary;
+    keptWeeklySummaryRead.current = {
+      key: weeklySummaryKey,
+      generation,
+      revision,
+    };
     setKeptWeeklySummary((current) =>
-      current?.key === weeklySummaryKey
-        && current.report === cachedWeeklySummary
+      current?.key === weeklySummaryKey && current.report === report
         ? current
-        : { key: weeklySummaryKey, report: cachedWeeklySummary }
+        : { key: weeklySummaryKey, report }
     );
   }, [cachedWeeklySummary, weeklySummaryKey]);
   useEffect(() => {
@@ -2185,7 +2211,8 @@ export default function App() {
     ) {
       return;
     }
-    if (keptWeeklySummaryKey.current !== weeklySummaryKey) {
+    const kept = keptWeeklySummaryRead.current;
+    if (kept?.key !== weeklySummaryKey) {
       void fetchReportBundle("week", weeklySummaryAnchor).catch(() => {
         // The summary is optional: a failed, aborted or malformed first read
         // only keeps it hidden, and the activity view reports its own
@@ -2193,6 +2220,11 @@ export default function App() {
       });
       return;
     }
+    const generation = activityRequest.current;
+    const revision = activityKeyRevision.current.get(weeklySummaryKey) ?? 0;
+    // Coming back to today, or a change to another week, leaves this week as
+    // it was read.
+    if (kept.generation === generation && kept.revision === revision) return;
     // The week has already been read once, so a change only needs the summary
     // again: the activity report belongs to the activity view, which loads
     // the week itself. A half bundle in the cache would starve it, hence the
@@ -2205,8 +2237,14 @@ export default function App() {
         signal: controller.signal,
         expectedOwnerId: user?.id,
       }).then((report) => {
-        if (cancelled) return;
-        keptWeeklySummaryKey.current = weeklySummaryKey;
+        // A sign-out since then must not bring the old account's week back.
+        if (cancelled || generation !== activityRequest.current) return;
+        // Recorded as of the request: a change while it ran still reads again.
+        keptWeeklySummaryRead.current = {
+          key: weeklySummaryKey,
+          generation,
+          revision,
+        };
         setKeptWeeklySummary({ key: weeklySummaryKey, report });
       }).catch(() => {
         // Keep showing the last value instead of an error the card has no
@@ -2886,6 +2924,10 @@ export default function App() {
     taskLoadAbortController.current?.abort();
     dayPlanAbortController.current?.abort();
     invalidateReportsRef.current();
+    // The kept weekly summary lives outside the report cache and names the
+    // account's tasks; the next sign-in reads the week through the shared
+    // bundle again.
+    keptWeeklySummaryRead.current = null;
     timerCommandResolversRef.current.forEach((resolve) => resolve(false));
     timerCommandResolversRef.current.clear();
     timerCommandGenerationRef.current += 1;
@@ -2916,6 +2958,7 @@ export default function App() {
     seededDayPlansRef.current = null;
     setReportPeriod("month");
     setReportAnchor("");
+    setKeptWeeklySummary(null);
     setLocalToday("");
     didAutoSelectTask.current = false;
     setComposerOpen(false);
