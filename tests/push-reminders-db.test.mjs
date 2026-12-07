@@ -3,9 +3,11 @@ import test from "node:test";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
-// Runs the push reminder migration with the real identity, consent and plan
-// generation migrations in PostgreSQL WASM. Supabase's auth schema and the
-// profiles and tasks tables are minimal stand-ins with the real column names.
+// Runs both push reminder migrations with the real identity, consent and plan
+// generation migrations in PostgreSQL WASM. Supabase's auth schema, the
+// profiles and tasks tables, and the pg_net, Vault and pg_cron objects the
+// scheduler calls are minimal stand-ins with the real names, defined only
+// here. pgTAP (supabase/tests/push_reminders.test.sql) covers the real ones.
 let db;
 const alice = "a1111111-1111-4111-8111-111111111111";
 const bob = "b2222222-2222-4222-8222-222222222222";
@@ -59,6 +61,16 @@ const apply = (batch, status, content, timedOut, now) =>
   call("select public._molip_push_apply_results($1::uuid, $2, $3, $4, $5::timestamptz) as result", [batch, status, content, timedOut, now]);
 const purge = (now) => call("select public._molip_purge_expired_feature_data($1::timestamptz) as result", [now]);
 const answer = (results) => JSON.stringify({ results });
+const tick = () => call("select public._molip_push_dispatch_tick() as result");
+const setDispatch = (enabled) => call("select public._molip_set_push_dispatch($1) as result", [enabled]);
+const DISPATCH_URL = "https://synthetic-project.supabase.co/functions/v1/api/api/v1/internal/push/dispatch";
+const DISPATCH_SECRET = "synthetic-dispatch-secret-for-tests-only-000";
+async function secrets(values) {
+  await db.exec("delete from vault.decrypted_secrets");
+  for (const [name, value] of Object.entries(values)) {
+    await db.query("insert into vault.decrypted_secrets(name, decrypted_secret) values ($1, $2)", [name, value]);
+  }
+}
 
 // Adds a device directly, bypassing the RPC so a test can choose its timestamps.
 async function device(user, name, columns = {}) {
@@ -118,6 +130,50 @@ test.before(async () => {
   await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"));
+  await db.exec(`
+    create schema vault;
+    create table vault.decrypted_secrets(name text primary key, decrypted_secret text);
+    create schema net;
+    create table net.http_calls(
+      id bigint generated always as identity primary key,
+      url text, body jsonb, params jsonb, headers jsonb, timeout_milliseconds integer
+    );
+    create function net.http_post(
+      url text, body jsonb default '{}'::jsonb, params jsonb default '{}'::jsonb,
+      headers jsonb default '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds integer default 5000
+    ) returns bigint language sql as $$
+      insert into net.http_calls(url, body, params, headers, timeout_milliseconds) values ($1, $2, $3, $4, $5) returning id
+    $$;
+    create table net._http_response(
+      id bigint primary key, status_code integer, content_type text, headers jsonb, content text,
+      timed_out boolean, error_msg text, created timestamptz not null default now()
+    );
+    create schema cron;
+    create table cron.job(
+      jobid bigint generated always as identity primary key, jobname text unique,
+      schedule text not null, command text not null, active boolean not null default true
+    );
+    create table cron.job_run_details(
+      runid bigint generated always as identity primary key, jobid bigint, command text,
+      status text, start_time timestamptz, end_time timestamptz
+    );
+    create function cron.schedule(job_name text, schedule text, command text) returns bigint language sql as $$
+      insert into cron.job(jobname, schedule, command) values ($1, $2, $3)
+      on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+      returning jobid
+    $$;
+    -- Like pg_cron, unscheduling a job that does not exist is an error.
+    create function cron.unschedule(job_name text) returns boolean language plpgsql as $$
+    begin
+      delete from cron.job where jobname = $1;
+      if not found then raise exception 'could not find valid entry for job ''%''', $1; end if;
+      return true;
+    end $$;
+  `);
+  const schedule = await readFile("supabase/migrations/20261207100100_push_dispatch_schedule.sql", "utf8");
+  const extension = "create extension if not exists pg_net with schema extensions;";
+  assert.ok(schedule.includes(extension));
+  await db.exec(schedule.replace(extension, ""));
 });
 test.after(async () => { await db?.close(); });
 
@@ -544,6 +600,10 @@ test("API roles reach only their own device list, and no internal function", asy
     "_molip_push_claim_batch(timestamptz,integer)",
     "_molip_push_apply_results(uuid,integer,text,boolean,timestamptz)",
     "_molip_purge_expired_feature_data(timestamptz)",
+    "_molip_push_dispatch_target()",
+    "_molip_push_dispatch_tick()",
+    "_molip_set_push_dispatch(boolean)",
+    "_molip_purge_push_cron_history()",
   ];
   const api = [
     "api_push_settings()",
@@ -584,4 +644,177 @@ test("API roles reach only their own device list, and no internal function", asy
   } finally {
     await db.exec("reset role");
   }
+});
+
+// A reminder due in the current minute, for the tick, which reads the real clock.
+async function dueNow(user = alice) {
+  return (await db.query(`insert into tasks(user_id, title, scheduled_date, planned_start_time, reminder_enabled, reminder_offset_minutes)
+    select $1, '지금 알림', soon.start::date, soon.start::time, true, 10
+      from (select date_trunc('minute', clock_timestamp() at time zone 'UTC') + interval '5 minutes' as start) as soon
+    returning id`, [user])).rows[0].id;
+}
+async function writes() {
+  return { deliveries: await count("reminder_deliveries"), batches: await count("push_dispatch_batches"), posts: await count("net.http_calls") };
+}
+async function freshDispatch() {
+  await reset();
+  await db.exec("delete from net.http_calls; delete from net._http_response; delete from vault.decrypted_secrets");
+  await as(alice);
+  return (await upsert(endpoint("alice-phone"))).id;
+}
+const bothSecrets = { molip_push_dispatch_url: DISPATCH_URL, molip_push_dispatch_secret: DISPATCH_SECRET };
+
+test("the scheduler migration adds only the hourly retention job", async () => {
+  assert.deepEqual(await rows("select jobname, schedule, command, active from cron.job order by jobname"), [{
+    jobname: "molip-feature-data-retention",
+    schedule: "47 * * * *",
+    command: "select public._molip_purge_expired_feature_data(); select public._molip_purge_push_cron_history();",
+    active: true,
+  }]);
+  assert.deepEqual(await rows("select dispatch_enabled from push_reminder_settings"), [{ dispatch_enabled: false }]);
+});
+
+test("the tick writes and posts nothing while dispatch is off or a Vault secret is missing or malformed", async () => {
+  await freshDispatch();
+  await dueNow();
+  await secrets(bothSecrets);
+  assert.deepEqual(await tick(), { status: "disabled" });
+  assert.deepEqual(await writes(), { deliveries: 0, batches: 0, posts: 0 });
+  await db.exec("update push_reminder_settings set dispatch_enabled = true");
+  try {
+    for (const [name, values] of [
+      ["no secrets", {}],
+      ["no shared secret", { molip_push_dispatch_url: DISPATCH_URL }],
+      ["no address", { molip_push_dispatch_secret: DISPATCH_SECRET }],
+      ["plain http", { ...bothSecrets, molip_push_dispatch_url: DISPATCH_URL.replace("https:", "http:") }],
+      ["another route", { ...bothSecrets, molip_push_dispatch_url: `${DISPATCH_URL}/extra` }],
+      ["short secret", { ...bothSecrets, molip_push_dispatch_secret: "too-short-to-be-random" }],
+      ["header break", { ...bothSecrets, molip_push_dispatch_secret: `${DISPATCH_SECRET}\r\nx-extra: 1` }],
+    ]) {
+      await secrets(values);
+      assert.deepEqual(await tick(), { status: "unconfigured" }, name);
+      assert.deepEqual(await writes(), { deliveries: 0, batches: 0, posts: 0 }, name);
+    }
+  } finally {
+    await db.exec("update push_reminder_settings set dispatch_enabled = false");
+  }
+});
+
+test("turning dispatch on needs valid secrets and keeps one per-minute job; turning it off removes it", async () => {
+  await freshDispatch();
+  await secrets({ molip_push_dispatch_url: DISPATCH_URL });
+  await assert.rejects(setDispatch(true), /MOLIP_VALIDATION: create valid Vault secrets/);
+  assert.equal(await count("cron.job", "jobname = 'molip-push-dispatch'"), 0);
+  assert.deepEqual(await rows("select dispatch_enabled from push_reminder_settings"), [{ dispatch_enabled: false }]);
+  await secrets(bothSecrets);
+  assert.deepEqual(await setDispatch(true), { dispatch_enabled: true, scheduled: true });
+  assert.deepEqual(await setDispatch(true), { dispatch_enabled: true, scheduled: true });
+  assert.deepEqual(await rows("select schedule, command from cron.job where jobname = 'molip-push-dispatch'"), [
+    { schedule: "* * * * *", command: "select public._molip_push_dispatch_tick();" },
+  ]);
+  assert.deepEqual(await setDispatch(false), { dispatch_enabled: false, scheduled: false });
+  assert.deepEqual(await setDispatch(false), { dispatch_enabled: false, scheduled: false }, "turning off twice is harmless");
+  assert.deepEqual((await rows("select jobname from cron.job")).map((row) => row.jobname), ["molip-feature-data-retention"]);
+  await assert.rejects(setDispatch(null), /MOLIP_VALIDATION/);
+});
+
+test("a tick posts one batch with the shared secret and a 30-second limit; the next tick applies the answer", async () => {
+  await freshDispatch();
+  const id = await dueNow();
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  try {
+    assert.deepEqual(await tick(), { status: "posted", settled: 0, messages: 1 });
+    const posts = await rows("select id, url, headers, timeout_milliseconds, body from net.http_calls");
+    assert.equal(posts.length, 1);
+    const [post] = posts;
+    assert.equal(post.url, DISPATCH_URL);
+    assert.deepEqual(post.headers, { "content-type": "application/json", "x-molip-dispatch-secret": DISPATCH_SECRET });
+    assert.equal(post.timeout_milliseconds, 30000);
+    assert.equal(post.body.messages[0].task_id, id);
+    const [batch] = await rows("select id, net_request_id::text as request, status from push_dispatch_batches");
+    assert.deepEqual(batch, { id: post.body.batch_id, request: String(post.id), status: "posted" });
+    assert.deepEqual(await tick(), { status: "idle", settled: 0 }, "an unanswered batch waits and nothing is sent again");
+    await db.query("insert into net._http_response(id, status_code, content) values ($1, 200, $2)", [
+      post.id,
+      answer([{ delivery_id: post.body.messages[0].delivery_id, outcome: "sent", http_status: 201 }]),
+    ]);
+    assert.deepEqual(await tick(), { status: "idle", settled: 1 });
+    assert.deepEqual(await rows("select status, attempts from reminder_deliveries"), [{ status: "sent", attempts: 1 }]);
+    assert.deepEqual(await rows("select status from push_dispatch_batches"), [{ status: "applied" }]);
+    assert.equal(await count("net.http_calls"), 1);
+  } finally {
+    await setDispatch(false);
+  }
+});
+
+test("a batch with no answer after three minutes, or a pg_net error, fails without a resend", async () => {
+  await freshDispatch();
+  await dueNow();
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  try {
+    await tick();
+    await db.exec("update push_dispatch_batches set created_at = created_at - interval '2 minutes 30 seconds'");
+    assert.deepEqual(await tick(), { status: "idle", settled: 0 });
+    await db.exec("update push_dispatch_batches set created_at = created_at - interval '30 seconds'");
+    assert.deepEqual(await tick(), { status: "idle", settled: 1 });
+    assert.deepEqual(await rows("select status from push_dispatch_batches"), [{ status: "lost" }]);
+    assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }]);
+
+    for (const [name, columns] of [["timed out", "timed_out = true"], ["connection error", "error_msg = 'Couldn''t connect to server'"]]) {
+      await db.exec("delete from reminder_deliveries; delete from push_dispatch_batches; delete from tasks");
+      await dueNow();
+      await tick();
+      const [post] = await rows("select id from net.http_calls order by id desc limit 1");
+      await db.query(`insert into net._http_response(id, status_code, content) values ($1, null, null)`, [post.id]);
+      await db.exec(`update net._http_response set ${columns}`);
+      assert.deepEqual(await tick(), { status: "idle", settled: 1 }, name);
+      assert.deepEqual(await rows("select status from reminder_deliveries"), [{ status: "failed" }], name);
+      await db.exec("delete from net._http_response");
+    }
+    assert.equal(await count("net.http_calls"), 3, "one post per batch, never a resend");
+  } finally {
+    await setDispatch(false);
+  }
+});
+
+test("the hourly retention command keeps the feature purge when the cron history purge is refused", async () => {
+  const phone = await freshDispatch();
+  const id = await task(alice, {});
+  await db.query(
+    "insert into reminder_deliveries(user_id, task_id, subscription_id, fire_at, status) values ($1, $2, $3, clock_timestamp() - interval '8 days', 'sent')",
+    [alice, id, phone],
+  );
+  await secrets(bothSecrets);
+  await setDispatch(true);
+  const [{ command: tickCommand }] = await rows("select command from cron.job where jobname = 'molip-push-dispatch'");
+  await setDispatch(false);
+  await db.exec("delete from cron.job_run_details");
+  await db.query(`insert into cron.job_run_details(command, status, start_time, end_time) values
+    ($1, 'succeeded', clock_timestamp() - interval '2 days', clock_timestamp() - interval '2 days'),
+    ($1, 'succeeded', clock_timestamp() - interval '1 hour', clock_timestamp() - interval '1 hour'),
+    ('select public._molip_purge_expired_data();', 'succeeded', clock_timestamp() - interval '2 days', clock_timestamp() - interval '2 days')`, [tickCommand]);
+  const [{ command }] = await rows("select command from cron.job where jobname = 'molip-feature-data-retention'");
+  // Stands in for a hosted database that does not let postgres delete pg_cron's history.
+  await db.exec(`
+    create function cron.refuse() returns trigger language plpgsql as $$
+    begin raise exception using errcode = '42501', message = 'permission denied for table job_run_details'; end $$;
+    create trigger refuse before delete on cron.job_run_details for each statement execute function cron.refuse();
+  `);
+  try {
+    // Like pg_cron, run the whole command as one multi-statement query, which is one transaction.
+    const results = await db.exec(command);
+    assert.equal(results[0].rows[0]._molip_purge_expired_feature_data.reminder_deliveries, 1);
+    assert.deepEqual(results[1].rows[0]._molip_purge_push_cron_history, { job_run_details: 0, skipped: "42501" });
+    assert.equal(await count("reminder_deliveries"), 0, "the feature data purge was not rolled back");
+    assert.equal(await count("cron.job_run_details"), 3);
+  } finally {
+    await db.exec("drop trigger refuse on cron.job_run_details; drop function cron.refuse()");
+  }
+  assert.deepEqual(await call("select public._molip_purge_push_cron_history() as result"), { job_run_details: 1 });
+  assert.deepEqual((await rows("select command from cron.job_run_details order by runid")).map((row) => row.command), [
+    tickCommand,
+    "select public._molip_purge_expired_data();",
+  ], "only tick runs older than a day are removed");
 });
