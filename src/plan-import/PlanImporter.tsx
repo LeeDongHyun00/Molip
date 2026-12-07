@@ -7,6 +7,7 @@ import { INTAKE_QUESTIONS, serverGoalRequest, UNKNOWN, type ComposerInput } from
 import type { GeneratedPlan, PlanDraftAnalysis, PlanGenerationStatus } from "../api";
 import { intlLocale, useI18n } from "../i18n";
 import { dateTimeFormat } from "../intlCache.js";
+import { translate as t } from "./i18n";
 import { localizeImportMessage } from "./messages";
 
 const Icon = {
@@ -76,7 +77,9 @@ interface ChipGroup {
 export default function PlanImporter({ extension = false, incoming, onSave, account, login, authError, saveUnavailableReason, refreshConnection, serverAi, initialMode = "goal" }: Props) {
   // The extension has no server AI; never offer it there even if passed.
   const ai = extension ? undefined : serverAi;
-  const { t, locale: screenLocale } = useI18n();
+  // `t` reads the route's catalog; useI18n only keeps the screen in step with
+  // a locale change.
+  const { locale: screenLocale } = useI18n();
   // The extension panel loads no translation catalog. It stays Korean
   // throughout instead of mixing in dates formatted for the browser language.
   const locale = extension ? "ko" : screenLocale;

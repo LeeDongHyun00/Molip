@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type PlanGenerationStatus, type User } from "../api";
 import { useI18n } from "../i18n";
+import { planImportMessages } from "../locales/planImport";
+import { registerImportMessages, translate as t } from "./i18n";
 import PlanImporter, { type ServerAi } from "./PlanImporter";
 import { validatePlan, type Plan } from "./plan";
 
+// This route is the only screen that shows the /import copy, so its catalog
+// ships with this chunk rather than with the one every visitor downloads.
+registerImportMessages(planImportMessages);
+
 export default function ImportPage() {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   // This route has no view title of its own; the tab keeps the brand name in
   // the screen's language, as the workspace does before it opens.
-  useEffect(() => { document.title = t("몰입 Molip"); }, [t, locale]);
+  useEffect(() => { document.title = t("몰입 Molip"); }, [locale]);
   const [incoming, setIncoming] = useState<Plan | null>(null);
   // /import#paste opens the paste view first; the goal composer is the default.
   const [initialMode] = useState(() => location.hash === "#paste" ? "import" as const : "goal" as const);
@@ -22,7 +28,7 @@ export default function ImportPage() {
     void api.planGenerationAvailable().then(setGenerationAvailable).catch(() => setGenerationAvailable(false));
     try { const { user } = await api.me(); setUser(user); setAuthError(user.consent_required ? t("Molip 메인 화면에서 약관 동의를 완료해 주세요") : ""); }
     catch { setUser(null); }
-  }, [t]);
+  }, []);
   const signedIn = Boolean(user && !user.consent_required);
   useEffect(() => {
     if (!generationAvailable || !user || user.consent_required) { setGenerationStatus(null); return; }

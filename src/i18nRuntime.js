@@ -13,7 +13,7 @@ let messages = {
   "zh-CN": {},
 };
 
-function interpolate(template, values) {
+export function interpolate(template, values) {
   if (!values) return template;
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) =>
     Object.prototype.hasOwnProperty.call(values, key)

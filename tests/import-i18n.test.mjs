@@ -9,6 +9,7 @@ let vite;
 let messages;
 let runtime;
 let localize;
+let shownIn;
 let plan;
 let goal;
 let compose;
@@ -24,6 +25,13 @@ test.before(async () => {
   ({ localizeImportMessage: localize } = await vite.ssrLoadModule(
     "/src/plan-import/messages.ts",
   ));
+  // The route's own catalog, as ImportPage hands it over in the browser.
+  const { planImportMessages } = await vite.ssrLoadModule(
+    "/src/locales/planImport.ts",
+  );
+  const route = await vite.ssrLoadModule("/src/plan-import/i18n.ts");
+  route.registerImportMessages(planImportMessages);
+  shownIn = route.translate;
   plan = await vite.ssrLoadModule("/src/plan-import/plan.ts");
   goal = await vite.ssrLoadModule("/src/plan-import/goal.ts");
   compose = await vite.ssrLoadModule("/src/plan-import/compose.ts");
@@ -127,14 +135,14 @@ test("sentences from the Korean-only plan modules reach /import translated", () 
   for (const locale of ["en", "ja", "zh-CN"]) {
     runtime.configureI18nRuntime(messages, locale);
     for (const sentence of sentences) {
-      const shown = localize(sentence, runtime.translate);
+      const shown = localize(sentence, shownIn);
       // Only the values a person typed may stay as they were; these are English.
       assert.doesNotMatch(shown, HANGUL, `${locale}: ${sentence} -> ${shown}`);
     }
   }
   runtime.configureI18nRuntime(messages, "ko");
   for (const sentence of sentences) {
-    assert.equal(localize(sentence, runtime.translate), sentence);
+    assert.equal(localize(sentence, shownIn), sentence);
   }
 });
 
@@ -142,14 +150,14 @@ test("values inside translated sentences keep what the person wrote", () => {
   runtime.configureI18nRuntime(messages, "en");
   const [conditions] = goal.goalWarnings({ outcome: "Walk every morning", horizon: "4주 동안", minutes: "30" });
   assert.equal(
-    localize(conditions, runtime.translate),
+    localize(conditions, shownIn),
     "Your conditions: Walk every morning / Period: For 4 weeks / Time per session: 30 min",
   );
   assert.equal(
-    localize("이미 번역된 문장이 아닌 서버 문장", runtime.translate),
+    localize("이미 번역된 문장이 아닌 서버 문장", shownIn),
     "이미 번역된 문장이 아닌 서버 문장",
   );
-  assert.equal(localize("Server message", runtime.translate), "Server message");
+  assert.equal(localize("Server message", shownIn), "Server message");
 });
 
 test("the paste path asks for AI answers without naming another product", async () => {

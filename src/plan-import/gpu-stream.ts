@@ -1,4 +1,4 @@
-import { translate as t } from "../i18nRuntime.js";
+import { translate as t } from "./i18n";
 
 export interface TextChunk { choices: { delta: { content?: string | null }; finish_reason?: string | null }[] }
 

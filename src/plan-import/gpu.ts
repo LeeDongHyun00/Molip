@@ -3,7 +3,7 @@ import model from "./model.json";
 import { assertInput, MAX_AI_CHARS, sourceWarnings, parseAiPlan, type ParseResult } from "./plan";
 import { buildGoalDraft, goalActions, goalInput, goalWarnings, parseActionPair, type GoalBrief } from "./goal";
 import { collectText, deadline } from "./gpu-stream";
-import { translate as t } from "../i18nRuntime.js";
+import { translate as t } from "./i18n";
 
 let worker: Worker | null = null;
 let engine: WebWorkerMLCEngine | null = null;
