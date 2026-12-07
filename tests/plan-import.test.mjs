@@ -54,3 +54,76 @@ test("enforces task, stage, byte and integer bounds", () => {
   assert.throws(() => parser.parsePlan("가".repeat(17000)),/48 KB/);
   assert.throws(() => parser.parsePlan("  "));
 });
+
+// Goal composer: the chips are intake answers given up front.
+test("composer answers feed the server goal and only unanswered gaps reach intake", async () => {
+  const compose = await vite.ssrLoadModule("/src/plan-import/compose.ts");
+  const base = { goal: "기타를 배우고 싶어", outcome: "", minutes: "", horizon: "", availability: "" };
+  assert.deepEqual(compose.serverGoalRequest(base).missing, ["availability", "period"]);
+  const chosen = compose.serverGoalRequest({ ...base, horizon: "8주 동안", availability: "평일 하루 30분" });
+  assert.equal(chosen.text, "기타를 배우고 싶어\n쓸 수 있는 시간: 평일 하루 30분\n기간: 8주 동안");
+  assert.deepEqual(chosen.missing, []);
+  // "아직 모름" is an answer: sent as 미정 and not asked again.
+  const unknown = compose.serverGoalRequest({ ...base, horizon: "미정", availability: "미정" });
+  assert.match(unknown.text, /기간: 미정/);
+  assert.deepEqual(unknown.missing, []);
+  // Conditions already in the goal text are not asked about.
+  assert.deepEqual(compose.serverGoalRequest({ ...base, goal: "8주 동안 평일 1시간씩 기타 연습" }).missing, []);
+  // "답변 반영해 만들기" with nothing picked declines the flagged fields.
+  const declined = compose.serverGoalRequest(base, ["availability", "period"]);
+  assert.equal(declined.text, "기타를 배우고 싶어\n쓸 수 있는 시간: 미정\n기간: 미정");
+  assert.equal(compose.serverGoalRequest({ ...base, goal: "  " }).text, "");
+  assert.equal(compose.shortDate("2026-01-10"), "1월 10일");
+});
+
+async function renderImporter(props) {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { default: PlanImporter } = await vite.ssrLoadModule("/src/plan-import/PlanImporter.tsx");
+  return renderToStaticMarkup(React.createElement(PlanImporter, { onSave: async () => ({ url: "#", label: "열기" }), ...props }));
+}
+const status = (accepted, remaining = 5) => ({ quota: { limit: 5, used: 5 - remaining, remaining, usage_date: "2026-11-16" }, consent: { version: "v", accepted } });
+const serverAi = (accepted, remaining) => ({ status: status(accepted, remaining), accept: async () => {}, generate: async () => { throw Error("unused"); } });
+
+test("goal composer is the default view with a compact step indicator", async () => {
+  const markup = await renderImporter({ account: "a@example.com", serverAi: serverAi(false) });
+  assert.match(markup, /<h1>목표를 적으면 계획이 됩니다<\/h1>/);
+  assert.match(markup, /<li class="active" aria-current="step"><span aria-hidden="true">1<\/span>목표<\/li>/);
+  assert.equal(markup.match(/aria-current="step"/g).length, 1);
+  assert.match(markup, /aria-labelledby="pi-period-label"/);
+  assert.match(markup, /aria-labelledby="pi-availability-label"/);
+  assert.match(markup, />아직 모름<\/button>/);
+  assert.match(markup, /Anthropic의 Claude로 보내 초안을 만드는 데 동의해요/);
+  assert.match(markup, /오늘 5회 남음/);
+  assert.match(markup, />계획 만들기</);
+  for (const row of ["이미 만든 계획 붙여넣기", "이 기기에서만 만들기", "AI 없이 기본 초안으로 시작"]) assert.match(markup, new RegExp(`<strong>${row}</strong>`));
+  assert.doesNotMatch(markup, /pi-modes|AI 로드맵 제작 페이지/);
+});
+
+test("consent leaves the composer once given, and an empty quota disables generation", async () => {
+  assert.doesNotMatch(await renderImporter({ account: "a@example.com", serverAi: serverAi(true) }), /동의해요/);
+  const spent = await renderImporter({ account: "a@example.com", serverAi: serverAi(true, 0) });
+  assert.match(spent, /오늘 사용량을 모두 썼어요/);
+  assert.match(spent, /<button type="button" class="pi-accent pi-cta" disabled="">계획 만들기/);
+});
+
+test("without the server AI the composer builds the basic draft and shows no consent or quota", async () => {
+  for (const props of [{}, { extension: true, serverAi: serverAi(false) }]) {
+    const markup = await renderImporter(props);
+    assert.match(markup, />기본 초안 만들기</);
+    assert.match(markup, /완료했을 때 어떤 모습이면 좋을까요/);
+    assert.match(markup, /한 번에 30분/);
+    assert.doesNotMatch(markup, /동의해요|회 남음|>계획 만들기<|AI 없이 기본 초안으로 시작/);
+    assert.match(markup, /<strong>이미 만든 계획 붙여넣기<\/strong>/);
+  }
+});
+
+test("the paste view is reachable directly and keeps prompt copy and JSON open", async () => {
+  const markup = await renderImporter({ initialMode: "import" });
+  assert.match(markup, /<h1>이미 만든 계획 가져오기<\/h1>/);
+  assert.match(markup, /aria-label="프롬프트 복사"/);
+  assert.match(markup, /JSON 파일 열기<input type="file"/);
+  assert.match(markup, />양식으로 정리</);
+  assert.match(markup, /브라우저 AI로 정리/);
+  assert.match(markup, /aria-current="step"><span aria-hidden="true">1<\/span>붙여넣기/);
+});
