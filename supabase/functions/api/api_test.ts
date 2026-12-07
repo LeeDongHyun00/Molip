@@ -81,6 +81,7 @@ import {
   type PushDispatchMessage,
   resolvePushConfig,
 } from "./push.ts";
+import { generatePushKeys } from "../../../scripts/generate-push-keys.mjs";
 
 function assert(
   condition: unknown,
@@ -2544,6 +2545,28 @@ Deno.test("push settings stay dark unless enabled with well-formed keys and secr
     "PUSH_VAPID_PRIVATE_KEY",
   ]);
   assert((await resolvePushConfig((name) => base[name])).enabled);
+});
+
+Deno.test("keys from scripts/generate-push-keys.mjs turn the feature on", async () => {
+  const keys = await generatePushKeys();
+  assertSameJson(Object.keys(keys), [
+    "PUSH_VAPID_PUBLIC_KEY",
+    "PUSH_VAPID_PRIVATE_KEY",
+    "PUSH_DISPATCH_SECRET",
+  ]);
+  assert(/^[A-Za-z0-9_-]{87}$/.test(keys.PUSH_VAPID_PUBLIC_KEY));
+  assert(/^[A-Za-z0-9_-]{43}$/.test(keys.PUSH_VAPID_PRIVATE_KEY));
+  assert(/^[A-Za-z0-9_-]{43}$/.test(keys.PUSH_DISPATCH_SECRET));
+  const settings: Record<string, string> = {
+    PUSH_REMINDERS_ENABLED: "true",
+    ...keys,
+  };
+  const config = await resolvePushConfig((name) => settings[name]);
+  assert(config.enabled, config.problems.join(", "));
+
+  const again = await generatePushKeys();
+  assert(again.PUSH_VAPID_PRIVATE_KEY !== keys.PUSH_VAPID_PRIVATE_KEY);
+  assert(again.PUSH_DISPATCH_SECRET !== keys.PUSH_DISPATCH_SECRET);
 });
 
 Deno.test("every new route is a 404 and /health says false while the features are off", async () => {

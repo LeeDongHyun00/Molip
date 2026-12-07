@@ -21,6 +21,7 @@
 | Claude 호출과 오류 분류 | 코드 | `supabase/functions/_shared/plan-draft/claude.ts` |
 | 하루 사용량, 재요청, 동의 | DB | `supabase/migrations/20261023010000_plan_generation.sql` |
 | 동의 버전(Claude 전환) | DB | `supabase/migrations/20261031010000_plan_generation_claude_consent.sql` |
+| 동의 철회, 시간별 보관 정리 | DB | `supabase/migrations/20261207100000_push_reminders.sql`(`api_withdraw_plan_generation_consent`, `_molip_purge_expired_feature_data`) |
 | HTTP 경로 | Edge | `supabase/functions/api/plan-generation.ts` |
 | 화면 | 웹 | `src/plan-import/PlanImporter.tsx` |
 
@@ -276,7 +277,23 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
 - 모델 호출이 실패하면 예약을 되돌려 차감하지 않는다.
 - 같은 멱등성 키로 다시 요청하면 저장된 초안을 돌려주고 차감하지 않는다.
 - 목표 원문은 저장하지 않고 요청 해시만 남긴다.
-- 초안은 24시간 뒤 지우고, 생성 기록은 30일 뒤 지운다.
+- 초안은 24시간 뒤 지우고, 생성 기록은 30일 뒤 지운다. 같은 사용자가 다시 생성할
+  때 지우는 것에 더해, 시간마다 47분의 `molip-feature-data-retention` 작업이 다시
+  생성하지 않은 사용자의 것도 지운다. 한 번에 최대 5,000행이고, 밀린 행은 다음
+  시간에 이어서 지운다.
+
+## 동의 철회
+
+`DELETE /plans/generation/consent`는 호출자의 서버 AI 동의 기록(`ai_feature_consents`의
+`plan_generation` 행)을 지우고 204를 돌려준다. 동의 기록이 없어도 성공한다.
+
+- 철회는 언제든 가능해야 하므로, 새 법률 문서 버전에 아직 동의하지 않았어도
+  동작한다. 동의하기(`POST`)는 지금처럼 현재 약관 동의가 필요하다.
+- 기능이 꺼져 있으면 다른 경로처럼 404다.
+- 철회 뒤 `GET /plans/generation`은 동의하지 않은 상태로 답하므로, 다시 생성하려면
+  다시 동의해야 한다.
+- 이미 만든 초안과 생성 기록은 위 보관 기간대로 지워진다.
+- 웹에서는 `/import`의 "서버 AI 동의 철회" 버튼이 이 경로를 부른다.
 
 ## 출시 순서
 

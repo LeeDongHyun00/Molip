@@ -77,6 +77,12 @@ public www smoke artifact가 생성되어야 release를 완료로 봅니다.
       `CLAUDE_API`에 Anthropic API 키 설정. 배포 workflow가 Edge Function secret
       `ANTHROPIC_API_KEY`로 동기화하며, 기능은 `PLAN_GENERATION_ENABLED=true`
       전까지 꺼져 있음 (`docs/PLAN_GENERATION.md`)
+- [ ] 할 일 알림을 쓸 때만, 처리방침·약관 개정 시행 뒤 운영자 기기에서
+      `node scripts/generate-push-keys.mjs`로 만든 값을 Edge Function secret
+      `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_DISPATCH_SECRET`과
+      Vault `molip_push_dispatch_url`, `molip_push_dispatch_secret`에 넣고
+      `_molip_set_push_dispatch(true)` 뒤 마지막으로
+      `PUSH_REMINDERS_ENABLED=true` 설정 (`docs/PUSH_REMINDERS.md`)
 - [ ] 프런트 호스트에 `VITE_SUPABASE_URL` 설정
 - [ ] 프런트 호스트에 `VITE_SUPABASE_PUBLISHABLE_KEY` 설정
 - [ ] 프런트 호스트에 운영 OAuth client의 `VITE_GOOGLE_CLIENT_ID` 설정
@@ -386,6 +392,9 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
 22. GPT OAuth 동의 화면의 등록 client·계정·`roadmap.write`·callback 표시와 거부
 23. GPT Preview의 code 1회 사용, optional S256 PKCE, opaque token 회전·폐기
 24. GPT 저장의 원자성, 24시간 멱등 재시도, Molip에서 실제 프로젝트·할 일 확인
+25. 켜기 전에는 `/health`의 `push_reminders`·`plan_generation`이 `false`이고
+    SQL 편집기의 `select jobname from cron.job;`에 `molip-push-dispatch`가 없음.
+    켠 뒤에는 본인 기기로 할 일 알림 1건 수신
 
 ## 롤백과 운영
 
@@ -417,6 +426,10 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
   supabase db dump --linked --data-only -f molip-data-$(date +%Y%m%dT%H%M%SZ).sql
   ```
 
+- 할 일 알림을 급히 멈출 때는 SQL 편집기에서
+  `select public._molip_set_push_dispatch(false);`를 실행한 뒤
+  `PUSH_REMINDERS_ENABLED=false`로 바꿉니다. 복원 뒤 다시 켜는 절차와 비밀 교체는
+  [할 일 알림 문서](PUSH_REMINDERS.md)를 따릅니다.
 - Supabase Auth logs, Edge Function logs, Postgres logs, Security Advisor를 확인하되 JWT·키·개인정보를 로그에 남기지 않습니다.
 - OAuth abuse 모니터링은 원문 `state`, authorization ID, client secret, IP를 수집하지
   않고 `/oauth/authorize` 요청량·미청구 queue 교체율과 authenticated consent claim의
