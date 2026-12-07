@@ -9,7 +9,7 @@
 | 데이터베이스 백업 | `.github/workflows/backup.yml` | GitHub `backup` environment 설정 |
 | 오류 모니터링 | `src/observability.ts`, `supabase/functions/_shared/error-reporting.ts` | 개정 처리방침 시행 후 DSN 설정 |
 | 가동 감시 | 외부 uptime 서비스 | 서비스 계정에서 감시 대상 등록 |
-| 제품 지표 | `supabase/ops/product_metrics.sql` | 설정 불필요 |
+| 제품 지표 | `supabase/ops/product_metrics.sql` | 개정 처리방침 시행(2027-01-18) 후 실행 |
 
 백업과 오류 모니터링은 개인정보 처리방침에 공개된 처리입니다. 보관 기간,
 전송 항목, 처리 위탁사를 바꾸려면 처리방침과 `docs/DATA_RETENTION.md`를 먼저
@@ -217,6 +217,14 @@ Better Stack의 무료 플랜)로 감시합니다. GitHub Actions 예약 실행�
 
 ## 4. 제품 지표
 
+개정된 개인정보 처리방침이 시행되는 2027-01-18 전에는 운영 DB에서 제품 지표
+쿼리를 실행하지 않습니다. 현행 처리방침(2026-08-02) 6항은 웹앱 데이터를 이용
+행태 분석에 사용하지 않는다고 적고 있고, 개인을 식별할 수 없는 집계 수치만
+산출해 운영에 참고한다는 내용은 개정 처리방침에 들어 있습니다. 시행일은
+`src/legalRevisionNotice.ts`의 `scheduledLegalRevision` 값입니다. 이 값이 바뀌면
+이 문단과 맨 위 표, `supabase/ops/product_metrics.sql` 상단 주석의 날짜를 함께
+고칩니다.
+
 Supabase SQL editor에서 `supabase/ops/product_metrics.sql`을 실행합니다. 결과는
 지표별로 최근 7일, 최근 30일, 전체 기간 값이 나오는 9행입니다.
 
@@ -244,6 +252,6 @@ Supabase SQL editor에서 `supabase/ops/product_metrics.sql`을 실행합니다.
 | 주기 | 할 일 |
 | --- | --- |
 | 매일(자동) | 백업과 복원 연습. 실패 알림이 오면 위의 표로 확인 |
-| 매주 | Sentry 새 이슈 정리, 제품 지표 기록, 계획 생성 토큰으로 비용 확인 |
+| 매주 | Sentry 새 이슈 정리, 제품 지표 기록(개정 처리방침 시행 후), 계획 생성 토큰으로 비용 확인 |
 | 매월 | artifact 하나를 직접 내려받아 복호화하고 로컬 DB에 복원해 봅니다 |
 | 처리방침 개정 시 | 이 문서, `docs/DATA_RETENTION.md`, `tests/backup-workflow.test.mjs`의 보관 기간을 함께 갱신 |
