@@ -82,8 +82,8 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
 │   ├── backup.yml               매일 암호화 DB 백업과 복원 연습
 │   └── supabase.yml             production backend release와 Vercel handoff
 ├── .claude/
-│   ├── agents/                  AI 운영팀 영역 감사관 12개와 구현자
-│   ├── skills/                  /ops-run 오케스트레이터와 공통 운영 규칙
+│   ├── agents/                  AI 운영팀(ops-*) 13개와 AI 개발팀(dev-*) 6개
+│   ├── skills/                  /ops-run·/dev-run 오케스트레이터와 공통 규칙
 │   ├── hooks/ops-guard.mjs      운영 경계 가드(PreToolUse hook)
 │   └── settings.json            가드 등록과 운영자 전용 명령 차단
 ├── apple/                       별도 Apple 프로토타입
@@ -93,6 +93,7 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
     ├── DATA_RETENTION.md        데이터별 보유·파기 기준과 운영 확인 항목
     ├── OPERATIONS.md            백업·오류 모니터링·가동 감시·지표 운영
     ├── AI_OPERATIONS.md         AI 운영팀 구성·실행·안전장치
+    ├── AI_DEVELOPMENT.md        AI 개발팀 구성·실행·작업 사본 규칙
     ├── DESIGN_REFERENCES.md     레퍼런스 조사와 채택·배제 결정
     └── STATE_SYNC.md            Task 상태·자동 저장·충돌 계약
 ```
@@ -215,6 +216,14 @@ required로 지정합니다.
 Claude Code에서 `/ops-run baseline`으로 시작하며, AI는 분석과 초안 PR까지만 맡고
 병합·배포는 운영자가 합니다. 가드 hook이 배포, 병합, 비밀값 변경, main push를
 막습니다. 구성과 안전장치는 [AI 운영 문서](docs/AI_OPERATIONS.md)에 정리합니다.
+
+## AI 개발팀
+
+GitHub 이슈 하나를 받아 계획, DB·Edge Function·웹 구현, 검증, 리뷰를 거쳐 초안
+PR을 만듭니다. `/dev-run plan <이슈>`로 계획을 받고 `/dev-run build <이슈>`로
+구현하며, 메인 checkout은 그대로 둔 채 별도 작업 사본에서 일합니다. 운영팀과 같은
+가드가 적용되고 병합·배포는 운영자가 합니다. 자세한 내용은
+[AI 개발 문서](docs/AI_DEVELOPMENT.md)에 정리합니다.
 
 ## Supabase 운영 배포
 
