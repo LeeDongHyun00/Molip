@@ -2917,6 +2917,79 @@ Deno.test("withdrawing the server AI consent works before the current legal cons
   });
 });
 
+Deno.test("a repeated PUT for the same browser answers the stored device's id", async () => {
+  const { body } = await browserSubscription();
+  const rows = new Map<string, JsonObject>();
+  await withRoutes(pushEnvironment(), {
+    rpc: {
+      // An upsert by endpoint, as api_upsert_push_subscription does.
+      api_upsert_push_subscription: (args) => {
+        const endpoint = args.endpoint as string;
+        const existing = rows.get(endpoint);
+        const row = existing
+          ? { ...existing, updated_at: "2027-03-02T08:00:00+00:00" }
+          : {
+            id: PUSH_SUBSCRIPTION_ID,
+            created_at: "2027-03-01T23:00:00+00:00",
+            updated_at: "2027-03-01T23:00:00+00:00",
+          };
+        rows.set(endpoint, row);
+        return Response.json(row);
+      },
+    },
+  }, async (routes) => {
+    const put = async () =>
+      (await routes.send(apiRequest("PUT", "/push/subscriptions", { body })))
+        .json();
+    const first = await put();
+    const second = await put();
+    assert(first.subscription.id === PUSH_SUBSCRIPTION_ID);
+    assert(second.subscription.id === first.subscription.id);
+    assert(second.subscription.updated_at !== first.subscription.updated_at);
+    const calls = routes.rpcCalls();
+    assert(calls.length === 2);
+    assertSameJson(calls[1].args, calls[0].args);
+  });
+});
+
+Deno.test("after withdrawal the plan generation status reads consent as not accepted", async () => {
+  let accepted = true;
+  const status = () => ({
+    consent: { version: "2026-11-01", accepted },
+    quota: { limit: 5, used: 0, remaining: 5, usage_date: "2027-03-02" },
+  });
+  await withRoutes({
+    PLAN_GENERATION_ENABLED: "true",
+    ANTHROPIC_API_KEY: "test-model-key",
+  }, {
+    rpc: {
+      api_plan_generation_status: () => Response.json(status()),
+      api_withdraw_plan_generation_consent: () => {
+        accepted = false;
+        return new Response(null, { status: 204 });
+      },
+    },
+  }, async (routes) => {
+    const before = await routes.send(apiRequest("GET", "/plans/generation"));
+    assert((await before.json()).consent.accepted === true);
+    const withdrawn = await routes.send(
+      apiRequest("DELETE", "/plans/generation/consent"),
+    );
+    assert(withdrawn.status === 204);
+    const after = await routes.send(apiRequest("GET", "/plans/generation"));
+    assert(after.status === 200);
+    assertSameJson(await after.json(), {
+      consent: { version: "2026-11-01", accepted: false },
+      quota: { limit: 5, used: 0, remaining: 5, usage_date: "2027-03-02" },
+    });
+    assertSameJson(routes.rpcCalls().map((call) => call.name), [
+      "api_plan_generation_status",
+      "api_withdraw_plan_generation_consent",
+      "api_plan_generation_status",
+    ]);
+  });
+});
+
 Deno.test("the CORS preflight allows PUT for device subscriptions", async () => {
   await withRoutes(pushEnvironment(), {}, async (routes) => {
     const response = await routes.send(
