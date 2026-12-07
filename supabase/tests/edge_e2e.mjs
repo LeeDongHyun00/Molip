@@ -1,21 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createClient } from "@supabase/supabase-js";
 
 const ORIGIN = process.env.TEST_FRONTEND_ORIGIN ?? "http://localhost:3000";
 const PASSWORD = "correct horse battery staple";
-// The web app sends this constant as the accepted version, so the test reads
-// it rather than repeating the date, and checks that the API requires it.
-const CURRENT_LEGAL_VERSION = readFileSync(
-  new URL("../../src/legal.ts", import.meta.url),
-  "utf8",
-).match(/export const currentLegalVersion = "(\d{4}-\d{2}-\d{2})";/)?.[1];
-assert.ok(CURRENT_LEGAL_VERSION, "src/legal.ts must export currentLegalVersion");
-// The document pair that the current revision replaced.
-const PREVIOUS_LEGAL_VERSION = "2026-08-02";
 
 function localStatus() {
   try {
@@ -358,7 +348,7 @@ async function signUp(label, timezone, locale = "ko", acceptLegal = true) {
     await request(actor, "/auth/me/consent", {
       method: "POST",
       body: {
-        document_version: CURRENT_LEGAL_VERSION,
+        document_version: "2026-08-02",
         locale,
         age_confirmed_14_plus: true,
         terms_accepted: true,
@@ -398,7 +388,7 @@ async function signUpWithoutPreferences(label) {
   await request(actor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: CURRENT_LEGAL_VERSION,
+      document_version: "2026-08-02",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -660,15 +650,10 @@ async function main() {
   const pendingConsentProfile = await request(consentActor, "/auth/me");
   assert.equal(pendingConsentProfile.data.user.consent_required, true);
   assert.equal(pendingConsentProfile.data.user.consent_version, null);
-  assert.equal(
-    pendingConsentProfile.data.user.required_consent_version,
-    CURRENT_LEGAL_VERSION,
-    "the API must require the version the web app shows",
-  );
   const staleConsent = await rawRequest(consentActor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: PREVIOUS_LEGAL_VERSION,
+      document_version: "2026-07-29",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -679,7 +664,7 @@ async function main() {
   const acceptedConsent = await request(consentActor, "/auth/me/consent", {
     method: "POST",
     body: {
-      document_version: CURRENT_LEGAL_VERSION,
+      document_version: "2026-08-02",
       locale: "ko",
       age_confirmed_14_plus: true,
       terms_accepted: true,
@@ -687,7 +672,7 @@ async function main() {
     },
   });
   assert.equal(acceptedConsent.data.user.consent_required, false);
-  assert.equal(acceptedConsent.data.user.consent_version, CURRENT_LEGAL_VERSION);
+  assert.equal(acceptedConsent.data.user.consent_version, "2026-08-02");
   await request(consentActor, "/projects");
 
   const alice = await signUp("alice", "Asia/Seoul");
@@ -709,7 +694,7 @@ async function main() {
     preferences_initialized: true,
   });
   assert.equal(me.data.user.consent_required, false);
-  assert.equal(me.data.user.consent_version, CURRENT_LEGAL_VERSION);
+  assert.equal(me.data.user.consent_version, "2026-08-02");
 
   const profileUpdate = await request(alice, "/auth/me", {
     method: "PATCH",

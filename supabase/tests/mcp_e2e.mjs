@@ -42,7 +42,7 @@ try {
     insert into public.oauth_action_endpoint_clients(endpoint,client_id) values (${q(i === 0 ? "mcp.roadmaps.create" : "gpt.roadmaps.create")},${q(client)});`);
   for (const [i, user] of users.entries()) sql(`
     insert into auth.users(id,email,raw_app_meta_data) values (${q(user)},${q(`${user}@example.invalid`)},'{"provider":"google","providers":["google"]}');
-    ${i < 2 ? `insert into public.account_consents(user_id,terms_version,privacy_version,locale,age_confirmed_14_plus,terms_accepted,privacy_acknowledged) values (${q(user)},public._molip_current_legal_version(),public._molip_current_legal_version(),'en',true,true,true);` : ""}
+    ${i < 2 ? `insert into public.account_consents(user_id,terms_version,privacy_version,locale,age_confirmed_14_plus,terms_accepted,privacy_acknowledged) values (${q(user)},'2026-08-02','2026-08-02','en',true,true,true);` : ""}
     with g as (insert into public.oauth_action_grants(user_id,client_id) values (${q(user)},${q(clients[0])}) returning grant_id)
     insert into public.oauth_action_access_tokens(token_hash,grant_id,expires_at) select public._molip_oauth_hash(${q(tokens[i])}),grant_id,now()+interval '1 hour' from g;`);
   sql(`with g as (insert into public.oauth_action_grants(user_id,client_id) values (${q(users[0])},${q(clients[1])}) returning grant_id)

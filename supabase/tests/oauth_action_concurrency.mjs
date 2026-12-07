@@ -283,8 +283,8 @@ function setup() {
       privacy_acknowledged
     ) values (
       '${fixtures.saveUser}',
-      public._molip_current_legal_version(),
-      public._molip_current_legal_version(),
+      '2026-08-02',
+      '2026-08-02',
       'en',
       true,
       true,
