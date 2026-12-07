@@ -102,22 +102,62 @@ function clickEvent(url) {
   return event;
 }
 
-function windowClient(url, log, { navigable = true } = {}) {
+/**
+ * An open window. `focusable: false` is a window the worker may not focus
+ * (the click's user activation has lapsed). navigate() is logged, so a test
+ * sees it if the worker ever reloads a window.
+ */
+function windowClient(url, log, { focusable = true } = {}) {
   const client = {
     url,
     async focus() {
+      if (!focusable) throw new TypeError("Not allowed to focus a window");
       log.push(`focus ${client.url}`);
       return client;
     },
     async navigate(target) {
-      if (!navigable) throw new TypeError("This client is not controlled");
       log.push(`navigate ${target}`);
-      client.url = target;
       return client;
+    },
+    postMessage(message) {
+      log.push(`post ${JSON.stringify(message)}`);
     },
   };
   return client;
 }
+
+function navigateMessage(url) {
+  return `post ${JSON.stringify({ type: "molip:navigate", url })}`;
+}
+
+// Each opens Molip's Today view and nothing else: two reported escapes, where
+// the path was resolved a second time against the origin, and their
+// backslash, encoded and dot-segment variants.
+const ESCAPES = [
+  `${ORIGIN}//evil.example/x`,
+  "//www.molip.app//www.molip.app//evil.example/x",
+  `${ORIGIN}/\\evil.example/x`,
+  "/\\evil.example/x",
+  "\\\\evil.example/x",
+  "/\t/evil.example/x",
+  `${ORIGIN}/a/..//evil.example/x`,
+  `${ORIGIN}/%2F%2Fevil.example/x`,
+  `${ORIGIN}/%2fevil.example/x`,
+  `${ORIGIN}/%5Cevil.example/x`,
+  `${ORIGIN}/%5c%5cevil.example/x`,
+  "/%2F/evil.example/x",
+  "%2F%2Fevil.example/x",
+  "//www.molip.app/today",
+  `https://evil.example@www.molip.app/today`,
+  "https://www.molip.app@evil.example/today",
+  "https://example.com/today",
+  "//example.com/today",
+  "javascript:alert(1)",
+  "",
+  "   ",
+  null,
+  42,
+];
 
 test("the worker handles install, activate, push and clicks, and nothing else", async () => {
   const worker = await loadWorker();
@@ -156,7 +196,8 @@ test("a push shows the reminder the server composed", async () => {
     options: {
       body: "오전 9:00에 시작해요",
       icon: "/icons/icon-192.png",
-      data: { url: "/today" },
+      // The href the click opens as it is, never resolved again.
+      data: { url: `${ORIGIN}/today` },
       tag: TASK_TAG,
       lang: "ko",
     },
@@ -179,13 +220,13 @@ test("a payload that cannot be read still shows the app name with no body", asyn
       options: {
         body: "",
         icon: "/icons/icon-192.png",
-        data: { url: "/today" },
+        data: { url: `${ORIGIN}/today` },
       },
     }]);
   }
 });
 
-test("a click focuses an open Molip window and moves it to the reminder", async () => {
+test("a click focuses an open Molip window and asks it to route, without reloading it", async () => {
   const log = [];
   const worker = await loadWorker({
     windows: [
@@ -193,7 +234,7 @@ test("a click focuses an open Molip window and moves it to the reminder", async 
       windowClient(`${ORIGIN}/settings`, log),
     ],
   });
-  const event = clickEvent("/today");
+  const event = clickEvent(`${ORIGIN}/today`);
   await worker.dispatch("notificationclick", event);
 
   assert.equal(event.closed, 1);
@@ -201,11 +242,13 @@ test("a click focuses an open Molip window and moves it to the reminder", async 
     type: "window",
     includeUncontrolled: true,
   });
+  // navigate() would reload the page and drop unsaved input there.
   assert.deepEqual(log, [
     `focus ${ORIGIN}/settings`,
-    `navigate ${ORIGIN}/today`,
+    navigateMessage(`${ORIGIN}/today`),
   ]);
   assert.deepEqual(worker.calls.opened, []);
+  assert.doesNotMatch(worker.source, /\.navigate\(/);
 });
 
 test("a click opens Molip when no window of it is open", async () => {
@@ -213,44 +256,61 @@ test("a click opens Molip when no window of it is open", async () => {
   const worker = await loadWorker({
     windows: [windowClient("https://example.com/", log)],
   });
-  await worker.dispatch("notificationclick", clickEvent("/today"));
+  await worker.dispatch("notificationclick", clickEvent(`${ORIGIN}/today`));
 
   assert.deepEqual(worker.calls.opened, [`${ORIGIN}/today`]);
   assert.deepEqual(log, []);
 });
 
-test("a click never leaves Molip's origin", async () => {
-  for (const url of [
-    "https://example.com/today",
-    "//example.com/today",
-    "javascript:alert(1)",
-    "",
-    null,
-    42,
-  ]) {
-    const worker = await loadWorker();
-    await worker.dispatch("notificationclick", clickEvent(url));
-    assert.deepEqual(worker.calls.opened, [`${ORIGIN}/today`], String(url));
-  }
+test("a same-origin href is opened as it is", async () => {
+  const href = `${ORIGIN}/roadmap?view=list#stage-2`;
+  const worker = await loadWorker();
+  await worker.dispatch("notificationclick", clickEvent(href));
+  await worker.dispatch("notificationclick", clickEvent("/roadmap?view=list#stage-2"));
+  assert.deepEqual(worker.calls.opened, [href, href]);
 });
 
-test("a window already on the page is only focused, even if it cannot navigate", async () => {
+test("a click never leaves Molip's origin, whatever the payload's url", async () => {
+  for (const url of ESCAPES) {
+    // Through a push first, as a real reminder arrives: the click opens what
+    // the push stored, which must not be resolved again.
+    const pushed = await loadWorker();
+    await pushed.dispatch("push", pushEvent({ title: "보고서 초안", url }));
+    const [{ options }] = pushed.calls.shown;
+    assert.equal(options.data.url, `${ORIGIN}/today`, String(url));
+    await pushed.dispatch("notificationclick", clickEvent(options.data.url));
+    assert.deepEqual(pushed.calls.opened, [`${ORIGIN}/today`], String(url));
+
+    // And straight to the click, with a window open and without one.
+    const direct = await loadWorker();
+    await direct.dispatch("notificationclick", clickEvent(url));
+    assert.deepEqual(direct.calls.opened, [`${ORIGIN}/today`], String(url));
+
+    const log = [];
+    const open = await loadWorker({ windows: [windowClient(`${ORIGIN}/find`, log)] });
+    await open.dispatch("notificationclick", clickEvent(url));
+    assert.deepEqual(
+      log,
+      [`focus ${ORIGIN}/find`, navigateMessage(`${ORIGIN}/today`)],
+      String(url),
+    );
+    assert.deepEqual(open.calls.opened, []);
+  }
+
+  // Encoded twice, a path stays on Molip as written.
+  const twice = await loadWorker();
+  await twice.dispatch("notificationclick", clickEvent("/%252F%252Fevil.example/x"));
+  assert.deepEqual(twice.calls.opened, [`${ORIGIN}/%252F%252Fevil.example/x`]);
+});
+
+test("a window that cannot be focused still gets the page, and no second window opens", async () => {
   const log = [];
   const worker = await loadWorker({
-    windows: [windowClient(`${ORIGIN}/today`, log)],
+    windows: [windowClient(`${ORIGIN}/settings`, log, { focusable: false })],
   });
-  await worker.dispatch("notificationclick", clickEvent("/today"));
-  assert.deepEqual(log, [`focus ${ORIGIN}/today`]);
-
-  const uncontrolledLog = [];
-  const uncontrolled = await loadWorker({
-    windows: [
-      windowClient(`${ORIGIN}/settings`, uncontrolledLog, { navigable: false }),
-    ],
-  });
-  await uncontrolled.dispatch("notificationclick", clickEvent("/today"));
-  assert.deepEqual(uncontrolledLog, [`focus ${ORIGIN}/settings`]);
-  assert.deepEqual(uncontrolled.calls.opened, []);
+  await worker.dispatch("notificationclick", clickEvent(`${ORIGIN}/today`));
+  assert.deepEqual(log, [navigateMessage(`${ORIGIN}/today`)]);
+  assert.deepEqual(worker.calls.opened, []);
 });
 
 test("Vercel serves /sw.js from the build output and has browsers revalidate it", async () => {

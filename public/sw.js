@@ -4,9 +4,12 @@
 // web registers it only after a person turns reminders on in Settings.
 
 const FALLBACK_TITLE = "몰입 Molip";
-const FALLBACK_URL = "/today";
+const FALLBACK_PATH = "/today";
 const ICON = "/icons/icon-192.png";
 const LANGUAGES = new Set(["ko", "en", "ja", "zh-CN"]);
+// The message an open Molip window routes on (listenForReminderNavigation in
+// src/push.ts).
+const NAVIGATE_MESSAGE = "molip:navigate";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -16,17 +19,56 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-/** A path on this origin, or the Today view for anything else. */
-function sameOriginPath(value) {
-  if (typeof value !== "string" || value === "") return FALLBACK_URL;
+function isMolipUrl(value) {
   try {
-    const url = new URL(value, self.location.origin);
-    return url.origin === self.location.origin
-      ? `${url.pathname}${url.search}${url.hash}`
-      : FALLBACK_URL;
+    return new URL(value).origin === self.location.origin;
   } catch {
-    return FALLBACK_URL;
+    return false;
   }
+}
+
+/**
+ * "//host" and "/\host" name another host when they are resolved as a
+ * reference, and so do their percent-encoded forms once something decodes
+ * the path first.
+ */
+function startsLikeAnotherHost(path) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return true;
+  }
+  return /^[/\\]{2}/.test(path) || /^[/\\]{2}/.test(decoded);
+}
+
+/**
+ * The address a reminder opens: the URL itself when it is on this origin,
+ * and the Today view for anything else. The result is an absolute href that
+ * is opened as it is and never resolved a second time: resolving the path
+ * "//other.example/" of https://www.molip.app//other.example/ again would
+ * leave Molip.
+ */
+function molipHref(value) {
+  const fallback = new URL(FALLBACK_PATH, self.location.origin).href;
+  if (typeof value !== "string") return fallback;
+  const reference = value.trim();
+  if (reference === "" || /^[/\\]{2}/.test(reference)) return fallback;
+  let url;
+  try {
+    url = new URL(reference, self.location.origin);
+  } catch {
+    return fallback;
+  }
+  if (
+    url.origin !== self.location.origin
+    || url.username !== ""
+    || url.password !== ""
+    || startsLikeAnotherHost(url.pathname)
+  ) {
+    return fallback;
+  }
+  return url.href;
 }
 
 function boundedText(value, limit) {
@@ -51,7 +93,7 @@ function reminderNotification(data) {
   const options = {
     body: boundedText(payload.body, 500),
     icon: ICON,
-    data: { url: sameOriginPath(payload.url) },
+    data: { url: molipHref(payload.url) },
   };
   const tag = boundedText(payload.tag, 100);
   if (tag) options.tag = tag;
@@ -67,30 +109,34 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
-async function openMolip(path) {
-  const target = new URL(path, self.location.origin).href;
+/**
+ * An open Molip window is focused and asked to show the page itself, so
+ * whatever is being typed there survives; navigating the WindowClient would
+ * reload it. Without one, a new window opens on the page.
+ */
+async function openMolip(value) {
+  const target = molipHref(value);
   const windows = await self.clients.matchAll({
     type: "window",
     includeUncontrolled: true,
   });
-  const open = windows.find((client) =>
-    new URL(client.url).origin === self.location.origin
-  );
+  const open = windows.find((client) => isMolipUrl(client.url));
+  // Checked once more right before use: nothing but this origin is opened.
+  if (!isMolipUrl(target)) return;
   if (!open) {
     await self.clients.openWindow(target);
     return;
   }
-  const focused = (await open.focus()) ?? open;
-  if (focused.url === target) return;
   try {
-    await focused.navigate(target);
+    await open.focus();
   } catch {
-    // A tab this worker does not control cannot be navigated from here. It is
-    // focused already, which still brings Molip to the front.
+    // Focus needs the click's user activation. The window still gets the
+    // page, and shows it when the person switches to it.
   }
+  open.postMessage({ type: NAVIGATE_MESSAGE, url: target });
 }
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(openMolip(sameOriginPath(event.notification.data?.url)));
+  event.waitUntil(openMolip(event.notification.data?.url));
 });
