@@ -4,6 +4,7 @@ import test from "node:test";
 import { elapsedFromServerObservation } from "../src/domain.js";
 import {
   advanceDurationTimerAccounting,
+  budgetExtensionPatch,
   countdownBlockMessage,
   countdownProgress,
   countdownSeconds,
@@ -590,6 +591,146 @@ test("each block reason maps to the instruction that unblocks it", () => {
     countdownBlockMessage("budget_used"),
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
   );
+});
+
+const DATE_ONLY_PLAN = {
+  schedule_input_mode: "end_time",
+  scheduled_date: "2026-12-07",
+  start_time: null,
+  end_time: null,
+  end_day_offset: 0,
+  duration_minutes: null,
+  estimate_minutes: 30,
+};
+
+test("more time extends the field the server derives the focus budget from", () => {
+  // A plan without a clock keeps its budget in the estimate.
+  assert.deepEqual(budgetExtensionPatch(DATE_ONLY_PLAN, 1_800), {
+    estimate_minutes: 40,
+  });
+  // A started minute counts as used.
+  assert.deepEqual(budgetExtensionPatch(DATE_ONLY_PLAN, 1_830), {
+    estimate_minutes: 41,
+  });
+  assert.deepEqual(
+    budgetExtensionPatch({ ...DATE_ONLY_PLAN, scheduled_date: null }, 600),
+    { estimate_minutes: 20 },
+  );
+  assert.deepEqual(budgetExtensionPatch(DATE_ONLY_PLAN, 1_800, 15), {
+    estimate_minutes: 45,
+  });
+  assert.deepEqual(budgetExtensionPatch(DATE_ONLY_PLAN, -30), {
+    estimate_minutes: 10,
+  });
+
+  // A clock window moves its end; the server infers the next-day offset.
+  const evening = {
+    ...DATE_ONLY_PLAN,
+    start_time: "21:00",
+    end_time: "21:20",
+    estimate_minutes: 20,
+  };
+  assert.deepEqual(budgetExtensionPatch(evening, 1_200), { end_time: "21:30" });
+  assert.deepEqual(
+    budgetExtensionPatch({
+      ...DATE_ONLY_PLAN,
+      start_time: "23:50",
+      end_time: "00:10",
+      end_day_offset: 1,
+      estimate_minutes: 20,
+    }, 1_200),
+    { end_time: "00:20" },
+  );
+  assert.deepEqual(
+    budgetExtensionPatch({
+      ...DATE_ONLY_PLAN,
+      start_time: "23:00",
+      end_time: "23:55",
+      estimate_minutes: 55,
+    }, 3_300),
+    { end_time: "00:05" },
+  );
+  assert.deepEqual(
+    budgetExtensionPatch({ ...evening, scheduled_date: null }, 1_200),
+    { end_time: "21:30" },
+  );
+  // Clocks read with seconds are still sent as HH:MM.
+  assert.deepEqual(
+    budgetExtensionPatch({
+      ...evening,
+      start_time: "21:00:00",
+      end_time: "21:20:00",
+    }, 1_200),
+    { end_time: "21:30" },
+  );
+
+  // A duration plan with a start keeps its mode and grows its duration.
+  assert.deepEqual(
+    budgetExtensionPatch({
+      ...DATE_ONLY_PLAN,
+      schedule_input_mode: "duration",
+      start_time: "09:00",
+      end_time: "09:25",
+      duration_minutes: 25,
+      estimate_minutes: 25,
+    }, 1_500),
+    { duration_minutes: 35 },
+  );
+  // Without a start the server drops a duration, so the estimate grows.
+  assert.deepEqual(
+    budgetExtensionPatch({
+      ...DATE_ONLY_PLAN,
+      schedule_input_mode: "duration",
+      estimate_minutes: 0,
+    }, 0),
+    { estimate_minutes: 10 },
+  );
+});
+
+test("more time is not offered where the server would refuse the plan", () => {
+  const hourWindow = {
+    ...DATE_ONLY_PLAN,
+    start_time: "09:00",
+    end_time: "10:00",
+    estimate_minutes: 60,
+  };
+  // A clock range lasts at most 1439 minutes.
+  assert.deepEqual(budgetExtensionPatch(hourWindow, 1_429 * 60), {
+    end_time: "08:59",
+  });
+  assert.equal(budgetExtensionPatch(hourWindow, 1_430 * 60), null);
+
+  const duration = {
+    ...hourWindow,
+    schedule_input_mode: "duration",
+    duration_minutes: 60,
+  };
+  assert.deepEqual(budgetExtensionPatch(duration, 1_429 * 60), {
+    duration_minutes: 1_439,
+  });
+  assert.equal(budgetExtensionPatch(duration, 1_430 * 60), null);
+
+  // An estimate is at most a week.
+  assert.deepEqual(budgetExtensionPatch(DATE_ONLY_PLAN, 10_070 * 60), {
+    estimate_minutes: 10_080,
+  });
+  assert.equal(budgetExtensionPatch(DATE_ONLY_PLAN, 10_071 * 60), null);
+
+  // Half a window, or a clock the server cannot read, is not a plan to grow.
+  for (const clocks of [
+    { start_time: "09:00" },
+    { end_time: "10:00" },
+    { schedule_input_mode: "duration", end_time: "10:00" },
+    { start_time: "23:00", end_time: "24:10" },
+  ]) {
+    assert.equal(
+      budgetExtensionPatch({ ...DATE_ONLY_PLAN, ...clocks }, 1_800),
+      null,
+      JSON.stringify(clocks),
+    );
+  }
+  assert.equal(budgetExtensionPatch(null, 0), null);
+  assert.equal(budgetExtensionPatch(DATE_ONLY_PLAN, Number.NaN), null);
 });
 
 test("ambiguous DST deadlines use the domain's deterministic first instant", () => {

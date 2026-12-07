@@ -682,7 +682,11 @@ test("day plans and activity reports use explicit calendar query parameters", as
     });
     globalThis.fetch = async (url) => {
       calls.push(String(url));
-      return new Response(JSON.stringify({ date: "2026-07-27", tasks: [] }), {
+      // The weekly report is decoded, so it gets a body of its own shape.
+      const body = String(url).includes("/reports/weekly")
+        ? weeklyReport({ week_start: "2026-07-27" })
+        : { date: "2026-07-27", tasks: [] };
+      return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -697,6 +701,91 @@ test("day plans and activity reports use explicit calendar query parameters", as
     assert.match(calls[1], /\/reports\/tasks\?period=month&anchor=2026-07-27$/);
     assert.match(calls[2], /\/reports\/daily\?date=2026-07-27$/);
     assert.match(calls[3], /\/reports\/weekly\?week_start=2026-07-27$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+/** A weekly report as _molip_report_json returns it. */
+function weeklyReport(overrides = {}) {
+  return {
+    week_start: "2026-12-07",
+    total_seconds: 15_300,
+    completed_tasks: 6,
+    tasks: [
+      {
+        task_id: "00000000-0000-4000-8000-000000000001",
+        title: "SQL 기출 20문제 풀기",
+        seconds: 9_000,
+      },
+      {
+        task_id: "00000000-0000-4000-8000-000000000002",
+        title: "오답 노트 정리",
+        seconds: 6_300,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test("weekly reports are decoded strictly while daily reports are not", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const { completed_tasks: _completed, ...withoutCompleted } = weeklyReport();
+  const malformed = {
+    "negative total_seconds": weeklyReport({ total_seconds: -1 }),
+    "string total_seconds": weeklyReport({ total_seconds: "15300" }),
+    "missing completed_tasks": withoutCompleted,
+    "tasks that are not an array": weeklyReport({ tasks: {} }),
+    "a task with negative seconds": weeklyReport({
+      tasks: [{ ...weeklyReport().tasks[0], seconds: -5 }],
+    }),
+    "a task without a title": weeklyReport({
+      tasks: [{ task_id: weeklyReport().tasks[0].task_id, seconds: 10 }],
+    }),
+    "a week_start that is not a date": weeklyReport({ week_start: "this week" }),
+    "an array body": [weeklyReport()],
+  };
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(nextBody), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    // A well-formed body comes back as it was sent, including an empty week.
+    for (const body of [weeklyReport(), weeklyReport({
+      total_seconds: 0,
+      completed_tasks: 0,
+      tasks: [],
+    })]) {
+      nextBody = body;
+      assert.deepStrictEqual(await api.weekly("2026-12-07"), body);
+    }
+
+    for (const [name, body] of Object.entries(malformed)) {
+      nextBody = body;
+      await assert.rejects(
+        api.weekly("2026-12-07"),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.kind === "invalid_response"
+          && error.cause instanceof TypeError
+          && error.cause.message.startsWith("weekly report"),
+        `rejects ${name}`,
+      );
+    }
+
+    // The daily report keeps its undecoded path.
+    nextBody = { date: "2026-12-07", total_seconds: "4200", tasks: {} };
+    assert.deepStrictEqual(await api.daily("2026-12-07"), nextBody);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();

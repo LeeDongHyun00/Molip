@@ -30,6 +30,21 @@ test(
         html,
         new RegExp(`<link rel="canonical" href="https://www\\.molip\\.app/${kind}"`),
       );
+      // Prerendering keeps the template's share image on every legal route.
+      assert.match(
+        html,
+        /<meta property="og:image" content="https:\/\/www\.molip\.app\/og-seo\.png"/,
+      );
+      assert.match(
+        html,
+        /<meta name="twitter:image" content="https:\/\/www\.molip\.app\/og-seo\.png"/,
+      );
+      // An install can start from a legal page as well.
+      assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest"/);
+      assert.match(
+        html,
+        /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png"/,
+      );
       assert.match(html, new RegExp(`<h1 id="${titleId}">[^<]+</h1>`));
       assert.match(html, /<main class="legal-page" id="main-content"/);
       assert.ok(
@@ -38,6 +53,23 @@ test(
       );
       assert.match(html, /<script type="module"[^>]+src="\/assets\/[^".]+-[^"]+\.js"/);
       assert.doesNotMatch(html, /<div id="root"><\/div>/);
+    }
+  },
+);
+
+test(
+  "the build ships the web app manifest and every icon it names",
+  { skip: distAvailable ? false : "run npm run build to produce dist" },
+  async () => {
+    const manifest = JSON.parse(
+      await readFile(new URL("../dist/manifest.webmanifest", import.meta.url), "utf8"),
+    );
+    const sources = [
+      ...manifest.icons.map((icon) => icon.src),
+      "/icons/apple-touch-icon.png",
+    ];
+    for (const source of sources) {
+      await access(new URL(`../dist${source}`, import.meta.url));
     }
   },
 );

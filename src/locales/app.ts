@@ -58,6 +58,12 @@ export const appMessages: MessageSegment = {
     "{count}개의 최신 상태는 다시 불러오지 못했습니다.":
       "The latest state of {count} could not be loaded.",
     "{count}개 할 일을 삭제했습니다.": "Deleted {count} tasks.",
+    "{count}개를 오늘로 옮겼습니다.": "Moved {count} to today.",
+    "{count}개는 옮기지 못했습니다.": "{count} could not be moved.",
+    "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
+      "{count} could not be moved and remain selected.",
+    "반복 일정 {count}개는 옮기지 않았습니다.":
+      "Recurring tasks not moved: {count}.",
     "변경할 활성 타이머가 없습니다.": "There is no active timer to update.",
     "서버가 요청한 타이머 상태를 확인하지 못했습니다.":
       "The server could not confirm the requested timer state.",
@@ -77,6 +83,10 @@ export const appMessages: MessageSegment = {
       "Set an estimated time before starting focus.",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "All of the planned time has been used. Add more time, then start again.",
+    "+{minutes}분": "+{minutes} min",
+    "이번 주 요약": "This week's summary",
+    "집중 {duration}": "Focus {duration}",
+    "완료 {count}개": "{count} completed",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "Wait for the changes to finish saving before starting focus.",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -282,6 +292,12 @@ export const appMessages: MessageSegment = {
     "{count}개의 최신 상태는 다시 불러오지 못했습니다.":
       "{count}件の最新状態を読み込めませんでした。",
     "{count}개 할 일을 삭제했습니다.": "{count}件のタスクを削除しました。",
+    "{count}개를 오늘로 옮겼습니다.": "{count}件を今日に移動しました。",
+    "{count}개는 옮기지 못했습니다.": "{count}件は移動できませんでした。",
+    "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
+      "{count}件は移動できなかったため、選択したままです。",
+    "반복 일정 {count}개는 옮기지 않았습니다.":
+      "繰り返しタスク{count}件は移動しませんでした。",
     "변경할 활성 타이머가 없습니다.": "変更できる有効なタイマーがありません。",
     "서버가 요청한 타이머 상태를 확인하지 못했습니다.":
       "サーバーが要求したタイマー状態を確認できませんでした。",
@@ -301,6 +317,10 @@ export const appMessages: MessageSegment = {
       "予定時間を設定してから集中を開始してください。",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "予定した時間を使い切りました。時間を延ばしてから、もう一度開始してください。",
+    "+{minutes}분": "+{minutes}分",
+    "이번 주 요약": "今週のまとめ",
+    "집중 {duration}": "集中 {duration}",
+    "완료 {count}개": "完了 {count}件",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "変更の保存が完了してから集中を開始してください。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -505,6 +525,12 @@ export const appMessages: MessageSegment = {
     "{count}개의 최신 상태는 다시 불러오지 못했습니다.":
       "无法加载 {count} 项的最新状态。",
     "{count}개 할 일을 삭제했습니다.": "已删除 {count} 项任务。",
+    "{count}개를 오늘로 옮겼습니다.": "已将 {count} 项移到今天。",
+    "{count}개는 옮기지 못했습니다.": "有 {count} 项无法移动。",
+    "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
+      "有 {count} 项无法移动，仍保持选中状态。",
+    "반복 일정 {count}개는 옮기지 않았습니다.":
+      "有 {count} 项重复任务未移动。",
     "변경할 활성 타이머가 없습니다.": "没有可更改的活动计时器。",
     "서버가 요청한 타이머 상태를 확인하지 못했습니다.":
       "服务器无法确认请求的计时器状态。",
@@ -524,6 +550,10 @@ export const appMessages: MessageSegment = {
       "请先设置预计时间，再开始专注。",
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "计划时间已全部用完。请延长时间后重新开始。",
+    "+{minutes}분": "+{minutes}分钟",
+    "이번 주 요약": "本周摘要",
+    "집중 {duration}": "专注 {duration}",
+    "완료 {count}개": "已完成 {count} 项",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "请等待更改保存完成后再开始专注。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":

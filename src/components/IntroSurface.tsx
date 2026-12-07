@@ -11,7 +11,7 @@ import {
   type SupportedLocale,
   useI18n,
 } from "../i18n";
-import { IntroRoadmapExamples } from "./IntroRoadmapExamples";
+import { IntroFlowSection, IntroFooter } from "./IntroFlowSection";
 // Intro-only styles ship with this lazily loaded screen, not the app shell.
 import "../styles/intro.css";
 import "../styles/intro-examples.css";
@@ -63,6 +63,16 @@ function usePrefersReducedMotion(): boolean {
 }
 
 export function IntroScreen({ onContinue }: { onContinue(): void }) {
+  // The footer stays outside <main> so it is the page's contentinfo landmark.
+  return (
+    <>
+      <IntroMain onContinue={onContinue} />
+      <IntroFooter />
+    </>
+  );
+}
+
+function IntroMain({ onContinue }: { onContinue(): void }) {
   const { locale, setLocale, t } = useI18n();
   const [activeStep, setActiveStep] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -308,14 +318,12 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
             ))}
           </div>
         </div>
-        <a className="intro-scroll-cue" href="#roadmap-examples">
+        <a className="intro-scroll-cue" href="#intro-flow">
           <span aria-hidden="true">↓</span>
-          <span className="visually-hidden">
-            {t("아래로 스크롤하여 로드맵 예시 보기")}
-          </span>
+          <span className="visually-hidden">{t("사용 흐름 보기")}</span>
         </a>
       </section>
-      <IntroRoadmapExamples onContinue={onContinue} />
+      <IntroFlowSection onContinue={onContinue} />
     </main>
   );
 }

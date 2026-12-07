@@ -9,13 +9,16 @@ import {
 } from "./backend.mjs";
 
 /**
- * `world` is the fake backend's state for one test. `signedIn` decides
- * whether the page starts with a synthetic session in storage.
+ * `world` is the fake backend's state for one test, built from
+ * `worldOptions` (for example `test.use({ worldOptions: EMPTY_ACCOUNT })`).
+ * `signedIn` decides whether the page starts with a synthetic session in
+ * storage.
  */
 export const test = base.extend({
   signedIn: [true, { option: true }],
-  world: async ({}, use) => {
-    await use(createWorld());
+  worldOptions: [{}, { option: true }],
+  world: async ({ worldOptions }, use) => {
+    await use(createWorld(worldOptions));
   },
   page: async ({ page, world, signedIn, baseURL }, use, testInfo) => {
     // Time still runs after install; it only starts from a known instant.
