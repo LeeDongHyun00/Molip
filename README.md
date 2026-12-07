@@ -162,6 +162,19 @@ npx supabase test db
 node supabase/tests/edge_e2e.mjs
 ```
 
+브라우저 테스트는 운영 빌드를 `vite preview`로 띄워 Chromium에서 실행합니다. 앱 밖으로
+나가는 요청은 테스트의 가짜 백엔드가 답하거나 막으므로 실제 계정과 외부 네트워크가 필요
+없습니다.
+
+```bash
+npx playwright install chromium
+npm run test:browser
+```
+
+Chromium을 따로 갖춘 환경에서는 설치 대신 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`에 실행 파일
+경로를 지정합니다. CI는 운영자가 workflow에 브라우저 테스트 단계를 추가하기 전까지 이
+테스트를 실행하지 않습니다.
+
 Edge Function은 별도 전역 설치 없이 고정 Deno 버전으로 검사할 수 있습니다.
 
 ```bash
