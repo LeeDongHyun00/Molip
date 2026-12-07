@@ -22,6 +22,39 @@ const CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-expose-headers": "*",
 };
+// The keys PATCH and POST /tasks accept (TASK_MUTABLE_FIELDS on the server).
+const TASK_FIELDS = [
+  "project_id",
+  "title",
+  "notes",
+  "estimate_minutes",
+  "priority",
+  "due_at",
+  "scheduled_date",
+  "start_time",
+  "end_time",
+  "end_day_offset",
+  "schedule_input_mode",
+  "duration_minutes",
+  "reminder_enabled",
+  "reminder_offset_minutes",
+  "repeat_frequency",
+  "repeat_interval",
+  "repeat_end_type",
+  "repeat_end_date",
+  "repeat_end_count",
+];
+const CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const MINUTES_PER_DAY = 1_440;
+// The code the server pairs with each status, so the app maps an injected
+// failure to the same message a real one gets.
+const ERROR_CODES = {
+  400: "invalid_json",
+  404: "not_found",
+  409: "conflict",
+  422: "validation_error",
+  500: "internal_error",
+};
 
 export const PROJECT = {
   id: "33333333-3333-4333-8333-333333333333",
@@ -178,16 +211,30 @@ function profile(overrides = {}) {
   };
 }
 
+/** World options for an account with no projects, tasks or timer. */
+export const EMPTY_ACCOUNT = { projects: [], tasks: [] };
+
+/** A `weeklyReport` override for a week without any focus or completion. */
+export const ZERO_WEEK = { total_seconds: 0, completed_tasks: 0, tasks: [] };
+
 /**
  * The mutable state behind one test's backend. `requests` and `writes` are
  * what specs assert on; `unhandled` lists requests no route answered.
+ * `overrides.weeklyReport` replaces fields of the weekly report's body.
  */
 export function createWorld(overrides = {}) {
   const createdAt = new Date(NOW).toISOString();
   return {
     profile: profile(overrides.profile),
-    projects: [PROJECT, { id: "33333333-3333-4333-8333-333333333334", name: "집안일", color: null }],
+    projects: (
+      overrides.projects
+      ?? [PROJECT, { id: "33333333-3333-4333-8333-333333333334", name: "집안일", color: null }]
+    ).map((entry) => ({ ...entry })),
     tasks: (overrides.tasks ?? Object.values(TASKS)).map((entry) => ({ ...entry })),
+    weeklyReport: { ...overrides.weeklyReport },
+    // POST /tasks numbers new tasks above the fixtures' ids.
+    nextTaskSequence: 100,
+    failures: [],
     stages: STAGES.map((stage, index) => ({
       id: stage.id,
       project_id: PROJECT.id,
@@ -214,6 +261,177 @@ export function createWorld(overrides = {}) {
 
 function now(world) {
   return new Date(Date.parse(NOW) + (Date.now() - world.startedAt));
+}
+
+/**
+ * Makes the fake answer `method path` with `status` instead of its usual
+ * response, the next `times` times (every time by default). `path` is the API
+ * path without its prefix, such as `/tasks/<id>` or `/reports/weekly`. A
+ * failed request changes nothing, like a write the server refused.
+ */
+export function failRequests(world, method, path, status, { times = Infinity } = {}) {
+  world.failures.push({ method, path, status, remaining: times });
+}
+
+function errorResponse(status, message) {
+  return [status, {
+    error: { code: ERROR_CODES[status] ?? "internal_error", message },
+  }];
+}
+
+function injectedFailure(world, method, apiPath) {
+  const failure = world.failures.find((entry) =>
+    entry.method === method && entry.path === apiPath && entry.remaining > 0
+  );
+  if (!failure) return null;
+  failure.remaining -= 1;
+  return errorResponse(failure.status, "Injected failure");
+}
+
+function dateInTimeZone(instant, timeZone) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(instant));
+}
+
+/**
+ * One day's list as api_tasks_for_date builds it: an unfinished overnight
+ * plan from the day before comes first, then the tasks planned that day and
+ * the tasks due that day without a plan date.
+ */
+function tasksOnDay(world, date) {
+  const carriedOver = world.tasks.filter((entry) =>
+    !entry.completed_at
+    && entry.end_day_offset === 1
+    && entry.scheduled_date === shiftDate(date, -1)
+  );
+  const own = world.tasks.filter((entry) =>
+    entry.scheduled_date === date
+    || (
+      entry.scheduled_date === null
+      && entry.due_at !== null
+      && dateInTimeZone(entry.due_at, world.profile.timezone) === date
+    )
+  );
+  return [...carriedOver, ...own];
+}
+
+function isInteger(value, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+/** The checks the Edge function makes before a task write reaches SQL. */
+function invalidTaskFields(fields) {
+  const unknown = Object.keys(fields).find((key) => !TASK_FIELDS.includes(key));
+  if (unknown) return `${unknown} is not allowed`;
+  if (
+    "estimate_minutes" in fields
+    && !isInteger(fields.estimate_minutes, 0, 10_080)
+  ) {
+    return "estimate_minutes must be between 0 and 10080";
+  }
+  if (
+    "duration_minutes" in fields
+    && fields.duration_minutes !== null
+    && !isInteger(fields.duration_minutes, 1, 1_439)
+  ) {
+    return "duration_minutes must be between 1 and 1439";
+  }
+  for (const key of ["start_time", "end_time"]) {
+    if (
+      key in fields
+      && fields[key] !== null
+      && !CLOCK_PATTERN.test(fields[key])
+    ) {
+      return `${key} must use HH:MM`;
+    }
+  }
+  if ("end_day_offset" in fields && ![0, 1].includes(fields.end_day_offset)) {
+    return "end_day_offset must be 0 or 1";
+  }
+  return null;
+}
+
+function clockMinutes(value) {
+  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+}
+
+function clockText(minutes) {
+  const value = minutes % MINUTES_PER_DAY;
+  return [Math.floor(value / 60), value % 60]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
+
+/**
+ * Applies task fields the way api_update_task and the tasks trigger do: the
+ * input mode follows the edited field, a duration derives the end, a clock
+ * range infers its next-day offset, and a timed plan's estimate becomes its
+ * length. Returns `{ error }` where the database would refuse the result.
+ */
+function withTaskFields(current, fields) {
+  const mode = fields.schedule_input_mode
+    ?? ("duration_minutes" in fields
+      ? "duration"
+      : "end_time" in fields ? "end_time" : current.schedule_input_mode);
+  if (!["end_time", "duration"].includes(mode)) {
+    return { error: "schedule_input_mode must be end_time or duration" };
+  }
+  const start = "start_time" in fields ? fields.start_time : current.start_time;
+  let end = "end_time" in fields ? fields.end_time : current.end_time;
+  // Fixtures may leave the generated duration column empty; the database
+  // always holds the length of a range there.
+  let duration = "duration_minutes" in fields
+    ? fields.duration_minutes
+    : current.duration_minutes ?? (
+      current.start_time && current.end_time
+        ? (
+          clockMinutes(current.end_time)
+          - clockMinutes(current.start_time)
+          + MINUTES_PER_DAY
+        ) % MINUTES_PER_DAY
+        : null
+    );
+  let offset = 0;
+  if (start === null) {
+    // Without a start the server drops the end and the duration.
+    end = null;
+    duration = null;
+  } else if (mode === "duration") {
+    if (duration === null) {
+      return { error: "duration_minutes is required in duration mode" };
+    }
+    const endMinutes = clockMinutes(start) + duration;
+    end = clockText(endMinutes);
+    offset = endMinutes >= MINUTES_PER_DAY ? 1 : 0;
+  } else if (end === null) {
+    return { error: "end_time is required in end_time mode" };
+  } else if (end === start) {
+    return { error: "start_time and end_time cannot be equal" };
+  } else {
+    offset = end < start ? 1 : 0;
+    duration = clockMinutes(end) + offset * MINUTES_PER_DAY - clockMinutes(start);
+  }
+  if ("end_day_offset" in fields && fields.end_day_offset !== offset) {
+    return { error: "end_day_offset does not match the time range" };
+  }
+  return {
+    task: {
+      ...current,
+      ...fields,
+      schedule_input_mode: mode,
+      start_time: start,
+      end_time: end,
+      end_day_offset: offset,
+      duration_minutes: duration,
+      estimate_minutes: start === null
+        ? fields.estimate_minutes ?? current.estimate_minutes
+        : duration,
+    },
+  };
 }
 
 function authUser(world) {
@@ -377,7 +595,7 @@ function apiResponse(world, method, apiPath, url, input) {
     const date = url.searchParams.get("date") ?? TODAY;
     const day = (target) => ({
       date: target,
-      tasks: world.tasks.filter((entry) => entry.scheduled_date === target),
+      tasks: tasksOnDay(world, target),
     });
     return [200, {
       date,
@@ -395,8 +613,26 @@ function apiResponse(world, method, apiPath, url, input) {
     const date = url.searchParams.get("date");
     return [200, {
       date,
-      tasks: world.tasks.filter((entry) => entry.scheduled_date === date),
+      tasks: tasksOnDay(world, date),
     }];
+  }
+  if (apiPath === "/tasks" && method === "POST") {
+    const invalid = typeof input.title !== "string" || !input.title.trim()
+      ? "title is required"
+      : invalidTaskFields(input);
+    if (invalid) return errorResponse(422, invalid);
+    world.nextTaskSequence += 1;
+    const created = withTaskFields(task({
+      id: taskId(world.nextTaskSequence),
+      // What the server stores for fields a create leaves out.
+      estimate_minutes: 0,
+      priority: 2,
+      scheduled_date: null,
+      updated_at: now(world).toISOString(),
+    }), { ...input, title: input.title.trim() });
+    if (created.error) return errorResponse(422, created.error);
+    world.tasks.push(created.task);
+    return [201, created.task];
   }
   if (apiPath === "/tasks" && method === "GET") {
     const text = url.searchParams.get("q");
@@ -413,16 +649,44 @@ function apiResponse(world, method, apiPath, url, input) {
     if (index < 0) {
       return [404, { error: { code: "not_found", message: "Task not found" } }];
     }
-    if (method === "GET") return [200, world.tasks[index]];
     const current = world.tasks[index];
-    const { base_version: _baseVersion, completed, ...fields } = input;
-    world.tasks[index] = taskMatch[2]
-      ? {
-          ...current,
-          completed_at: completed === false ? null : now(world).toISOString(),
-          version: current.version + 1,
-        }
-      : { ...current, ...fields, version: current.version + 1 };
+    if (taskMatch[2]) {
+      if (method !== "POST") return null;
+      world.tasks[index] = {
+        ...current,
+        completed_at: input.completed === false ? null : now(world).toISOString(),
+        version: current.version + 1,
+      };
+      return [200, world.tasks[index]];
+    }
+    if (method === "GET") return [200, current];
+    if (method === "DELETE") {
+      if (Number(url.searchParams.get("base_version")) !== current.version) {
+        return errorResponse(409, "Task version is stale");
+      }
+      world.tasks.splice(index, 1);
+      return [204, null];
+    }
+    if (method !== "PATCH") return null;
+    const { base_version: baseVersion, ...fields } = input;
+    const invalid = baseVersion === undefined
+      ? "base_version is required"
+      : Object.keys(fields).length === 0
+        ? "At least one task field is required"
+        : invalidTaskFields(fields);
+    if (invalid) return errorResponse(422, invalid);
+    // Another device saved first: the write is refused, as api_update_task
+    // refuses a stale base_version.
+    if (baseVersion !== current.version) {
+      return errorResponse(409, "Task version is stale");
+    }
+    const updated = withTaskFields(current, fields);
+    if (updated.error) return errorResponse(422, updated.error);
+    world.tasks[index] = {
+      ...updated.task,
+      version: current.version + 1,
+      updated_at: now(world).toISOString(),
+    };
     return [200, world.tasks[index]];
   }
   if (apiPath === "/timers/current") return [200, timerSnapshot(world)];
@@ -431,11 +695,14 @@ function apiResponse(world, method, apiPath, url, input) {
     applyTimerAction(world, timerMatch[1], input);
     return [200, timerSnapshot(world)];
   }
+  const hasRoadmap = world.projects.some((entry) => entry.id === PROJECT.id);
   if (apiPath === "/roadmap/today") {
-    return [200, { roadmaps: [roadmapSnapshot(world)] }];
+    return [200, { roadmaps: hasRoadmap ? [roadmapSnapshot(world)] : [] }];
   }
   if (/^\/projects\/[0-9a-f-]{36}\/roadmap$/.test(apiPath)) {
-    return [200, roadmapSnapshot(world)];
+    return hasRoadmap
+      ? [200, roadmapSnapshot(world)]
+      : errorResponse(404, "Project not found");
   }
   if (apiPath === "/reports/daily") {
     return [200, {
@@ -459,6 +726,7 @@ function apiResponse(world, method, apiPath, url, input) {
         title: entry.title,
         seconds: index === 0 ? 9_000 : 6_300,
       })),
+      ...world.weeklyReport,
     }];
   }
   if (apiPath === "/reports/tasks") return [200, taskReport(world, url)];
@@ -526,10 +794,14 @@ export async function installBackend(page, world, appOrigin) {
 
     const response = apiPath === null
       ? null
-      : apiResponse(world, method, apiPath, url, input);
+      : injectedFailure(world, method, apiPath)
+        ?? apiResponse(world, method, apiPath, url, input);
     if (!response) {
       world.unhandled.push(line);
       return json(404, { error: { code: "not_found", message: "No fake route" } });
+    }
+    if (response[1] === null) {
+      return route.fulfill({ status: response[0], headers: CORS_HEADERS });
     }
     return json(response[0], response[1]);
   });
