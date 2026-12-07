@@ -40,6 +40,8 @@ export interface ServerAi {
   status: PlanGenerationStatus | null;
   accept(): Promise<void>;
   generate(goal: string, requestKey: string): Promise<GeneratedPlan>;
+  /** Deletes the consent; the route reads the status again afterwards. */
+  withdraw?(): Promise<void>;
 }
 export type ImportMode = "goal" | "import";
 const SERVER_GOAL_CHARS = 2400;
@@ -118,6 +120,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   const [resolvedGoal, setResolvedGoal] = useState<string | null>(null);
   const intake = useRef<HTMLElement>(null);
   const [consentChecked, setConsentChecked] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const requestId = useRef(crypto.randomUUID());
   // Same input, same key: a retry after a lost response replays the draft on
   // the server instead of using another daily generation.
@@ -229,6 +232,17 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       finally { setBusy(false); setBusyKind(null); setNotice(""); }
     }
     await generateOnServer();
+  }
+  async function withdrawConsent() {
+    if (!ai?.withdraw || locked || withdrawing) return;
+    setWithdrawing(true); setError(""); setNotice("");
+    try {
+      await ai.withdraw();
+      // The box comes back unticked: agreeing again is a new decision.
+      setConsentChecked(false);
+      setNotice(t("서버 AI 동의를 철회했어요"));
+    } catch { setError(t("동의를 철회하지 못했습니다")); }
+    finally { setWithdrawing(false); }
   }
   function regenerate() {
     if (!analysis || locked) return;
@@ -403,6 +417,9 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
           {status && !status.consent.accepted && <div className="pi-consent">
             <label className="pi-check"><input type="checkbox" checked={consentChecked} disabled={locked} onChange={(e) => setConsentChecked(e.target.checked)} /><span>{t("적은 목표를 미국 Anthropic의 Claude로 보내 초안을 만드는 데 동의해요. 원문은 저장하지 않아요.")}</span></label>
             <details className="pi-consent-more"><summary>{t("자세히")}</summary><p className="pi-subtle">{t("버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 아래 다른 방법은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요")} <a href="/privacy" target="_blank" rel="noreferrer">{t("개인정보 처리방침")}</a></p></details>
+          </div>}
+          {status?.consent.accepted && ai?.withdraw && <div className="pi-consent-withdraw">
+            <button type="button" className="pi-small" disabled={locked || withdrawing} onClick={() => void withdrawConsent()}>{t("서버 AI 동의 철회")}</button>
           </div>}
           <div className="pi-compose-actions">
             <span className="pi-quota">{busyKind === "server" ? t("만드는 중 · {seconds}초", { seconds: elapsed }) : serverNote}</span>

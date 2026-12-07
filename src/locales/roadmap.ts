@@ -9,6 +9,9 @@ export const roadmapMessages: MessageSegment = {
     "내용 보기": "View details",
     "AI로 새 로드맵 만들기": "Create a new roadmap with AI",
     "만든 계획 가져오기": "Import a plan you made",
+    "AI로 계획 만들기": "Make a plan with AI",
+    "목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고 날짜를 배치해요":
+      "Write your goal and the time you have, and the AI splits it into stages and tasks and sets their dates",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "Finish your current focus session to start this task.",
 
     "+ 기간 추가": "+ Add dates",
@@ -107,6 +110,9 @@ export const roadmapMessages: MessageSegment = {
     "내용 보기": "詳細を見る",
     "AI로 새 로드맵 만들기": "AIで新しいロードマップを作成",
     "만든 계획 가져오기": "作成した計画を取り込む",
+    "AI로 계획 만들기": "AIで計画を作成",
+    "목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고 날짜를 배치해요":
+      "目標と使える時間を書くと、AIが段階とタスクに分けて日付を配置します",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "進行中の集中を終了すると開始できます。",
 
     "+ 기간 추가": "+ 期間を追加",
@@ -205,6 +211,9 @@ export const roadmapMessages: MessageSegment = {
     "내용 보기": "查看详情",
     "AI로 새 로드맵 만들기": "用 AI 创建新路线图",
     "만든 계획 가져오기": "导入已有计划",
+    "AI로 계획 만들기": "用 AI 制定计划",
+    "목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고 날짜를 배치해요":
+      "写下目标和可用时间，AI 会把它拆成阶段和任务并安排日期",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "结束当前专注后即可开始。",
 
     "+ 기간 추가": "+ 添加日期",

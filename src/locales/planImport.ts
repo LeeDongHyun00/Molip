@@ -33,6 +33,9 @@ export const planImportMessages: MessageSegment = {
     "서버 AI로 만들려면 먼저 동의해 주세요": "To create with the server AI, agree first",
     "동의를 저장하고 있습니다": "Saving your consent",
     "동의를 저장하지 못했습니다": "Your consent could not be saved",
+    "서버 AI 동의 철회": "Withdraw server AI consent",
+    "서버 AI 동의를 철회했어요": "Server AI consent withdrawn",
+    "동의를 철회하지 못했습니다": "Your consent could not be withdrawn",
     "아직 할 일이 구체적이지 않은 목표입니다 목표로 계획을 만들어 볼게요 기간과 쓸 수 있는 시간을 알려 주세요":
       "This goal has no concrete tasks yet, so let’s make a plan from the goal. Tell us the period and the time you have",
     "AI 초안을 만들었습니다 입력한 조건과 비교해 주세요":
@@ -395,6 +398,9 @@ export const planImportMessages: MessageSegment = {
     "서버 AI로 만들려면 먼저 동의해 주세요": "サーバーAIで作成するには、先に同意してください",
     "동의를 저장하고 있습니다": "同意を保存しています",
     "동의를 저장하지 못했습니다": "同意を保存できませんでした",
+    "서버 AI 동의 철회": "サーバーAIへの同意を撤回",
+    "서버 AI 동의를 철회했어요": "サーバーAIへの同意を撤回しました",
+    "동의를 철회하지 못했습니다": "同意を撤回できませんでした",
     "아직 할 일이 구체적이지 않은 목표입니다 목표로 계획을 만들어 볼게요 기간과 쓸 수 있는 시간을 알려 주세요":
       "まだ具体的なタスクになっていない目標です。目標から計画を作りましょう。期間と使える時間を教えてください",
     "AI 초안을 만들었습니다 입력한 조건과 비교해 주세요": "AIの下書きを作成しました。入力した条件と見比べてください",
@@ -713,6 +719,9 @@ export const planImportMessages: MessageSegment = {
     "서버 AI로 만들려면 먼저 동의해 주세요": "要使用服务器AI生成，请先同意",
     "동의를 저장하고 있습니다": "正在保存你的同意",
     "동의를 저장하지 못했습니다": "无法保存你的同意",
+    "서버 AI 동의 철회": "撤回服务器 AI 同意",
+    "서버 AI 동의를 철회했어요": "已撤回服务器 AI 同意",
+    "동의를 철회하지 못했습니다": "无法撤回同意",
     "아직 할 일이 구체적이지 않은 목표입니다 목표로 계획을 만들어 볼게요 기간과 쓸 수 있는 시간을 알려 주세요":
       "这个目标还没有具体任务。我们从目标开始制定计划。请告诉我们期限和可用时间",
     "AI 초안을 만들었습니다 입력한 조건과 비교해 주세요": "AI草稿已生成。请与你输入的条件进行对照",
