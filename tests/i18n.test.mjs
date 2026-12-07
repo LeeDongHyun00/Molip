@@ -336,13 +336,18 @@ test("view tab titles keep the brand after the view name in every locale", async
 });
 
 test("translation catalogs stay out of the entry bundle", async () => {
-  const [provider, catalog, importPage] = await Promise.all([
+  const [provider, catalog, importPage, importer, importI18n] = await Promise.all([
     readFile(path.join(projectRoot, "src", "i18n.tsx"), "utf8"),
     readFile(path.join(projectRoot, "src", "locales", "index.ts"), "utf8"),
     readFile(
       path.join(projectRoot, "src", "plan-import", "ImportPage.tsx"),
       "utf8",
     ),
+    readFile(
+      path.join(projectRoot, "src", "plan-import", "PlanImporter.tsx"),
+      "utf8",
+    ),
+    readFile(path.join(projectRoot, "src", "plan-import", "i18n.ts"), "utf8"),
   ]);
   assert.doesNotMatch(
     provider,
@@ -361,6 +366,18 @@ test("translation catalogs stay out of the entry bundle", async () => {
     "/import copy ships only with the import route chunk",
   );
   assert.match(importPage, /registerImportMessages\(planImportMessages\)/);
+  // The Chrome extension imports PlanImporter directly, so only the route
+  // module may load the catalog; the extension must never bundle it.
+  for (const [name, source] of [
+    ["PlanImporter.tsx", importer],
+    ["plan-import/i18n.ts", importI18n],
+  ]) {
+    assert.doesNotMatch(
+      source,
+      /(?:\bfrom|\bimport)\s*\(?\s*["'][^"']*locales\/planImport(?:\.[jt]s)?["']/,
+      `${name} must leave registering the /import copy to ImportPage.tsx`,
+    );
+  }
 });
 
 test("intro and legal styles ship with their lazy screens, not the shell", async () => {
