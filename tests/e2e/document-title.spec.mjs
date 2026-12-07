@@ -61,11 +61,15 @@ test("a timer stopped outside the focus view shows its end for five seconds", as
   await expect(page).toHaveURL(/\/today$/);
   await expect(page).toHaveTitle(COUNTDOWN);
 
+  // The fixture's clock keeps running in real time. Pausing it before the
+  // stop counts the five-second end signal in page time only, however slow
+  // the runner is; the stop itself is a request, not a page timer.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
   await stopFocus(page, world);
   await expect(page).toHaveTitle("종료");
-  await page.clock.fastForward(3_000);
+  await page.clock.runFor(4_900);
   await expect(page).toHaveTitle("종료");
-  await page.clock.fastForward(2_500);
+  await page.clock.runFor(200);
   await expect(page).toHaveTitle("오늘 · 몰입");
 });
 

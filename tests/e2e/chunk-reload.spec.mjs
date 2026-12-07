@@ -57,15 +57,25 @@ test("a chunk that stays missing reloads once, then keeps the error screen", asy
   await expect.poll(() => documents.count).toBe(2);
   await expect(page.getByRole("heading", { name: ERROR_HEADING })).toBeVisible();
 
-  // Another failure within the minute neither claims nor starts a reload.
+  // Another failure within the minute neither claims nor starts a reload. A
+  // reload's document request follows the event only shortly after, so watch
+  // for one during a bounded second instead of counting right away.
   const recorded = await page.evaluate(
     (key) => sessionStorage.getItem(key),
     RELOAD_KEY,
   );
   expect(recorded).not.toBeNull();
+  const reloadRequested = page
+    .waitForRequest(
+      (request) =>
+        request.isNavigationRequest() && request.frame() === page.mainFrame(),
+      { timeout: 1_000 },
+    )
+    .then(() => true, () => false);
   await page.evaluate(() => {
     window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
   });
+  expect(await reloadRequested).toBe(false);
   expect(
     await page.evaluate((key) => sessionStorage.getItem(key), RELOAD_KEY),
   ).toBe(recorded);
