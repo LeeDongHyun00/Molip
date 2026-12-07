@@ -1857,6 +1857,54 @@ function decodeProject(value: unknown, status: number): Project {
   return { id: value.id, name: value.name, color: value.color };
 }
 
+/**
+ * The weekly report as _molip_report_json builds it: the week's Monday, whole
+ * non-negative counts (bigint on the server) and the tracked tasks. Today's
+ * summary shows these numbers as they come, so a body of any other shape is
+ * refused here rather than rendered.
+ */
+function decodeWeeklyReport(value: unknown, status: number): Report {
+  if (!isObject(value)) {
+    invalidResponse(status, "weekly report must be an object");
+  }
+  if (
+    typeof value.week_start !== "string"
+    || !isoDatePattern.test(value.week_start)
+  ) {
+    invalidResponse(status, "weekly report week_start must be an ISO date");
+  }
+  if (!isIntegerAtLeast(value.total_seconds, 0)) {
+    invalidResponse(
+      status,
+      "weekly report total_seconds must be a non-negative integer",
+    );
+  }
+  if (!isIntegerAtLeast(value.completed_tasks, 0)) {
+    invalidResponse(
+      status,
+      "weekly report completed_tasks must be a non-negative integer",
+    );
+  }
+  if (!Array.isArray(value.tasks)) {
+    invalidResponse(status, "weekly report tasks must be an array");
+  }
+  for (const task of value.tasks) {
+    if (
+      !isObject(task)
+      || typeof task.task_id !== "string"
+      || !uuidPattern.test(task.task_id)
+      || typeof task.title !== "string"
+      || !isIntegerAtLeast(task.seconds, 0)
+    ) {
+      invalidResponse(
+        status,
+        "weekly report tasks must have a UUID, a title and whole seconds",
+      );
+    }
+  }
+  return value as unknown as Report;
+}
+
 function decodeBootstrap(value: unknown, status: number): BootstrapResponse {
   if (!isObject(value)) invalidResponse(status, "bootstrap must be an object");
   if (typeof value.date !== "string" || !isoDatePattern.test(value.date)) {
@@ -3263,6 +3311,7 @@ export const api = {
       `/reports/weekly${weekStart ? `?week_start=${encodeURIComponent(weekStart)}` : ""}`,
       {},
       options,
+      decodeWeeklyReport,
     ),
   taskActivity: (
     period: ReportPeriod,

@@ -8,6 +8,7 @@ import {
   formatDuration,
 } from "../domain.js";
 import {
+  formatNumber,
   intlLocale,
   translate as t,
   useI18n,
@@ -360,6 +361,45 @@ export function TaskActivityCalendar({
           <span className="visually-hidden">{t("기록 갱신 중")}</span>
         </span>
       ) : null}
+    </section>
+  );
+}
+
+/**
+ * This week's focus time and completions under today's list. The focus time
+ * uses the activity view's format so the two screens read the same, and the
+ * link opens that view on the same week.
+ */
+export function WeeklySummary({
+  report,
+  onOpenActivity,
+}: {
+  report: Report;
+  onOpenActivity(): void;
+}) {
+  useI18n();
+  return (
+    <section className="weekly-summary" aria-label={t("이번 주 요약")}>
+      <h2>{t("이번 주")}</h2>
+      <p className="weekly-summary-values">
+        <span>
+          {t("집중 {duration}", {
+            duration: formatDuration(report.total_seconds),
+          })}
+        </span>
+        <span>
+          {t("완료 {count}개", {
+            count: formatNumber(report.completed_tasks),
+          })}
+        </span>
+      </p>
+      <button
+        type="button"
+        className="weekly-summary-link"
+        onClick={onOpenActivity}
+      >
+        {t("기록 보기")}
+      </button>
     </section>
   );
 }

@@ -139,6 +139,7 @@ import {
 } from "./components/SettingsSurfaces";
 import {
   TaskActivityCalendar,
+  WeeklySummary,
 } from "./components/ReportSurfaces";
 import {
   RoadmapView,
@@ -166,7 +167,7 @@ import {
 import { dateTimeFormat } from "./intlCache.js";
 import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
 import { moveToTodayStatus, yesterdayMoveCandidates } from "./replan";
-import { firstRunGuideVisible } from "./firstRun";
+import { dayPlansLoaded, firstRunGuideVisible } from "./firstRun";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
 const IntroScreen = lazy(() =>
@@ -2136,6 +2137,40 @@ export default function App() {
   const visibleActivityReport = visibleReportBundle?.activity ?? null;
   const visibleFocusReport = visibleReportBundle?.focus ?? null;
   const reportLoading = reportLoadingKey === visibleReportKey;
+  // Today's weekly summary reads the activity view's bundle for this week, so
+  // opening that week afterwards sends nothing new. It waits for the planner
+  // days: an account that turns out to hold nothing shows the getting-started
+  // guide instead and asks for no report at all.
+  const weeklySummaryAnchor = canonicalReportAnchor("week", dayDates[0]);
+  const weeklySummaryKey = scopedReportKey("week", weeklySummaryAnchor);
+  const weeklySummaryWanted = workspaceShown
+    && activeView === "today"
+    && dayOffset === 0
+    && !firstRunGuideShown
+    && dayPlansLoaded(dayPlans, [dayDates[-1], dayDates[0], dayDates[1]]);
+  const weeklySummaryReport = useMemo(
+    () => activityCache.current.get(weeklySummaryKey)?.focus ?? null,
+    [reportRevision, weeklySummaryKey],
+  );
+  useEffect(() => {
+    if (
+      !weeklySummaryWanted
+      || activityCache.current.has(weeklySummaryKey)
+    ) {
+      return;
+    }
+    void fetchReportBundle("week", weeklySummaryAnchor).catch(() => {
+      // The summary is optional: a failed, aborted or malformed read only
+      // keeps it hidden. Invalidation bumps reportRevision and reads again,
+      // and the activity view reports its own failures when opened.
+    });
+  }, [
+    fetchReportBundle,
+    reportRevision,
+    weeklySummaryAnchor,
+    weeklySummaryKey,
+    weeklySummaryWanted,
+  ]);
 
   useEffect(() => () => {
     taskLoadAbortController.current?.abort();
@@ -4586,6 +4621,23 @@ export default function App() {
                     clearTaskSelection();
                   }}
                 />
+                {/* Hidden until the week has loaded, after a failed read and
+                    for an empty week, which has nothing to sum up. */}
+                {weeklySummaryWanted
+                && weeklySummaryReport
+                && (
+                  weeklySummaryReport.total_seconds > 0
+                  || weeklySummaryReport.completed_tasks > 0
+                ) ? (
+                  <WeeklySummary
+                    report={weeklySummaryReport}
+                    onOpenActivity={() => {
+                      setReportPeriod("week");
+                      setReportAnchor(weeklySummaryAnchor);
+                      navigateTo("calendar");
+                    }}
+                  />
+                ) : null}
               </div>
               {!compactLayout || compactEditingTask ? (
                 <QuickEditPanel

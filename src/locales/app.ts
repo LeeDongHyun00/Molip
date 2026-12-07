@@ -84,6 +84,9 @@ export const appMessages: MessageSegment = {
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "All of the planned time has been used. Add more time, then start again.",
     "+{minutes}분": "+{minutes} min",
+    "이번 주 요약": "This week's summary",
+    "집중 {duration}": "Focus {duration}",
+    "완료 {count}개": "{count} completed",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "Wait for the changes to finish saving before starting focus.",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -315,6 +318,9 @@ export const appMessages: MessageSegment = {
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "予定した時間を使い切りました。時間を延ばしてから、もう一度開始してください。",
     "+{minutes}분": "+{minutes}分",
+    "이번 주 요약": "今週のまとめ",
+    "집중 {duration}": "集中 {duration}",
+    "완료 {count}개": "完了 {count}件",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "変更の保存が完了してから集中を開始してください。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
@@ -545,6 +551,9 @@ export const appMessages: MessageSegment = {
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.":
       "计划时间已全部用完。请延长时间后重新开始。",
     "+{minutes}분": "+{minutes}分钟",
+    "이번 주 요약": "本周摘要",
+    "집중 {duration}": "专注 {duration}",
+    "완료 {count}개": "已完成 {count} 项",
     "변경 저장이 끝난 뒤 집중을 시작해 주세요.":
       "请等待更改保存完成后再开始专注。",
     "서버 변경과 충돌을 해결한 뒤 집중을 시작해 주세요.":
