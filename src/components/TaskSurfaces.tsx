@@ -779,6 +779,9 @@ interface TaskListProps {
   onEdit(task: Task): void;
   onDelete(task: Task): Promise<void>;
   onDeleteSelected(): Promise<void>;
+  /** Selected tasks a move to today would send; no button when 0. */
+  selectedMoveCount?: number;
+  onMoveSelectedToToday?(): Promise<void>;
   onComplete(task: Task, completed: boolean): Promise<void>;
   onStart(task: Task): Promise<void>;
 }
@@ -959,6 +962,27 @@ export function TaskList(props: TaskListProps) {
               <span style={{ width: `${completionRatio}%` }} />
             </span>
           </div>
+          {/* The count badges come from data-count rather than text. As
+              text the count would become part of the visible label
+              ("Delete 2"), which the accessible name does not contain, and
+              speech input matches what is shown against that name. */}
+          {props.compact
+          && props.selectedTaskIds.size > 0
+          && props.selectedMoveCount
+          && props.onMoveSelectedToToday ? (
+            <button
+              type="button"
+              className="list-selection-move"
+              aria-label={t("선택한 할 일 {count}개를 오늘로 옮기기", {
+                count: formatNumber(props.selectedMoveCount),
+              })}
+              data-count={formatNumber(props.selectedMoveCount)}
+              disabled={props.busy}
+              onClick={() => void props.onMoveSelectedToToday?.()}
+            >
+              <span>{t("오늘로")}</span>
+            </button>
+          ) : null}
           {props.compact && props.selectedTaskIds.size > 0 ? (
             <button
               type="button"
@@ -966,14 +990,12 @@ export function TaskList(props: TaskListProps) {
               aria-label={t("선택한 할 일 {count}개 삭제", {
                 count: formatNumber(props.selectedTaskIds.size),
               })}
+              data-count={formatNumber(props.selectedTaskIds.size)}
               disabled={props.busy}
               onClick={() => void props.onDeleteSelected()}
             >
               <TrashIcon />
               <span>{t("삭제")}</span>
-              <small aria-hidden="true">
-                {formatNumber(props.selectedTaskIds.size)}
-              </small>
             </button>
           ) : null}
         </div>
@@ -1074,6 +1096,7 @@ export function DayPlanner({
   taskListProps,
   roadmapContent,
   hasRoadmapContent = false,
+  notice,
   onDayChange,
 }: {
   dayOffset: DayOffset;
@@ -1082,6 +1105,8 @@ export function DayPlanner({
   taskListProps: Omit<TaskListProps, "title" | "tasks">;
   roadmapContent?: ReactNode;
   hasRoadmapContent?: boolean;
+  /** Shown between the day switcher and the list, such as yesterday's notice. */
+  notice?: ReactNode;
   onDayChange(offset: DayOffset): void;
 }) {
   const dragStart = useRef<{ x: number; y: number } | null>(null);
@@ -1228,6 +1253,7 @@ export function DayPlanner({
           />
         ) : <span className="day-switch-spacer" aria-hidden="true" />}
       </nav>
+      {notice}
       <div className="day-current-panel">
         <TaskList
           {...taskListProps}
@@ -1236,6 +1262,55 @@ export function DayPlanner({
           roadmapContent={roadmapContent}
           hasRoadmapContent={hasRoadmapContent}
         />
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Offers to move yesterday's unfinished tasks to today in one press. There is
+ * no confirmation because the move only changes plan dates and a failed task
+ * stays where it was.
+ */
+export function YesterdayMoveNotice({
+  count,
+  busy,
+  onMove,
+  onDismiss,
+}: {
+  count: number;
+  busy: boolean;
+  onMove(): Promise<void>;
+  onDismiss(): void;
+}) {
+  return (
+    <section
+      className="yesterday-notice"
+      aria-labelledby="yesterday-notice-title"
+    >
+      <p id="yesterday-notice-title">
+        {t("어제 끝내지 못한 할 일 {count}개", {
+          count: formatNumber(count),
+        })}
+      </p>
+      <div className="yesterday-notice-actions">
+        <button
+          type="button"
+          className="yesterday-notice-move"
+          disabled={busy}
+          onClick={() => void onMove()}
+        >
+          {t("오늘로 옮기기")}
+        </button>
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          aria-label={t("어제 할 일 안내 닫기")}
+          onClick={onDismiss}
+        >
+          {t("닫기")}
+        </button>
       </div>
     </section>
   );
@@ -1627,11 +1702,16 @@ export function TaskSelectionBar({
   count,
   busy,
   onClear,
+  moveCount = 0,
+  onMoveToToday,
   onDelete,
 }: {
   count: number;
   busy: boolean;
   onClear(): void;
+  /** Selected tasks a move to today would send; no button when 0. */
+  moveCount?: number;
+  onMoveToToday?(): Promise<void>;
   onDelete(): Promise<void>;
 }) {
   if (count === 0) return null;
@@ -1651,6 +1731,19 @@ export function TaskSelectionBar({
         <button type="button" className="text-button" onClick={onClear}>
           {t("닫기")}
         </button>
+        {moveCount > 0 && onMoveToToday ? (
+          <button
+            type="button"
+            className="selection-move-button"
+            disabled={busy}
+            aria-label={t("선택한 할 일 {count}개를 오늘로 옮기기", {
+              count: formatNumber(moveCount),
+            })}
+            onClick={() => void onMoveToToday()}
+          >
+            {t("오늘로 옮기기")}
+          </button>
+        ) : null}
         <button
           type="button"
           className="selection-delete-button"
@@ -1690,6 +1783,8 @@ export function QuickEditPanel({
   busy,
   onClose,
   onDeleteSelected,
+  moveToTodayCount = 0,
+  onMoveSelectedToToday,
   draftSync,
   defaultScheduleDate,
   scheduleDateMin,
@@ -1705,6 +1800,13 @@ export function QuickEditPanel({
   busy: boolean;
   onClose(): void;
   onDeleteSelected(): Promise<void>;
+  /**
+   * Selected tasks a move to today would send. The button lives only in the
+   * multi-selection view: a single task is edited in the form instead, where
+   * a move could overwrite an unsaved draft.
+   */
+  moveToTodayCount?: number;
+  onMoveSelectedToToday?(): Promise<void>;
   draftSync: UseTaskDraftSyncResult;
   defaultScheduleDate: string;
   scheduleDateMin?: string;
@@ -2026,6 +2128,19 @@ export function QuickEditPanel({
                 })}
               </strong>
               <p>{t("편집하려면 할 일을 하나만 남겨 주세요.")}</p>
+              {moveToTodayCount > 0 && onMoveSelectedToToday ? (
+                <button
+                  type="button"
+                  className="quick-panel-move-button"
+                  disabled={busy}
+                  aria-label={t("선택한 할 일 {count}개를 오늘로 옮기기", {
+                    count: formatNumber(moveToTodayCount),
+                  })}
+                  onClick={() => void onMoveSelectedToToday()}
+                >
+                  {t("오늘로 옮기기")}
+                </button>
+              ) : null}
             </>
           ) : (
             <>

@@ -151,6 +151,7 @@ import {
   TaskFiltersForm,
   TaskList,
   TaskSelectionBar,
+  YesterdayMoveNotice,
   initialFilters,
   relativeDayName,
   type DayOffset,
@@ -163,6 +164,7 @@ import {
 } from "./publicEntryRoute";
 import { dateTimeFormat } from "./intlCache.js";
 import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
+import { moveToTodayStatus, yesterdayMoveCandidates } from "./replan";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
 const IntroScreen = lazy(() =>
@@ -503,6 +505,14 @@ export default function App() {
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  // One move-to-today batch at a time: its controls stay disabled until the
+  // batch settles, so a second press cannot send a stale base version.
+  const [movingToToday, setMovingToToday] = useState(false);
+  const movingToTodayRef = useRef(false);
+  // "Close" on yesterday's notice lasts until reload. It is kept in memory
+  // per account and day, so nothing is written to browser storage.
+  const [dismissedYesterdayNotice, setDismissedYesterdayNotice] =
+    useState<string | null>(null);
   const [error, setError] = useState("");
   const [statusAnnouncement, setStatusAnnouncement] = useState({
     revision: 0,
@@ -2043,6 +2053,25 @@ export default function App() {
     return { ...dayPlans, [selectedDayDate]: tasks };
   }, [dayOffset, dayPlans, selectedDayDate, tasks]);
   const selectedDayTasks = plannerPlans[selectedDayDate] ?? EMPTY_TASKS;
+  // The move buttons count only what a move would send, so a selection of
+  // repeating or finished tasks offers no button at all.
+  const selectedMoveCount = useMemo(
+    () => selectedTasks.filter((task) =>
+      moveToTodayStatus(task, dayDates[0], user?.timezone ?? "UTC")
+        === "eligible"
+    ).length,
+    [dayDates, selectedTasks, user?.timezone],
+  );
+  const yesterdayCandidates = useMemo(
+    () => yesterdayMoveCandidates(
+      plannerPlans[dayDates[-1]] ?? EMPTY_TASKS,
+      plannerPlans[dayDates[0]] ?? EMPTY_TASKS,
+      dayDates[0],
+      user?.timezone ?? "UTC",
+    ),
+    [dayDates, plannerPlans, user?.timezone],
+  );
+  const yesterdayNoticeKey = `${user?.id ?? ""}:${dayDates[-1]}`;
   const todayRoadmapPriorityProjectIds = useMemo(() => [
     ...new Set(selectedDayTasks.flatMap((task) =>
       task.roadmap_stage_id && task.project_id ? [task.project_id] : []
@@ -3342,6 +3371,167 @@ export default function App() {
   const deleteSelectedTasks = () => deleteTasks(selectedTasks);
   const deleteSingleTask = (task: Task) => deleteTasks([task]);
 
+  // Moving to today only rewrites the plan date, one PATCH per task through
+  // the usual mutation path, so a stale or refused task fails alone and keeps
+  // its own plan. Times, durations and deadlines are left to the server, which
+  // keeps them. Repeating occurrences, finished work and tasks today's list
+  // already shows are not sent (src/replan.ts).
+  const moveTasksToToday = async (
+    candidates: readonly Task[],
+    origin: "selection" | "notice",
+  ): Promise<void> => {
+    if (movingToTodayRef.current) return;
+    const operationGeneration = accountStateGeneration.current;
+    const timeZone = user?.timezone ?? "UTC";
+    const today = dayDates[0];
+    const statuses = candidates.map((task) => ({
+      task,
+      status: moveToTodayStatus(task, today, timeZone),
+    }));
+    const tasksToMove = statuses
+      .filter((entry) => entry.status === "eligible")
+      .map((entry) => entry.task);
+    const recurringCount = statuses.filter(
+      (entry) => entry.status === "recurring",
+    ).length;
+    if (tasksToMove.length === 0) return;
+
+    movingToTodayRef.current = true;
+    setMovingToToday(true);
+    setError("");
+    clearRetry();
+    let results: Array<{
+      task: Task;
+      latest: Task | null;
+      moved: boolean;
+      removed: boolean;
+    }>;
+    try {
+      results = await mapWithConcurrency(
+        tasksToMove,
+        BULK_TASK_MUTATION_CONCURRENCY,
+        async (task) => {
+          try {
+            const updated = await executeTaskMutation(
+              task.id,
+              (ownerId) => api.updateTask(
+                task.id,
+                { scheduled_date: today },
+                { baseVersion: task.version, expectedOwnerId: ownerId },
+              ),
+            );
+            return { task, latest: updated, moved: true, removed: false };
+          } catch {
+            // A refused move (another device saved first, or a roadmap stage
+            // that does not cover today) leaves the task where the server
+            // has it, so show that state instead of the one this page read.
+            try {
+              const latest = await runForCurrentAccount((ownerId) =>
+                api.task(task.id, { expectedOwnerId: ownerId })
+              );
+              return { task, latest, moved: false, removed: false };
+            } catch (readError) {
+              return {
+                task,
+                latest: null,
+                moved: false,
+                removed: readError instanceof ApiError
+                  && readError.status === 404,
+              };
+            }
+          }
+        },
+      );
+    } finally {
+      movingToTodayRef.current = false;
+      setMovingToToday(false);
+    }
+    if (operationGeneration !== accountStateGeneration.current) return;
+
+    results.forEach(({ task, latest, removed }) => {
+      if (removed) {
+        taskDraftSync.removeDraft(task.id);
+        removeTaskEverywhere(task.id);
+        return;
+      }
+      if (!latest) return;
+      replaceTaskEverywhere(latest);
+      taskDraftSync.mergeServerTask(latest);
+    });
+    const movedTasks = results
+      .filter((result) => result.moved)
+      .map((result) => result.task);
+    const movedIds = new Set(movedTasks.map((task) => task.id));
+    if (movedIds.size > 0) {
+      setTaskSelection((current) => {
+        const nextIds = new Set(
+          [...current.ids].filter((taskId) => !movedIds.has(taskId)),
+        );
+        const remaining = [...nextIds];
+        return {
+          ids: nextIds,
+          primaryId:
+            current.primaryId && nextIds.has(current.primaryId)
+              ? current.primaryId
+              : remaining[remaining.length - 1] ?? null,
+        };
+      });
+      if (movedTasks.some((task) => Boolean(task.roadmap_stage_id))) {
+        setRoadmapDataRevision((current) => current + 1);
+      }
+      invalidateReports(
+        ...movedTasks.map((task) =>
+          task.scheduled_date ?? dateTimeDateInTimeZone(task.due_at, timeZone)
+        ),
+        today,
+      );
+    }
+
+    const failedCount = results.length - movedIds.size;
+    const removedCount = results.filter((result) => result.removed).length;
+    const recoveryFailedCount = results.filter(
+      (result) => !result.moved && !result.removed && !result.latest,
+    ).length;
+    const message = [
+      movedIds.size > 0
+        ? t("{count}개를 오늘로 옮겼습니다.", { count: movedIds.size })
+        : "",
+      failedCount === 0
+        ? ""
+        // A task deleted elsewhere drops out of the selection, so the
+        // sentence that says the failures stay selected would be wrong.
+        : origin === "selection" && removedCount === 0
+          ? t("{count}개는 옮기지 못해 선택 상태로 남겼습니다.", {
+            count: failedCount,
+          })
+          : t("{count}개는 옮기지 못했습니다.", { count: failedCount }),
+      recoveryFailedCount > 0
+        ? t("{count}개의 최신 상태는 다시 불러오지 못했습니다.", {
+          count: recoveryFailedCount,
+        })
+        : "",
+      recurringCount > 0
+        ? t("반복 일정 {count}개는 옮기지 않았습니다.", {
+          count: recurringCount,
+        })
+        : "",
+    ].filter(Boolean).join(" ");
+    if (failedCount > 0) setError(message);
+    announceStatus(message);
+    // The pressed control may be gone now (the notice closes once nothing is
+    // left to move), so keep keyboard focus inside the workspace.
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      const nextTask = document.querySelector<HTMLElement>(
+        ".quiet-task-row .task-row-main",
+      );
+      (nextTask ?? document.getElementById("main-content"))?.focus();
+    });
+  };
+  const moveSelectedTasksToToday = () =>
+    moveTasksToToday(selectedTasks, "selection");
+
   async function executeTimerCommand(
     command: TimerCommand,
   ): Promise<boolean> {
@@ -4312,6 +4502,29 @@ export default function App() {
                   dayOffset={dayOffset}
                   dates={dayDates}
                   plans={plannerPlans}
+                  notice={
+                    dayOffset === 0
+                    && yesterdayCandidates.length > 0
+                    && dismissedYesterdayNotice !== yesterdayNoticeKey ? (
+                      <YesterdayMoveNotice
+                        count={yesterdayCandidates.length}
+                        busy={
+                          busy
+                          || timerPending
+                          || movingToToday
+                          || yesterdayCandidates.some((task) =>
+                            pendingTaskIds.has(task.id)
+                          )
+                        }
+                        onMove={() =>
+                          moveTasksToToday(yesterdayCandidates, "notice")
+                        }
+                        onDismiss={() =>
+                          setDismissedYesterdayNotice(yesterdayNoticeKey)
+                        }
+                      />
+                    ) : null
+                  }
                   hasRoadmapContent={Boolean(
                     todayRoadmapData.loading
                     || todayRoadmapData.warning
@@ -4345,6 +4558,8 @@ export default function App() {
                     onEdit: openCompactTaskEditor,
                     onDelete: deleteSingleTask,
                     onDeleteSelected: deleteSelectedTasks,
+                    selectedMoveCount,
+                    onMoveSelectedToToday: moveSelectedTasksToToday,
                     onComplete: completeTask,
                     onStart: openOrStartFocusForTask,
                   }}
@@ -4380,6 +4595,8 @@ export default function App() {
                       ? () => deleteSingleTask(compactEditingTask)
                       : deleteSelectedTasks
                   }
+                  moveToTodayCount={selectedMoveCount}
+                  onMoveSelectedToToday={moveSelectedTasksToToday}
                   draftSync={taskDraftSync}
                   defaultScheduleDate={selectedDayDate}
                   scheduleDateMin={quickEditRoadmapStage?.start_date ?? undefined}
@@ -4424,6 +4641,8 @@ export default function App() {
                     )
                   }
                   onClear={clearTaskSelection}
+                  moveCount={selectedMoveCount}
+                  onMoveToToday={moveSelectedTasksToToday}
                   onDelete={deleteSelectedTasks}
                 />
               ) : null}
@@ -4444,6 +4663,8 @@ export default function App() {
                   onEdit={openCompactTaskEditor}
                   onDelete={deleteSingleTask}
                   onDeleteSelected={deleteSelectedTasks}
+                  selectedMoveCount={selectedMoveCount}
+                  onMoveSelectedToToday={moveSelectedTasksToToday}
                   onComplete={completeTask}
                   onStart={openOrStartFocusForTask}
                 />
