@@ -119,7 +119,7 @@ test("introduction locale keys stay aligned and displayed copy has no terminal p
 
     const introFiles = [
       path.join(projectRoot, "src/components/IntroSurface.tsx"),
-      path.join(projectRoot, "src/components/IntroRoadmapExamples.tsx"),
+      path.join(projectRoot, "src/components/IntroFlowSection.tsx"),
     ];
     const introKeys = new Set();
     for (const file of introFiles) {

@@ -606,6 +606,10 @@ export function AccountSettings({
             <span>{t("이용약관")}</span>
             <span aria-hidden="true">›</span>
           </a>
+          <a className="settings-link-row" href="/support">
+            <span>{t("고객지원")}</span>
+            <span aria-hidden="true">›</span>
+          </a>
         </nav>
       </section>
 

@@ -30,6 +30,15 @@ test(
         html,
         new RegExp(`<link rel="canonical" href="https://www\\.molip\\.app/${kind}"`),
       );
+      // Prerendering keeps the template's share image on every legal route.
+      assert.match(
+        html,
+        /<meta property="og:image" content="https:\/\/www\.molip\.app\/og-seo\.png"/,
+      );
+      assert.match(
+        html,
+        /<meta name="twitter:image" content="https:\/\/www\.molip\.app\/og-seo\.png"/,
+      );
       assert.match(html, new RegExp(`<h1 id="${titleId}">[^<]+</h1>`));
       assert.match(html, /<main class="legal-page" id="main-content"/);
       assert.ok(
