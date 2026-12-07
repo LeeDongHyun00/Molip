@@ -118,3 +118,8 @@ export function timerDocumentTitle(
   remainingSeconds: number,
   idleTitle?: string,
 ): string;
+
+export function viewDocumentTitle(
+  view: "today" | "inbox" | "roadmap" | "calendar" | "focus" | "settings",
+  dayName: string,
+): string;

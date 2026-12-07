@@ -146,6 +146,7 @@ export function TimerRuntime({
   timerEnded,
   timerPending,
   durationSessionBaselineSeconds,
+  viewTitle,
   onElapsed,
 }: {
   timer: Timer | null;
@@ -155,6 +156,8 @@ export function TimerRuntime({
   timerEnded: boolean;
   timerPending: boolean;
   durationSessionBaselineSeconds: number | null;
+  /** Tab title of the shown view, used while no timer state takes over. */
+  viewTitle: string;
   onElapsed(): Promise<boolean>;
 }) {
   const { locale } = useI18n();
@@ -175,9 +178,9 @@ export function TimerRuntime({
     document.title = timerDocumentTitle(
       timer?.status ?? (timerEnded ? "stopped" : "idle"),
       remainingSeconds,
-      t("몰입"),
+      viewTitle,
     );
-  }, [locale, remainingSeconds, timer?.status, timerEnded]);
+  }, [locale, remainingSeconds, timer?.status, timerEnded, viewTitle]);
   useEffect(() => () => {
     autoStopGenerationRef.current += 1;
     elapsedTimerIdRef.current = null;

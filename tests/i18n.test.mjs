@@ -246,6 +246,46 @@ test("every static Korean translation call is present in every catalog", async (
   }
 });
 
+test("view tab titles keep the brand after the view name in every locale", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const { configureI18nRuntime, translate } = await vite.ssrLoadModule(
+      "/src/i18nRuntime.js",
+    );
+    const { viewDocumentTitle } = await vite.ssrLoadModule("/src/focus.js");
+    for (const locale of ["en", "ja", "zh-CN"]) {
+      assert.equal(messages[locale]["{view} · 몰입"], "{view} · Molip");
+    }
+
+    const expected = {
+      ko: ["내일 · 몰입", "검색 · 몰입", "설정 · 몰입"],
+      en: ["Tomorrow · Molip", "Search · Molip", "Settings · Molip"],
+      ja: ["明日 · Molip", "検索 · Molip", "設定 · Molip"],
+      "zh-CN": ["明天 · Molip", "搜索 · Molip", "设置 · Molip"],
+    };
+    for (const [locale, titles] of Object.entries(expected)) {
+      configureI18nRuntime(messages, locale);
+      // App passes the today view's day name already translated.
+      const dayName = translate("내일");
+      assert.deepEqual(
+        ["today", "inbox", "settings"].map((view) =>
+          viewDocumentTitle(view, dayName)
+        ),
+        titles,
+        locale,
+      );
+    }
+  } finally {
+    await vite.close();
+  }
+});
+
 test("translation catalogs stay out of the entry bundle", async () => {
   const [provider, catalog] = await Promise.all([
     readFile(path.join(projectRoot, "src", "i18n.tsx"), "utf8"),

@@ -986,6 +986,40 @@ test("task planning, countdown ring, tab title, and important Top 4 are wired", 
   );
 });
 
+test("the workspace tab title follows the view and the timer, not App", async () => {
+  const [app, timerSurfaces] = await Promise.all([
+    readFile(new URL("../src/App.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/components/TimerSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+  ]);
+
+  // TimerRuntime falls back to the view title whenever no timer state applies.
+  assert.match(
+    timerSurfaces,
+    /document\.title = timerDocumentTitle\(\s*timer\?\.status \?\? \(timerEnded \? "stopped" : "idle"\),\s*remainingSeconds,\s*viewTitle,\s*\);\s*\}, \[locale, remainingSeconds, timer\?\.status, timerEnded, viewTitle\]\);/,
+  );
+  // Both workspace shells, the focus route and the main one, pass it in.
+  assert.match(
+    app,
+    /const viewTitle = viewDocumentTitle\(activeView, selectedDayName\);/,
+  );
+  assert.equal(
+    app.match(/<TimerRuntime\b(?:(?!\/>)[\s\S])*?viewTitle=\{viewTitle\}/g)
+      ?.length,
+    2,
+  );
+  // App's effects run after TimerRuntime's. Its default title is therefore
+  // limited to the surfaces around the workspace, or a language change would
+  // overwrite the view title.
+  assert.equal(app.match(/document\.title =/g)?.length, 1);
+  assert.match(
+    app,
+    /const workspaceShown = session === "authenticated"\s*&& user !== null\s*&& !user\.consent_required;\s*useEffect\(\(\) => \{\s*if \(!workspaceShown\) document\.title = t\("몰입 Molip"\);\s*\}, \[locale, workspaceShown\]\);/,
+  );
+});
+
 test("compact navigation uses an immediate focus toolbar and resets page scroll", async () => {
   const [app, timerSurfaces, css] = await Promise.all([
     readApplicationUi(),

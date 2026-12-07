@@ -502,3 +502,23 @@ export function timerDocumentTitle(
   if (timerStatus === "stopped") return t("종료");
   return idleTitle;
 }
+
+/**
+ * Name the tab after the workspace view so tabs and history entries can be
+ * told apart. It serves as the idle title of timerDocumentTitle, so a running,
+ * paused or just-ended timer still takes precedence over it.
+ *
+ * @param {"today"|"inbox"|"roadmap"|"calendar"|"focus"|"settings"} view
+ * @param {string} dayName translated name of the day the today view shows
+ */
+export function viewDocumentTitle(view, dayName) {
+  const names = {
+    today: dayName,
+    inbox: t("검색"),
+    roadmap: t("로드맵"),
+    calendar: t("기록"),
+    focus: t("집중"),
+    settings: t("설정"),
+  };
+  return t("{view} · 몰입", { view: names[view] ?? dayName });
+}

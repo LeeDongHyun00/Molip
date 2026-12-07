@@ -4,6 +4,7 @@ export const appMessages: MessageSegment = {
   en: {
     "알 수 없는 오류가 발생했습니다.": "An unknown error occurred.",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "A web app that turns ideas into reality. Plan tasks and roadmaps, track focus time, and keep today's work moving forward.",
     "생각을": "Turn ideas",
@@ -228,6 +229,7 @@ export const appMessages: MessageSegment = {
   ja: {
     "알 수 없는 오류가 발생했습니다.": "不明なエラーが発生しました。",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "考えを形にするウェブアプリ。タスクとロードマップを計画し、集中時間を記録して、今日の実行を前へ進めましょう。",
     "생각을": "考えを",
@@ -450,6 +452,7 @@ export const appMessages: MessageSegment = {
   "zh-CN": {
     "알 수 없는 오류가 발생했습니다.": "发生未知错误。",
     "몰입 Molip": "Molip",
+    "{view} · 몰입": "{view} · Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "把想法变成现实的网页应用。规划任务与路线图，记录专注时间，推动今天的行动持续向前。",
     "생각을": "让想法",

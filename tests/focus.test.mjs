@@ -13,6 +13,7 @@ import {
   taskCountdownState,
   taskEndDeadlineMs,
   timerDocumentTitle,
+  viewDocumentTitle,
 } from "../src/focus.js";
 
 test("counts down from the planned duration and clamps at zero", () => {
@@ -654,4 +655,23 @@ test("derives browser titles from explicit timer lifecycle states", () => {
   assert.equal(timerDocumentTitle("idle", 0), "몰입");
   assert.equal(timerDocumentTitle(null, 0), "몰입");
   assert.equal(timerDocumentTitle(undefined, 0, "Molip"), "Molip");
+});
+
+test("each workspace view titles the tab until a timer state takes over", () => {
+  assert.equal(viewDocumentTitle("today", "오늘"), "오늘 · 몰입");
+  assert.equal(viewDocumentTitle("today", "어제"), "어제 · 몰입");
+  assert.equal(viewDocumentTitle("today", "내일"), "내일 · 몰입");
+  assert.equal(viewDocumentTitle("inbox", "오늘"), "검색 · 몰입");
+  assert.equal(viewDocumentTitle("roadmap", "오늘"), "로드맵 · 몰입");
+  assert.equal(viewDocumentTitle("calendar", "오늘"), "기록 · 몰입");
+  assert.equal(viewDocumentTitle("focus", "오늘"), "집중 · 몰입");
+  assert.equal(viewDocumentTitle("settings", "오늘"), "설정 · 몰입");
+
+  // The view title is only the idle title: a running, paused or just-ended
+  // timer keeps its own title, and the view title returns once that ends.
+  const viewTitle = viewDocumentTitle("roadmap", "오늘");
+  assert.equal(timerDocumentTitle("running", 1_500, viewTitle), "25:00");
+  assert.equal(timerDocumentTitle("paused", 1_500, viewTitle), "일시정지");
+  assert.equal(timerDocumentTitle("stopped", 0, viewTitle), "종료");
+  assert.equal(timerDocumentTitle("idle", 0, viewTitle), "로드맵 · 몰입");
 });
