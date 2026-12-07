@@ -180,9 +180,11 @@ test("day navigation, compact quick actions, priority signals, and activity cale
   assert.match(app, /task-priority priority-/);
   assert.match(app, /className="task-priority-meter"/);
   assert.match(app, /aria-label=\{t\("중요도 \{priority\}"/);
+  // The row is named by its content, so the priority reaches the row's name
+  // through the priority element's own label.
   assert.match(
     app,
-    /aria-label=\{\[[\s\S]*?task\.priority > 0[\s\S]*?\? t\("중요도 \{priority\}"/,
+    /className="task-row-main"[\s\S]*?className=\{`task-priority priority-\$\{task\.priority\}`\}\s*aria-label=\{t\("중요도 \{priority\}"/,
   );
   assert.match(reportSurfaces, /function TaskActivityCalendar/);
   assert.match(
@@ -478,6 +480,51 @@ test("a task row keeps its planned time on a phone", async () => {
   assert.doesNotMatch(
     css,
     /\.task-subline > span:not\(\.task-priority\):nth-child\(n \+ 2\)/,
+  );
+});
+
+test("controls that show text are named by it, not by a separate label", async () => {
+  const [app, reports, roadmap, intro, examples] = await Promise.all([
+    readApplicationUi(),
+    ...[
+      "ReportSurfaces.tsx",
+      "RoadmapSurfaces.tsx",
+      "IntroSurface.tsx",
+      "IntroRoadmapExamples.tsx",
+    ].map((name) =>
+      readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8")
+    ),
+  ]);
+
+  // A task row is named by its content; only what is not on screen is added.
+  assert.doesNotMatch(app, /aria-label=\{\[\s*task\.title,/);
+  assert.match(
+    app,
+    /<span className="visually-hidden">\s*\{\[\s*overdue \? t\("종료 시간 지남"\) : "",\s*isSelected \? t\("선택 해제"\) : t\("선택"\),/,
+  );
+  // Day switch buttons lose their copy on narrow screens, so the name repeats
+  // the day, the date and the count in hidden text.
+  assert.doesNotMatch(app, /aria-label=\{t\("\{day\} 계획 보기"/);
+  assert.match(
+    app,
+    /t\("\{day\} 계획 보기", \{ day: name \}\),\s*dateLabel,\s*t\("할 일 \{count\}개", \{ count \}\),/,
+  );
+  assert.match(app, /className="day-switch-copy" aria-hidden="true"/);
+  assert.match(app, /className="day-switch-count" aria-hidden="true"/);
+  // A calendar cell keeps its full sentence at every screen size.
+  assert.doesNotMatch(reports, /aria-label=\{t\(\s*"\{date\}: 전체/);
+  assert.match(
+    reports,
+    /<span className="visually-hidden">\s*\{t\(\s*"\{date\}: 전체 \{total\}개, 완료 \{completed\}개, 미완료 \{incomplete\}개"/,
+  );
+  assert.doesNotMatch(roadmap, /\{project\} 로드맵 열기/);
+  assert.doesNotMatch(intro, /className="intro-brand" href="\/" aria-label/);
+  assert.match(intro, /aria-label=\{`\$\{index \+ 1\}\. \$\{label\}`\}/);
+  // A naming attribute on a plain span is ignored by assistive technology.
+  assert.doesNotMatch(examples, /<span aria-label="ChatGPT">/);
+  assert.match(
+    examples,
+    /className="intro-examples-kicker" role="img" aria-label="ChatGPT"/,
   );
 });
 

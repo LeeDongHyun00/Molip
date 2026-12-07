@@ -268,30 +268,37 @@ export function TaskActivityCalendar({
                           : "",
                       ].filter(Boolean).join(" ")}
                       onClick={() => onSelectDay(day.date)}
-                      aria-label={t(
-                        "{date}: 전체 {total}개, 완료 {completed}개, 미완료 {incomplete}개",
-                        {
-                          date: formatCivilDate(day.date, {
-                            month: "long",
-                            day: "numeric",
-                            weekday: "long",
-                          }),
-                          total: day.total_tasks,
-                          completed: day.completed_tasks,
-                          incomplete: day.incomplete_tasks,
-                        },
-                      )}
                     >
                       <time dateTime={day.date}>
-                        {Number(day.date.slice(-2))}
+                        <span aria-hidden="true">
+                          {Number(day.date.slice(-2))}
+                        </span>
+                        {/* A cell shows a bare day number and compact
+                            figures, and phones drop some of them. The
+                            sentence is the cell's name at every size. */}
+                        <span className="visually-hidden">
+                          {t(
+                            "{date}: 전체 {total}개, 완료 {completed}개, 미완료 {incomplete}개",
+                            {
+                              date: formatCivilDate(day.date, {
+                                month: "long",
+                                day: "numeric",
+                                weekday: "long",
+                              }),
+                              total: day.total_tasks,
+                              completed: day.completed_tasks,
+                              incomplete: day.incomplete_tasks,
+                            },
+                          )}
+                        </span>
                       </time>
-                      <strong>
+                      <strong aria-hidden="true">
                         {day.total_tasks
                           ? t("{count}개", { count: day.total_tasks })
                           : "–"}
                       </strong>
                       <span><i style={{ width: `${ratio}%` }} /></span>
-                      <small>
+                      <small aria-hidden="true">
                         {day.total_tasks
                           ? t("{completed}/{total} 완료", {
                               completed: day.completed_tasks,

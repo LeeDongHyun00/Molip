@@ -161,7 +161,7 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
   return (
     <main className="intro-shell">
       <header className="intro-header">
-        <a className="intro-brand" href="/" aria-label={t("몰입 홈")}> 
+        <a className="intro-brand" href="/">
           <span className="brand-mark" aria-hidden="true">
             <img src="/assets/figma/brand-mark.svg" alt="" />
           </span>
@@ -297,7 +297,9 @@ export function IntroScreen({ onContinue }: { onContinue(): void }) {
                   stepButtons.current[index] = button;
                 }}
                 type="button"
-                aria-label={label}
+                // The visible number leads the name, so saying what is on
+                // screen still reaches the button.
+                aria-label={`${index + 1}. ${label}`}
                 aria-pressed={activeStep === index}
                 onClick={() => selectStep(index)}
               >

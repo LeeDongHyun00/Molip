@@ -1035,25 +1035,34 @@ function DaySwitchButton({
   onSelect(offset: DayOffset): void;
 }) {
   const name = relativeDayName(offset);
+  const dateLabel = formatCivilDate(date, {
+    month: "short",
+    day: "numeric",
+    weekday: "short",
+  });
+  const count = formatNumber(tasks.length);
   return (
     <button
       type="button"
       className={`day-switch-button day-switch-${direction}`}
       onClick={() => onSelect(offset)}
-      aria-label={t("{day} 계획 보기", { day: name })}
     >
       <span className="day-switch-chevron" aria-hidden="true" />
-      <span className="day-switch-copy">
-        <small>{name}</small>
-        <strong>
-          {formatCivilDate(date, {
-            month: "short",
-            day: "numeric",
-            weekday: "short",
-          })}
-        </strong>
+      {/* Narrow screens hide the copy and the count, so the name cannot be
+          read from them. It repeats what they show instead of replacing it,
+          which keeps the visible words inside the accessible name. */}
+      <span className="visually-hidden">
+        {[
+          t("{day} 계획 보기", { day: name }),
+          dateLabel,
+          t("할 일 {count}개", { count }),
+        ].join(", ")}
       </span>
-      <span className="day-switch-count">{formatNumber(tasks.length)}</span>
+      <span className="day-switch-copy" aria-hidden="true">
+        <small>{name}</small>
+        <strong>{dateLabel}</strong>
+      </span>
+      <span className="day-switch-count" aria-hidden="true">{count}</span>
     </button>
   );
 }
@@ -1423,17 +1432,6 @@ const TaskRow = memo(function TaskRow({
           aria-pressed={isSelected}
           aria-expanded={compact ? swipeOpen : undefined}
           aria-controls={swipeActionsVisible ? swipeActionsId : undefined}
-          aria-label={[
-            task.title,
-            task.priority > 0
-              ? t("중요도 {priority}", {
-                  priority: priorityName(task.priority),
-                })
-              : "",
-            overdue ? t("종료 시간 지남") : "",
-            isSelected ? t("선택 해제") : t("선택"),
-            compact ? t("왼쪽으로 밀면 편집과 삭제 작업 표시") : "",
-          ].filter(Boolean).join(", ")}
           onPointerDown={(event) => {
             if (!compact || event.button !== 0 || taskBusy) return;
             swipeStart.current = {
@@ -1549,6 +1547,16 @@ const TaskRow = memo(function TaskRow({
                 })}
               </small>
             ) : null}
+          </span>
+          {/* The row is named by what it shows (title, project, priority,
+              time, length), so a label can never drift from the visible
+              text. Only what is not on screen is added here. */}
+          <span className="visually-hidden">
+            {[
+              overdue ? t("종료 시간 지남") : "",
+              isSelected ? t("선택 해제") : t("선택"),
+              compact ? t("왼쪽으로 밀면 편집과 삭제 작업 표시") : "",
+            ].filter(Boolean).map((hint) => `, ${hint}`).join("")}
           </span>
         </button>
         <button

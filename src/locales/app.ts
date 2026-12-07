@@ -6,7 +6,6 @@ export const appMessages: MessageSegment = {
     "몰입 Molip": "Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "A web app that turns ideas into reality. Plan tasks and roadmaps, track focus time, and keep today's work moving forward.",
-    "몰입 홈": "Molip home",
     "생각을": "Turn ideas",
     "실제로": "into reality",
     "로그인 화면으로 이동": "Go to sign in",
@@ -231,7 +230,6 @@ export const appMessages: MessageSegment = {
     "몰입 Molip": "Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "考えを形にするウェブアプリ。タスクとロードマップを計画し、集中時間を記録して、今日の実行を前へ進めましょう。",
-    "몰입 홈": "Molip ホーム",
     "생각을": "考えを",
     "실제로": "かたちに",
     "로그인 화면으로 이동": "ログイン画面へ進む",
@@ -454,7 +452,6 @@ export const appMessages: MessageSegment = {
     "몰입 Molip": "Molip",
     "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.":
       "把想法变成现实的网页应用。规划任务与路线图，记录专注时间，推动今天的行动持续向前。",
-    "몰입 홈": "Molip 首页",
     "생각을": "让想法",
     "실제로": "成为现实",
     "로그인 화면으로 이동": "前往登录页面",
