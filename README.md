@@ -86,6 +86,7 @@ DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브
 │   ├── skills/                  /ops-run·/dev-run 오케스트레이터와 공통 규칙
 │   ├── hooks/ops-guard.mjs      운영 경계 가드(PreToolUse hook)
 │   └── settings.json            가드 등록과 운영자 전용 명령 차단
+├── CLAUDE.md                    세션 지침: 개발 지시를 AI 개발팀으로 보냄
 ├── apple/                       별도 Apple 프로토타입
 └── docs/
     ├── SUPABASE.md              Supabase 설정과 사용자 작업
@@ -221,7 +222,8 @@ Claude Code에서 `/ops-run baseline`으로 시작하며, AI는 분석과 초안
 
 GitHub 이슈 하나를 받아 계획, DB·Edge Function·웹 구현, 검증, 리뷰를 거쳐 초안
 PR을 만듭니다. `/dev-run plan <이슈>`로 계획을 받고 `/dev-run build <이슈>`로
-구현하며, 메인 checkout은 그대로 둔 채 별도 작업 사본에서 일합니다. 운영팀과 같은
+구현하며, 메인 checkout은 그대로 둔 채 별도 작업 사본에서 일합니다. 세션에서 말로
+한 개발 지시는 저장소 지침 `CLAUDE.md`가 같은 절차로 보냅니다. 운영팀과 같은
 가드가 적용되고 병합·배포는 운영자가 합니다. 자세한 내용은
 [AI 개발 문서](docs/AI_DEVELOPMENT.md)에 정리합니다.
 

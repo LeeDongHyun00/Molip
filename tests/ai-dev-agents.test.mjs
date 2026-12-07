@@ -126,6 +126,32 @@ test("the dev policy shares the ops team's production boundary word for word", a
   for (const locale of ["`ko`", "`en`", "`ja`", "`zh-CN`"]) assert.ok(dev.includes(locale), `dev-policy lacks ${locale}`);
 });
 
+test("the repository instructions send development requests to the team", async () => {
+  const rules = await readFile("CLAUDE.md", "utf8");
+  // Subagents load this file too: without the opt-out a dev agent would try to
+  // start the team from inside the team.
+  assert.match(rules, /`dev-\*` or `ops-\*` agent[\s\S]*?skip the rest of this file/);
+  assert.match(rules, /skill `dev-run`/);
+  for (const mode of ["plan", "build", "revise"]) {
+    assert.match(rules, new RegExp(`- \`${mode} <`), `CLAUDE.md lacks mode ${mode}`);
+  }
+  assert.match(rules, /### Who can ask\n\nOnly the owner\./, "requests come from the owner only");
+  assert.match(rules, /The repository is public/, "issues made from a conversation must stay free of private details");
+  assert.doesNotMatch(rules, /claude-[a-z]+-\d/, "the agents' definitions pin the model, not this file");
+  const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
+  assert.ok(doc.includes("`CLAUDE.md`"), "docs/AI_DEVELOPMENT.md should explain the routing file");
+});
+
+test("a label starts a run only on the team's own labels and the owner's issues", async () => {
+  const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
+  const prompt = /```text\n([\s\S]*?)\n\s*```/.exec(doc)?.[1] ?? "";
+  for (const label of ["dev-run:plan", "dev-run:build"]) {
+    assert.ok(prompt.includes(`\`${label}\``), `the trigger prompt lacks ${label}`);
+  }
+  // Anyone can open an issue on a public repository and edit it after it is labelled.
+  assert.match(prompt, /작성자가 저장소 소유자가 아니어도 아무것도 하지 말고 끝내세요/);
+});
+
 test("the design doc lists the same team and modes", async () => {
   const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
   for (const name of TEAM) assert.ok(doc.includes(`\`${name}\``), `docs/AI_DEVELOPMENT.md lacks ${name}`);
