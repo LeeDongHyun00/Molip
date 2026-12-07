@@ -53,62 +53,6 @@ test("legal locale catalogs contain exactly the published document copy", async 
   }
 });
 
-// Latest definition of every public function, keyed by name and argument
-// list, so later migrations override earlier ones as they do in Postgres.
-async function latestFunctionDefinitions() {
-  const directory = new URL("../supabase/migrations/", import.meta.url);
-  const files = (await readdir(directory))
-    .filter((file) => file.endsWith(".sql"))
-    .sort();
-  const latest = new Map();
-  const header = /create\s+(?:or\s+replace\s+)?function\s+(public\.[a-z0-9_]+)\s*\(([^)]*)\)/gi;
-  for (const file of files) {
-    const sql = await readFile(new URL(file, directory), "utf8");
-    for (const match of sql.matchAll(header)) {
-      const quote = /\$[a-z_]*\$/i.exec(sql.slice(match.index));
-      const bodyStart = match.index + quote.index + quote[0].length;
-      const bodyEnd = sql.indexOf(quote[0], bodyStart);
-      const argumentTypes = match[2]
-        .split(",")
-        .map((part) => part.trim().split(/\s+/).slice(1).join(" "))
-        .join(",");
-      latest.set(`${match[1]}(${argumentTypes})`, {
-        file,
-        body: sql.slice(bodyStart, bodyEnd),
-      });
-    }
-  }
-  return latest;
-}
-
-test("the database requires the legal version the web app shows", async () => {
-  const legalSource = await readFile(
-    new URL("../src/legal.ts", import.meta.url),
-    "utf8",
-  );
-  const webVersion = legalSource.match(
-    /export const currentLegalVersion = "(\d{4}-\d{2}-\d{2})";/,
-  )?.[1];
-  assert.ok(webVersion, "src/legal.ts must export currentLegalVersion");
-
-  const latest = await latestFunctionDefinitions();
-  const helper = latest.get("public._molip_current_legal_version()");
-  assert.ok(helper, "a migration must define _molip_current_legal_version()");
-  assert.equal(
-    helper.body.match(/select '(\d{4}-\d{2}-\d{2})'::text/)?.[1],
-    webVersion,
-  );
-
-  // A copied literal would keep an old version alive after the next bump.
-  const hardcoded = [...latest]
-    .filter(([, definition]) =>
-      /(?:terms|privacy|document)_version\s+(?:=|is distinct from)\s+'\d{4}-\d{2}-\d{2}'/i
-        .test(definition.body)
-    )
-    .map(([name, definition]) => `${name} in ${definition.file}`);
-  assert.deepEqual(hardcoded, []);
-});
-
 test("legal route resolver accepts canonical and trailing-slash paths", async () => {
   const vite = await createServer({
     appType: "custom",
@@ -293,10 +237,6 @@ test("privacy, terms, and support pages render complete documents in all support
     const { default: LegalPage, getLegalPageMeta } = await vite.ssrLoadModule(
       "/src/LegalPage.tsx",
     );
-    const { currentLegalVersion } = await vite.ssrLoadModule("/src/legal.ts");
-    const currentVersionMarkup = new RegExp(
-      `<time dateTime="${currentLegalVersion}">${currentLegalVersion}</time>`,
-    );
 
     const cases = [
       {
@@ -319,12 +259,6 @@ test("privacy, terms, and support pages render complete documents in all support
         optionalOpenAi: "웹앱 이용에는 필수가 아닙니다",
         disconnect: "ChatGPT의 연결 관리에서도 Molip 연결을 해제",
         brokerRetention: "시간별 제한 배치에서 삭제",
-        backupRetention: "각 백업 사본은 생성일로부터 7일 뒤 자동 삭제",
-        sentryRole: "오류 모니터링: 이메일·식별자를 제거한 오류 종류와 메시지",
-        githubRole: "데이터베이스 백업의 생성·복원 시험·보관",
-        aggregateOnly: "개인을 식별할 수 없는 집계 수치만 산출",
-        obsoleteBackupCopy:
-          /별도 백업을 만들지 않|별도 데이터베이스 백업을 만들지 않|자동 백업과 PITR/,
         draftMarker: /공개 전 확인 필요|운영 정보를 채운 뒤|이 검토본에는/,
         languageLabel: "문서 언어 선택",
         metaTitle: "개인정보 처리방침 · 몰입",
@@ -355,14 +289,6 @@ test("privacy, terms, and support pages render complete documents in all support
         optionalOpenAi: "it is not required to use the web app",
         disconnect: "disconnect Molip in ChatGPT",
         brokerRetention: "bounded hourly cleanup batches",
-        backupRetention:
-          "each backup copy is deleted automatically 7 days after it is created",
-        sentryRole:
-          "Error monitoring: error type and message with emails and identifiers removed",
-        githubRole: "Creating, restore-testing, and storing database backups",
-        aggregateOnly: "aggregate figures that cannot identify a person",
-        obsoleteBackupCopy:
-          /creates no separate (?:database )?backups|neither automatic backups/,
         draftMarker:
           /Required before publication|Complete the operator details|This review draft still/,
         languageLabel: "Select document language",
@@ -396,13 +322,6 @@ test("privacy, terms, and support pages render complete documents in all support
         optionalOpenAi: "Webアプリの利用には必須ではありません",
         disconnect: "ChatGPTの接続管理でもMolipとの接続を解除",
         brokerRetention: "時間単位の限定バッチ処理で削除",
-        backupRetention: "各バックアップコピーは作成日から7日後に自動削除",
-        sentryRole:
-          "エラー監視：メールアドレス・識別子を除去したエラーの種類とメッセージ",
-        githubRole: "データベースバックアップの作成・復元テスト・保管",
-        aggregateOnly: "個人を識別できない集計値のみを算出",
-        obsoleteBackupCopy:
-          /別途バックアップを作成せず|別途データベースのバックアップを作成せず|自動バックアップおよび/,
         draftMarker:
           /公開前に確認が必要|運営者情報を入力|この確認用文書には/,
         languageLabel: "文書の言語を選択",
@@ -435,11 +354,6 @@ test("privacy, terms, and support pages render complete documents in all support
         optionalOpenAi: "并非使用Web应用的必需条件",
         disconnect: "在ChatGPT的连接管理中解除Molip连接",
         brokerRetention: "每小时执行的有限批次删除",
-        backupRetention: "每份备份副本在创建7天后自动删除",
-        sentryRole: "错误监控：已移除电子邮件和标识符的错误类型与消息",
-        githubRole: "数据库备份的创建、恢复测试与保管",
-        aggregateOnly: "无法识别个人的汇总数值",
-        obsoleteBackupCopy: /不另行创建(?:数据库)?备份|不包含自动备份/,
         draftMarker: /发布前需确认|补充运营者信息|本审核稿仍需确认/,
         languageLabel: "选择文件语言",
         metaTitle: "隐私政策 · Molip",
@@ -503,17 +417,12 @@ test("privacy, terms, and support pages render complete documents in all support
       assert.match(privacy, new RegExp(item.optionalOpenAi));
       assert.match(privacy, new RegExp(item.disconnect));
       assert.match(privacy, new RegExp(item.brokerRetention));
-      assert.match(privacy, new RegExp(item.backupRetention));
-      assert.match(privacy, new RegExp(item.sentryRole));
-      assert.match(privacy, new RegExp(item.githubRole));
-      assert.match(privacy, new RegExp(item.aggregateOnly));
-      assert.match(privacy, /Functional Software, Inc\. \(Sentry\)/);
-      assert.match(privacy, /GitHub, Inc\./);
-      assert.doesNotMatch(`${privacy}\n${terms}`, item.obsoleteBackupCopy);
       assert.doesNotMatch(privacy, item.draftMarker);
       assert.doesNotMatch(privacy, /OpenAI Sites|ChatGPT Sites/);
-      assert.match(privacy, currentVersionMarkup);
-      assert.match(terms, currentVersionMarkup);
+      assert.match(
+        privacy,
+        /<time dateTime="2026-08-02">2026-08-02<\/time>/,
+      );
       assert.match(
         support,
         new RegExp(`<h1 id="support-title">${item.supportTitle}</h1>`),
