@@ -58,7 +58,7 @@ test("introduction is visual-first, operable, and separate from authentication",
     assert.match(markup, /intro-scene-focus/);
     assert.doesNotMatch(markup, /aria-controls="intro-scene-/);
     assert.match(markup, /aria-pressed="true"/);
-    assert.match(markup, /id="roadmap-examples"/);
+    assert.match(markup, /id="intro-flow"/);
     assert.doesNotMatch(markup, /class="auth-panel/);
 
     assert.equal(introStepAfterKey(0, "ArrowRight"), 1);

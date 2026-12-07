@@ -140,6 +140,7 @@ import {
 } from "./components/SettingsSurfaces";
 import {
   TaskActivityCalendar,
+  WeeklySummary,
 } from "./components/ReportSurfaces";
 import {
   RoadmapView,
@@ -148,10 +149,12 @@ import {
 } from "./components/RoadmapSurfaces";
 import {
   DayPlanner,
+  FirstRunGuide,
   QuickEditPanel,
   TaskFiltersForm,
   TaskList,
   TaskSelectionBar,
+  YesterdayMoveNotice,
   initialFilters,
   relativeDayName,
   type DayOffset,
@@ -163,6 +166,9 @@ import {
   type AnonymousSurface,
 } from "./publicEntryRoute";
 import { dateTimeFormat } from "./intlCache.js";
+import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
+import { moveToTodayStatus, yesterdayMoveCandidates } from "./replan";
+import { dayPlansLoaded, firstRunGuideVisible } from "./firstRun";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
 const IntroScreen = lazy(() =>
@@ -339,44 +345,6 @@ function apiFilters(filters: Filters): TaskFilters {
   };
 }
 
-function dateTimeDateInTimeZone(
-  value: string | null,
-  timezone: string,
-): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return null;
-  const parts = dateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((item) => item.type === type)?.value;
-  const year = part("year");
-  const month = part("month");
-  const day = part("day");
-  return year && month && day ? `${year}-${month}-${day}` : null;
-}
-
-function taskBelongsToDay(
-  task: Task,
-  date: string,
-  timezone: string,
-): boolean {
-  return task.scheduled_date === date
-    || (
-      task.end_day_offset === 1
-      && task.scheduled_date !== null
-      && addIsoDate(task.scheduled_date, 1) === date
-    )
-    || (
-      !task.scheduled_date
-      && dateTimeDateInTimeZone(task.due_at, timezone) === date
-  );
-}
-
 function taskMatchesFilters(
   task: Task,
   filters: Filters,
@@ -431,6 +399,9 @@ interface CachedActivityBundle {
 }
 
 const REPORT_CACHE_TTL_MS = 60_000;
+// A completion, a timer stop and an edit in a row are one change as far as
+// today's weekly summary is concerned.
+const WEEKLY_SUMMARY_REFRESH_MS = 1_000;
 const ALL_FOCUS_TASKS_REFRESH_KEY = "__all_focus_tasks__";
 const MOBILE_CHROME_EXIT_MS = 200;
 
@@ -541,6 +512,16 @@ export default function App() {
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  // One move-to-today batch at a time: the selection controls stay disabled
+  // until the whole batch settles, including the reads that follow a refused
+  // move, so a second press cannot send a stale base version and a deletion
+  // cannot race a read that would put the task back.
+  const [movingToToday, setMovingToToday] = useState(false);
+  const movingToTodayRef = useRef(false);
+  // "Close" on yesterday's notice lasts until reload. It is kept in memory
+  // per account and day, so nothing is written to browser storage.
+  const [dismissedYesterdayNotice, setDismissedYesterdayNotice] =
+    useState<string | null>(null);
   const [error, setError] = useState("");
   const [statusAnnouncement, setStatusAnnouncement] = useState({
     revision: 0,
@@ -2081,6 +2062,34 @@ export default function App() {
     return { ...dayPlans, [selectedDayDate]: tasks };
   }, [dayOffset, dayPlans, selectedDayDate, tasks]);
   const selectedDayTasks = plannerPlans[selectedDayDate] ?? EMPTY_TASKS;
+  // The move buttons count only what a move would send, so a selection of
+  // repeating or finished tasks offers no button at all.
+  const selectedMoveCount = useMemo(
+    () => selectedTasks.filter((task) =>
+      moveToTodayStatus(task, dayDates[0], user?.timezone ?? "UTC")
+        === "eligible"
+    ).length,
+    [dayDates, selectedTasks, user?.timezone],
+  );
+  const yesterdayCandidates = useMemo(
+    () => yesterdayMoveCandidates(
+      plannerPlans[dayDates[-1]] ?? EMPTY_TASKS,
+      plannerPlans[dayDates[0]] ?? EMPTY_TASKS,
+      dayDates[0],
+      user?.timezone ?? "UTC",
+    ),
+    [dayDates, plannerPlans, user?.timezone],
+  );
+  const yesterdayNoticeKey = `${user?.id ?? ""}:${dayDates[-1]}`;
+  const firstRunGuideShown = firstRunGuideVisible({
+    view: activeView,
+    dayOffset,
+    dates: [dayDates[-1], dayDates[0], dayDates[1]],
+    dayPlans,
+    knownTasks,
+    projectCount: projects.length,
+    hasTimer: timer !== null,
+  });
   const todayRoadmapPriorityProjectIds = useMemo(() => [
     ...new Set(selectedDayTasks.flatMap((task) =>
       task.roadmap_stage_id && task.project_id ? [task.project_id] : []
@@ -2134,6 +2143,128 @@ export default function App() {
   const visibleActivityReport = visibleReportBundle?.activity ?? null;
   const visibleFocusReport = visibleReportBundle?.focus ?? null;
   const reportLoading = reportLoadingKey === visibleReportKey;
+  // Today's weekly summary reads the activity view's bundle for this week, so
+  // opening that week afterwards sends nothing new. It waits for the planner
+  // days: an account that turns out to hold nothing shows the getting-started
+  // guide instead and asks for no report at all.
+  const weeklySummaryAnchor = canonicalReportAnchor("week", dayDates[0]);
+  const weeklySummaryKey = scopedReportKey("week", weeklySummaryAnchor);
+  const weeklySummaryWanted = workspaceShown
+    && activeView === "today"
+    && dayOffset === 0
+    && !firstRunGuideShown
+    && dayPlansLoaded(dayPlans, [dayDates[-1], dayDates[0], dayDates[1]]);
+  // A bundle in the cache is current for its week: a change to the week drops
+  // it, and a read that a change overtook is never stored. So the report
+  // generation and the week's revision taken with it here are what it was
+  // read for.
+  const cachedWeeklySummary = useMemo(() => {
+    const report = activityCache.current.get(weeklySummaryKey)?.focus;
+    return report
+      ? {
+        report,
+        generation: activityRequest.current,
+        revision: activityKeyRevision.current.get(weeklySummaryKey) ?? 0,
+      }
+      : null;
+  }, [reportRevision, weeklySummaryKey]);
+  // Every task change drops this week's cache entry, so the card would blink
+  // out on each completion. It keeps the value it last read for this week
+  // while the refresh below runs, and through a refresh that fails.
+  const [keptWeeklySummary, setKeptWeeklySummary] = useState<
+    { key: string; report: Report } | null
+  >(null);
+  // What the kept value was read for: its week, and that week's generation
+  // and revision then. A change to the week moves one of the two, so while
+  // both match, the kept value is the week as it stands and needs no read.
+  const keptWeeklySummaryRead = useRef<
+    { key: string; generation: number; revision: number } | null
+  >(null);
+  const weeklySummaryReport = cachedWeeklySummary?.report
+    ?? (keptWeeklySummary?.key === weeklySummaryKey
+      ? keptWeeklySummary.report
+      : null);
+  useEffect(() => {
+    // A new generation since this render means the whole cache was dropped,
+    // as on sign-out, so the bundle is no longer anyone's to keep.
+    if (
+      !cachedWeeklySummary
+      || cachedWeeklySummary.generation !== activityRequest.current
+    ) {
+      return;
+    }
+    const { report, generation, revision } = cachedWeeklySummary;
+    keptWeeklySummaryRead.current = {
+      key: weeklySummaryKey,
+      generation,
+      revision,
+    };
+    setKeptWeeklySummary((current) =>
+      current?.key === weeklySummaryKey && current.report === report
+        ? current
+        : { key: weeklySummaryKey, report }
+    );
+  }, [cachedWeeklySummary, weeklySummaryKey]);
+  useEffect(() => {
+    if (
+      !weeklySummaryWanted
+      || activityCache.current.has(weeklySummaryKey)
+    ) {
+      return;
+    }
+    const kept = keptWeeklySummaryRead.current;
+    if (kept?.key !== weeklySummaryKey) {
+      void fetchReportBundle("week", weeklySummaryAnchor).catch(() => {
+        // The summary is optional: a failed, aborted or malformed first read
+        // only keeps it hidden, and the activity view reports its own
+        // failures when opened.
+      });
+      return;
+    }
+    const generation = activityRequest.current;
+    const revision = activityKeyRevision.current.get(weeklySummaryKey) ?? 0;
+    // Coming back to today, or a change to another week, leaves this week as
+    // it was read.
+    if (kept.generation === generation && kept.revision === revision) return;
+    // The week has already been read once, so a change only needs the summary
+    // again: the activity report belongs to the activity view, which loads
+    // the week itself. A half bundle in the cache would starve it, hence the
+    // plain read into this card's own value. The timer, cleared when another
+    // change arrives, holds one read per burst of changes.
+    let cancelled = false;
+    const controller = new AbortController();
+    const refresh = window.setTimeout(() => {
+      api.weekly(weeklySummaryAnchor, {
+        signal: controller.signal,
+        expectedOwnerId: user?.id,
+      }).then((report) => {
+        // A sign-out since then must not bring the old account's week back.
+        if (cancelled || generation !== activityRequest.current) return;
+        // Recorded as of the request: a change while it ran still reads again.
+        keptWeeklySummaryRead.current = {
+          key: weeklySummaryKey,
+          generation,
+          revision,
+        };
+        setKeptWeeklySummary({ key: weeklySummaryKey, report });
+      }).catch(() => {
+        // Keep showing the last value instead of an error the card has no
+        // room for; the activity view reads the week again when opened.
+      });
+    }, WEEKLY_SUMMARY_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(refresh);
+      controller.abort();
+    };
+  }, [
+    fetchReportBundle,
+    reportRevision,
+    user?.id,
+    weeklySummaryAnchor,
+    weeklySummaryKey,
+    weeklySummaryWanted,
+  ]);
 
   useEffect(() => () => {
     taskLoadAbortController.current?.abort();
@@ -2754,6 +2885,38 @@ export default function App() {
   });
   detachAllDraftsRef.current = taskDraftSync.detachAllDrafts;
 
+  // The focus screen's "+10 min" saves through the same path as an edit, so
+  // the lists, reports and an open draft all see the longer plan.
+  const extendFocusBudget = async (
+    task: Task,
+    patch: TaskPatch,
+  ): Promise<boolean> => {
+    try {
+      const updated = await saveTaskPatch(task.id, patch, {
+        baseVersion: task.version,
+        signal: new AbortController().signal,
+      });
+      taskDraftSync.mergeServerTask(updated);
+      return true;
+    } catch (nextError) {
+      if (nextError instanceof ApiError && nextError.status === 409) {
+        // Another device saved the task first. Showing its current plan lets
+        // the next press extend what the server holds; the conflict message
+        // saveTaskPatch reported stays in the error area.
+        try {
+          const latest = await runForCurrentAccount((ownerId) =>
+            api.task(task.id, { expectedOwnerId: ownerId })
+          );
+          replaceTaskEverywhere(latest);
+          taskDraftSync.mergeServerTask(latest);
+        } catch {
+          // The conflict message already asks to check the latest state.
+        }
+      }
+      return false;
+    }
+  };
+
   const resetAccountState = useCallback((
     nextSession: "anonymous" | "checking",
   ) => {
@@ -2773,6 +2936,10 @@ export default function App() {
     taskLoadAbortController.current?.abort();
     dayPlanAbortController.current?.abort();
     invalidateReportsRef.current();
+    // The kept weekly summary lives outside the report cache and names the
+    // account's tasks; the next sign-in reads the week through the shared
+    // bundle again.
+    keptWeeklySummaryRead.current = null;
     timerCommandResolversRef.current.forEach((resolve) => resolve(false));
     timerCommandResolversRef.current.clear();
     timerCommandGenerationRef.current += 1;
@@ -2803,6 +2970,7 @@ export default function App() {
     seededDayPlansRef.current = null;
     setReportPeriod("month");
     setReportAnchor("");
+    setKeptWeeklySummary(null);
     setLocalToday("");
     didAutoSelectTask.current = false;
     setComposerOpen(false);
@@ -3358,6 +3526,167 @@ export default function App() {
 
   const deleteSelectedTasks = () => deleteTasks(selectedTasks);
   const deleteSingleTask = (task: Task) => deleteTasks([task]);
+
+  // Moving to today only rewrites the plan date, one PATCH per task through
+  // the usual mutation path, so a stale or refused task fails alone and keeps
+  // its own plan. Times, durations and deadlines are left to the server, which
+  // keeps them. Repeating occurrences, finished work and tasks today's list
+  // already shows are not sent (src/replan.ts).
+  const moveTasksToToday = async (
+    candidates: readonly Task[],
+    origin: "selection" | "notice",
+  ): Promise<void> => {
+    if (movingToTodayRef.current) return;
+    const operationGeneration = accountStateGeneration.current;
+    const timeZone = user?.timezone ?? "UTC";
+    const today = dayDates[0];
+    const statuses = candidates.map((task) => ({
+      task,
+      status: moveToTodayStatus(task, today, timeZone),
+    }));
+    const tasksToMove = statuses
+      .filter((entry) => entry.status === "eligible")
+      .map((entry) => entry.task);
+    const recurringCount = statuses.filter(
+      (entry) => entry.status === "recurring",
+    ).length;
+    if (tasksToMove.length === 0) return;
+
+    movingToTodayRef.current = true;
+    setMovingToToday(true);
+    setError("");
+    clearRetry();
+    let results: Array<{
+      task: Task;
+      latest: Task | null;
+      moved: boolean;
+      removed: boolean;
+    }>;
+    try {
+      results = await mapWithConcurrency(
+        tasksToMove,
+        BULK_TASK_MUTATION_CONCURRENCY,
+        async (task) => {
+          try {
+            const updated = await executeTaskMutation(
+              task.id,
+              (ownerId) => api.updateTask(
+                task.id,
+                { scheduled_date: today },
+                { baseVersion: task.version, expectedOwnerId: ownerId },
+              ),
+            );
+            return { task, latest: updated, moved: true, removed: false };
+          } catch {
+            // A refused move (another device saved first, or a roadmap stage
+            // that does not cover today) leaves the task where the server
+            // has it, so show that state instead of the one this page read.
+            try {
+              const latest = await runForCurrentAccount((ownerId) =>
+                api.task(task.id, { expectedOwnerId: ownerId })
+              );
+              return { task, latest, moved: false, removed: false };
+            } catch (readError) {
+              return {
+                task,
+                latest: null,
+                moved: false,
+                removed: readError instanceof ApiError
+                  && readError.status === 404,
+              };
+            }
+          }
+        },
+      );
+    } finally {
+      movingToTodayRef.current = false;
+      setMovingToToday(false);
+    }
+    if (operationGeneration !== accountStateGeneration.current) return;
+
+    results.forEach(({ task, latest, removed }) => {
+      if (removed) {
+        taskDraftSync.removeDraft(task.id);
+        removeTaskEverywhere(task.id);
+        return;
+      }
+      if (!latest) return;
+      replaceTaskEverywhere(latest);
+      taskDraftSync.mergeServerTask(latest);
+    });
+    const movedTasks = results
+      .filter((result) => result.moved)
+      .map((result) => result.task);
+    const movedIds = new Set(movedTasks.map((task) => task.id));
+    if (movedIds.size > 0) {
+      setTaskSelection((current) => {
+        const nextIds = new Set(
+          [...current.ids].filter((taskId) => !movedIds.has(taskId)),
+        );
+        const remaining = [...nextIds];
+        return {
+          ids: nextIds,
+          primaryId:
+            current.primaryId && nextIds.has(current.primaryId)
+              ? current.primaryId
+              : remaining[remaining.length - 1] ?? null,
+        };
+      });
+      if (movedTasks.some((task) => Boolean(task.roadmap_stage_id))) {
+        setRoadmapDataRevision((current) => current + 1);
+      }
+      invalidateReports(
+        ...movedTasks.map((task) =>
+          task.scheduled_date ?? dateTimeDateInTimeZone(task.due_at, timeZone)
+        ),
+        today,
+      );
+    }
+
+    const failedCount = results.length - movedIds.size;
+    const removedCount = results.filter((result) => result.removed).length;
+    const recoveryFailedCount = results.filter(
+      (result) => !result.moved && !result.removed && !result.latest,
+    ).length;
+    const message = [
+      movedIds.size > 0
+        ? t("{count}개를 오늘로 옮겼습니다.", { count: movedIds.size })
+        : "",
+      failedCount === 0
+        ? ""
+        // A task deleted elsewhere drops out of the selection, so the
+        // sentence that says the failures stay selected would be wrong.
+        : origin === "selection" && removedCount === 0
+          ? t("{count}개는 옮기지 못해 선택 상태로 남겼습니다.", {
+            count: failedCount,
+          })
+          : t("{count}개는 옮기지 못했습니다.", { count: failedCount }),
+      recoveryFailedCount > 0
+        ? t("{count}개의 최신 상태는 다시 불러오지 못했습니다.", {
+          count: recoveryFailedCount,
+        })
+        : "",
+      recurringCount > 0
+        ? t("반복 일정 {count}개는 옮기지 않았습니다.", {
+          count: recurringCount,
+        })
+        : "",
+    ].filter(Boolean).join(" ");
+    if (failedCount > 0) setError(message);
+    announceStatus(message);
+    // The pressed control may be gone now (the notice closes once nothing is
+    // left to move), so keep keyboard focus inside the workspace.
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      const nextTask = document.querySelector<HTMLElement>(
+        ".quiet-task-row .task-row-main",
+      );
+      (nextTask ?? document.getElementById("main-content"))?.focus();
+    });
+  };
+  const moveSelectedTasksToToday = () =>
+    moveTasksToToday(selectedTasks, "selection");
 
   async function executeTimerCommand(
     command: TimerCommand,
@@ -4222,6 +4551,7 @@ export default function App() {
           }}
           onStart={startTaskFromSavedState}
           onAction={timerAction}
+          onExtendBudget={extendFocusBudget}
           onExit={() => {
             setTimerEnded(false);
             clearTaskSelection();
@@ -4331,6 +4661,29 @@ export default function App() {
                   dayOffset={dayOffset}
                   dates={dayDates}
                   plans={plannerPlans}
+                  notice={
+                    dayOffset === 0
+                    && yesterdayCandidates.length > 0
+                    && dismissedYesterdayNotice !== yesterdayNoticeKey ? (
+                      <YesterdayMoveNotice
+                        count={yesterdayCandidates.length}
+                        busy={
+                          busy
+                          || timerPending
+                          || movingToToday
+                          || yesterdayCandidates.some((task) =>
+                            pendingTaskIds.has(task.id)
+                          )
+                        }
+                        onMove={() =>
+                          moveTasksToToday(yesterdayCandidates, "notice")
+                        }
+                        onDismiss={() =>
+                          setDismissedYesterdayNotice(yesterdayNoticeKey)
+                        }
+                      />
+                    ) : null
+                  }
                   hasRoadmapContent={Boolean(
                     todayRoadmapData.loading
                     || todayRoadmapData.warning
@@ -4353,17 +4706,26 @@ export default function App() {
                     />
                   )}
                   taskListProps={{
+                    emptyContent: firstRunGuideShown ? (
+                      <FirstRunGuide
+                        onAddTask={openTaskComposer}
+                        onOpenActivity={() => navigateTo("calendar")}
+                      />
+                    ) : undefined,
                     projects,
                     timezone: user.timezone,
                     compact: compactLayout,
                     currentTimer: timer,
                     selectedTaskIds,
                     busy: busy || timerPending,
+                    selectionBusy: movingToToday,
                     pendingTaskIds,
                     onSelect: toggleTaskSelection,
                     onEdit: openCompactTaskEditor,
                     onDelete: deleteSingleTask,
                     onDeleteSelected: deleteSelectedTasks,
+                    selectedMoveCount,
+                    onMoveSelectedToToday: moveSelectedTasksToToday,
                     onComplete: completeTask,
                     onStart: openOrStartFocusForTask,
                   }}
@@ -4373,6 +4735,23 @@ export default function App() {
                     clearTaskSelection();
                   }}
                 />
+                {/* Hidden until the week has loaded, after a failed read and
+                    for an empty week, which has nothing to sum up. */}
+                {weeklySummaryWanted
+                && weeklySummaryReport
+                && (
+                  weeklySummaryReport.total_seconds > 0
+                  || weeklySummaryReport.completed_tasks > 0
+                ) ? (
+                  <WeeklySummary
+                    report={weeklySummaryReport}
+                    onOpenActivity={() => {
+                      setReportPeriod("week");
+                      setReportAnchor(weeklySummaryAnchor);
+                      navigateTo("calendar");
+                    }}
+                  />
+                ) : null}
               </div>
               {!compactLayout || compactEditingTask ? (
                 <QuickEditPanel
@@ -4393,12 +4772,15 @@ export default function App() {
                       && selectedTasks.some((task) => task.id === timer.task_id)
                     )
                   }
+                  movingToToday={movingToToday}
                   onClose={clearTaskSelection}
                   onDeleteSelected={
                     compactLayout && compactEditingTask
                       ? () => deleteSingleTask(compactEditingTask)
                       : deleteSelectedTasks
                   }
+                  moveToTodayCount={selectedMoveCount}
+                  onMoveSelectedToToday={moveSelectedTasksToToday}
                   draftSync={taskDraftSync}
                   defaultScheduleDate={selectedDayDate}
                   scheduleDateMin={quickEditRoadmapStage?.start_date ?? undefined}
@@ -4442,7 +4824,10 @@ export default function App() {
                       && selectedTasks.some((task) => task.id === timer.task_id)
                     )
                   }
+                  movingToToday={movingToToday}
                   onClear={clearTaskSelection}
+                  moveCount={selectedMoveCount}
+                  onMoveToToday={moveSelectedTasksToToday}
                   onDelete={deleteSelectedTasks}
                 />
               ) : null}
@@ -4458,11 +4843,14 @@ export default function App() {
                   currentTimer={timer}
                   selectedTaskIds={selectedTaskIds}
                   busy={busy || timerPending}
+                  selectionBusy={movingToToday}
                   pendingTaskIds={pendingTaskIds}
                   onSelect={toggleTaskSelection}
                   onEdit={openCompactTaskEditor}
                   onDelete={deleteSingleTask}
                   onDeleteSelected={deleteSelectedTasks}
+                  selectedMoveCount={selectedMoveCount}
+                  onMoveSelectedToToday={moveSelectedTasksToToday}
                   onComplete={completeTask}
                   onStart={openOrStartFocusForTask}
                 />
@@ -4694,6 +5082,18 @@ export default function App() {
           onClose={() => {
             setComposerOpen(false);
             setRoadmapComposerContext(null);
+            // A closed dialog returns focus to the control that opened it.
+            // The first-run guide's "add task" button is gone once the task
+            // exists, so focus would fall back to the page; keep it in the
+            // workspace instead. The native close event calls this again
+            // after that return has been attempted.
+            if (document.activeElement === document.body) {
+              (
+                document.querySelector<HTMLElement>(
+                  ".quiet-task-row .task-row-main",
+                ) ?? document.getElementById("main-content")
+              )?.focus();
+            }
           }}
           onCreate={roadmapComposerContext ? createRoadmapTask : createTask}
           initialProjectId={roadmapComposerContext?.projectId ?? null}

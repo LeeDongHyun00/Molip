@@ -510,13 +510,13 @@ test("the row focus action and list small print are readable at rest", async () 
 });
 
 test("controls that show text are named by it, not by a separate label", async () => {
-  const [app, reports, roadmap, intro, examples] = await Promise.all([
+  const [app, reports, roadmap, intro, flow] = await Promise.all([
     readApplicationUi(),
     ...[
       "ReportSurfaces.tsx",
       "RoadmapSurfaces.tsx",
       "IntroSurface.tsx",
-      "IntroRoadmapExamples.tsx",
+      "IntroFlowSection.tsx",
     ].map((name) =>
       readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8")
     ),
@@ -546,12 +546,8 @@ test("controls that show text are named by it, not by a separate label", async (
   assert.doesNotMatch(roadmap, /\{project\} 로드맵 열기/);
   assert.doesNotMatch(intro, /className="intro-brand" href="\/" aria-label/);
   assert.match(intro, /aria-label=\{`\$\{index \+ 1\}\. \$\{label\}`\}/);
-  // A naming attribute on a plain span is ignored by assistive technology.
-  assert.doesNotMatch(examples, /<span aria-label="ChatGPT">/);
-  assert.match(
-    examples,
-    /className="intro-examples-kicker" role="img" aria-label="ChatGPT"/,
-  );
+  // The landing's start button and footer links are named by their text.
+  assert.doesNotMatch(flow, /<(?:button|a)\b[^>]*aria-label/);
 });
 
 test("task conflicts and atomic completion reconcile targeted server state", async () => {

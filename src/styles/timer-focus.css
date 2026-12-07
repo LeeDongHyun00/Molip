@@ -214,6 +214,26 @@ kbd {
   line-height: 21px;
 }
 
+/* Under the reason it resolves, outside the action row that compact layouts
+   hide, so it is reachable on a phone as well. */
+.focus-budget-extend {
+  min-width: 96px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 20px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 13px;
+  color: #f4f4f1;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.focus-budget-extend:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .focus-content h1 {
   max-width: 760px;
   margin-bottom: 10px;

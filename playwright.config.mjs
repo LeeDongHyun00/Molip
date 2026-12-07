@@ -6,7 +6,12 @@ import {
   TIME_ZONE,
 } from "./tests/e2e/support/backend.mjs";
 
-const PORT = 4319;
+// The preview server runs with --strictPort, so two suites on one machine (for
+// example in separate worktrees) collide unless one picks another port.
+const PORT = Number(process.env.BROWSER_TEST_PORT || 4319);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  throw new Error("BROWSER_TEST_PORT must be a TCP port number.");
+}
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 // Kept apart from dist/ so a browser run never replaces a deployable build.
 const BUILD_DIRECTORY = "dist-browser-tests";

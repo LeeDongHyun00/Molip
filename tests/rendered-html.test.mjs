@@ -30,7 +30,16 @@ test("Vite entry mounts the Korean Molip application", async () => {
   assert.match(html, /"@type": "WebSite"/);
   assert.match(html, /"name": "몰입 Molip"/);
   assert.match(html, /생각을 실제로 만드는 웹 앱/);
-  assert.match(html, /https:\/\/www\.molip\.app\/og-gpt-roadmap-preview\.png/);
+  // The share image shows only what the app does today.
+  assert.match(
+    html,
+    /<meta property="og:image" content="https:\/\/www\.molip\.app\/og-seo\.png" \/>/,
+  );
+  assert.match(
+    html,
+    /<meta name="twitter:image" content="https:\/\/www\.molip\.app\/og-seo\.png" \/>/,
+  );
+  assert.doesNotMatch(html, /og-gpt-roadmap-preview/);
   assert.match(html, /id="root"/);
   assert.match(entry, /createRoot/);
   assert.match(app, /<IntroScreen/);

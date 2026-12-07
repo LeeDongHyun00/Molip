@@ -5,10 +5,16 @@ import {
 } from "./domain.js";
 import { translate as t } from "./i18nRuntime.js";
 import {
+  normalizeClockTime,
   parseIsoDate,
   plannedMinutesBetween,
   plannedTaskMinutes,
 } from "./schedule.js";
+
+// Server limits for a task write: a clock range or a duration lasts 1 to 1439
+// minutes, and an estimate is at most a week.
+const MAX_RANGE_MINUTES = 1_439;
+const MAX_ESTIMATE_MINUTES = 10_080;
 
 /**
  * Convert a planned duration and server-derived elapsed time into the remaining
@@ -465,6 +471,62 @@ export function countdownBlockMessage(reason) {
   return t(
     "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.",
   );
+}
+
+/**
+ * The one-field edit that leaves `minutes` of focus after the time already
+ * tracked, so a used-up or empty plan can start again without the editor.
+ * Each plan shape is extended in the field the server derives its budget
+ * from: a clock window moves its end (the server infers the next-day offset
+ * from the clocks), a duration plan with a start grows its duration, and a
+ * plan without a clock grows its estimate, because the server drops a
+ * duration that has no start. A started minute counts as used.
+ *
+ * Returns null when the server would refuse the new value, or when the plan
+ * has only one of its two clocks and there is no window to grow.
+ *
+ * @param {{
+ *   schedule_input_mode?: string|null,
+ *   start_time?: string|null,
+ *   end_time?: string|null,
+ * }|null|undefined} task
+ * @param {number} elapsedSeconds
+ * @param {number} [minutes]
+ * @returns {{ end_time: string }
+ *   | { duration_minutes: number }
+ *   | { estimate_minutes: number }
+ *   | null}
+ */
+export function budgetExtensionPatch(task, elapsedSeconds, minutes = 10) {
+  const elapsed = Number(elapsedSeconds);
+  if (
+    !task
+    || !Number.isFinite(elapsed)
+    || !Number.isInteger(minutes)
+    || minutes <= 0
+  ) {
+    return null;
+  }
+  const next = Math.ceil(Math.max(0, elapsed) / 60) + minutes;
+  const start = normalizeClockTime(task.start_time);
+  const end = normalizeClockTime(task.end_time);
+  if ((task.start_time && !start) || (task.end_time && !end)) return null;
+
+  if (task.schedule_input_mode === "duration" && start) {
+    return next <= MAX_RANGE_MINUTES ? { duration_minutes: next } : null;
+  }
+  if (start && end) {
+    if (next > MAX_RANGE_MINUTES) return null;
+    const endMinutes =
+      (Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + next)
+      % (24 * 60);
+    const clock = [Math.floor(endMinutes / 60), endMinutes % 60]
+      .map((part) => String(part).padStart(2, "0"))
+      .join(":");
+    return { end_time: clock };
+  }
+  if (start || end) return null;
+  return next <= MAX_ESTIMATE_MINUTES ? { estimate_minutes: next } : null;
 }
 
 /**

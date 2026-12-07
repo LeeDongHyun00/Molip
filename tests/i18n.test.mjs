@@ -97,6 +97,47 @@ test("all locale catalogs have identical keys and placeholders", async () => {
   }
 });
 
+test("the /import catalog stays whole and separate from the shared one", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
+    const { planImportMessages } = await vite.ssrLoadModule(
+      "/src/locales/planImport.ts",
+    );
+    const expectedKeys = Object.keys(planImportMessages.en).sort();
+    assert.ok(expectedKeys.length > 200);
+
+    for (const locale of ["en", "ja", "zh-CN"]) {
+      assert.deepEqual(
+        Object.keys(planImportMessages[locale]).sort(),
+        expectedKeys,
+      );
+      for (const key of expectedKeys) {
+        assert.equal(typeof planImportMessages[locale][key], "string");
+        assert.notEqual(planImportMessages[locale][key].trim(), "");
+        assert.deepEqual(
+          placeholders(planImportMessages[locale][key]),
+          placeholders(key),
+          `${locale} placeholders differ for: ${key}`,
+        );
+      }
+      // Route copy must not also travel in the catalog every visitor downloads.
+      assert.deepEqual(
+        expectedKeys.filter((key) => key in messages[locale]),
+        [],
+        `${locale} keys are in both catalogs`,
+      );
+    }
+  } finally {
+    await vite.close();
+  }
+});
+
 test("introduction locale keys stay aligned and displayed copy has no terminal punctuation", async () => {
   const vite = await createServer({
     appType: "custom",
@@ -119,7 +160,7 @@ test("introduction locale keys stay aligned and displayed copy has no terminal p
 
     const introFiles = [
       path.join(projectRoot, "src/components/IntroSurface.tsx"),
-      path.join(projectRoot, "src/components/IntroRoadmapExamples.tsx"),
+      path.join(projectRoot, "src/components/IntroFlowSection.tsx"),
     ];
     const introKeys = new Set();
     for (const file of introFiles) {
@@ -224,17 +265,25 @@ test("every static Korean translation call is present in every catalog", async (
   try {
     const { messages } = await vite.ssrLoadModule("/src/locales/index.ts");
     const { legalMessages } = await vite.ssrLoadModule("/src/locales/legal.ts");
-    // LegalPage resolves its own catalog first, then the shared one.
+    const { planImportMessages } = await vite.ssrLoadModule(
+      "/src/locales/planImport.ts",
+    );
+    // LegalPage and the /import route resolve their own catalog first, then
+    // the shared one.
     const legalPageFile = path.join(projectRoot, "src", "LegalPage.tsx");
+    const importRoute = `${path.join(projectRoot, "src", "plan-import")}${path.sep}`;
     const files = await sourceFiles(path.join(projectRoot, "src"));
     const missing = [];
     for (const file of files) {
       const source = await readFile(file, "utf8");
       for (const key of translatedKoreanLiterals(source, file)) {
         for (const locale of ["en", "ja", "zh-CN"]) {
-          const inLegalCatalog = file === legalPageFile
-            && key in legalMessages[locale];
-          if (!(key in messages[locale]) && !inLegalCatalog) {
+          const inOwnCatalog = (
+            file === legalPageFile && key in legalMessages[locale]
+          ) || (
+            file.startsWith(importRoute) && key in planImportMessages[locale]
+          );
+          if (!(key in messages[locale]) && !inOwnCatalog) {
             missing.push(`${locale}: ${path.relative(projectRoot, file)}: ${key}`);
           }
         }
@@ -287,9 +336,18 @@ test("view tab titles keep the brand after the view name in every locale", async
 });
 
 test("translation catalogs stay out of the entry bundle", async () => {
-  const [provider, catalog] = await Promise.all([
+  const [provider, catalog, importPage, importer, importI18n] = await Promise.all([
     readFile(path.join(projectRoot, "src", "i18n.tsx"), "utf8"),
     readFile(path.join(projectRoot, "src", "locales", "index.ts"), "utf8"),
+    readFile(
+      path.join(projectRoot, "src", "plan-import", "ImportPage.tsx"),
+      "utf8",
+    ),
+    readFile(
+      path.join(projectRoot, "src", "plan-import", "PlanImporter.tsx"),
+      "utf8",
+    ),
+    readFile(path.join(projectRoot, "src", "plan-import", "i18n.ts"), "utf8"),
   ]);
   assert.doesNotMatch(
     provider,
@@ -302,6 +360,24 @@ test("translation catalogs stay out of the entry bundle", async () => {
     /from "\.\/legal"/,
     "legal copy ships only with the legal page chunk",
   );
+  assert.doesNotMatch(
+    catalog,
+    /from "\.\/planImport"/,
+    "/import copy ships only with the import route chunk",
+  );
+  assert.match(importPage, /registerImportMessages\(planImportMessages\)/);
+  // The Chrome extension imports PlanImporter directly, so only the route
+  // module may load the catalog; the extension must never bundle it.
+  for (const [name, source] of [
+    ["PlanImporter.tsx", importer],
+    ["plan-import/i18n.ts", importI18n],
+  ]) {
+    assert.doesNotMatch(
+      source,
+      /(?:\bfrom|\bimport)\s*\(?\s*["'][^"']*locales\/planImport(?:\.[jt]s)?["']/,
+      `${name} must leave registering the /import copy to ImportPage.tsx`,
+    );
+  }
 });
 
 test("intro and legal styles ship with their lazy screens, not the shell", async () => {
