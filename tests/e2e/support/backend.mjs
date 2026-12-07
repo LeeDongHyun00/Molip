@@ -218,9 +218,20 @@ export const EMPTY_ACCOUNT = { projects: [], tasks: [] };
 export const ZERO_WEEK = { total_seconds: 0, completed_tasks: 0, tasks: [] };
 
 /**
+ * A `planGeneration` override: the server AI on /import is available, with
+ * today's quota unused and its consent not yet given.
+ */
+export const PLAN_GENERATION = {
+  quota: { limit: 5, used: 0, remaining: 5, usage_date: TODAY },
+  consent: { version: "2026-11-01", accepted: false },
+};
+
+/**
  * The mutable state behind one test's backend. `requests` and `writes` are
  * what specs assert on; `unhandled` lists requests no route answered.
  * `overrides.weeklyReport` replaces fields of the weekly report's body.
+ * `overrides.planGeneration` turns the server AI of /import on with that
+ * status; it is off otherwise.
  */
 export function createWorld(overrides = {}) {
   const createdAt = new Date(NOW).toISOString();
@@ -232,6 +243,7 @@ export function createWorld(overrides = {}) {
     ).map((entry) => ({ ...entry })),
     tasks: (overrides.tasks ?? Object.values(TASKS)).map((entry) => ({ ...entry })),
     weeklyReport: { ...overrides.weeklyReport },
+    planGeneration: overrides.planGeneration ?? null,
     // POST /tasks numbers new tasks above the fixtures' ids.
     nextTaskSequence: 100,
     failures: [],
@@ -580,9 +592,12 @@ function apiResponse(world, method, apiPath, url, input) {
         mcp_roadmap_import: true,
         browser_roadmap_import: true,
         bootstrap: true,
-        plan_generation: false,
+        plan_generation: world.planGeneration !== null,
       },
     }];
+  }
+  if (apiPath === "/plans/generation" && method === "GET" && world.planGeneration) {
+    return [200, world.planGeneration];
   }
   if (apiPath === "/auth/me" && method === "GET") {
     return [200, { user: world.profile }];

@@ -360,6 +360,10 @@ export function AccountSettings({
           {supportedLocales.map((option, optionIndex) => {
             const selected = locale === option.value;
             const pending = submittedLocale === option.value;
+            // Each option describes itself in its own language, except Korean
+            // on a translated screen: a Korean sentence there reads as a
+            // missing translation, so that row uses the screen's language.
+            const descriptionLocale = option.value === "ko" ? locale : option.value;
             return (
               <button
                 key={option.value}
@@ -398,8 +402,8 @@ export function AccountSettings({
               >
                 <span className="settings-row-copy">
                   <strong lang={option.value}>{option.label}</strong>
-                  <small lang={option.value}>
-                    {NATIVE_LANGUAGE_DESCRIPTIONS[option.value]}
+                  <small lang={descriptionLocale}>
+                    {NATIVE_LANGUAGE_DESCRIPTIONS[descriptionLocale]}
                   </small>
                 </span>
                 <span
