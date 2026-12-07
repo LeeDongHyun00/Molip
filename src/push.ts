@@ -463,13 +463,14 @@ export async function syncPushOnStart(
 }
 
 /**
- * Sign-out, which matters most on a shared device. The browser's
- * subscription goes first because that needs no network: this account's
- * reminders stop arriving here even offline. Then the server row, for at most
- * SIGN_OUT_DELETE_TIMEOUT_MS, then the worker. The whole of it gives up after
- * SIGN_OUT_TIMEOUT_MS, so sign-out goes on even when a browser call never
- * answers; the signed-out app clears whatever is left when it starts. Never
- * throws.
+ * Sign-out, which matters most on a shared device. The server delete, for at
+ * most SIGN_OUT_DELETE_TIMEOUT_MS, starts together with the browser clean-up
+ * (the subscription, then the worker). The delete goes out at once, while
+ * logout() still holds the session it needs, and the clean-up never waits for
+ * the network, so this account's reminders stop arriving here even offline.
+ * The whole of it gives up after SIGN_OUT_TIMEOUT_MS, so sign-out goes on even
+ * when a browser call never answers; the signed-out app clears whatever is
+ * left when it starts. Never throws.
  */
 export function pushOnSignOut(
   ownerId: string,
@@ -485,32 +486,38 @@ async function clearDeviceForSignOut(
   ownerId: string,
   dependencies: PushDependencies,
 ): Promise<void> {
-  const browser = dependencies.browser ?? currentPushBrowser();
   const server = dependencies.server ?? api;
   const remembered = deviceSubscription?.ownerId === ownerId
     ? deviceSubscription
     : null;
   deviceSubscription = null;
-  try {
+  // Not after the browser calls: when they are slow, the overall limit ends
+  // sign-out before the delete is sent, and the server keeps sending this
+  // account's reminders, titles included, to a shared device.
+  const serverDelete = async () => {
+    if (!remembered) return;
+    await server.deletePushSubscription(remembered.id, {
+      expectedOwnerId: ownerId,
+      timeoutMs: SIGN_OUT_DELETE_TIMEOUT_MS,
+    });
+  };
+  const localClear = async () => {
+    const browser = dependencies.browser ?? currentPushBrowser();
     const registrations = await reminderRegistrations(browser);
     for (const registration of registrations) {
       const subscription = await subscriptionOf(registration);
       await subscription?.unsubscribe().catch(() => false);
-    }
-    if (remembered) {
-      await server.deletePushSubscription(remembered.id, {
-        expectedOwnerId: ownerId,
-        timeoutMs: SIGN_OUT_DELETE_TIMEOUT_MS,
-      }).catch(() => undefined);
     }
     await Promise.all(
       registrations.map((registration) =>
         registration.unregister().catch(() => false)
       ),
     );
-  } catch {
-    // Sign-out goes on. The signed-out app clears what is left on start.
-  }
+  };
+  // Neither failure stops sign-out. The signed-out app clears what is left on
+  // this device when it starts; a row the delete missed goes when the push
+  // service answers "gone" for the unsubscribed endpoint.
+  await Promise.allSettled([serverDelete(), localClear()]);
 }
 
 /**

@@ -292,13 +292,13 @@ test.describe("with reminders on for a device the server already holds", () => {
 
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect.poll(() => workerScopes(page)).toEqual([]);
+    // The delete starts together with the local clean-up, so neither waits
+    // for the other and the worker can be gone before the row is.
+    await expect.poll(() => world.push.subscriptions).toEqual([]);
     const log = await pushLog(page);
-    const deleted = `fetch DELETE /push/subscriptions/${stored.id}`;
-    // Local first: the device stops receiving even if the request fails.
+    expect(log).toContain(`fetch DELETE /push/subscriptions/${stored.id}`);
     expect(log).toContain("unsubscribe");
-    expect(log.indexOf("unsubscribe")).toBeLessThan(log.indexOf(deleted));
     expect(log).not.toContain("requestPermission");
-    expect(world.push.subscriptions).toEqual([]);
     expect(writes(world, SUBSCRIPTIONS_PUT)).toHaveLength(1);
   });
 
@@ -328,8 +328,8 @@ test.describe("with reminders on for a device the server already holds", () => {
 
     await page.getByRole("button", { name: "로그아웃" }).click();
     await expect.poll(() => workerScopes(page)).toEqual([]);
+    await expect.poll(() => world.push.subscriptions).toEqual([]);
     expect(await pushLog(page))
       .toContain(`fetch DELETE /push/subscriptions/${stored.id}`);
-    expect(world.push.subscriptions).toEqual([]);
   });
 });

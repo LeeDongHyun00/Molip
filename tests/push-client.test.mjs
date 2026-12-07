@@ -547,7 +547,7 @@ test("start-up with the feature off removes a leftover worker without the server
   assert.deepEqual(server.calls, []);
 });
 
-test("sign-out unsubscribes before the 3 s server delete, then unregisters", async () => {
+test("sign-out starts the 3 s server delete with unsubscribing, then unregisters", async () => {
   const owner = nextOwner();
   const device = fakeBrowser();
   const server = fakeServer(device.log);
@@ -555,9 +555,10 @@ test("sign-out unsubscribes before the 3 s server delete, then unregisters", asy
   device.log.length = 0;
 
   await push.pushOnSignOut(owner, { browser: device.browser, server });
+  // The delete is not queued behind the browser calls.
   assert.deepEqual(device.log, [
-    "unsubscribe",
     `DELETE ${SUBSCRIPTION_ID}`,
+    "unsubscribe",
     "unregister",
   ]);
   assert.deepEqual(server.calls.at(-1).options, {
@@ -601,7 +602,8 @@ test("sign-out gives up after 5 s when browser push calls never answer", async (
   }
   assert.equal(push.SIGN_OUT_TIMEOUT_MS, 5_000);
 
-  // A server delete that never answers is cut off the same way.
+  // A server delete that never answers is cut off the same way, and the
+  // browser clean-up does not wait for it.
   const owner = nextOwner();
   const device = fakeBrowser();
   const server = fakeServer(device.log);
@@ -609,9 +611,58 @@ test("sign-out gives up after 5 s when browser push calls never answer", async (
   server.deletePushSubscription = never;
   const pending = push.pushOnSignOut(owner, { browser: device.browser, server });
   await flushMicrotasks();
+  assert.equal(device.subscription(), null);
+  assert.equal(device.registrations.length, 0);
   t.mock.timers.tick(push.SIGN_OUT_TIMEOUT_MS);
   await pending;
-  assert.equal(device.subscription(), null);
+});
+
+test("sign-out sends the server delete at once, even when browser push calls never answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const never = () => new Promise(() => {});
+  const stalls = {
+    getRegistrations(device) {
+      device.browser.serviceWorker.getRegistrations = never;
+    },
+    unsubscribe(device) {
+      device.subscription().unsubscribe = never;
+    },
+  };
+
+  for (const [stalled, stall] of Object.entries(stalls)) {
+    const owner = nextOwner();
+    const device = fakeBrowser();
+    const server = fakeServer(device.log);
+    await push.enablePush(owner, VAPID_KEY, { browser: device.browser, server });
+    device.log.length = 0;
+    stall(device);
+
+    let settled = false;
+    const pending = push.pushOnSignOut(owner, { browser: device.browser, server })
+      .then(() => {
+        settled = true;
+      });
+    // Before any timer runs, so before logout() can clear the session the
+    // delete needs: behind the stalled call it would never have gone out.
+    await flushMicrotasks();
+    assert.deepEqual(device.log, [`DELETE ${SUBSCRIPTION_ID}`], stalled);
+    assert.deepEqual(server.calls.at(-1).options, {
+      expectedOwnerId: owner,
+      timeoutMs: push.SIGN_OUT_DELETE_TIMEOUT_MS,
+    });
+    // Sign-out still ends at the overall limit, with one delete sent.
+    t.mock.timers.tick(push.SIGN_OUT_TIMEOUT_MS - 1);
+    await flushMicrotasks();
+    assert.equal(settled, false, stalled);
+    t.mock.timers.tick(1);
+    await pending;
+    assert.equal(settled, true, stalled);
+    assert.deepEqual(
+      server.calls.filter((call) => call.method === "DELETE").length,
+      1,
+      stalled,
+    );
+  }
 });
 
 test("sign-out finishes locally when the server fails or the id is unknown", async () => {
@@ -624,8 +675,8 @@ test("sign-out finishes locally when the server fails or the id is unknown", asy
   failing.log.length = 0;
   await push.pushOnSignOut(owner, { browser: failing.browser, server });
   assert.deepEqual(failing.log, [
-    "unsubscribe",
     `DELETE ${SUBSCRIPTION_ID}`,
+    "unsubscribe",
     "unregister",
   ]);
 
