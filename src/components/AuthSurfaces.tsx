@@ -15,6 +15,14 @@ import {
   type SupportedLocale,
   useI18n,
 } from "../i18n";
+import {
+  currentLegalRevisionNotice,
+  type LegalRevisionNotice,
+} from "../legalRevisionNotice";
+import {
+  LegalRevisionBanner,
+  LegalRevisionSummary,
+} from "./LegalRevisionNotice";
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -24,6 +32,7 @@ function errorMessage(error: unknown): string {
 interface AuthScreenProps {
   initialError: string;
   authStorageUpgradeNotice?: boolean;
+  legalRevisionNotice?: LegalRevisionNotice;
   onBack(): void;
   onGoogleCredential(token: string, nonce: string): Promise<void>;
   onGoogle(): Promise<void>;
@@ -52,6 +61,7 @@ function AuthLegalLink({
 export function AuthScreen({
   initialError,
   authStorageUpgradeNotice = false,
+  legalRevisionNotice,
   onBack,
   onGoogleCredential,
   onGoogle,
@@ -173,6 +183,7 @@ export function AuthScreen({
             )}
           </p>
         ) : null}
+        <LegalRevisionBanner notice={legalRevisionNotice} />
         <label className="auth-consent auth-google-consent">
           <input
             type="checkbox"
@@ -241,11 +252,24 @@ export function AuthScreen({
   );
 }
 
+const CONSENT_DELETE_PANEL_ID = "consent-delete-confirmation";
+const CONSENT_DELETE_TITLE_ID = "consent-delete-title";
+const CONSENT_DELETE_DESCRIPTION_ID = "consent-delete-description";
+const CONSENT_DELETE_EMAIL_ID = "consent-delete-email";
+
 export function ConsentScreen({
+  email,
+  legalRevisionNotice = currentLegalRevisionNotice(),
   onAccept,
+  onDeleteAccount,
   onLogout,
 }: {
+  // The workspace gate always passes both; the GPT OAuth consent page does
+  // not offer deletion yet, so the path is omitted there.
+  email?: string;
+  legalRevisionNotice?: LegalRevisionNotice;
   onAccept(): Promise<void>;
+  onDeleteAccount?(): Promise<void>;
   onLogout(): Promise<void>;
 }) {
   const { locale, setLocale, t } = useI18n();
@@ -254,12 +278,23 @@ export function ConsentScreen({
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [deletionStep, setDeletionStep] =
+    useState<AccountDeletionStep>("closed");
+  const [deletionFlow] = useState(() =>
+    createAccountDeletionFlow(setDeletionStep)
+  );
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deletionError, setDeletionError] = useState("");
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const deletionOpen = deletionStep !== "closed";
+  const deleting = deletionStep === "deleting";
+  const locked = busy || deleting;
   const complete =
     ageConfirmed && termsAccepted && privacyAcknowledged;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!complete || busy) return;
+    if (!complete || busy || deletionFlow.step() === "deleting") return;
     setBusy(true);
     setError("");
     try {
@@ -267,6 +302,33 @@ export function ConsentScreen({
     } catch (nextError) {
       setError(errorMessage(nextError));
       setBusy(false);
+    }
+  }
+
+  function closeDeletion() {
+    if (!deletionFlow.cancel()) return;
+    setDeleteConfirmation("");
+    setDeletionError("");
+    deleteTriggerRef.current?.focus({ preventScroll: true });
+  }
+
+  function toggleDeletion() {
+    if (busy) return;
+    if (!deletionFlow.open()) {
+      closeDeletion();
+      return;
+    }
+    setDeleteConfirmation("");
+    setDeletionError("");
+  }
+
+  async function confirmDeletion() {
+    if (busy || !email || !onDeleteAccount) return;
+    setDeletionError("");
+    try {
+      await deletionFlow.confirm(deleteConfirmation, email, onDeleteAccount);
+    } catch (nextError) {
+      setDeletionError(errorMessage(nextError));
     }
   }
 
@@ -308,13 +370,14 @@ export function ConsentScreen({
         </div>
         <h1 id="consent-title">{t("서비스 이용 확인")}</h1>
         <p>{t("현재 정책을 확인해야 할 일과 집중 기능을 계속 사용할 수 있습니다.")}</p>
+        <LegalRevisionSummary notice={legalRevisionNotice} />
         {error ? <p role="alert" className="error">{t(error)}</p> : null}
         <form onSubmit={submit} aria-busy={busy}>
           <label className="auth-consent">
             <input
               type="checkbox"
               checked={ageConfirmed}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) => setAgeConfirmed(event.currentTarget.checked)}
             />
             <span>{t("만 14세 이상입니다.")}</span>
@@ -323,7 +386,7 @@ export function ConsentScreen({
             <input
               type="checkbox"
               checked={termsAccepted}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) => setTermsAccepted(event.currentTarget.checked)}
             />
             <span>
@@ -335,7 +398,7 @@ export function ConsentScreen({
             <input
               type="checkbox"
               checked={privacyAcknowledged}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) =>
                 setPrivacyAcknowledged(event.currentTarget.checked)
               }
@@ -351,20 +414,167 @@ export function ConsentScreen({
           <button
             className="primary-button auth-submit"
             type="submit"
-            disabled={!complete || busy}
+            disabled={!complete || locked}
           >
             {busy ? t("처리 중…") : t("동의하고 계속")}
           </button>
           <button
             className="secondary-button"
             type="button"
-            disabled={busy}
+            disabled={locked}
             onClick={() => void onLogout()}
           >
             {t("로그아웃")}
           </button>
         </form>
+        {/*
+          Users who reject a revision must be able to leave without accepting
+          it first; the API serves DELETE /auth/me before the consent check.
+        */}
+        {email && onDeleteAccount ? (
+        <div className="consent-account-deletion">
+          <button
+            ref={deleteTriggerRef}
+            className="consent-delete-trigger"
+            type="button"
+            aria-expanded={deletionOpen}
+            aria-controls={deletionOpen ? CONSENT_DELETE_PANEL_ID : undefined}
+            disabled={locked}
+            onClick={toggleDeletion}
+          >
+            {t("동의하지 않고 계정 삭제")}
+          </button>
+          {deletionOpen ? (
+            <section
+              id={CONSENT_DELETE_PANEL_ID}
+              className="consent-delete-confirmation"
+              aria-labelledby={CONSENT_DELETE_TITLE_ID}
+              aria-describedby={CONSENT_DELETE_DESCRIPTION_ID}
+              aria-busy={deleting}
+            >
+              <h2 id={CONSENT_DELETE_TITLE_ID}>{t("계정을 삭제할까요?")}</h2>
+              <p id={CONSENT_DELETE_DESCRIPTION_ID}>
+                {t(
+                  "보안을 위해 계정 삭제는 로그인 후 10분 안에만 가능합니다. 이전에 로그인했다면 취소한 다음 로그아웃하고 다시 로그인해 주세요.",
+                )}{" "}
+                {t(
+                  "운영 데이터베이스의 계정 데이터는 즉시 삭제되어 되돌릴 수 없습니다. 암호화된 백업 사본에는 최대 7일 동안 남아 있다가 자동으로 삭제됩니다.",
+                )}
+              </p>
+              <label htmlFor={CONSENT_DELETE_EMAIL_ID}>
+                {t("확인을 위해 로그인 이메일을 입력하세요.")}
+                <input
+                  id={CONSENT_DELETE_EMAIL_ID}
+                  type="email"
+                  autoComplete="off"
+                  value={deleteConfirmation}
+                  disabled={locked}
+                  placeholder={email}
+                  onChange={(event) =>
+                    setDeleteConfirmation(event.currentTarget.value)
+                  }
+                />
+              </label>
+              {deletionError ? (
+                <p role="alert" className="error">{t(deletionError)}</p>
+              ) : null}
+              <div className="consent-delete-actions">
+                <button
+                  className="secondary-button"
+                  type="button"
+                  autoFocus
+                  disabled={locked}
+                  onClick={closeDeletion}
+                >
+                  {t("취소")}
+                </button>
+                <button
+                  className="consent-delete-confirm"
+                  type="button"
+                  disabled={
+                    locked
+                    || !accountDeletionEmailMatches(deleteConfirmation, email)
+                  }
+                  onClick={() => void confirmDeletion()}
+                >
+                  {deleting ? t("삭제 중…") : t("계정 영구 삭제")}
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </div>
+        ) : null}
       </section>
     </main>
   );
+}
+
+export type AccountDeletionStep = "closed" | "confirming" | "deleting";
+
+export interface AccountDeletionFlow {
+  step(): AccountDeletionStep;
+  open(): boolean;
+  cancel(): boolean;
+  confirm(
+    typedEmail: string,
+    accountEmail: string,
+    deleteAccount: () => Promise<void>,
+  ): Promise<boolean>;
+}
+
+/** Same comparison as the settings deletion dialog. */
+export function accountDeletionEmailMatches(
+  typedEmail: string,
+  accountEmail: string,
+): boolean {
+  const expected = accountEmail.trim().toLowerCase();
+  return expected !== "" && typedEmail.trim().toLowerCase() === expected;
+}
+
+/**
+ * The consent gate's "decline and delete" path. Opening it only asks for
+ * confirmation; the deletion handler runs from that step, after the sign-in
+ * email is typed back, and only once however often confirm is pressed. The
+ * step lives here rather than in React state so a second press before the
+ * next render cannot start another deletion. A failure returns to the
+ * confirmation step so the user can retry or cancel.
+ */
+export function createAccountDeletionFlow(
+  onStepChange: (step: AccountDeletionStep) => void,
+): AccountDeletionFlow {
+  let current: AccountDeletionStep = "closed";
+  const move = (next: AccountDeletionStep) => {
+    current = next;
+    onStepChange(next);
+  };
+
+  return {
+    step: () => current,
+    open() {
+      if (current !== "closed") return false;
+      move("confirming");
+      return true;
+    },
+    cancel() {
+      if (current !== "confirming") return false;
+      move("closed");
+      return true;
+    },
+    async confirm(typedEmail, accountEmail, deleteAccount) {
+      if (
+        current !== "confirming"
+        || !accountDeletionEmailMatches(typedEmail, accountEmail)
+      ) {
+        return false;
+      }
+      move("deleting");
+      try {
+        await deleteAccount();
+      } catch (error) {
+        move("confirming");
+        throw error;
+      }
+      return true;
+    },
+  };
 }
