@@ -90,7 +90,13 @@ test("the roadmap shell exposes three views and contextual stage creation", asyn
     assert.match(markup, />보드</);
     assert.match(markup, />길</);
     assert.match(markup, />테이블</);
-    assert.match(markup, />단계 추가</);
+    // Creation lives in one outlined "추가" menu button; the menu itself is
+    // only rendered while open, and the old black toolbar button is gone.
+    assert.match(markup, /class="roadmap-add-menu-button"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"/);
+    assert.match(markup, />추가</);
+    assert.doesNotMatch(markup, /role="menu"/);
+    assert.doesNotMatch(markup, /roadmap-add-stage-button/);
+    assert.doesNotMatch(markup, /roadmap-import-link/);
     assert.doesNotMatch(markup, /role="dialog"/);
   } finally {
     await vite.close();

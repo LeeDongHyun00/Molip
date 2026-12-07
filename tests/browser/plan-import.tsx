@@ -78,6 +78,7 @@ function Fixture() {
   const [lastGoal, setLastGoal] = useState("");
   const [calls, setCalls] = useState(0);
   const [failOnce, setFailOnce] = useState(false);
+  const [serverOff, setServerOff] = useState(false);
   const [generations, setGenerations] = useState(0);
   const [status, setStatus] = useState<PlanGenerationStatus>({
     quota: { limit: 5, used: 0, remaining: 5, usage_date: "2026-10-26" },
@@ -108,11 +109,12 @@ function Fixture() {
     <aside style={{ padding: 16, background: "#fff1ce", fontFamily: "sans-serif" }}>
       <strong>저장 시뮬레이션 · 실제 Molip 데이터에 영향을 주지 않습니다.</strong>
       <p>저장 요청 {calls}회 · 생성된 로드맵 {writes.size}개 · 서버 AI 생성 {generations}회</p>
-      <p>사전 확인 예시: 원본 계획에 “기타를 배우고 싶어”를 적고 서버 AI로 계획 만들기를 누르세요 답변 전에는 생성 횟수가 늘지 않습니다</p>
+      <p>사전 확인 예시: “이루고 싶은 것”에 “기타를 배우고 싶어”를 적고, 기간과 시간을 고르지 않은 채 계획 만들기를 누르세요 답변 전에는 생성 횟수가 늘지 않습니다 “아직 모름”을 고른 조건은 다시 묻지 않습니다</p>
       <pre data-testid="server-goal" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{lastGoal}</pre>
       <label><input type="checkbox" checked={failOnce} onChange={e => setFailOnce(e.target.checked)} />다음 저장의 응답 유실을 재현하기</label>
+      <label style={{ marginLeft: 16 }}><input type="checkbox" checked={serverOff} onChange={e => setServerOff(e.target.checked)} />서버 AI가 없는 화면 보기 (기능 플래그 꺼짐)</label>
     </aside>
-    <PlanImporter account="검증용 계정 (이 화면 안에서만 저장)" serverAi={serverAi} onSave={async (plan, key) => {
+    <PlanImporter key={serverOff ? "off" : "on"} account="검증용 계정 (이 화면 안에서만 저장)" serverAi={serverOff ? undefined : serverAi} initialMode={location.hash === "#paste" ? "import" : "goal"} onSave={async (plan, key) => {
       validatePlan(plan); setCalls(n => n + 1);
       const before = writes.get(key);
       if (before && JSON.stringify(before) !== JSON.stringify(plan)) throw Error("동일 요청의 내용이 변경되었습니다.");
