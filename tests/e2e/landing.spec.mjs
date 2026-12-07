@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import AxeBuilder from "@axe-core/playwright";
 
 import { expect, openView, test } from "./support/fixtures.mjs";
@@ -75,6 +77,18 @@ function pageWording(page) {
   });
 }
 
+/** The Content-Security-Policy that vercel.json sends with every page. */
+async function deployedPolicy() {
+  const vercel = JSON.parse(
+    await readFile(new URL("../../vercel.json", import.meta.url), "utf8"),
+  );
+  const policy = vercel.headers
+    .flatMap((rule) => rule.headers)
+    .find((header) => header.key === "Content-Security-Policy")?.value;
+  if (!policy) throw new Error("vercel.json sends no Content-Security-Policy.");
+  return policy;
+}
+
 async function expectServiceLinks(navigation) {
   const links = navigation.getByRole("link");
   await expect(links).toHaveCount(SERVICE_LINKS.length);
@@ -147,6 +161,72 @@ test.describe("signed-out landing", () => {
       await expect(page.locator('meta[name="twitter:image"]'))
         .toHaveAttribute("content", SHARE_IMAGE);
     }
+  });
+
+  test("the manifest and its icons load under the deployed CSP", async ({ page, baseURL }) => {
+    // vite preview sends no headers, so the document gets the deployed policy.
+    const policy = await deployedPolicy();
+    await page.route(`${new URL(baseURL).origin}/`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": policy },
+      });
+    });
+    const violations = [];
+    page.on("console", (message) => {
+      if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
+        violations.push(message.text());
+      }
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+    const manifestUrl = new URL(
+      await page.locator('link[rel="manifest"]').getAttribute("href"),
+      page.url(),
+    );
+    const manifestResponse = await page.request.get(manifestUrl.href);
+    expect(manifestResponse.status()).toBe(200);
+    expect(manifestResponse.headers()["content-type"]).toMatch(/json/);
+    const manifest = await manifestResponse.json();
+
+    // Chrome reads the manifest as an install would, under the page's CSP.
+    const devtools = await page.context().newCDPSession(page);
+    const installInfo = await devtools.send("Page.getAppManifest");
+    expect(installInfo.url).toBe(manifestUrl.href);
+    expect(installInfo.errors).toEqual([]);
+    expect(JSON.parse(installInfo.data)).toEqual(manifest);
+
+    const touchIcon = await page.locator('link[rel="apple-touch-icon"]')
+      .getAttribute("href");
+    const icons = [
+      ...manifest.icons.map((icon) => [new URL(icon.src, manifestUrl).href, icon.sizes]),
+      [new URL(touchIcon, page.url()).href, "180x180"],
+    ];
+    expect(icons).toHaveLength(4);
+    for (const [url] of icons) {
+      const response = await page.request.get(url);
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"]).toBe("image/png");
+    }
+    // Drawing them in the page also goes through the policy's img-src.
+    const drawn = await page.evaluate((urls) => Promise.all(urls.map((url) =>
+      new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(`${image.naturalWidth}x${image.naturalHeight}`);
+        image.onerror = () => resolve("failed");
+        image.src = url;
+      })
+    )), icons.map(([url]) => url));
+    expect(drawn).toEqual(icons.map(([, sizes]) => sizes));
+
+    const workers = await page.evaluate(async () =>
+      (await navigator.serviceWorker.getRegistrations())
+        .map((registration) => registration.scope)
+    );
+    expect(workers).toEqual([]);
+    expect(violations).toEqual([]);
   });
 });
 
