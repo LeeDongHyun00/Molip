@@ -1,4 +1,4 @@
-export const currentLegalVersion = "2026-12-14";
+export const currentLegalVersion = "2026-08-02";
 
 export type LegalPageKind = "privacy" | "terms" | "support";
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
 // Runs the plan generation migrations and the real identity/consent helpers in
@@ -19,17 +19,6 @@ function extract(sql, name) {
   const end = sql.indexOf("\n$$;", start);
   assert.ok(start >= 0 && end > start, name);
   return sql.slice(start, end + 4);
-}
-// A legal revision redefines the consent helpers in a new migration, so read
-// the newest definition instead of naming the file.
-async function latestDefinition(name) {
-  const marker = `create or replace function public.${name}(`;
-  const files = (await readdir("supabase/migrations")).filter((file) => file.endsWith(".sql")).sort().reverse();
-  for (const file of files) {
-    const sql = await readFile(`supabase/migrations/${file}`, "utf8");
-    if (sql.includes(marker)) return extract(sql.slice(sql.lastIndexOf(marker)), name);
-  }
-  throw new Error(`no migration defines ${name}`);
 }
 async function as(user, extra = {}) {
   await db.query("select set_config('request.jwt.claims', $1, false)", [
@@ -67,12 +56,12 @@ test.before(async () => {
     );
     create table account_consents(user_id uuid,terms_version text,privacy_version text);
     insert into profiles values ('${alice}','UTC'),('${bob}','Not/AZone'),('${seoul}','Asia/Seoul');
+    insert into account_consents values ('${alice}','2026-08-02','2026-08-02'),('${bob}','2026-08-02','2026-08-02'),('${seoul}','2026-08-02','2026-08-02');
   `);
   const gpt = await readFile("supabase/migrations/20260802010000_gpt_roadmap_import.sql", "utf8");
   const initial = await readFile("supabase/migrations/20260726082843_20260726000000_molip_initial.sql", "utf8");
   for (const name of ["_molip_require_user", "_molip_require_google_web_user"]) await db.exec(extract(gpt, name));
-  for (const name of ["_molip_current_legal_version", "api_require_current_consent"]) await db.exec(await latestDefinition(name));
-  await db.exec(`insert into account_consents select id, public._molip_current_legal_version(), public._molip_current_legal_version() from profiles`);
+  await db.exec(extract(gpt.slice(gpt.lastIndexOf("create or replace function public.api_require_current_consent(")), "api_require_current_consent"));
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));

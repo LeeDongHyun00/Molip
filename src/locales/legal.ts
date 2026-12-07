@@ -27,12 +27,12 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "Business address",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "This free service is operated by an individual without a separate business location, so no public address is provided. All inquiries and rights requests are accepted at the email above.",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간, Sentry 오류 이벤트는 현재 플랜 기준 30일":
-      "Supabase Free plan API and database logs are currently available for up to 1 day. On Vercel Hobby, runtime logs currently available to the operator are limited to 1 hour. Sentry error events are kept for the current plan's 30-day period.",
-    "데이터베이스 전체를 매일 암호화해 백업하며, 각 백업 사본은 생성일로부터 7일 뒤 자동 삭제. 삭제된 데이터도 삭제 전에 만든 백업 사본에는 그 사본의 생성일로부터 최대 7일 남을 수 있음":
-      "The full database is backed up and encrypted daily, and each backup copy is deleted automatically 7 days after it is created. Deleted data may remain in a backup copy made before the deletion for up to 7 days from that copy's creation.",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때, 오류가 발생할 때(Sentry), 매일 백업할 때(GitHub) 암호화된 네트워크를 통해 발생합니다.":
-      "The providers below process information to deliver the service. Transfers occur over encrypted networks when you sign in or use the service, when an error occurs (Sentry), and during the daily backup (GitHub).",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase Free plan API and database logs are currently available for up to 1 day. On Vercel Hobby, runtime logs currently available to the operator are limited to 1 hour.",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "The operator creates no separate backups, and the current Supabase Free plan includes neither automatic backups nor point-in-time recovery (PITR).",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "The providers below process information to deliver the service. Transfers occur continuously over encrypted networks when you sign in or use the service.",
     "이전 국가·지역": "Transfer country or region",
     "보유 기준": "Retention basis",
     "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
@@ -51,27 +51,16 @@ export const legalMessages: MessageSegment = {
       "United States and locations where OpenAI and its subprocessors operate",
     "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
       "Molip authorization codes are used for a one-time exchange. Access and refresh tokens on OpenAI's side are handled until disconnect, expiry, or revocation; user inputs and Action requests and responses follow ChatGPT settings and OpenAI retention rules, subject to periods required by law.",
-    "오류 모니터링: 이메일·식별자를 제거한 오류 종류와 메시지, 코드 위치, 요청 ID, 쿼리 문자열을 뺀 화면 경로, 브라우저·기기 정보, 전송 과정에서 확인되는 IP 주소. 오류가 발생한 경우에만 전송":
-      "Error monitoring: error type and message with emails and identifiers removed, code location, request ID, page path without the query string, browser and device information, and the IP address seen in transit. Sent only when an error occurs.",
-    "미국(Sentry US 리전)": "United States (Sentry US region)",
-    "현재 플랜 기준 30일 보관한 뒤 Sentry의 보유 기준에 따라 삭제":
-      "Kept for the current plan's 30-day period, then deleted under Sentry's retention rules",
-    "데이터베이스 백업의 생성·복원 시험·보관: 계정, 서비스 데이터와 기술 정보를 담은 데이터베이스 전체 사본. 백업 작업이 실행되는 동안에만 평문으로 처리하고 암호화해 보관":
-      "Creating, restore-testing, and storing database backups: a full copy of the database with account, service, and technical information. It is processed in plaintext only while the backup job runs and is stored encrypted.",
-    "미국 및 GitHub와 하위처리자가 운영하는 지역":
-      "United States and locations where GitHub and its subprocessors operate",
-    "백업 생성일로부터 7일 뒤 자동 삭제":
-      "Deleted automatically 7 days after the backup is created",
-    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. Sentry와 GitHub 처리는 오류 대응과 데이터 복구 등 안정적인 운영에 필요합니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
-      "Processing by Vercel, Supabase, and Google is required to provide the Molip web service, and declining Google authentication prevents registration or sign-in. Processing by Sentry and GitHub is needed for reliable operation, including error response and data recovery. OpenAI processing occurs only when a user chooses to connect and run the Molip Roadmap GPT and OAuth Action in ChatGPT; it is not required to use the web app. Users can delete their Molip account and saved content and disconnect Molip in Google Account settings. Disconnecting GPT in Molip Settings revokes Molip-side Action grants and tokens; disconnecting Molip in ChatGPT's connection management also stops subsequent OpenAI-side Action calls and token use.",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 데이터베이스 백업은 암호화한 상태로만 보관하고 복호화 키는 운영자만 오프라인으로 보관하며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "Data is deleted in a manner designed to make recovery difficult when its retention period ends. Production data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. Database backups are stored only in encrypted form, and only the operator holds the decryption key, offline. Any legally retained or security-investigation records are separated from ordinary service data.",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Processing by Vercel, Supabase, and Google is required to provide the Molip web service, and declining Google authentication prevents registration or sign-in. OpenAI processing occurs only when a user chooses to connect and run the Molip Roadmap GPT and OAuth Action in ChatGPT; it is not required to use the web app. Users can delete their Molip account and saved content and disconnect Molip in Google Account settings. Disconnecting GPT in Molip Settings revokes Molip-side Action grants and tokens; disconnecting Molip in ChatGPT's connection management also stops subsequent OpenAI-side Action calls and token use.",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "Data is deleted in a manner designed to make recovery difficult when its retention period ends. Production data is protected through per-user access controls, authentication-token and input validation, encryption in transit, and least privilege. The operator creates no separate database backups, and any legally retained or security-investigation records are separated from ordinary service data.",
     "서비스 운영자는": "The service operator is",
     "이며 공식 서비스 주소는": ", and the official service URL is",
     "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
       "Before using the service, you must confirm that you are at least 14 years old, agree to the applicable Terms of Service, and acknowledge the Privacy Policy. The document versions and acceptance time are recorded on your account.",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 삭제 전에 만든 암호화 백업 사본에는 그 사본의 생성일로부터 최대 7일 동안 남아 있다가 자동 삭제됩니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "You may delete your account at any time in Settings, and a recent sign-in may be required for security. Account and service data are deleted immediately from the production database. Encrypted backup copies made before the deletion keep that data for up to 7 days from each copy's creation and are then deleted automatically. When a project or task is deleted individually, its content and linked focus records are deleted immediately; only minimal content-free deletion identifiers are retained for up to 30 days after deletion. Information required by law or for a security investigation may be retained separately.",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "You may delete your account at any time in Settings, and a recent sign-in may be required for security. Account and service data are deleted immediately from the production database. The operator creates no separate backups, and the current Supabase Free plan includes neither automatic backups nor PITR. When a project or task is deleted individually, its content and linked focus records are deleted immediately; only minimal content-free deletion identifiers are retained for up to 30 days after deletion. Information required by law or for a security investigation may be retained separately.",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molip processes only the information needed for tasks and focus features. We do not collect user information for advertising, analytics, AI training, or payments.",
     "1. 개인정보처리자": "1. Data controller",
@@ -106,8 +95,6 @@ export const legalMessages: MessageSegment = {
       "Maintaining sign-in, preventing duplicate processing, security, and incident response",
     "할 일과 메모는 자유 입력란입니다. 건강·금융·신분증 번호 등 불필요한 민감정보는 입력하지 마세요.":
       "Tasks and notes are free-text fields. Do not enter unnecessary sensitive information such as health, financial, or government ID details.",
-    "운영자는 이미 저장된 정보로 가입 수, 활성 이용자 수, 집중 세션 수처럼 개인을 식별할 수 없는 집계 수치만 산출해 서비스 운영에 참고하며, 이를 위해 정보를 추가로 수집하거나 개인별 이용 행태를 분석하지 않습니다.":
-      "The operator uses information already stored only to compute aggregate figures that cannot identify a person, such as sign-ups, active users, and focus sessions, to guide service operations. No information is collected additionally for this, and individual usage behavior is not analyzed.",
     "3. 처리 근거와 수집 방법": "3. Legal basis and collection",
     "계정·할 일·집중 정보는 이용자가 가입하거나 기능을 사용할 때 직접 입력 또는 생성됩니다.":
       "Account, task, and focus information is entered or generated when you register or use the features.",
@@ -137,7 +124,7 @@ export const legalMessages: MessageSegment = {
       "Used for recovery for 30 days after the last user edit; deleted when saved or discarded, or the next time the app runs after expiry",
     "인프라 접속·오류·보안 기록":
       "Infrastructure access, error, and security logs",
-    "데이터베이스 백업 사본": "Database backup copies",
+    "삭제된 데이터의 백업 사본": "Backup copies of deleted data",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "If retention is required by law or for a dispute or security investigation, only the necessary information is isolated, kept for the required period, and then deleted. We do not bulk-delete tasks from active accounts without the user’s direction.",
     "5. 처리위탁과 국외 이전": "5. Processors and international transfers",
@@ -326,12 +313,12 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "事業所住所",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "本無料サービスは、別個の事業所を置かず個人が運営しているため、公開住所を設けていません。お問い合わせおよび権利行使の請求は、上記メールアドレスで受け付けます。",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간, Sentry 오류 이벤트는 현재 플랜 기준 30일":
-      "Supabase FreeプランのAPI・データベースログは現在最長1日、Vercel Hobbyプランで運営者が閲覧できるランタイムログは現在最長1時間、Sentryのエラーイベントは現在のプランの基準で30日間です。",
-    "데이터베이스 전체를 매일 암호화해 백업하며, 각 백업 사본은 생성일로부터 7일 뒤 자동 삭제. 삭제된 데이터도 삭제 전에 만든 백업 사본에는 그 사본의 생성일로부터 최대 7일 남을 수 있음":
-      "データベース全体を毎日暗号化してバックアップし、各バックアップコピーは作成日から7日後に自動削除されます。削除されたデータも、削除前に作成されたバックアップコピーには、そのコピーの作成日から最長7日間残る場合があります。",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때, 오류가 발생할 때(Sentry), 매일 백업할 때(GitHub) 암호화된 네트워크를 통해 발생합니다.":
-      "サービス提供のため、以下の事業者が情報を処理します。移転は、利用者がログインまたはサービスを利用する際、エラーが発生した際（Sentry）、毎日のバックアップの際（GitHub）に、暗号化されたネットワークを通じて行われます。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase FreeプランのAPI・データベースログは現在最長1日、Vercel Hobbyプランで運営者が閲覧できるランタイムログは現在最長1時間です。",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "運営者は別途バックアップを作成せず、現在のSupabase Freeプランには自動バックアップおよびポイントインタイムリカバリ（PITR）が含まれません。",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "サービス提供のため、以下の事業者が情報を処理します。移転は、利用者がログインまたはサービスを利用する際に、暗号化されたネットワークを通じて継続的に行われます。",
     "이전 국가·지역": "移転先の国・地域",
     "보유 기준": "保存基準",
     "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
@@ -350,27 +337,16 @@ export const legalMessages: MessageSegment = {
       "米国およびOpenAIとその復処理者が運営する地域",
     "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
       "Molip認証コードは1回限りの交換に使用されます。OpenAI側のアクセス・リフレッシュトークンは接続解除、期限切れ、または失効まで、利用者入力とActionのリクエスト・レスポンスはChatGPTの設定とOpenAIの保存基準に従って処理され、法的義務に必要な期間は例外となります。",
-    "오류 모니터링: 이메일·식별자를 제거한 오류 종류와 메시지, 코드 위치, 요청 ID, 쿼리 문자열을 뺀 화면 경로, 브라우저·기기 정보, 전송 과정에서 확인되는 IP 주소. 오류가 발생한 경우에만 전송":
-      "エラー監視：メールアドレス・識別子を除去したエラーの種類とメッセージ、コードの位置、リクエストID、クエリ文字列を除いた画面パス、ブラウザ・端末情報、送信時に確認されるIPアドレス。エラーが発生した場合にのみ送信",
-    "미국(Sentry US 리전)": "米国（Sentry USリージョン）",
-    "현재 플랜 기준 30일 보관한 뒤 Sentry의 보유 기준에 따라 삭제":
-      "現在のプランの基準で30日間保存した後、Sentryの保存基準に従って削除",
-    "데이터베이스 백업의 생성·복원 시험·보관: 계정, 서비스 데이터와 기술 정보를 담은 데이터베이스 전체 사본. 백업 작업이 실행되는 동안에만 평문으로 처리하고 암호화해 보관":
-      "データベースバックアップの作成・復元テスト・保管：アカウント、サービスデータ、技術情報を含むデータベース全体のコピー。バックアップ処理の実行中のみ平文で処理し、暗号化して保管",
-    "미국 및 GitHub와 하위처리자가 운영하는 지역":
-      "米国およびGitHubとその復処理者が運営する地域",
-    "백업 생성일로부터 7일 뒤 자동 삭제":
-      "バックアップ作成日から7日後に自動削除",
-    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. Sentry와 GitHub 처리는 오류 대응과 데이터 복구 등 안정적인 운영에 필요합니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
-      "Vercel、Supabase、Googleによる処理はMolip Webサービスの提供に必須であり、Google認証を拒否すると登録またはログインできません。SentryとGitHubによる処理は、エラー対応やデータ復旧など安定した運営に必要です。OpenAIによる処理は、利用者がChatGPTのMolip Roadmap GPTとOAuth Actionを選択して接続・実行した場合にのみ行われ、Webアプリの利用には必須ではありません。利用者はMolipアカウントと保存内容を削除し、Googleアカウント設定でMolipとの接続を解除できます。Molipの設定でGPT連携を解除するとMolip側のAction承認とトークンが失効し、ChatGPTの接続管理でも解除するとOpenAI側の以後のAction呼び出しとトークン利用を停止できます。",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 데이터베이스 백업은 암호화한 상태로만 보관하고 복호화 키는 운영자만 오프라인으로 보관하며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "保存期間が終了したデータは、復元が困難な方法で削除します。運用データは、利用者ごとのアクセス制御、認証トークンと入力の検証、通信の暗号化、最小権限によって保護します。データベースのバックアップは暗号化した状態でのみ保管し、復号鍵は運営者のみがオフラインで保管します。法的保存またはセキュリティ調査資料は通常のサービスデータから分離します。",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Vercel、Supabase、Googleによる処理はMolip Webサービスの提供に必須であり、Google認証を拒否すると登録またはログインできません。OpenAIによる処理は、利用者がChatGPTのMolip Roadmap GPTとOAuth Actionを選択して接続・実行した場合にのみ行われ、Webアプリの利用には必須ではありません。利用者はMolipアカウントと保存内容を削除し、Googleアカウント設定でMolipとの接続を解除できます。Molipの設定でGPT連携を解除するとMolip側のAction承認とトークンが失効し、ChatGPTの接続管理でも解除するとOpenAI側の以後のAction呼び出しとトークン利用を停止できます。",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "保存期間が終了したデータは、復元が困難な方法で削除します。運用データは、利用者ごとのアクセス制御、認証トークンと入力の検証、通信の暗号化、最小権限によって保護します。運営者は別途データベースのバックアップを作成せず、法的保存またはセキュリティ調査資料は通常のサービスデータから分離します。",
     "서비스 운영자는": "サービス運営者は",
     "이며 공식 서비스 주소는": "で、公式サービスURLは",
     "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
       "サービス利用前に、14歳以上であることを確認し、適用される利用規約に同意し、プライバシーポリシーを確認する必要があります。同意した文書のバージョンと時刻はアカウントに記録されます。",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 삭제 전에 만든 암호화 백업 사본에는 그 사본의 생성일로부터 최대 7일 동안 남아 있다가 자동 삭제됩니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "利用者は設定からいつでもアカウントを削除でき、セキュリティのため直近の再ログインが必要となる場合があります。アカウントとサービスデータは運用データベースから直ちに削除されます。削除前に作成された暗号化バックアップコピーには、そのコピーの作成日から最長7日間残り、その後自動削除されます。個別に削除したプロジェクト・タスクの内容と関連する集中記録は直ちに削除し、内容を含まない最小限の削除処理識別子のみを削除日から最長30日間保存します。法令上の保存またはセキュリティ調査に必要な情報のみ、分離して保存する場合があります。",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "利用者は設定からいつでもアカウントを削除でき、セキュリティのため直近の再ログインが必要となる場合があります。アカウントとサービスデータは運用データベースから直ちに削除されます。運営者は別途バックアップを作成せず、現在のSupabase Freeプランには自動バックアップおよびPITRがありません。個別に削除したプロジェクト・タスクの内容と関連する集中記録は直ちに削除し、内容を含まない最小限の削除処理識別子のみを削除日から最長30日間保存します。法令上の保存またはセキュリティ調査に必要な情報のみ、分離して保存する場合があります。",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molipは、タスクと集中機能に必要な情報のみを取り扱います。広告、分析、AI学習、決済のために利用者情報を収集しません。",
     "1. 개인정보처리자": "1. 個人情報取扱事業者",
@@ -403,8 +379,6 @@ export const legalMessages: MessageSegment = {
       "ログイン維持、重複処理防止、セキュリティ、障害対応",
     "할 일과 메모는 자유 입력란입니다. 건강·금융·신분증 번호 등 불필요한 민감정보는 입력하지 마세요.":
       "タスクとメモは自由入力欄です。健康・金融・身分証番号など不要な機微情報は入力しないでください。",
-    "운영자는 이미 저장된 정보로 가입 수, 활성 이용자 수, 집중 세션 수처럼 개인을 식별할 수 없는 집계 수치만 산출해 서비스 운영에 참고하며, 이를 위해 정보를 추가로 수집하거나 개인별 이용 행태를 분석하지 않습니다.":
-      "運営者は、保存済みの情報から登録数、アクティブ利用者数、集中セッション数など個人を識別できない集計値のみを算出してサービス運営の参考にし、そのために情報を追加で収集したり、個人ごとの利用行動を分析したりしません。",
     "3. 처리 근거와 수집 방법": "3. 処理根拠と収集方法",
     "계정·할 일·집중 정보는 이용자가 가입하거나 기능을 사용할 때 직접 입력 또는 생성됩니다.":
       "アカウント・タスク・集中情報は、利用者が登録または機能を使用するときに入力または生成されます。",
@@ -434,7 +408,7 @@ export const legalMessages: MessageSegment = {
       "利用者による最後の編集から30日間のみ復元に使用し、保存・破棄時、または期限後に次回アプリを実行したときに削除",
     "인프라 접속·오류·보안 기록":
       "インフラのアクセス・エラー・セキュリティ記録",
-    "데이터베이스 백업 사본": "データベースのバックアップコピー",
+    "삭제된 데이터의 백업 사본": "削除データのバックアップコピー",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "法令上の保存義務、紛争またはセキュリティ調査のため保存が必要な場合は、必要な情報のみを分離し、必要期間の経過後に削除します。利用中のアカウントのタスクを、利用者の意思なく一括削除しません。",
     "5. 처리위탁과 국외 이전": "5. 委託先と国外移転",
@@ -622,12 +596,12 @@ export const legalMessages: MessageSegment = {
     "사업장 주소": "经营地址",
     "현재 별도 사업장 없이 개인이 운영하는 무료 서비스로 공개 주소를 두지 않습니다. 모든 문의와 권리 요청은 위 이메일로 접수합니다.":
       "本免费服务由个人运营，目前没有单独的经营场所，因此不公开地址。所有咨询与权利请求均通过上述邮箱受理。",
-    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간, Sentry 오류 이벤트는 현재 플랜 기준 30일":
-      "Supabase Free套餐的API与数据库日志目前最长可查1天；在Vercel Hobby套餐中，运营者目前可查的运行时日志最长为1小时；Sentry错误事件按当前套餐保存30天。",
-    "데이터베이스 전체를 매일 암호화해 백업하며, 각 백업 사본은 생성일로부터 7일 뒤 자동 삭제. 삭제된 데이터도 삭제 전에 만든 백업 사본에는 그 사본의 생성일로부터 최대 7일 남을 수 있음":
-      "每天对整个数据库进行加密备份，每份备份副本在创建7天后自动删除。已删除的数据可能仍保留在删除前创建的备份副本中，最长至该副本创建之日起7天。",
-    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때, 오류가 발생할 때(Sentry), 매일 백업할 때(GitHub) 암호화된 네트워크를 통해 발생합니다.":
-      "为提供服务，以下服务商将处理信息。用户登录或使用服务时、发生错误时（Sentry）以及每日备份时（GitHub），相关传输会通过加密网络进行。",
+    "Supabase Free 플랜의 API·데이터베이스 로그는 현재 최대 1일, Vercel Hobby 플랜에서 운영자가 조회할 수 있는 런타임 로그는 현재 최대 1시간":
+      "Supabase Free套餐的API与数据库日志目前最长可查1天；在Vercel Hobby套餐中，运营者目前可查的运行时日志最长为1小时。",
+    "운영자가 별도 백업을 만들지 않으며, 현재 Supabase Free 플랜은 자동 백업과 PITR을 제공하지 않음":
+      "运营者不另行创建备份；当前Supabase Free套餐不包含自动备份或时间点恢复（PITR）。",
+    "서비스 제공을 위해 아래 사업자가 정보를 처리합니다. 이전은 이용자가 로그인하거나 서비스를 이용할 때 암호화된 네트워크를 통해 계속 발생합니다.":
+      "为提供服务，以下服务商将处理信息。用户登录或使用服务时，相关传输会通过加密网络持续发生。",
     "이전 국가·지역": "传输国家或地区",
     "보유 기준": "保存依据",
     "일본(도쿄 데이터베이스 리전) 및 Supabase와 하위처리자가 운영하는 지역":
@@ -646,27 +620,16 @@ export const legalMessages: MessageSegment = {
       "美国以及OpenAI及其子处理者运营所在地区",
     "Molip 인증 코드는 일회성 교환에 사용. OpenAI 측 접근·갱신 토큰은 연결 해제·만료·철회 시까지, 사용자 입력과 Action 요청·응답은 ChatGPT 설정과 OpenAI 보유 기준에 따라 처리되며 법적 의무 이행 기간은 예외":
       "Molip授权代码仅用于一次性交换。OpenAI侧的访问令牌和刷新令牌处理至连接解除、到期或撤销；用户输入及Action请求与响应依ChatGPT设置和OpenAI保存标准处理，但履行法律义务所需期间除外。",
-    "오류 모니터링: 이메일·식별자를 제거한 오류 종류와 메시지, 코드 위치, 요청 ID, 쿼리 문자열을 뺀 화면 경로, 브라우저·기기 정보, 전송 과정에서 확인되는 IP 주소. 오류가 발생한 경우에만 전송":
-      "错误监控：已移除电子邮件和标识符的错误类型与消息、代码位置、请求ID、不含查询字符串的页面路径、浏览器与设备信息，以及传输过程中可见的IP地址。仅在发生错误时发送",
-    "미국(Sentry US 리전)": "美国（Sentry美国区域）",
-    "현재 플랜 기준 30일 보관한 뒤 Sentry의 보유 기준에 따라 삭제":
-      "按当前套餐保存30天，之后依照Sentry的保存标准删除",
-    "데이터베이스 백업의 생성·복원 시험·보관: 계정, 서비스 데이터와 기술 정보를 담은 데이터베이스 전체 사본. 백업 작업이 실행되는 동안에만 평문으로 처리하고 암호화해 보관":
-      "数据库备份的创建、恢复测试与保管：包含账户、服务数据和技术信息的整个数据库副本。仅在备份作业运行期间以明文处理，并以加密形式保管",
-    "미국 및 GitHub와 하위처리자가 운영하는 지역":
-      "美国以及GitHub及其子处理者运营所在地区",
-    "백업 생성일로부터 7일 뒤 자동 삭제":
-      "自备份创建之日起7天后自动删除",
-    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. Sentry와 GitHub 처리는 오류 대응과 데이터 복구 등 안정적인 운영에 필요합니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
-      "Vercel、Supabase与Google的处理是提供Molip Web服务所必需的；若拒绝Google认证，将无法注册或登录。Sentry与GitHub的处理是应对错误和恢复数据等稳定运营所必需的。OpenAI处理仅在用户选择连接并运行ChatGPT中的Molip Roadmap GPT及OAuth Action时发生，并非使用Web应用的必需条件。用户可以删除Molip账户和已保存内容，并在Google账户设置中解除Molip连接。在Molip设置中解除GPT连接会撤销Molip侧的Action授权与令牌；同时在ChatGPT的连接管理中解除连接，可停止OpenAI侧后续Action调用与令牌使用。",
-    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 데이터베이스 백업은 암호화한 상태로만 보관하고 복호화 키는 운영자만 오프라인으로 보관하며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
-      "保存期限结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌和输入验证、传输加密及最小权限原则保护。数据库备份仅以加密形式保管，解密密钥仅由运营者离线保管；依法留存或用于安全调查的资料将与一般服务数据分离。",
+    "Vercel·Supabase와 Google 처리는 Molip 웹 서비스 제공에 필수이며, Google 인증을 거부하면 가입하거나 로그인할 수 없습니다. OpenAI 처리는 이용자가 ChatGPT의 Molip Roadmap GPT와 OAuth Action을 선택해 연결·실행할 때만 발생하며 웹앱 이용에는 필수가 아닙니다. 이용자는 Molip 계정과 저장 내용을 삭제하고 Google 계정 설정에서 Molip 연결을 해제할 수 있습니다. Molip 설정에서 GPT 연결을 해제하면 Molip 측 Action 승인과 토큰이 철회되며, ChatGPT의 연결 관리에서도 Molip 연결을 해제하면 OpenAI 측 이후 Action 호출과 토큰 사용을 중단할 수 있습니다.":
+      "Vercel、Supabase与Google的处理是提供Molip Web服务所必需的；若拒绝Google认证，将无法注册或登录。OpenAI处理仅在用户选择连接并运行ChatGPT中的Molip Roadmap GPT及OAuth Action时发生，并非使用Web应用的必需条件。用户可以删除Molip账户和已保存内容，并在Google账户设置中解除Molip连接。在Molip设置中解除GPT连接会撤销Molip侧的Action授权与令牌；同时在ChatGPT的连接管理中解除连接，可停止OpenAI侧后续Action调用与令牌使用。",
+    "보유 기간이 끝난 데이터는 복구하기 어려운 방식으로 삭제합니다. 운영 데이터는 사용자별 접근통제, 인증 토큰 검증, 입력 검증, 전송 암호화와 최소 권한으로 보호합니다. 운영자는 별도 데이터베이스 백업을 만들지 않으며, 법적 보존 또는 보안 조사 자료는 일반 서비스 데이터와 분리합니다.":
+      "保存期限结束后，数据将以难以恢复的方式删除。生产数据通过用户级访问控制、认证令牌和输入验证、传输加密及最小权限原则保护。运营者不另行创建数据库备份，依法留存或用于安全调查的资料将与一般服务数据分离。",
     "서비스 운영자는": "服务运营者为",
     "이며 공식 서비스 주소는": "，官方网站为",
     "서비스 이용 전 만 14세 이상임을 확인하고, 적용되는 이용약관에 동의하며 개인정보 처리방침을 확인해야 합니다. 동의한 문서 버전과 시각은 계정에 기록됩니다.":
       "使用服务前，用户须确认已满14周岁，同意适用的服务条款，并确认已阅读隐私政策。所同意文件的版本与时间将记录在账户中。",
-    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 삭제 전에 만든 암호화 백업 사본에는 그 사본의 생성일로부터 최대 7일 동안 남아 있다가 자동 삭제됩니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
-      "用户可随时在设置中删除账户；为保障安全，可能需要近期重新登录。账户与服务数据将立即从生产数据库中删除。删除前创建的加密备份副本会自该副本创建之日起保留最长7天，随后自动删除。单独删除的项目、待办内容及其关联专注记录将立即删除，仅将不含内容的最小删除处理标识符自删除日起保留最长30天。依法保存或安全调查所需的信息可被单独保存。",
+    "이용자는 설정에서 언제든 계정을 삭제할 수 있으며, 보안을 위해 최근 로그인이 필요할 수 있습니다. 계정 삭제 시 운영 데이터베이스의 계정과 서비스 데이터는 즉시 삭제됩니다. 운영자는 별도 백업을 만들지 않고 현재 Supabase Free 플랜에는 자동 백업과 PITR이 없습니다. 개별적으로 삭제한 프로젝트·할 일의 내용과 연결된 집중 기록은 즉시 삭제하며, 내용이 없는 최소 삭제 처리 식별자만 삭제일로부터 최대 30일 보관합니다. 법률상 보존 또는 보안 조사가 필요한 정보만 분리 보관할 수 있습니다.":
+      "用户可随时在设置中删除账户；为保障安全，可能需要近期重新登录。账户与服务数据将立即从生产数据库中删除。运营者不另行创建备份，当前Supabase Free套餐也不包含自动备份或PITR。单独删除的项目、待办内容及其关联专注记录将立即删除，仅将不含内容的最小删除处理标识符自删除日起保留最长30天。依法保存或安全调查所需的信息可被单独保存。",
     "몰입은 할 일과 집중 기능에 필요한 정보만 처리합니다. 광고, 분석, AI 학습 또는 결제를 위해 이용자 정보를 수집하지 않습니다.":
       "Molip仅处理待办与专注功能所需的信息。我们不会为广告、分析、AI训练或支付而收集用户信息。",
     "1. 개인정보처리자": "1. 个人信息处理者",
@@ -699,8 +662,6 @@ export const legalMessages: MessageSegment = {
       "保持登录、防止重复处理、保障安全并处理故障",
     "할 일과 메모는 자유 입력란입니다. 건강·금융·신분증 번호 등 불필요한 민감정보는 입력하지 마세요.":
       "待办与备注为自由输入栏。请勿填写健康、金融、身份证件号码等不必要的敏感信息。",
-    "운영자는 이미 저장된 정보로 가입 수, 활성 이용자 수, 집중 세션 수처럼 개인을 식별할 수 없는 집계 수치만 산출해 서비스 운영에 참고하며, 이를 위해 정보를 추가로 수집하거나 개인별 이용 행태를 분석하지 않습니다.":
-      "运营者仅利用已保存的信息计算注册数、活跃用户数、专注会话数等无法识别个人的汇总数值，作为服务运营的参考，不会为此额外收集信息，也不会分析个人的使用行为。",
     "3. 처리 근거와 수집 방법": "3. 处理依据与收集方式",
     "계정·할 일·집중 정보는 이용자가 가입하거나 기능을 사용할 때 직접 입력 또는 생성됩니다.":
       "账户、待办与专注信息由用户在注册或使用功能时输入或生成。",
@@ -729,7 +690,7 @@ export const legalMessages: MessageSegment = {
     "마지막 사용자 변경 후 30일 동안만 복구에 사용하며, 저장·직접 폐기 시 또는 만료 후 앱을 다음에 실행할 때 삭제":
       "仅在用户最后一次编辑后的30天内用于恢复；保存、主动丢弃时，或过期后下次运行应用时删除",
     "인프라 접속·오류·보안 기록": "基础设施访问、错误与安全记录",
-    "데이터베이스 백업 사본": "数据库备份副本",
+    "삭제된 데이터의 백업 사본": "已删除数据的备份副本",
     "법령상 보존 의무나 분쟁·보안 조사를 위한 보존이 필요한 경우 해당 정보만 다른 데이터와 분리해 필요한 기간 동안 보관한 뒤 삭제합니다. 활성 계정의 할 일은 이용자의 의사 없이 일괄 삭제하지 않습니다.":
       "依法需要保存，或因争议、安全调查需要保存时，仅隔离保存必要信息，并在必要期限结束后删除。我们不会违背用户意愿批量删除活跃账户中的待办。",
     "5. 처리위탁과 국외 이전": "5. 委托处理与跨境传输",
