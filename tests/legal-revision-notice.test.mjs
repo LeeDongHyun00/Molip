@@ -98,54 +98,106 @@ test("a revision is announced until the Korean effective date, effective once th
   }
 });
 
-test("the configured revision date is null or a real calendar date", () => {
+test("the scheduled revision is a real date that does not predate the legal version in force", async () => {
   const { scheduledLegalRevision, isLegalRevisionDate } = notice;
+  if (scheduledLegalRevision === null) return;
   assert.ok(
-    scheduledLegalRevision === null
-      || isLegalRevisionDate(scheduledLegalRevision),
+    isLegalRevisionDate(scheduledLegalRevision),
     "scheduledLegalRevision must be null or YYYY-MM-DD",
+  );
+  // Versions are effective dates, so an earlier date can only be a typo.
+  const { currentLegalVersion } = await vite.ssrLoadModule("/src/legal.ts");
+  assert.ok(
+    scheduledLegalRevision >= currentLegalVersion,
+    `${scheduledLegalRevision} predates legal version ${currentLegalVersion}`,
   );
 });
 
-test("without a scheduled revision the sign-in and consent screens show no notice", (t) => {
-  if (notice.scheduledLegalRevision !== null) {
-    t.skip("a revision is scheduled");
-    return;
-  }
-  assert.deepEqual(notice.currentLegalRevisionNotice(), { status: "off" });
-  const markup = [
-    renderToStaticMarkup(React.createElement(auth.AuthScreen, loginProps())),
-    renderToStaticMarkup(
-      React.createElement(auth.ConsentScreen, consentProps()),
+test("the configured notice follows the scheduled date and the legal version", async () => {
+  const { currentLegalVersion } = await vite.ssrLoadModule("/src/legal.ts");
+  const nowMs = Date.parse("2026-12-07T03:00:00.000Z");
+  assert.deepEqual(
+    notice.currentLegalRevisionNotice(nowMs),
+    notice.legalRevisionNoticeState(
+      notice.scheduledLegalRevision,
+      currentLegalVersion,
+      nowMs,
     ),
-    renderToStaticMarkup(React.createElement(banner.LegalRevisionBanner)),
-    renderToStaticMarkup(React.createElement(banner.LegalRevisionSummary)),
+  );
+});
+
+test("an off notice renders nothing on the sign-in and consent screens", () => {
+  const off = { status: "off" };
+  const markup = [
+    renderToStaticMarkup(
+      React.createElement(
+        auth.AuthScreen,
+        loginProps({ legalRevisionNotice: off }),
+      ),
+    ),
+    renderToStaticMarkup(
+      React.createElement(
+        auth.ConsentScreen,
+        consentProps({ legalRevisionNotice: off }),
+      ),
+    ),
+    renderToStaticMarkup(
+      React.createElement(banner.LegalRevisionBanner, { notice: off }),
+    ),
+    renderToStaticMarkup(
+      React.createElement(banner.LegalRevisionSummary, { notice: off }),
+    ),
   ].join("\n");
   assert.doesNotMatch(markup, /legal-revision/);
 });
 
-test("the announced banner renders in four languages with the date and three links", () => {
-  const titles = {
-    ko: "이용약관과 개인정보 처리방침이 2027-01-15부터 바뀝니다",
-    en: "Our Terms of Service and Privacy Policy change on 2027-01-15",
-    ja: "2027-01-15から利用規約とプライバシーポリシーが変わります",
-    "zh-CN": "服务条款和隐私政策将于2027-01-15起变更",
+test("the announced banner renders in four languages with the date, the reason, both recipients and three links", () => {
+  const copy = {
+    ko: {
+      title: "이용약관과 개인정보 처리방침이 2027-01-15부터 바뀝니다",
+      reason: "데이터 손실과 오류에 대비해",
+      github: "GitHub(미국 등)",
+      sentry: "Sentry(미국)",
+    },
+    en: {
+      title: "Our Terms of Service and Privacy Policy change on 2027-01-15",
+      reason: "to guard against data loss and errors",
+      github: "GitHub (United States and other regions)",
+      sentry: "Sentry (United States)",
+    },
+    ja: {
+      title: "2027-01-15から利用規約とプライバシーポリシーが変わります",
+      reason: "データの消失やエラーに備え",
+      github: "GitHub（米国など）",
+      sentry: "Sentry（米国）",
+    },
+    "zh-CN": {
+      title: "服务条款和隐私政策将于2027-01-15起变更",
+      reason: "防范数据丢失和错误",
+      github: "GitHub（美国等地区）",
+      sentry: "Sentry（美国）",
+    },
   };
   try {
-    for (const [locale, title] of Object.entries(titles)) {
+    for (const [locale, expected] of Object.entries(copy)) {
       runtime.setI18nRuntimeLocale(locale);
       const markup = renderToStaticMarkup(
         React.createElement(banner.LegalRevisionBanner, { notice: announced }),
       );
       assert.match(markup, /<section class="legal-revision-notice"/);
-      assert.ok(markup.includes(title), `${locale}: ${markup}`);
+      for (const [name, text] of Object.entries(expected)) {
+        assert.ok(markup.includes(text), `${locale} ${name}: ${markup}`);
+      }
+      // The reason stays visible; only the list of changes is collapsed.
+      assert.ok(
+        markup.indexOf(expected.reason) < markup.indexOf("<details>"),
+        `${locale}: the reason must come before the collapsed list`,
+      );
       for (const href of ["/privacy", "/terms", "/support"]) {
         assert.ok(markup.includes(`href="${href}"`), `${locale}: ${href}`);
       }
       assert.match(markup, /<details><summary>/);
-      assert.match(markup, /Sentry/);
       assert.equal(markup.match(/<li>/g)?.length, 4);
-      assert.doesNotMatch(markup, /GitHub/);
     }
   } finally {
     runtime.setI18nRuntimeLocale("ko");
@@ -177,7 +229,9 @@ test("the consent gate summarizes an effective revision", () => {
   );
   assert.match(markup, /class="legal-revision-summary"/);
   assert.match(markup, /2027-01-15부터 바뀐 내용/);
-  assert.match(markup, /Sentry/);
+  assert.match(markup, /데이터 손실과 오류에 대비해/);
+  assert.match(markup, /GitHub\(미국 등\)/);
+  assert.match(markup, /Sentry\(미국\)/);
   assert.doesNotMatch(markup, /class="legal-revision-notice"/);
   assert.equal(markup.match(/type="checkbox"/g)?.length, 3);
 });

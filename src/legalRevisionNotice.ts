@@ -15,8 +15,12 @@ import { currentLegalVersion } from "./legal";
  *    The consent gate then summarizes the changes while users accept them.
  *
  * Reset it to null when the next revision is being prepared.
+ *
+ * 2027-01-18: the terms promise 30 days' notice for important changes, so the
+ * notice release has to be live by 2026-12-18. If it ships later, move this
+ * date to at least 30 days after the day the notice actually goes live.
  */
-export const scheduledLegalRevision: string | null = null;
+export const scheduledLegalRevision: string | null = "2027-01-18";
 
 /** Notices and effective dates follow Korean time, where Molip is operated. */
 export const LEGAL_REVISION_TIME_ZONE = "Asia/Seoul";

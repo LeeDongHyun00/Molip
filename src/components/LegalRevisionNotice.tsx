@@ -28,26 +28,50 @@ function NoticeLink({
 }
 
 // Draft legal notice copy: owner review required before the notice release.
-// The facts stay within the approved summary of the revision (encrypted
-// database backups kept for 7 days, deleted data left in backups for up to
-// 7 days, error reports sent to Sentry, aggregate statistics that identify
-// no one). The backup location is left out on purpose because it may move.
+// Every statement repeats the revised privacy policy and terms: daily
+// encrypted database backups on GitHub deleted after 7 days, deleted data
+// left in earlier backups for up to 7 days, error reports sent to Sentry only
+// when an error occurs, and aggregate figures that identify no one. GitHub
+// and Sentry are named with their regions because a new transfer abroad is
+// the part of the revision users most need to see; backups stay on GitHub
+// whichever repository runs them.
+
+// The terms promise the reason for a revision along with its effective date.
+function LegalRevisionReason() {
+  const { t } = useI18n();
+  return (
+    <p className="legal-revision-reason">
+      {t(
+        "데이터 손실과 오류에 대비해 서비스를 안정적으로 운영하기 위한 개정입니다.",
+      )}
+    </p>
+  );
+}
+
 function LegalRevisionChanges() {
   const { t } = useI18n();
   return (
     <ul className="legal-revision-changes">
       <li>
         {t(
-          "데이터베이스를 암호화해 백업하고, 각 백업 사본은 7일 동안 보관합니다.",
+          "데이터베이스 전체를 매일 암호화해 GitHub(미국 등)에 백업하고, 각 백업 사본은 생성일로부터 7일 뒤 자동으로 삭제합니다.",
         )}
       </li>
       <li>
         {t(
-          "삭제한 데이터도 삭제 전에 만든 백업 사본에는 최대 7일 동안 남을 수 있습니다.",
+          "계정이나 데이터를 삭제해도 삭제 전에 만든 백업 사본에는 최대 7일 동안 남을 수 있습니다.",
         )}
       </li>
-      <li>{t("오류가 발생하면 오류 정보를 Sentry로 보냅니다.")}</li>
-      <li>{t("개인을 식별할 수 없는 집계 통계를 산출합니다.")}</li>
+      <li>
+        {t(
+          "오류가 발생한 경우에만 이메일과 식별자를 제거한 오류 정보와 브라우저·기기 정보를 Sentry(미국)로 보냅니다. 전송 과정에서 IP 주소가 확인될 수 있습니다.",
+        )}
+      </li>
+      <li>
+        {t(
+          "이미 저장된 정보로 개인을 식별할 수 없는 집계 수치만 산출하며, 이를 위해 정보를 추가로 수집하지 않습니다.",
+        )}
+      </li>
     </ul>
   );
 }
@@ -68,6 +92,7 @@ export function LegalRevisionBanner({
           date: notice.effectiveDate,
         })}
       </h2>
+      <LegalRevisionReason />
       <details>
         <summary>{t("바뀌는 내용 보기")}</summary>
         <LegalRevisionChanges />
@@ -100,6 +125,7 @@ export function LegalRevisionSummary({
       <h2 id={titleId}>
         {t("{date}부터 바뀐 내용", { date: notice.effectiveDate })}
       </h2>
+      <LegalRevisionReason />
       <LegalRevisionChanges />
     </section>
   );
