@@ -7,7 +7,8 @@ export const roadmapMessages: MessageSegment = {
     "계획한 일을 모두 마쳤어요": "You’ve finished the planned work",
     "다음 할 일": "Next task",
     "내용 보기": "View details",
-    "집중하기": "Focus",
+    "AI로 새 로드맵 만들기": "Create a new roadmap with AI",
+    "만든 계획 가져오기": "Import a plan you made",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "Finish your current focus session to start this task.",
 
     "+ 기간 추가": "+ Add dates",
@@ -105,7 +106,8 @@ export const roadmapMessages: MessageSegment = {
     "계획한 일을 모두 마쳤어요": "計画したタスクがすべて完了しました",
     "다음 할 일": "次のタスク",
     "내용 보기": "詳細を見る",
-    "집중하기": "集中する",
+    "AI로 새 로드맵 만들기": "AIで新しいロードマップを作成",
+    "만든 계획 가져오기": "作成した計画を取り込む",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "進行中の集中を終了すると開始できます。",
 
     "+ 기간 추가": "+ 期間を追加",
@@ -203,7 +205,8 @@ export const roadmapMessages: MessageSegment = {
     "계획한 일을 모두 마쳤어요": "计划中的任务已全部完成",
     "다음 할 일": "下一个任务",
     "내용 보기": "查看详情",
-    "집중하기": "开始专注",
+    "AI로 새 로드맵 만들기": "用 AI 创建新路线图",
+    "만든 계획 가져오기": "导入已有计划",
     "진행 중인 집중을 마친 뒤 시작할 수 있어요.": "结束当前专注后即可开始。",
 
     "+ 기간 추가": "+ 添加日期",
