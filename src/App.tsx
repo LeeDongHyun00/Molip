@@ -131,6 +131,7 @@ import {
   TimerDock,
   TimerRuntime,
 } from "./components/TimerSurfaces";
+import { LegalRevisionBanner } from "./components/LegalRevisionNotice";
 import {
   AccountSettings,
   ProjectSection,
@@ -2414,16 +2415,27 @@ export default function App() {
     });
   }
 
+  // Settings and the consent gate end an account the same way.
+  async function deleteCurrentAccount(ownerId: string): Promise<void> {
+    await runForCurrentAccount((currentOwnerId) =>
+      api.deleteMe({ expectedOwnerId: currentOwnerId })
+    );
+    clearAccountBrowserData(ownerId);
+    resetAccountState("anonymous");
+  }
+
   async function deleteAccount(): Promise<boolean> {
     const ownerId = focusOwnerRef.current;
     if (!ownerId) return false;
-    return performCreate(async () => {
-      await runForCurrentAccount((currentOwnerId) =>
-        api.deleteMe({ expectedOwnerId: currentOwnerId })
-      );
-      clearAccountBrowserData(ownerId);
-      resetAccountState("anonymous");
-    });
+    return performCreate(() => deleteCurrentAccount(ownerId));
+  }
+
+  // The consent gate shows failures itself and does not render the workspace
+  // error notice, so this variant rethrows instead of using performCreate.
+  async function deleteAccountWithoutConsent(): Promise<void> {
+    const ownerId = focusOwnerRef.current;
+    if (!ownerId) throw new AccountStateChangedError();
+    await deleteCurrentAccount(ownerId);
   }
 
   async function revokeAllOAuthActionGrants(): Promise<void> {
@@ -4118,6 +4130,7 @@ export default function App() {
   if (user.consent_required) {
     return (
       <ConsentScreen
+        email={user.email}
         onAccept={async () => {
           const response = await runForCurrentAccount((ownerId) =>
             api.acceptCurrentConsent(locale, { expectedOwnerId: ownerId })
@@ -4134,6 +4147,7 @@ export default function App() {
           setError("");
           clearRetry();
         }}
+        onDeleteAccount={deleteAccountWithoutConsent}
         onLogout={logout}
       />
     );
@@ -4294,6 +4308,7 @@ export default function App() {
           tabIndex={-1}
           aria-busy={busy || timerPending || pendingTaskIds.size > 0}
         >
+          <LegalRevisionBanner />
           <GlobalErrorNotice
             message={error}
             retryAvailable={retryAvailable}
