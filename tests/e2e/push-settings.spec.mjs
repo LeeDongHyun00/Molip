@@ -7,8 +7,8 @@ import { expect, openView, test } from "./support/fixtures.mjs";
 import {
   IPHONE_SAFARI,
   installFakePush,
+  leaveWorkerFromEarlierVisit,
   pushLog,
-  registerWorkerDirectly,
   serveDeployedPolicy,
   workerScopes,
 } from "./support/push.mjs";
@@ -46,12 +46,10 @@ test.describe("with reminders off on the server", () => {
   });
 
   test("a worker left from an earlier visit is removed when the app starts", async ({ page, world }) => {
-    await openView(page, "/today");
-    await registerWorkerDirectly(page);
+    await leaveWorkerFromEarlierVisit(page);
     expect(await workerScopes(page)).toHaveLength(1);
 
-    await page.reload();
-    await expect(page.locator("#main-content")).toBeVisible();
+    await openView(page, "/today");
     await expect.poll(() => workerScopes(page)).toEqual([]);
     expect(world.requests.filter((line) => line.includes("/push/"))).toEqual([]);
   });
@@ -60,10 +58,9 @@ test.describe("with reminders off on the server", () => {
     test.use({ signedIn: false });
 
     test("a worker left behind is removed on the landing page", async ({ page }) => {
+      await leaveWorkerFromEarlierVisit(page);
+      expect(await workerScopes(page)).toHaveLength(1);
       await page.goto("/");
-      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      await registerWorkerDirectly(page);
-      await page.reload();
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect.poll(() => workerScopes(page)).toEqual([]);
     });
@@ -155,6 +152,10 @@ test.describe("with reminders on", () => {
       await openView(page, "/settings");
       const reminders = section(page);
       await expect(reminders.getByText(HOME_SCREEN)).toBeVisible();
+      // The guidance shows before the settings read; the switch only after it.
+      await expect(
+        reminders.getByRole("switch", { name: "알림에 할 일 제목 표시" }),
+      ).toBeVisible();
       await expect(reminders.getByRole("button", { name: "알림 켜기" })).toHaveCount(0);
       expect(await pushLog(page)).toEqual(["fetch GET /push/settings"]);
     });
@@ -183,8 +184,7 @@ test.describe("with reminders on", () => {
 
   test("a device that already allowed reminders syncs once at start and is cleared at sign-out", async ({ page, world }) => {
     await installFakePush(page, { permission: "granted", subscribed: true });
-    await openView(page, "/today");
-    await registerWorkerDirectly(page);
+    await leaveWorkerFromEarlierVisit(page);
 
     await openView(page, "/settings");
     await expect(section(page).getByText(RECEIVING)).toBeVisible();
@@ -206,8 +206,7 @@ test.describe("with reminders on", () => {
 
   test("sign-out still clears the device when the server delete fails", async ({ page, world }) => {
     await installFakePush(page, { permission: "granted", subscribed: true });
-    await openView(page, "/today");
-    await registerWorkerDirectly(page);
+    await leaveWorkerFromEarlierVisit(page);
     await openView(page, "/settings");
     await expect(section(page).getByText(RECEIVING)).toBeVisible();
     await expect.poll(() => writes(world, SUBSCRIPTIONS_PUT).length).toBe(1);

@@ -14,7 +14,7 @@ import { expect, isPhone, openView, test } from "./support/fixtures.mjs";
 import {
   IPHONE_SAFARI,
   installFakePush,
-  registerWorkerDirectly,
+  leaveWorkerFromEarlierVisit,
 } from "./support/push.mjs";
 
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -270,8 +270,7 @@ test.describe("task reminders in Settings", () => {
 
   test("the receiving state has no serious accessibility violations", async ({ page }) => {
     await installFakePush(page, { permission: "granted", subscribed: true });
-    await openView(page, "/today");
-    await registerWorkerDirectly(page);
+    await leaveWorkerFromEarlierVisit(page);
     await openView(page, "/settings");
     await expect(reminders(page).getByRole("button", { name: "이 기기에서 알림 끄기" }))
       .toBeVisible();

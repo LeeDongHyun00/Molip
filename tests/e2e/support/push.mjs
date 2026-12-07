@@ -147,6 +147,16 @@ export function registerWorkerDirectly(page) {
 }
 
 /**
+ * Leaves /sw.js registered from /privacy, which never mounts the app. On an
+ * app page the start-up sync could run after the registration and send its
+ * own PUT, or remove the worker, before the page under test loads.
+ */
+export async function leaveWorkerFromEarlierVisit(page) {
+  await page.goto("/privacy");
+  await registerWorkerDirectly(page);
+}
+
+/**
  * Serves the document with the Content-Security-Policy vercel.json deploys
  * (vite preview sends none). Only the Supabase host changes, to the fake
  * backend's, so the policy's worker-src is what the registration meets.
