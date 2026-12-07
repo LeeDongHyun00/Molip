@@ -20,6 +20,9 @@ values
 
 -- Profiles come from the molip_create_profile trigger on auth.users.
 
+-- A fixed synthetic document version: the rehearsal compares row counts only
+-- and never checks it. The legal version helper exists only in some legal
+-- revisions, and this file must load under any of them.
 insert into public.account_consents(
     user_id,
     terms_version,
@@ -31,8 +34,8 @@ insert into public.account_consents(
 )
 values (
     '11111111-1111-4111-8111-111111111111',
-    public._molip_current_legal_version(),
-    public._molip_current_legal_version(),
+    '2026-08-02',
+    '2026-08-02',
     'ko',
     true,
     true,
