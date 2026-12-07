@@ -439,7 +439,11 @@ trailing slash를 넣지 않습니다. 인증 요청에 allow-origin `*`를 사�
 `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_DISPATCH_SECRET`(선택
 `PUSH_VAPID_SUBJECT`)을 넣고, 같은 dispatch 비밀과 발송 주소를 Vault에도
 둡니다. 형식과 순서는 [PUSH_REMINDERS.md](PUSH_REMINDERS.md)를 따릅니다. 값이
-없거나 틀리면 기능은 꺼진 채로 동작합니다.
+없거나 틀리면 기능은 꺼진 채로 동작합니다. 켜기 전과 Data API 설정을 바꿀 때마다
+노출 스키마(대시보드의 Data API 설정과 `supabase/config.toml`의 `[api] schemas`)에
+`net`과 `vault`가 없는지 확인합니다. pg_net 대기열에는 dispatch 비밀과 구독
+정보가 평문으로 머물고, 로그인할 수 있는 모든 DB 역할이 읽을 수 있으며, `net`을
+노출하면 `anon`과 `authenticated`도 읽게 됩니다. 권한 회수로는 막을 수 없습니다.
 
 Hosted Edge Function에는 `SUPABASE_URL`, 공개 키와 예약
 `SUPABASE_SERVICE_ROLE_KEY`가 플랫폼 환경 변수로 제공됩니다. broker는 마지막
@@ -598,7 +602,8 @@ npx -y deno@2.5.6 test --allow-env \
 19. Database Security Advisor의 RLS와 권한 관련 경고
 20. 할 일 알림과 서버 AI 계획 생성을 켜기 전에는 `/health`의
     `push_reminders`와 `plan_generation`이 `false`이고,
-    `select jobname from cron.job;`에 `molip-push-dispatch`가 없는지
+    `select jobname from cron.job;`에 `molip-push-dispatch`가 없는지, Data API
+    노출 스키마에 `net`과 `vault`가 없는지
 
 공식 참고:
 
