@@ -483,6 +483,32 @@ test("a task row keeps its planned time on a phone", async () => {
   );
 });
 
+test("the row focus action and list small print are readable at rest", async () => {
+  const css = await readStyles();
+  const focusAction = /\.task-focus-action\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+
+  assert.match(focusAction, /font-size: 12px;/);
+  assert.match(focusAction, /color: var\(--focus-deep\);/);
+  // The label used to sit at 58% opacity until the row was hovered.
+  assert.doesNotMatch(focusAction, /opacity/);
+  assert.doesNotMatch(css, /\.quiet-task-row:hover \.task-focus-action/);
+  // Fading a whole row took its 10px print below 4.5:1, so finished and past
+  // rows dim their title only.
+  assert.doesNotMatch(css, /\.quiet-task-row\.is-completed\s*\{[^}]*opacity/);
+  assert.doesNotMatch(
+    css,
+    /\.quiet-task-row\.is-overdue:not\(\.is-selected\):not\(\.is-timed\)\s*\{[^}]*opacity/,
+  );
+  assert.match(
+    css,
+    /\.task-list-group-heading small\s*\{\s*color: var\(--muted-soft\);/,
+  );
+  assert.match(
+    css,
+    /\.focus-session-name,\s*\.focus-session-separator\s*\{\s*color: #979aa6;/,
+  );
+});
+
 test("controls that show text are named by it, not by a separate label", async () => {
   const [app, reports, roadmap, intro, examples] = await Promise.all([
     readApplicationUi(),
