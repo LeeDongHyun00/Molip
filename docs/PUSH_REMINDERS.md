@@ -113,6 +113,17 @@ tick 한 번은 배치를 최대 10개(배치당 메시지 50개)까지 만들�
   함께 지운다. 권한 문제로 지우지 못해도 tick은 실패하지 않는다. 그런 요청이
   나중에 나가도 Edge가 `not_after`로 거절한다.
 
+pgTAP(`supabase/tests/push_reminders.test.sql`)은 pg_net 응답을 읽어 반영하는
+경로와 대기열에서 지우는 경로를 실제 pg_net 표로 확인한다. PR #43의 Database
+job(146669242604)이 CI의 로컬 Supabase stack에서 이 검사를 돌려
+`postgres writing net._http_response: stored`와
+`postgres deleting from net.http_request_queue: allowed`를 출력했다. 응답을 읽어
+반영하는 검사가 `skip` 없이 돌았고, 답이 없던 배치의 요청을 tick이 `postgres`로
+지웠다는 뜻이다. 같은 job의 `public` 스키마 lint
+(`supabase db lint --local --schema public --level warning --fail-on warning`)는
+"No schema errors found"를 출력했다. 모두 로컬 stack의 결과다. 운영 프로젝트의
+권한도 같을 것으로 보지만(추정), 켠 뒤 아래 "상태 확인"의 점검으로만 확인된다.
+
 ### 늦어서 버린 알림
 
 알림 시각에서 10분 유예 안에 한 번도 보내지 못한 알림은 버린다. 유예 동안 보낼 수
@@ -384,17 +395,27 @@ VAPID 키는 새었을 때만 바꾼다. 브라우저의 구독은 만들 때 �
 
 ## 백업과 복원
 
-백업 리허설 fixture(`supabase/fixtures/backup_rehearsal.sql`)에는 합성 Vault 비밀과
-pg_net 요청이 들어 있다. 일일 백업(`docs/OPERATIONS.md`)의 데이터 dump에 Vault
-비밀과 pg_net 데이터가 실리는지는 이 PR의 백업 리허설(`backup.yml`) 결과가 보여
-준다. 그 결과를 이 문서에 기록하기 전까지는 확인되지 않은 것으로 다룬다.
+일일 백업(`docs/OPERATIONS.md`)에는 Vault 비밀, pg_net 요청과 응답, pg_cron 실행
+기록(`cron.job_run_details`)이 실리지 않는다. 그래서 발송을 켜도 일일 백업과 복원
+연습은 그대로 돈다. PR #43의 백업 리허설("Rehearse backup and restore with
+synthetic data", GitHub Actions job 146669240598)이 이것을 확인했다.
+
+- `supabase/fixtures/backup_rehearsal.sql`이 합성 Vault 비밀을 만들고(로그에
+  `rehearsal_vault_secret_created`) pg_net 요청 하나를 대기열에 넣었다.
+- 이어서 Supabase CLI 2.109.1로 받은 데이터 dump에는 `auth`, `public`, `storage`,
+  `supabase_functions`의 표만 있었다.
+- 복원 필터는 "Restoring schemas auth, public; left out 10 tables."를 출력했고,
+  뺀 표에는 행이 없었다.
+- 복원 확인은 "Restore verified: 45 tables, 19 rows."였다. `push_subscriptions`,
+  `reminder_deliveries`, `push_dispatch_batches`도 한 행씩 돌아왔다.
 
 복원하면 `push_reminder_settings.dispatch_enabled`가 공개 데이터와 함께 돌아오고,
 `docs/OPERATIONS.md`의 복원 5단계(`cron-jobs.sql`)가 백업 시점에 있던
 `molip-push-dispatch` 작업도 다시 등록한다. 그래서 백업 시점에 발송이 켜져 있었다면
 tick이 매분 돈다. 두 Vault 비밀(`molip_push_dispatch_url`,
-`molip_push_dispatch_secret`)을 다시 만들기 전까지는 `unconfigured`로 답하고
-아무것도 보내지 않으며, 비밀이 생기면 바로 다시 보낸다.
+`molip_push_dispatch_secret`)은 돌아오지 않으므로 아래 순서로 다시 만들어야 한다.
+그 전까지 tick은 `unconfigured`로 답하고 아무것도 보내지 않으며, 비밀이 생기면
+바로 다시 보낸다.
 
 `posted` 상태로 돌아온 배치의 `net_request_id`는 새 DB의 pg_net id와 겹칠 수
 있다(추정). 겹치면 tick이 다른 요청의 응답을 그 배치의 결과로 반영하거나, 그 id의
