@@ -19,8 +19,8 @@
 ```text
 pg_cron(매분) ─→ _molip_push_dispatch_tick()
                   ├─ 지난 배치의 pg_net 응답을 읽어 결과 반영 (_molip_push_apply_results)
-                  ├─ 앞 배치의 요청이 아직 pg_net 대기열에 있으면 여기서 멈춤
-                  ├─ 보낼 알림을 골라 배치 생성 (_molip_push_claim_batch), tick마다 최대 10개
+                  ├─ 보낼 알림을 기록하고 배치 생성 (_molip_push_claim_batches), tick마다 최대 10개
+                  │    앞 배치의 요청이 아직 pg_net 대기열에 있으면 기록만 하고 배치는 만들지 않음
                   └─ 배치마다 net.http_post ─→ Edge POST /internal/push/dispatch
                                                ├─ not_after 확인
                                                ├─ 메시지마다 RFC 8291 암호화, RFC 8292 VAPID 서명
@@ -31,7 +31,7 @@ pg_cron(매분) ─→ _molip_push_dispatch_tick()
 | 단계 | 담당 | 위치 |
 |---|---|---|
 | 구독 저장·삭제, 제목 표시 설정 | DB | `supabase/migrations/20261207100000_push_reminders.sql`의 `api_*` |
-| 보낼 알림 고르기, 결과 반영, 보관 정리 | DB | 같은 파일의 `_molip_push_claim_batch`, `_molip_push_apply_results`, `_molip_purge_expired_feature_data` |
+| 보낼 알림 고르기, 결과 반영, 보관 정리 | DB | 같은 파일의 `_molip_push_claim_batches`, `_molip_push_apply_results`, `_molip_purge_expired_feature_data` |
 | 매분 발송, 켜기·끄기 | DB | `supabase/migrations/20261207100100_push_dispatch_schedule.sql` |
 | 기기 경로와 내부 발송 경로 | Edge | `supabase/functions/api/push.ts` |
 | 암호화, VAPID, 허용 호스트, 결과 판정 | Edge | `supabase/functions/_shared/web-push.ts` |
@@ -107,7 +107,8 @@ tick 한 번은 배치를 최대 10개(배치당 메시지 50개)까지 만들�
   뒤로 밀리지 않는다.
 - 앞 배치의 요청이 아직 `net.http_request_queue`에서 기다리고 있으면 그 tick은 새
   배치를 보내지 않는다. pg_net worker가 밀리거나 멈췄을 때 대기열에 요청(과 그
-  안의 비밀, 구독 정보, 제목)이 쌓이지 않게 하려는 것이다.
+  안의 비밀, 구독 정보, 제목)이 쌓이지 않게 하려는 것이다. 그동안 보낼 알림은
+  기록해 두었다가, 대기열이 움직인 뒤에도 유예 안에 있으면 보낸다.
 - 3분 동안 답이 없어 배치를 잃은 것으로 처리할 때, 그 요청이 아직 대기열에 있으면
   함께 지운다. 권한 문제로 지우지 못해도 tick은 실패하지 않는다. 그런 요청이
   나중에 나가도 Edge가 `not_after`로 거절한다.
@@ -115,18 +116,21 @@ tick 한 번은 배치를 최대 10개(배치당 메시지 50개)까지 만들�
 ### 늦어서 버린 알림
 
 알림 시각에서 10분 유예 안에 한 번도 보내지 못한 알림은 버린다. 유예 동안 보낼 수
-있는 양(1분에 500건씩 약 5,000건)보다 많이 몰렸거나, 발송이 꺼져 있었거나, 대기열
-때문에 미뤄진 동안의 알림이다. 이런 알림은 `status = 'failed'`,
-`attempts = 0`으로 남았다가 7일 뒤 지워진다. 다음 쿼리로 센다. 조건이
-`_molip_push_claim_batch`의 처리와 맞는지 migration에서 확인한 뒤 쓴다.
+있는 양(1분에 500건씩 약 5,000건)보다 많이 몰렸거나, pg_net 대기열 때문에 미뤄진
+동안의 알림이다. tick은 이런 알림도 기록하므로, `status = 'failed'`,
+`attempts = 0`인 전송 기록으로 남았다가 알림 시각에서 7일 뒤 지워진다. 다음 쿼리가
+그 수를 센다. 전송 기록을 7일 동안 두므로 최근 7일 치다. PGlite 테스트
+(`tests/push-reminders-db.test.mjs`)가 같은 쿼리를 확인한다.
 
 ```sql
 select count(*)
   from public.reminder_deliveries
  where status = 'failed'
-   and attempts = 0
-   and fire_at > now() - interval '1 day';
+   and attempts = 0;
 ```
+
+발송이 꺼져 있거나 Vault 비밀이 없던 동안에는 tick이 아무것도 기록하지 않으므로,
+그동안 놓친 알림은 이 수에 들어가지 않는다.
 
 ### 결과 처리
 
@@ -201,7 +205,7 @@ Edge가 200과 올바른 결과 목록으로 답하지 않으면(422 거절, 시
 | 언제 | 어떻게 |
 |---|---|
 | 그 기기에서 "이 기기에서 알림 끄기" | `DELETE /push/subscriptions/:id`. 기능이 꺼져 있어도, 새 약관에 동의하기 전에도 된다 |
-| 로그아웃 | 브라우저의 구독을 먼저 해제한다(네트워크 불필요). 서버 행은 이번 페이지 로드가 그 기기의 id를 알고 있을 때만(이번에 켰거나 시작할 때 갱신했을 때) 3초 안에 지운다. 그렇지 않으면 다음 전송 때 푸시 서비스가 구독이 끝났다고 답해(`gone`) 지워지거나, 90일 정리로 지워진다 |
+| 로그아웃 | 정리 전체에 5초 한도가 있다. 이번 페이지 로드가 그 기기의 id를 알고 있으면(이번에 켰거나 시작할 때 갱신했을 때) 서버 행 삭제(3초 한도)를 브라우저의 구독 해제(네트워크 불필요)와 동시에 시작한다. id를 모르거나 한도 안에 지우지 못하면, 다음 전송 때 푸시 서비스가 구독이 끝났다고 답해(`gone`) 지워지거나 90일 정리로 지워진다 |
 | 계정 삭제 | `api_delete_account`의 연쇄 삭제 |
 | 다른 계정이 같은 브라우저에서 "알림 켜기" | 이전 계정의 행을 지우고 새 계정에 새로 만든다. 시작할 때의 갱신(`refresh_only: true`)으로는 옮겨지지 않는다 |
 | 푸시 서비스가 구독이 끝났다고 답함(404, 410) | 결과를 반영할 때 바로 |
@@ -315,11 +319,19 @@ delete from public.push_subscriptions;
 
 ## 상태 확인
 
-- tick은 실행할 때마다 상태를 돌려준다. `{"status":"disabled"}`는 발송이 꺼져
-  있다는 뜻이고, `{"status":"unconfigured"}`는 Vault 비밀이 없거나 형식이 틀렸다는
-  뜻이다. 그 밖의 값(결과를 반영한 배치 수, 보낸 배치와 메시지 수, 대기열에 앞
-  요청이 남아 멈춘 경우)은 `_molip_push_dispatch_tick()`의 정의를 본다. 실제
-  발송을 일으키므로 tick을 손으로 실행하지 않는다. 실행 기록은
+- tick은 실행할 때마다 다음 가운데 하나를 돌려준다. `settled`는 그 tick에서 결과를
+  반영한 배치 수(응답을 받았거나 3분 동안 답이 없어 잃은 것으로 처리한 배치)다.
+  - `{"status":"disabled"}`: 발송이 꺼져 있다. 아무것도 기록하거나 보내지 않는다.
+  - `{"status":"unconfigured"}`: Vault 비밀이 없거나 형식이 틀렸다. 아무것도
+    기록하거나 보내지 않는다.
+  - `{"status":"waiting","settled":n}`: 앞 요청이 아직 `net.http_request_queue`에
+    있어 새 배치를 보내지 않았다. 보낼 알림은 기록해 두었다가, 대기열이 움직인
+    뒤에도 유예 안에 있으면 보낸다.
+  - `{"status":"idle","settled":n}`: 보낼 알림이 없어 아무것도 보내지 않았다.
+  - `{"status":"posted","settled":n,"batches":b,"messages":m}`: 배치 `b`개에
+    메시지 `m`개를 보냈다.
+
+  실제 발송을 일으키므로 tick을 손으로 실행하지 않는다. 실행 기록은
   `cron.job_run_details`에서 본다.
 - 잃은 배치(답이 200이 아니거나 3분 동안 없음)는 다음으로 센다. 늘어나면 pg_net
   worker, Edge 로그, DB와 Edge의 시계를 확인한다.
@@ -377,10 +389,29 @@ pg_net 요청이 들어 있다. 일일 백업(`docs/OPERATIONS.md`)의 데이터
 비밀과 pg_net 데이터가 실리는지는 이 PR의 백업 리허설(`backup.yml`) 결과가 보여
 준다. 그 결과를 이 문서에 기록하기 전까지는 확인되지 않은 것으로 다룬다.
 
-복원한 뒤에는 두 Vault 비밀(`molip_push_dispatch_url`,
-`molip_push_dispatch_secret`)을 다시 만든다. 이미 있으면 `vault.update_secret`으로
-값을 맞춘다. 복원하기 전에 발송이 켜져 있었다면
-`select public._molip_set_push_dispatch(true);`를 실행한다.
+복원하면 `push_reminder_settings.dispatch_enabled`가 공개 데이터와 함께 돌아오고,
+`docs/OPERATIONS.md`의 복원 5단계(`cron-jobs.sql`)가 백업 시점에 있던
+`molip-push-dispatch` 작업도 다시 등록한다. 그래서 백업 시점에 발송이 켜져 있었다면
+tick이 매분 돈다. 두 Vault 비밀(`molip_push_dispatch_url`,
+`molip_push_dispatch_secret`)을 다시 만들기 전까지는 `unconfigured`로 답하고
+아무것도 보내지 않으며, 비밀이 생기면 바로 다시 보낸다.
+
+`posted` 상태로 돌아온 배치의 `net_request_id`는 새 DB의 pg_net id와 겹칠 수
+있다(추정). 겹치면 tick이 다른 요청의 응답을 그 배치의 결과로 반영하거나, 그 id의
+요청이 대기열에 있는 동안 새 배치를 보내지 않는다. 그래서 비밀을 다시 만들기 전에
+다음을 실행한다.
+
+```sql
+update public.push_dispatch_batches
+   set status = 'lost', applied_at = now()
+ where status = 'posted';
+update public.reminder_deliveries
+   set status = 'failed', updated_at = now()
+ where status = 'pending';
+```
+
+그다음 두 Vault 비밀을 다시 만든다. 이미 있으면 `vault.update_secret`으로 값을
+맞춘다.
 
 ## 위험과 한계
 
