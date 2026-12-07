@@ -3,8 +3,10 @@ import test from "node:test";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
-// Runs the plan generation migration and the real identity/consent helpers in
-// PostgreSQL WASM. Surrounding tables are a minimal fixture.
+// Runs the plan generation migrations and the real identity/consent helpers in
+// PostgreSQL WASM. Surrounding tables are a minimal fixture. The push reminder
+// migration is loaded too: it adds consent withdrawal and the hourly purge
+// that enforces draft and record retention for every user.
 let db;
 const alice = "a1111111-1111-4111-8111-111111111111";
 const bob = "b2222222-2222-4222-8222-222222222222";
@@ -52,12 +54,13 @@ const accept = (version) => call("select public.api_accept_plan_generation_conse
 test.before(async () => {
   db = new PGlite();
   await db.exec(`
-    create role anon; create role authenticated;
+    create role anon; create role authenticated; create role service_role;
     create schema auth; create schema extensions;
     create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
     create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;
     create function extensions.digest(value bytea, algorithm text) returns bytea language sql immutable as $$ select sha256(value) $$;
     create table profiles(id uuid primary key, timezone text not null default 'UTC');
+    create table tasks(id uuid primary key, user_id uuid, unique (id, user_id));
     create table account_consents(user_id uuid,terms_version text,privacy_version text);
     insert into profiles values ('${alice}','UTC'),('${bob}','Not/AZone'),('${seoul}','Asia/Seoul');
   `);
@@ -69,6 +72,7 @@ test.before(async () => {
   await db.exec(extract(initial, "_molip_request_hash"));
   await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"));
   consentVersion = (await db.query("select public._molip_plan_generation_consent_version() as v")).rows[0].v;
 });
 test.after(async () => { await db?.close(); });
@@ -198,4 +202,53 @@ test("only authenticated users can call the RPCs, and the tables stay private", 
     has_table_privilege('authenticated', 'public.plan_generation_requests', 'select') as authed_select,
     has_table_privilege('authenticated', 'public.plan_generation_settings', 'update') as authed_settings`)).rows[0];
   assert.deepEqual(privileges, { anon_reserve: false, authed_reserve: true, authed_helper: false, authed_select: false, authed_settings: false });
+});
+
+const withdraw = () => call("select public.api_withdraw_plan_generation_consent() as result");
+const consenting = async () =>
+  (await db.query("select user_id from ai_feature_consents where feature = 'plan_generation'")).rows.map((row) => row.user_id);
+
+test("the server AI consent can be withdrawn at any time, and only the caller's goes", async () => {
+  await as(bob);
+  await accept(consentVersion);
+  await as(alice);
+  await accept(consentVersion);
+  await withdraw();
+  await withdraw();
+  assert.equal((await status()).consent.accepted, false);
+  await assert.rejects(reserve("withdrawn-key-01"), /MOLIP_AI_CONSENT_REQUIRED/);
+  assert.equal((await consenting()).includes(alice), false);
+  assert.equal((await consenting()).includes(bob), true, "another user's consent stays");
+  // Withdrawing needs neither the current legal consent nor a feature consent.
+  await db.query("update account_consents set terms_version = '2026-08-02' where user_id = $1", [bob]);
+  await as(bob);
+  await withdraw();
+  await withdraw();
+  assert.equal((await consenting()).includes(bob), false);
+  await db.query("update account_consents set terms_version = privacy_version where user_id = $1", [bob]);
+  await as(alice, { client_id: "mcp-client" });
+  await assert.rejects(withdraw(), /MOLIP_FORBIDDEN/);
+});
+
+test("drafts go after 24 hours and records after 30 days, even for users who never generate again", async () => {
+  await db.exec("delete from plan_generation_requests");
+  const now = "2027-06-01T12:00:00Z";
+  const at = (interval) => `('${now}'::timestamptz - interval '${interval}')`;
+  await db.exec(`insert into plan_generation_requests(user_id, idempotency_key, request_hash, usage_date, service_date, status, response, created_at) values
+    ('${bob}', 'draft-expired-1', '\\x00', '2027-05-31', '2027-05-31', 'completed', '{"plan":{}}', ${at("24 hours 1 second")}),
+    ('${bob}', 'draft-current-1', '\\x00', '2027-05-31', '2027-05-31', 'completed', '{"plan":{}}', ${at("24 hours")}),
+    ('${bob}', 'record-expired', '\\x00', '2027-05-01', '2027-05-01', 'completed', null, ${at("30 days 1 second")}),
+    ('${bob}', 'record-current', '\\x00', '2027-05-02', '2027-05-02', 'completed', null, ${at("30 days")})`);
+  const result = await call("select public._molip_purge_expired_feature_data($1::timestamptz) as result", [now]);
+  assert.deepEqual([result.plan_generation_drafts, result.plan_generation_requests], [1, 1]);
+  assert.deepEqual((await db.query("select idempotency_key, response is null as cleared from plan_generation_requests order by idempotency_key")).rows, [
+    { idempotency_key: "draft-current-1", cleared: false },
+    { idempotency_key: "draft-expired-1", cleared: true },
+    { idempotency_key: "record-current", cleared: true },
+  ]);
+  assert.deepEqual(
+    (await db.query("select user_daily_limit, global_daily_limit from plan_generation_settings")).rows,
+    [{ user_daily_limit: 5, global_daily_limit: 300 }],
+    "the generation limits are unchanged",
+  );
 });
