@@ -1264,6 +1264,89 @@
   line-height: 21px;
 }
 
+/* Getting started, in place of today's empty list. It keeps the empty
+   state's frame so the list area does not change shape when a task arrives;
+   the native list numbers keep the steps announced as an ordered list. */
+.first-run-guide {
+  padding: 28px 28px 26px;
+  border: 1px dashed rgba(29, 29, 31, 0.12);
+  border-radius: 16px;
+}
+
+.first-run-guide h3 {
+  margin: 0 0 18px;
+  font-size: 17px;
+}
+
+.first-run-guide ol {
+  display: grid;
+  gap: 18px;
+  padding-left: 22px;
+  margin: 0;
+}
+
+.first-run-guide li {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 4px;
+  padding-left: 4px;
+}
+
+.first-run-guide li::marker {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.first-run-guide strong {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.first-run-guide p {
+  max-width: 420px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.first-run-guide-add {
+  min-height: 40px;
+  padding: 0 16px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 11px;
+  color: white;
+  background: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.first-run-guide-add:hover {
+  background: #30312c;
+}
+
+.first-run-guide-link {
+  min-height: 32px;
+  padding: 0;
+  margin: -5px 0 -5px;
+  border: 0;
+  color: var(--ink);
+  background: none;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 22px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.first-run-guide-link:hover {
+  text-decoration-thickness: 2px;
+}
+
 /* Quick edit */
 
 .quick-panel {

@@ -147,6 +147,7 @@ import {
 } from "./components/RoadmapSurfaces";
 import {
   DayPlanner,
+  FirstRunGuide,
   QuickEditPanel,
   TaskFiltersForm,
   TaskList,
@@ -165,6 +166,7 @@ import {
 import { dateTimeFormat } from "./intlCache.js";
 import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
 import { moveToTodayStatus, yesterdayMoveCandidates } from "./replan";
+import { firstRunGuideVisible } from "./firstRun";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
 const IntroScreen = lazy(() =>
@@ -2072,6 +2074,15 @@ export default function App() {
     [dayDates, plannerPlans, user?.timezone],
   );
   const yesterdayNoticeKey = `${user?.id ?? ""}:${dayDates[-1]}`;
+  const firstRunGuideShown = firstRunGuideVisible({
+    view: activeView,
+    dayOffset,
+    dates: [dayDates[-1], dayDates[0], dayDates[1]],
+    dayPlans,
+    knownTasks,
+    projectCount: projects.length,
+    hasTimer: timer !== null,
+  });
   const todayRoadmapPriorityProjectIds = useMemo(() => [
     ...new Set(selectedDayTasks.flatMap((task) =>
       task.roadmap_stage_id && task.project_id ? [task.project_id] : []
@@ -4547,6 +4558,12 @@ export default function App() {
                     />
                   )}
                   taskListProps={{
+                    emptyContent: firstRunGuideShown ? (
+                      <FirstRunGuide
+                        onAddTask={openTaskComposer}
+                        onOpenActivity={() => navigateTo("calendar")}
+                      />
+                    ) : undefined,
                     projects,
                     timezone: user.timezone,
                     compact: compactLayout,
@@ -4896,6 +4913,18 @@ export default function App() {
           onClose={() => {
             setComposerOpen(false);
             setRoadmapComposerContext(null);
+            // A closed dialog returns focus to the control that opened it.
+            // The first-run guide's "add task" button is gone once the task
+            // exists, so focus would fall back to the page; keep it in the
+            // workspace instead. The native close event calls this again
+            // after that return has been attempted.
+            if (document.activeElement === document.body) {
+              (
+                document.querySelector<HTMLElement>(
+                  ".quiet-task-row .task-row-main",
+                ) ?? document.getElementById("main-content")
+              )?.focus();
+            }
           }}
           onCreate={roadmapComposerContext ? createRoadmapTask : createTask}
           initialProjectId={roadmapComposerContext?.projectId ?? null}

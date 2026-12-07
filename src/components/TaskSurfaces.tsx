@@ -768,6 +768,8 @@ interface TaskListProps {
   tasks: Task[];
   roadmapContent?: ReactNode;
   hasRoadmapContent?: boolean;
+  /** Replaces the "no tasks" message when the list is empty. */
+  emptyContent?: ReactNode;
   projects: Project[];
   timezone: string;
   compact: boolean;
@@ -1001,10 +1003,12 @@ export function TaskList(props: TaskListProps) {
         </div>
       </div>
       {props.tasks.length === 0 && !props.hasRoadmapContent ? (
-        <div className="empty-state">
-          <span aria-hidden="true">✓</span>
-          <h3>{t("할 일이 없습니다")}</h3>
-        </div>
+        props.emptyContent ?? (
+          <div className="empty-state">
+            <span aria-hidden="true">✓</span>
+            <h3>{t("할 일이 없습니다")}</h3>
+          </div>
+        )
       ) : null}
       {props.tasks.length || props.hasRoadmapContent ? (
         <ul
@@ -1263,6 +1267,57 @@ export function DayPlanner({
           hasRoadmapContent={hasRoadmapContent}
         />
       </div>
+    </section>
+  );
+}
+
+/**
+ * Today's empty list in an account that holds nothing yet: the three steps in
+ * the order the app is used. The words describe the steps rather than assume
+ * the reader is new, and there is no close button because the guide leaves by
+ * itself once the account has a task, a project or a timer.
+ */
+export function FirstRunGuide({
+  onAddTask,
+  onOpenActivity,
+}: {
+  onAddTask(): void;
+  onOpenActivity(): void;
+}) {
+  return (
+    <section className="first-run-guide" aria-labelledby="first-run-guide-title">
+      <h3 id="first-run-guide-title">{t("이렇게 시작해 보세요")}</h3>
+      <ol>
+        <li>
+          <strong>{t("할 일 적기")}</strong>
+          <p>{t("오늘 할 일을 하나 적어 보세요.")}</p>
+          <button
+            type="button"
+            className="first-run-guide-add"
+            onClick={onAddTask}
+          >
+            {t("할 일 추가")}
+          </button>
+        </li>
+        <li>
+          <strong>{t("집중 시작")}</strong>
+          <p>
+            {t("할 일 옆의 집중을 누르면 계획한 시간만큼 타이머가 돌아갑니다.")}
+          </p>
+        </li>
+        <li>
+          {/* The step's name is its action, so the words are not repeated in
+              a separate button. */}
+          <button
+            type="button"
+            className="first-run-guide-link"
+            onClick={onOpenActivity}
+          >
+            {t("기록 보기")}
+          </button>
+          <p>{t("기록에서 하루와 한 주의 집중 시간을 확인합니다.")}</p>
+        </li>
+      </ol>
     </section>
   );
 }
