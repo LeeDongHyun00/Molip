@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import test from "node:test";
+
+// docs/AI_DEVELOPMENT.md promises this team: these checks fail when an agent
+// definition, the orchestrator skill, the policy or the doc drift apart.
+const BUILDERS = ["dev-database", "dev-backend", "dev-frontend"];
+const READ_ONLY = ["dev-architect", "dev-qa", "dev-reviewer"];
+const TEAM = [...READ_ONLY, ...BUILDERS];
+const GUARD_COMMAND = "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/ops-guard.mjs\" --profile ops";
+
+/** Reads the subset of YAML frontmatter these files use. */
+function parseFrontmatter(text) {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  assert.ok(match, "missing frontmatter");
+  const lines = match[1].split("\n");
+  const data = {};
+  for (let i = 0; i < lines.length; i++) {
+    const field = /^([A-Za-z-]+):\s*(.*)$/.exec(lines[i]);
+    if (!field) continue;
+    const [, key, value] = field;
+    if (value !== "") {
+      assert.doesNotMatch(value, /: /, `${key} must not contain ": " in plain YAML`);
+      data[key] = value;
+      continue;
+    }
+    const block = [];
+    while (i + 1 < lines.length && /^\s/.test(lines[i + 1])) block.push(lines[++i]);
+    data[key] = block;
+  }
+  return { data, body: text.slice(match[0].length) };
+}
+
+const list = (value) => value.split(",").map((item) => item.trim());
+
+async function definition(path) {
+  return parseFrontmatter(await readFile(path, "utf8"));
+}
+
+function assertGuardHook(hooks, path) {
+  const text = hooks.join("\n");
+  assert.match(text, /matcher: "\*"/, `${path} must guard every tool`);
+  assert.ok(text.includes(`command: '${GUARD_COMMAND}'`), `${path} must run the guard with the AI team profile`);
+  assert.match(text, /onFailure: block/, `${path} must fail closed`);
+}
+
+/** The body of a `## heading` section, up to the next `## ` heading. */
+function section(text, heading) {
+  const start = text.indexOf(`\n## ${heading}\n`);
+  assert.ok(start >= 0, `missing section ${heading}`);
+  const rest = text.slice(start + heading.length + 5);
+  const end = rest.indexOf("\n## ");
+  return (end < 0 ? rest : rest.slice(0, end)).trim();
+}
+
+test("the development team is the six dev agents", async () => {
+  const files = (await readdir(".claude/agents"))
+    .filter((name) => name.startsWith("dev-") && name.endsWith(".md"))
+    .sort();
+  assert.deepEqual(files, TEAM.map((name) => `${name}.md`).sort());
+});
+
+test("every dev agent runs on Opus 5.5 at max effort under the dev policy and the guard", async () => {
+  for (const name of TEAM) {
+    const path = `.claude/agents/${name}.md`;
+    const { data, body } = await definition(path);
+    assert.equal(data.name, name, path);
+    assert.equal(data.model, "claude-opus-5-5", path);
+    assert.equal(data.effort, "max", path);
+    assert.deepEqual(data.skills.map((line) => line.trim()), ["- dev-policy"], path);
+    assertGuardHook(data.hooks, path);
+    assert.ok(list(data.disallowedTools).includes("Agent"), `${path} must not start other agents`);
+    assert.match(data.description, /\/dev-run/, `${path} should say who starts it`);
+    assert.match(body, /\.claude\/skills\/dev-policy\/SKILL\.md/, `${path} must point at the policy`);
+    assert.ok(Number(data.maxTurns) > 0 && Number(data.maxTurns) <= 100, `${path} needs a turn cap`);
+  }
+});
+
+test("only the implementers can edit files, and only through their worktree", async () => {
+  for (const name of READ_ONLY) {
+    const { data } = await definition(`.claude/agents/${name}.md`);
+    for (const tool of ["Write", "Edit", "NotebookEdit"]) {
+      assert.ok(!list(data.tools).includes(tool), `${name} must not have ${tool}`);
+      assert.ok(list(data.disallowedTools).includes(tool), `${name} must disallow ${tool}`);
+    }
+  }
+  for (const name of BUILDERS) {
+    const { data, body } = await definition(`.claude/agents/${name}.md`);
+    assert.ok(list(data.tools).includes("Edit") && list(data.tools).includes("Write"), name);
+    assert.match(body, /worktree path your brief names/, `${name} must stay in its worktree`);
+  }
+});
+
+test("the dev orchestrator runs on the owner's request, pinned to Fable at max effort and guarded", async () => {
+  const { data, body } = await definition(".claude/skills/dev-run/SKILL.md");
+  assert.equal(data.name, "dev-run");
+  assert.equal(data["disable-model-invocation"], undefined);
+  assert.match(data.description, /Use only when the owner explicitly asks/);
+  assert.equal(data.model, "claude-fable-5-2");
+  assert.equal(data.effort, "max");
+  assertGuardHook(data.hooks, "dev-run");
+  for (const name of TEAM) {
+    assert.match(body, new RegExp(`\\| ${name} \\|`), `dev-run team table lacks ${name}`);
+  }
+  for (const mode of ["plan", "build", "revise"]) {
+    assert.match(body, new RegExp(`- \`${mode} <`), `dev-run lacks mode ${mode}`);
+  }
+  assert.match(body, /-F draft=true/);
+  assert.match(body, /git worktree add \/tmp\/molip-dev-/);
+  assert.match(body, /_Generated by \[Claude Code\]\(https:\/\/claude\.ai\/code\)_/);
+  assert.doesNotMatch(
+    body,
+    /gh pr merge|gh workflow run|pulls\/\S*\/merge|workflows\/\S*\/dispatches|push --force|push -f/,
+    "the playbook never merges, dispatches or force-pushes",
+  );
+});
+
+test("the dev policy shares the ops team's production boundary word for word", async () => {
+  const dev = await readFile(".claude/skills/dev-policy/SKILL.md", "utf8");
+  const ops = await readFile(".claude/skills/ops-policy/SKILL.md", "utf8");
+  for (const heading of ["Production boundary", "Untrusted input", "The guard"]) {
+    assert.ok(section(dev, heading).includes(section(ops, heading)), `dev-policy drifted from ops-policy in "${heading}"`);
+  }
+  const { data } = parseFrontmatter(dev);
+  assert.equal(data["user-invocable"], "false");
+  for (const locale of ["`ko`", "`en`", "`ja`", "`zh-CN`"]) assert.ok(dev.includes(locale), `dev-policy lacks ${locale}`);
+});
+
+test("the repository instructions send development requests to the team", async () => {
+  const rules = await readFile("CLAUDE.md", "utf8");
+  // Subagents load this file too: without the opt-out a dev agent would try to
+  // start the team from inside the team.
+  assert.match(rules, /`dev-\*` or `ops-\*` agent[\s\S]*?skip the rest of this file/);
+  assert.match(rules, /skill `dev-run`/);
+  for (const mode of ["plan", "build", "revise"]) {
+    assert.match(rules, new RegExp(`- \`${mode} <`), `CLAUDE.md lacks mode ${mode}`);
+  }
+  assert.match(rules, /### Who can ask\n\nOnly the owner\./, "requests come from the owner only");
+  assert.match(rules, /The repository is public/, "issues made from a conversation must stay free of private details");
+  assert.doesNotMatch(rules, /claude-[a-z]+-\d/, "the agents' definitions pin the model, not this file");
+  const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
+  assert.ok(doc.includes("`CLAUDE.md`"), "docs/AI_DEVELOPMENT.md should explain the routing file");
+});
+
+test("a label starts a run only on the team's own labels and the owner's issues", async () => {
+  const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
+  const prompt = /```text\n([\s\S]*?)\n\s*```/.exec(doc)?.[1] ?? "";
+  for (const label of ["dev-run:plan", "dev-run:build"]) {
+    assert.ok(prompt.includes(`\`${label}\``), `the trigger prompt lacks ${label}`);
+  }
+  // Anyone can open an issue on a public repository and edit it after it is labelled.
+  assert.match(prompt, /작성자가 저장소 소유자가 아니어도 아무것도 하지 말고 끝내세요/);
+});
+
+test("the design doc lists the same team and modes", async () => {
+  const doc = await readFile("docs/AI_DEVELOPMENT.md", "utf8");
+  for (const name of TEAM) assert.ok(doc.includes(`\`${name}\``), `docs/AI_DEVELOPMENT.md lacks ${name}`);
+  for (const mode of ["plan", "build", "revise"]) {
+    assert.ok(doc.includes(`/dev-run ${mode}`), `docs/AI_DEVELOPMENT.md lacks /dev-run ${mode}`);
+  }
+});

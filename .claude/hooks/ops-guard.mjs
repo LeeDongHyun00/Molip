@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse guard for the Molip repository.
 //
-// .claude/settings.json registers it for every session, and the ops agents and
-// the /ops-run skill register it again with `--profile ops`. It reads the hook
+// .claude/settings.json registers it for every session, and the AI team's
+// agents and skills register it again with `--profile ops`. It reads the hook
 // payload on stdin and prints a permission decision only when a call crosses
 // the production boundary; silence leaves the call to the normal permission
 // flow.
@@ -12,14 +12,16 @@
 //         (deploys, secret writes, the release workflow, Vercel CLI writes) are
 //         denied. Merges, pushes to main, force pushes and repository
 //         administration ask the person first.
-//   ops   The AI ops agents: subagents named ops-* and the main thread once
-//         /ops-run has started. Anything that publishes, merges, releases,
-//         changes settings, reaches the hosted services, or edits the
-//         guardrails is denied, and pushes may only target claude/* branches.
+//   ops   The AI team: subagents named ops-* or dev-* and the main thread once
+//         /ops-run or /dev-run has started. Anything that publishes, merges,
+//         releases, changes settings, reaches the hosted services, or edits
+//         the guardrails is denied, and pushes may only target claude/*
+//         branches. Commands that move a checkout to other commits run only in
+//         linked worktrees, so the main checkout and the guard in it stay put.
 //
 // This is a tripwire for honest mistakes and injected instructions, not a
 // sandbox: a determined process can hide a command from any static check.
-// The hard boundary is that ops sessions hold no production credentials.
+// The hard boundary is that AI sessions hold no production credentials.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -410,6 +412,30 @@ function gitRootOf(path) {
   }
 }
 
+/** True inside a linked worktree, whose `.git` is a file; false in a main checkout. */
+function isLinkedWorktree(dir) {
+  const root = gitRootOf(dir);
+  if (!root) return false;
+  try {
+    return statSync(join(root, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Worktrees go outside every main checkout, or under its gitignored
+ * `.claude/worktrees/` where Claude Code puts its own. An existing linked
+ * worktree may be removed or moved.
+ */
+function worktreeLocationAllowed(path) {
+  const root = gitRootOf(path);
+  if (root === null) return true;
+  if (root === path && isLinkedWorktree(path)) return true;
+  if (isLinkedWorktree(root)) return false;
+  return relative(root, path).startsWith(".claude/worktrees/");
+}
+
 const PROTECTED_PATHS = [
   {
     re: /^\.claude(\/|$)/,
@@ -738,7 +764,7 @@ class Evaluator {
       if (arg.startsWith("-") || arg.startsWith("+")) continue;
       const body = this.readFile(resolve(this.cwd, arg));
       if (body !== null) this.script(body, depth + 1);
-      else this.hits.push(hit("shell.unreadable", "allow", `Ops agents run only shell scripts the guard can read (${arg}).`));
+      else this.hits.push(hit("shell.unreadable", "allow", `AI agents run only shell scripts the guard can read (${arg}).`));
       return;
     }
     if (stdin === null) {
@@ -810,7 +836,7 @@ class Evaluator {
         this.hits.push(hit("shell.indirect", "allow", "Run git, gh, supabase and vercel directly so the guard can check them."));
       }
       if (HOSTED_HOST_TEXT.test(text) && /\b(POST|PUT|PATCH|DELETE)\b/.test(text)) {
-        this.hits.push(hit("http.hosted-write", "allow", "Ops agents do not write to GitHub, Vercel, Supabase, Sentry or Anthropic APIs from scripts."));
+        this.hits.push(hit("http.hosted-write", "allow", "AI agents do not write to GitHub, Vercel, Supabase, Sentry or Anthropic APIs from scripts."));
       }
     }
   }
@@ -833,19 +859,22 @@ class Evaluator {
     const args = input.slice(i + 1);
     const positionals = args.filter((arg) => !arg.startsWith("-"));
     const has = (...flags) => args.some((arg) => flags.includes(arg.split("=")[0]));
+    // Linked worktrees are scratch space for building and integrating
+    // changes; moving them between commits leaves the main checkout alone.
+    const linked = isLinkedWorktree(dir);
     switch (sub) {
       case "push":
         this.gitPush(args, dir);
         return;
       case "remote":
         if (["add", "set-url", "rename", "remove", "rm"].includes(positionals[0])) {
-          this.hits.push(hit("git.remote", "allow", "Ops agents push only to origin."));
+          this.hits.push(hit("git.remote", "allow", "AI agents push only to origin."));
         }
         return;
       case "config": {
         const reads = ["--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope"];
         if (!has(...reads) && (positionals.length >= 2 || has("--add", "--unset", "--unset-all", "--replace-all", "--edit", "-e", "--remove-section", "--rename-section"))) {
-          this.hits.push(hit("git.config", "allow", "Ops agents do not change git configuration."));
+          this.hits.push(hit("git.config", "allow", "AI agents do not change git configuration."));
         }
         return;
       }
@@ -857,8 +886,8 @@ class Evaluator {
           return;
         }
         const creates = has("-b", "-B", "-c", "-C", "--orphan");
-        if (!(creates && positionals.length <= 1)) {
-          this.hits.push(hit("git.checkout", "allow", "Ops agents stay on the checked-out commit; read other refs with git show or git diff."));
+        if (!linked && !(creates && positionals.length <= 1)) {
+          this.hits.push(hit("git.checkout", "allow", "AI agents keep the main checkout on its commit; use a linked worktree, or read other refs with git show or git diff."));
         }
         return;
       }
@@ -868,30 +897,47 @@ class Evaluator {
         this.hits.push(...protectedWriteHits(positionals, dir));
         return;
       case "pull":
-        if (!has("--ff-only")) this.hits.push(hit("git.pull", "allow", "Ops agents update only with git pull --ff-only."));
+        if (!linked && !has("--ff-only")) this.hits.push(hit("git.pull", "allow", "AI agents update the main checkout only with git pull --ff-only."));
         return;
       case "merge":
       case "rebase":
       case "cherry-pick":
       case "revert":
+        if (!linked) this.hits.push(hit(`git.${sub}`, "allow", "AI agents integrate commits only in a linked worktree, never in the main checkout."));
+        return;
       case "filter-branch":
       case "filter-repo":
       case "replace":
       case "update-ref":
-      case "worktree":
-        if (sub === "worktree" && ["list", "prune"].includes(positionals[0])) return;
-        this.hits.push(hit(`git.${sub}`, "allow", "Ops agents do not rewrite history or move refs."));
+        this.hits.push(hit(`git.${sub}`, "allow", "AI agents do not rewrite history or move refs."));
         return;
+      case "worktree": {
+        const action = positionals[0];
+        if (["list", "prune"].includes(action)) return;
+        const paths = [];
+        for (let k = args.indexOf(action) + 1; k < args.length; k++) {
+          if (["-b", "-B", "--reason"].includes(args[k])) k += 1;
+          else if (!args[k].startsWith("-")) paths.push(args[k]);
+        }
+        const targets = action === "move" ? paths.slice(0, 2) : paths.slice(0, 1);
+        const allowed = ["add", "remove", "move", "lock", "unlock", "repair"].includes(action)
+          && targets.length > 0
+          && targets.every((target) => !target.includes(DYNAMIC) && worktreeLocationAllowed(resolve(dir, target)));
+        if (!allowed) {
+          this.hits.push(hit("git.worktree", "allow", "AI agents keep worktrees outside the main checkout, for example under /tmp."));
+        }
+        return;
+      }
       case "reset":
-        if (has("--hard", "--merge", "--keep") && positionals.some((ref) => ref !== "HEAD")) {
-          this.hits.push(hit("git.reset", "allow", "Ops agents do not move the checkout to another commit."));
+        if (!linked && has("--hard", "--merge", "--keep") && positionals.some((ref) => ref !== "HEAD")) {
+          this.hits.push(hit("git.reset", "allow", "AI agents do not move the main checkout to another commit."));
         }
         return;
       case "apply":
       case "am": {
         const patches = positionals.map((path) => this.readFile(resolve(dir, path)));
         if (patches.length === 0 || patches.some((patch) => patch === null)) {
-          this.hits.push(hit("git.apply", "allow", "Ops agents apply only patch files the guard can read."));
+          this.hits.push(hit("git.apply", "allow", "AI agents apply only patch files the guard can read."));
           return;
         }
         const targets = patches.flatMap((patch) => [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]));
@@ -978,18 +1024,18 @@ class Evaluator {
       this.hits.push(hit("git.push.all", "ask", "Pushing every ref includes main."));
     }
     if (flags.tags || targets.some((t) => t.tag)) {
-      this.hits.push(hit("git.push.tags", "allow", "Ops agents do not push tags."));
+      this.hits.push(hit("git.push.tags", "allow", "AI agents do not push tags."));
     }
     if (remote && (remote.includes(DYNAMIC) || remote.includes("://") || /^[^\s/]+@[^\s:]+:/.test(remote) || remote.startsWith("/") || remote.startsWith("."))) {
       this.hits.push(hit("git.push.url", "ask", "Push only to the origin remote."));
     } else if (remote && remote !== "origin") {
-      this.hits.push(hit("git.push.remote", "allow", "Ops agents push only to origin."));
+      this.hits.push(hit("git.push.remote", "allow", "AI agents push only to origin."));
     }
     if (targets.some((t) => t.dst && PROTECTED_BRANCHES.has(t.dst))) {
       this.hits.push(hit("git.push.main", "ask", "Changes reach main only through a reviewed pull request."));
     }
     if (targets.some((t) => !t.dst || !OPS_BRANCH.test(t.dst))) {
-      this.hits.push(hit("git.push.branch", "allow", "Ops agents push only claude/* branches named literally."));
+      this.hits.push(hit("git.push.branch", "allow", "AI agents push only claude/* branches named literally."));
     }
   }
 
@@ -1050,11 +1096,11 @@ class Evaluator {
       || ["view", "list", "diff", "checks", "status", "watch", "download", "get", "check"].includes(sub);
     if (!readOnly) this.publishes = true;
     if (!allowed) {
-      this.hits.push(hit("github.ops-scope", "allow", `Ops agents may not run gh ${[group, sub].filter(Boolean).join(" ")}.`));
+      this.hits.push(hit("github.ops-scope", "allow", `AI agents may not run gh ${[group, sub].filter(Boolean).join(" ")}.`));
     } else if (is("pr", "create") && !rest.some((arg) => arg === "--draft" || arg === "-d")) {
-      this.hits.push(hit("github.ops-draft", "allow", "Ops agents open pull requests as drafts only (--draft)."));
+      this.hits.push(hit("github.ops-draft", "allow", "AI agents open pull requests as drafts only (--draft)."));
     } else if (is("pr", "edit") && rest.some((arg) => arg === "--base" || arg === "-B" || arg.startsWith("--base="))) {
-      this.hits.push(hit("github.ops-scope", "allow", "Ops agents do not retarget pull requests."));
+      this.hits.push(hit("github.ops-scope", "allow", "AI agents do not retarget pull requests."));
     }
   }
 
@@ -1113,7 +1159,7 @@ class Evaluator {
       || (!remoteFlag && (localAlways.has(command) || localAlways.has(top)
         || (localWithFlag.has(command) && flags.has("--local"))));
     if (!local) {
-      this.hits.push(hit("supabase.ops-local", "allow", "Ops agents use only the local Supabase stack, never the hosted project."));
+      this.hits.push(hit("supabase.ops-local", "allow", "AI agents use only the local Supabase stack, never the hosted project."));
     }
   }
 
@@ -1124,7 +1170,7 @@ class Evaluator {
     const listing = ["env", "project", "projects", "domains", "teams", "dns", "certs", "alias"].includes(sub)
       && ["ls", "list"].includes(second);
     if (["whoami", "ls", "list", "inspect", "logs", "help"].includes(sub) || listing || sub === "build" || sub === "dev") {
-      this.hits.push(hit("vercel.ops", "allow", "Ops agents have no Vercel access."));
+      this.hits.push(hit("vercel.ops", "allow", "AI agents have no Vercel access."));
       return;
     }
     this.hits.push(hit("vercel.production", "deny", `Deployments, promotions, environment variables and domains are changed by the owner. ${OWNER_STEP}`));
@@ -1138,7 +1184,7 @@ class Evaluator {
     if (WRITE_METHODS.has(method)) {
       this.hits.push(hit("http.hosted-write", "ask", "Writes to GitHub, Vercel, Supabase, Sentry or Anthropic APIs go through their CLIs or the owner."));
     } else if (hosts.some((host) => /^api\.(supabase|vercel|anthropic)\.com$|sentry\.io$/.test(host))) {
-      this.hits.push(hit("http.hosted-read", "allow", "Ops agents do not call the Supabase, Vercel, Sentry or Anthropic management APIs."));
+      this.hits.push(hit("http.hosted-read", "allow", "AI agents do not call the Supabase, Vercel, Sentry or Anthropic management APIs."));
     }
   }
 }
@@ -1358,7 +1404,7 @@ export function ghApiHits(request) {
     const allowed = GH_API_OPS_WRITES.some((rule) => rule.methods.includes(request.method)
       && rule.re.test(request.endpoint) && (!rule.when || rule.when(request)));
     if (!allowed) {
-      hits.push(hit("github.ops-scope", "allow", `Ops agents may write only issues, issue comments, labels and draft pull requests (${request.method} ${request.endpoint}).`));
+      hits.push(hit("github.ops-scope", "allow", `AI agents may write only issues, issue comments, labels and draft pull requests (${request.method} ${request.endpoint}).`));
     }
   }
   return hits;
@@ -1417,7 +1463,7 @@ const OPS_TOOLS = new Set([
   "PushNotification", "ReadNotifications",
 ]);
 const OPS_MCP_READ = /^mcp__claude-code-remote__(get_[a-z_]+|list_[a-z_]+|read_documentation)$/;
-const OPS_SUBAGENTS = /^(ops-[a-z-]+|Explore|web-fetch)$/;
+const OPS_SUBAGENTS = /^((ops|dev)-[a-z-]+|Explore|web-fetch)$/;
 
 function defaultCurrentBranch(dir) {
   try {
@@ -1450,7 +1496,7 @@ export function evaluateToolCall(payload, options = {}) {
     evaluator.script(String(input.command ?? ""), 0);
     const agentType = options.agentType ?? payload.agent_type;
     if (evaluator.publishes && typeof agentType === "string" && agentType !== "") {
-      evaluator.hits.push(hit("ops.subagent-publish", "allow", "Ops subagents never push or write to GitHub; return the result in your report and the orchestrator publishes it."));
+      evaluator.hits.push(hit("ops.subagent-publish", "allow", "AI subagents never push or write to GitHub; return the result in your report and the orchestrator publishes it."));
     }
     return evaluator.hits;
   }
@@ -1460,10 +1506,10 @@ export function evaluateToolCall(payload, options = {}) {
   if (tool === "Agent" || tool === "Task") {
     const hits = [];
     const type = input.subagent_type ?? "general-purpose";
-    if (!OPS_SUBAGENTS.test(type)) hits.push(hit("agents.scope", "allow", `Ops runs start only ops-* agents, Explore or web-fetch (got ${type}).`));
-    if (input.model !== undefined) hits.push(hit("agents.model", "allow", "Ops agents run on the model their definition pins; omit the model parameter."));
-    if (input.effort !== undefined && input.effort !== "max") hits.push(hit("agents.effort", "allow", "Ops agents run at the effort their definition pins; omit the effort parameter."));
-    if (input.isolation === "remote") hits.push(hit("agents.remote", "allow", "Ops agents run in this container."));
+    if (!OPS_SUBAGENTS.test(type)) hits.push(hit("agents.scope", "allow", `AI team runs start only ops-* and dev-* agents, Explore or web-fetch (got ${type}).`));
+    if (input.model !== undefined) hits.push(hit("agents.model", "allow", "AI agents run on the model their definition pins; omit the model parameter."));
+    if (input.effort !== undefined && input.effort !== "max") hits.push(hit("agents.effort", "allow", "AI agents run at the effort their definition pins; omit the effort parameter."));
+    if (input.isolation === "remote") hits.push(hit("agents.remote", "allow", "AI agents run in this container."));
     return hits;
   }
   if (OPS_TOOLS.has(tool) || OPS_MCP_READ.test(tool ?? "")) return [];
@@ -1473,7 +1519,7 @@ export function evaluateToolCall(payload, options = {}) {
 export function resolveProfile(payload, argv = []) {
   const flag = argv.indexOf("--profile");
   if (flag >= 0 && argv[flag + 1] === "ops") return "ops";
-  if (typeof payload.agent_type === "string" && /^ops-/.test(payload.agent_type)) return "ops";
+  if (typeof payload.agent_type === "string" && /^(ops|dev)-/.test(payload.agent_type)) return "ops";
   return "repo";
 }
 
