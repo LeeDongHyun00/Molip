@@ -227,11 +227,82 @@ export const PLAN_GENERATION = {
 };
 
 /**
+ * The VAPID public key GET /push/settings hands out: a synthetic P-256 point
+ * (0x04 and 64 counting bytes) built here, so no key-shaped literal exists.
+ */
+export const VAPID_PUBLIC_KEY = Buffer.from([
+  4,
+  ...Array.from({ length: 64 }, (_, index) => index + 1),
+]).toString("base64url");
+
+/**
+ * A `push` override: the server advertises Web Push reminders, and the
+ * account shows task titles in them. Every push route is 404 otherwise, as on
+ * a server whose PUSH_REMINDERS_ENABLED is not true.
+ */
+export const PUSH_REMINDERS = { showTaskTitle: true };
+
+// The hosts api_upsert_push_subscription accepts (contract D of #37 stage 3).
+const PUSH_HOSTS = [
+  "fcm.googleapis.com",
+  "web.push.apple.com",
+  "updates.push.services.mozilla.com",
+];
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function hasOnlyKeys(value, required, optional = []) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  return required.every((key) => keys.includes(key))
+    && keys.every((key) => required.includes(key) || optional.includes(key));
+}
+
+/** The checks PUT /push/subscriptions makes before the row is written. */
+function invalidPushSubscription(input) {
+  if (!hasOnlyKeys(input, ["endpoint", "keys"], ["expiration_time"])) {
+    return "Only endpoint, keys and expiration_time are allowed";
+  }
+  let endpoint;
+  try {
+    endpoint = new URL(input.endpoint);
+  } catch {
+    return "endpoint must be a URL";
+  }
+  if (
+    endpoint.protocol !== "https:"
+    || input.endpoint.length > 1_024
+    || !(
+      PUSH_HOSTS.includes(endpoint.hostname)
+      || endpoint.hostname.endsWith(".notify.windows.com")
+    )
+  ) {
+    return "endpoint is not an allowed push service";
+  }
+  if (
+    !hasOnlyKeys(input.keys, ["p256dh", "auth"])
+    || !/^[A-Za-z0-9_-]{87}$/.test(input.keys.p256dh)
+    || !/^[A-Za-z0-9_-]{22}$/.test(input.keys.auth)
+  ) {
+    return "keys must hold a P-256 point and a 16-byte secret";
+  }
+  const expiration = input.expiration_time ?? null;
+  if (expiration !== null && !isInteger(expiration, 0, Number.MAX_SAFE_INTEGER)) {
+    return "expiration_time must be epoch milliseconds or null";
+  }
+  return null;
+}
+
+/**
  * The mutable state behind one test's backend. `requests` and `writes` are
  * what specs assert on; `unhandled` lists requests no route answered.
  * `overrides.weeklyReport` replaces fields of the weekly report's body.
  * `overrides.planGeneration` turns the server AI of /import on with that
- * status; it is off otherwise.
+ * status; it is off otherwise. `overrides.push` turns Web Push reminders on
+ * (see PUSH_REMINDERS); `world.push.subscriptions` then lists what PUT
+ * stored, and a DELETE removes the row.
  */
 export function createWorld(overrides = {}) {
   const createdAt = new Date(NOW).toISOString();
@@ -244,6 +315,13 @@ export function createWorld(overrides = {}) {
     tasks: (overrides.tasks ?? Object.values(TASKS)).map((entry) => ({ ...entry })),
     weeklyReport: { ...overrides.weeklyReport },
     planGeneration: overrides.planGeneration ?? null,
+    push: overrides.push
+      ? {
+        showTaskTitle: overrides.push.showTaskTitle ?? true,
+        subscriptions: [],
+        nextSubscriptionSequence: 1,
+      }
+      : null,
     // POST /tasks numbers new tasks above the fixtures' ids.
     nextTaskSequence: 100,
     failures: [],
@@ -577,6 +655,74 @@ function applyTimerAction(world, action, input) {
   }
 }
 
+function pushSettings(world) {
+  return {
+    vapid_public_key: VAPID_PUBLIC_KEY,
+    show_task_title: world.push.showTaskTitle,
+  };
+}
+
+/** The /push routes, which answer 404 not_found while the feature is off. */
+function pushResponse(world, method, apiPath, input) {
+  if (!world.push) return errorResponse(404, "Route not found");
+  if (apiPath === "/push/settings" && method === "GET") {
+    return [200, pushSettings(world)];
+  }
+  if (apiPath === "/push/settings" && method === "PATCH") {
+    if (
+      !hasOnlyKeys(input, ["show_task_title"])
+      || typeof input.show_task_title !== "boolean"
+    ) {
+      return errorResponse(422, "show_task_title must be a boolean");
+    }
+    world.push.showTaskTitle = input.show_task_title;
+    return [200, pushSettings(world)];
+  }
+  if (apiPath === "/push/subscriptions" && method === "PUT") {
+    const invalid = invalidPushSubscription(input);
+    if (invalid) return errorResponse(422, invalid);
+    const at = now(world).toISOString();
+    // An upsert by endpoint, as api_upsert_push_subscription keys it.
+    let entry = world.push.subscriptions.find((item) =>
+      item.endpoint === input.endpoint
+    );
+    if (entry) {
+      entry.updated_at = at;
+    } else {
+      entry = {
+        id: `66666666-6666-4666-8666-${
+          String(world.push.nextSubscriptionSequence).padStart(12, "0")
+        }`,
+        endpoint: input.endpoint,
+        created_at: at,
+        updated_at: at,
+      };
+      world.push.nextSubscriptionSequence += 1;
+      world.push.subscriptions.push(entry);
+    }
+    return [200, {
+      subscription: {
+        id: entry.id,
+        created_at: entry.created_at,
+        updated_at: entry.updated_at,
+      },
+    }];
+  }
+  const subscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(apiPath);
+  if (subscriptionMatch && method === "DELETE") {
+    if (!UUID_PATTERN.test(subscriptionMatch[1])) {
+      return errorResponse(422, "subscription id must be a UUID");
+    }
+    const index = world.push.subscriptions.findIndex((item) =>
+      item.id === subscriptionMatch[1]
+    );
+    if (index < 0) return errorResponse(404, "Push subscription not found");
+    world.push.subscriptions.splice(index, 1);
+    return [204, null];
+  }
+  return null;
+}
+
 /** Answers one API request, or returns null when no route matches. */
 function apiResponse(world, method, apiPath, url, input) {
   if (apiPath === "/health") {
@@ -593,12 +739,23 @@ function apiResponse(world, method, apiPath, url, input) {
         browser_roadmap_import: true,
         bootstrap: true,
         plan_generation: world.planGeneration !== null,
+        push_reminders: world.push !== null,
       },
     }];
   }
   if (apiPath === "/plans/generation" && method === "GET" && world.planGeneration) {
     return [200, world.planGeneration];
   }
+  if (apiPath === "/plans/generation/consent" && method === "DELETE") {
+    if (!world.planGeneration) return errorResponse(404, "Route not found");
+    // Replaced, not changed in place: PLAN_GENERATION is shared by tests.
+    world.planGeneration = {
+      ...world.planGeneration,
+      consent: { ...world.planGeneration.consent, accepted: false },
+    };
+    return [204, null];
+  }
+  if (apiPath.startsWith("/push/")) return pushResponse(world, method, apiPath, input);
   if (apiPath === "/auth/me" && method === "GET") {
     return [200, { user: world.profile }];
   }

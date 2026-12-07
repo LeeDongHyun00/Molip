@@ -194,16 +194,22 @@ test("public API capabilities gate a rolling Roadmap backend release", async () 
       roadmap: false,
       roadmap_today: false,
       roadmap_stage_update: false,
+      push_reminders: false,
+      plan_generation: false,
     });
     assert.deepEqual(await api.capabilities(), {
       roadmap: true,
       roadmap_today: false,
       roadmap_stage_update: false,
+      push_reminders: false,
+      plan_generation: false,
     });
     assert.deepEqual(await api.capabilities(), {
       roadmap: true,
       roadmap_today: true,
       roadmap_stage_update: true,
+      push_reminders: false,
+      plan_generation: false,
     });
     await assert.rejects(
       api.capabilities(),
@@ -4148,6 +4154,256 @@ test("Today roadmaps return every overlapping project in one canonical response"
       api.todayRoadmaps("2026-08-01"),
       /서버가 올바른 JSON 응답을 반환하지 않았습니다/,
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("push reminders and plan generation stay off unless /health names them", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const bodies = [
+    { status: "ok", server_now: "2026-12-07T00:00:00.000Z" },
+    { status: "ok", capabilities: { roadmap: true } },
+    {
+      status: "ok",
+      capabilities: { roadmap: true, push_reminders: false, plan_generation: false },
+    },
+    {
+      status: "ok",
+      capabilities: { roadmap: true, push_reminders: true, plan_generation: true },
+    },
+    { status: "ok", capabilities: { roadmap: true, push_reminders: "true" } },
+    { status: "ok", capabilities: { roadmap: true, plan_generation: 1 } },
+    { status: "ok", capabilities: { roadmap: true, push_reminders: null } },
+  ];
+
+  try {
+    client.auth.getSession = async () => {
+      throw new Error("capabilities must not need a user session");
+    };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(bodies.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    for (const expected of [false, false, false, true]) {
+      const capabilities = await api.capabilities();
+      assert.equal(capabilities.push_reminders, expected);
+      assert.equal(capabilities.plan_generation, expected);
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await assert.rejects(
+        api.capabilities(),
+        /서버가 올바른 JSON 응답을 반환하지 않았습니다/,
+      );
+    }
+    assert.equal(bodies.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+const PUSH_OWNER = "00000000-0000-4000-8000-0000000000aa";
+const PUSH_SUBSCRIPTION_ID = "00000000-0000-4000-8000-0000000000bb";
+// A synthetic P-256 point (0x04 and 64 counting bytes), never a real key.
+const PUSH_KEY = Buffer.from([
+  4,
+  ...Array.from({ length: 64 }, (_, index) => index + 1),
+]).toString("base64url");
+const PUSH_INPUT = {
+  endpoint: "https://fcm.googleapis.com/fcm/send/browser-test-device",
+  keys: {
+    p256dh: Buffer.from([4, ...new Array(64).fill(7)]).toString("base64url"),
+    auth: Buffer.from(new Array(16).fill(9)).toString("base64url"),
+  },
+  expiration_time: null,
+};
+
+function pushHarnessFetch(calls, responses) {
+  return async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const [status, body] = responses.shift();
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+    });
+  };
+}
+
+test("push settings and subscriptions keep the wire contract and decode strictly", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const record = {
+    id: PUSH_SUBSCRIPTION_ID,
+    created_at: "2026-12-07T01:00:00.000Z",
+    updated_at: "2026-12-07T01:00:00.000Z",
+  };
+  const responses = [
+    [200, { vapid_public_key: PUSH_KEY, show_task_title: true }],
+    [200, { vapid_public_key: PUSH_KEY, show_task_title: false }],
+    [200, { subscription: record }],
+    // Strictness: a key the contract does not name, a short key, a missing
+    // flag, a leaked endpoint, a non-UUID id and an unreadable timestamp.
+    [200, { vapid_public_key: PUSH_KEY, show_task_title: true, extra: 1 }],
+    [200, { vapid_public_key: PUSH_KEY.slice(1), show_task_title: true }],
+    [200, { vapid_public_key: PUSH_KEY }],
+    [200, { subscription: { ...record, endpoint: PUSH_INPUT.endpoint } }],
+    [200, { subscription: { ...record, id: "device-1" } }],
+    [200, { subscription: { ...record, updated_at: "yesterday" } }],
+  ];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", PUSH_OWNER) },
+      error: null,
+    });
+    globalThis.fetch = pushHarnessFetch(calls, responses);
+    const options = { expectedOwnerId: PUSH_OWNER };
+
+    assert.deepEqual(await api.pushSettings(options), {
+      vapid_public_key: PUSH_KEY,
+      show_task_title: true,
+    });
+    assert.deepEqual(
+      await api.updatePushSettings({ show_task_title: false }, options),
+      { vapid_public_key: PUSH_KEY, show_task_title: false },
+    );
+    assert.deepEqual(await api.putPushSubscription(PUSH_INPUT, options), record);
+
+    const [read, patch, put] = calls;
+    assert.equal(
+      new URL(read.url).pathname,
+      "/functions/v1/api/api/v1/push/settings",
+    );
+    assert.equal(read.init.method, "GET");
+    assert.equal(
+      new Headers(read.init.headers).get("authorization"),
+      "Bearer access-token",
+    );
+    assert.equal(patch.init.method, "PATCH");
+    assert.equal(patch.init.body, JSON.stringify({ show_task_title: false }));
+    assert.equal(
+      new URL(put.url).pathname,
+      "/functions/v1/api/api/v1/push/subscriptions",
+    );
+    assert.equal(put.init.method, "PUT");
+    assert.equal(put.init.body, JSON.stringify(PUSH_INPUT));
+    for (const call of calls) {
+      assert.equal(new Headers(call.init.headers).get("idempotency-key"), null);
+    }
+
+    for (const malformed of [
+      () => api.pushSettings(options),
+      () => api.pushSettings(options),
+      () => api.pushSettings(options),
+      () => api.putPushSubscription(PUSH_INPUT, options),
+      () => api.putPushSubscription(PUSH_INPUT, options),
+      () => api.putPushSubscription(PUSH_INPUT, options),
+    ]) {
+      await assert.rejects(malformed(), ApiInvalidResponseError);
+    }
+    assert.equal(responses.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("push and consent deletions accept only an empty 204", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const responses = [
+    [204, undefined],
+    [204, undefined],
+    [200, {}],
+    [200, { deleted: true }],
+  ];
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("access-token", PUSH_OWNER) },
+      error: null,
+    });
+    globalThis.fetch = pushHarnessFetch(calls, responses);
+    const options = { expectedOwnerId: PUSH_OWNER, timeoutMs: 3_000 };
+
+    assert.equal(
+      await api.deletePushSubscription(PUSH_SUBSCRIPTION_ID, options),
+      undefined,
+    );
+    assert.equal(await api.withdrawPlanGenerationConsent(options), undefined);
+    await assert.rejects(
+      api.deletePushSubscription(PUSH_SUBSCRIPTION_ID, options),
+      ApiInvalidResponseError,
+    );
+    await assert.rejects(
+      api.withdrawPlanGenerationConsent(options),
+      ApiInvalidResponseError,
+    );
+
+    assert.equal(
+      new URL(calls[0].url).pathname,
+      `/functions/v1/api/api/v1/push/subscriptions/${PUSH_SUBSCRIPTION_ID}`,
+    );
+    assert.equal(
+      new URL(calls[1].url).pathname,
+      "/functions/v1/api/api/v1/plans/generation/consent",
+    );
+    for (const call of calls) {
+      assert.equal(call.init.method, "DELETE");
+      assert.equal(Object.hasOwn(call.init, "body"), false);
+      assert.equal(new Headers(call.init.headers).get("content-type"), null);
+    }
+
+    // An id that is not a UUID never reaches the network.
+    await assert.rejects(
+      api.deletePushSubscription("../push/settings", options),
+      RangeError,
+    );
+    assert.equal(calls.length, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("push and consent calls refuse a switched account before sending", async () => {
+  const { vite, client, api, ApiAccountChangedError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session("b-token", "user-b") },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(null, { status: 204 });
+    };
+    const options = { expectedOwnerId: "user-a" };
+    for (const call of [
+      () => api.pushSettings(options),
+      () => api.updatePushSettings({ show_task_title: true }, options),
+      () => api.putPushSubscription(PUSH_INPUT, options),
+      () => api.deletePushSubscription(PUSH_SUBSCRIPTION_ID, options),
+      () => api.withdrawPlanGenerationConsent(options),
+    ]) {
+      await assert.rejects(
+        call(),
+        (error) =>
+          error instanceof ApiAccountChangedError
+          && error.expectedOwnerId === "user-a"
+          && error.actualOwnerId === "user-b",
+      );
+    }
+    assert.equal(requests, 0);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
