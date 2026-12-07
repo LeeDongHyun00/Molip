@@ -799,8 +799,24 @@ function apiResponse(world, method, apiPath, url, input) {
   if (apiPath === "/plans/generation" && method === "GET" && world.planGeneration) {
     return [200, world.planGeneration];
   }
+  if (
+    apiPath === "/plans/generation/consent"
+    && method === "POST"
+    && world.planGeneration
+  ) {
+    if (input.version !== world.planGeneration.consent.version) {
+      return errorResponse(422, "consent version is not current");
+    }
+    world.planGeneration = {
+      ...world.planGeneration,
+      consent: { ...world.planGeneration.consent, accepted: true },
+    };
+    return [200, world.planGeneration];
+  }
   if (apiPath === "/plans/generation/consent" && method === "DELETE") {
-    if (!world.planGeneration) return errorResponse(404, "Route not found");
+    // Answers whether or not plan generation is on, like the Edge: withdrawing
+    // succeeds with nothing to withdraw.
+    if (!world.planGeneration) return [204, null];
     // Replaced, not changed in place: PLAN_GENERATION is shared by tests.
     world.planGeneration = {
       ...world.planGeneration,

@@ -1651,7 +1651,7 @@ export function RoadmapView({
         {planGeneration ? (
           <>
             <p className="roadmap-empty-lead">
-              {t("목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고 날짜를 배치해요")}
+              {t("목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일, 날짜를 나눈 초안을 만들어요")}
             </p>
             <div className="roadmap-empty-actions">
               <a className="roadmap-empty-primary" href="/import">

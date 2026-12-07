@@ -154,7 +154,7 @@ test("an empty roadmap offers the server AI only while plan generation is on", a
       on,
       /<a class="roadmap-import-link" href="\/import#paste">만든 계획 가져오기<\/a>/,
     );
-    assert.match(on, /목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일을 나누고 날짜를 배치해요/);
+    assert.match(on, /목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일, 날짜를 나눈 초안을 만들어요/);
     assert.doesNotMatch(on, />계획 가져오기</);
   } finally {
     await vite.close();

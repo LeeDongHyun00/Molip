@@ -240,7 +240,11 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       await ai.withdraw();
       // The box comes back unticked: agreeing again is a new decision.
       setConsentChecked(false);
-      setNotice(t("서버 AI 동의를 철회했어요"));
+      // The withdrawal also deleted the drafts kept on the server, so a
+      // generation after agreeing again is a new one; under the old key the
+      // server would find a request whose draft is gone.
+      generationKey.current = crypto.randomUUID();
+      setNotice(t("서버 AI 동의를 철회하고 남아 있던 초안을 지웠어요"));
     } catch { setError(t("동의를 철회하지 못했습니다")); }
     finally { setWithdrawing(false); }
   }
