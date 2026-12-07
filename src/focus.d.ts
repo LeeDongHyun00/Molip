@@ -23,6 +23,11 @@ export interface TimerCountdownTask {
   estimate_minutes?: number | null;
 }
 
+export type CountdownBlockReason =
+  | "invalid_window"
+  | "no_budget"
+  | "budget_used";
+
 export interface TaskCountdownState {
   mode: "duration" | "end_time";
   available: boolean;
@@ -31,6 +36,8 @@ export interface TaskCountdownState {
   elapsedSeconds: number;
   remainingSeconds: number;
   progress: CountdownProgress;
+  /** Why focus cannot start now; null exactly when it can. */
+  reason: CountdownBlockReason | null;
 }
 
 export type TimerDocumentStatus =

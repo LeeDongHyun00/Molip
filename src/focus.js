@@ -4,7 +4,11 @@ import {
   todayInTimeZone,
 } from "./domain.js";
 import { translate as t } from "./i18nRuntime.js";
-import { parseIsoDate, plannedTaskMinutes } from "./schedule.js";
+import {
+  parseIsoDate,
+  plannedMinutesBetween,
+  plannedTaskMinutes,
+} from "./schedule.js";
 
 /**
  * Convert a planned duration and server-derived elapsed time into the remaining
@@ -337,6 +341,39 @@ export function isFocusTaskCandidate(task, timeZone, nowMs = Date.now()) {
 }
 
 /**
+ * A plan may leave its clock window empty: a date-only or unscheduled task is
+ * still planned work, and its estimate is the focus budget. A window that was
+ * entered has to be complete and positive, because guessing a budget from half
+ * a window would start a countdown the user never planned.
+ *
+ * @param {{
+ *   scheduled_date?: string|null,
+ *   start_time?: string|null,
+ *   end_time?: string|null,
+ *   end_day_offset?: 0|1,
+ * }|null|undefined} task
+ * @param {string} timeZone
+ * @param {number|null} deadlineMs
+ */
+function isEndTimeWindowInvalid(task, timeZone, deadlineMs) {
+  const hasStart = Boolean(task?.start_time);
+  const hasEnd = Boolean(task?.end_time);
+  if (!hasStart && !hasEnd) return false;
+  if (!hasStart || !hasEnd) return true;
+  if (!task.scheduled_date) {
+    // No civil date means no instant to resolve, so the two clocks alone have
+    // to describe a positive range.
+    return plannedMinutesBetween(
+      task.start_time,
+      task.end_time,
+      task.end_day_offset,
+    ) === null;
+  }
+  const startMs = taskClockInstantMs(task, timeZone, "start_time");
+  return startMs === null || deadlineMs === null || startMs >= deadlineMs;
+}
+
+/**
  * Derive the focus budget independently from the calendar schedule.
  *
  * `schedule_input_mode` records how a user planned the task. It must not change
@@ -344,6 +381,10 @@ export function isFocusTaskCandidate(task, timeZone, nowMs = Date.now()) {
  * planned effort budget, and only server-tracked focus segments consume it.
  * The civil deadline is returned as schedule metadata but never becomes the
  * focus clock's source of truth.
+ *
+ * `reason` is null exactly when focus can start now. Otherwise it names what
+ * the user has to fix, so every surface can explain a blocked start instead of
+ * silently refusing it.
  *
  * @param {{
  *   schedule_input_mode?: string|null,
@@ -366,26 +407,17 @@ export function taskCountdownState(task, options = {}) {
     ? taskEndDeadlineMs(task, timeZone)
     : null;
 
-  if (endTimeMode) {
-    const startMs = taskClockInstantMs(task, timeZone, "start_time");
-    if (
-      !task?.scheduled_date
-      || !task.start_time
-      || !task.end_time
-      || startMs === null
-      || deadlineMs === null
-      || startMs >= deadlineMs
-    ) {
-      return {
-        mode: "end_time",
-        available: false,
-        deadlineMs: null,
-        totalSeconds: 0,
-        elapsedSeconds: 0,
-        remainingSeconds: 0,
-        progress: { ratio: 0, percent: 0 },
-      };
-    }
+  if (endTimeMode && isEndTimeWindowInvalid(task, timeZone, deadlineMs)) {
+    return {
+      mode: "end_time",
+      available: false,
+      deadlineMs: null,
+      totalSeconds: 0,
+      elapsedSeconds: 0,
+      remainingSeconds: 0,
+      progress: { ratio: 0, percent: 0 },
+      reason: "invalid_window",
+    };
   }
 
   const explicitDuration = Number(task?.duration_minutes);
@@ -399,14 +431,20 @@ export function taskCountdownState(task, options = {}) {
   const totalSeconds = normalizedSeconds(plannedMinutes * 60);
   const remainingSeconds = Math.max(0, totalSeconds - elapsedSeconds);
   const ratio = totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
+  const available = totalSeconds > 0;
   return {
     mode: endTimeMode ? "end_time" : "duration",
-    available: totalSeconds > 0,
+    available,
     deadlineMs,
     totalSeconds,
     elapsedSeconds,
     remainingSeconds,
     progress: { ratio, percent: ratio * 100 },
+    reason: !available
+      ? "no_budget"
+      : remainingSeconds <= 0
+        ? "budget_used"
+        : null,
   };
 }
 

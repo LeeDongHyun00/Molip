@@ -393,6 +393,186 @@ test("invalid DST gap deadlines remain unavailable", () => {
   });
   assert.equal(state.mode, "end_time");
   assert.equal(state.available, false);
+  assert.equal(state.reason, "invalid_window");
+});
+
+test("date-only and unscheduled end-time plans budget their estimate", () => {
+  const dateOnly = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    start_time: null,
+    end_time: null,
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 0,
+    timeZone: "Asia/Seoul",
+  });
+  assert.deepEqual(dateOnly, {
+    mode: "end_time",
+    available: true,
+    deadlineMs: null,
+    totalSeconds: 1_800,
+    elapsedSeconds: 0,
+    remainingSeconds: 1_800,
+    progress: { ratio: 1, percent: 100 },
+    reason: null,
+  });
+
+  const unscheduled = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: null,
+    end_time: null,
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 0,
+    timeZone: "Asia/Seoul",
+  });
+  assert.deepEqual(unscheduled, dateOnly);
+
+  const partlyUsed = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    estimate_minutes: 30,
+  }, {
+    elapsedSeconds: 600,
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(partlyUsed.remainingSeconds, 1_200);
+  assert.equal(partlyUsed.reason, null);
+});
+
+test("an undated clock window budgets its own length without a deadline", () => {
+  const sameDay = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: "21:00",
+    end_time: "21:20",
+    estimate_minutes: 90,
+  }, {
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(sameDay.available, true);
+  assert.equal(sameDay.deadlineMs, null);
+  assert.equal(sameDay.totalSeconds, 1_200);
+  assert.equal(sameDay.remainingSeconds, 1_200);
+  assert.equal(sameDay.reason, null);
+
+  const overnight = taskCountdownState({
+    schedule_input_mode: "end_time",
+    scheduled_date: null,
+    start_time: "23:30",
+    end_time: "00:15",
+    end_day_offset: 1,
+  }, {
+    timeZone: "Asia/Seoul",
+  });
+  assert.equal(overnight.totalSeconds, 2_700);
+  assert.equal(overnight.deadlineMs, null);
+  assert.equal(overnight.reason, null);
+});
+
+test("incomplete or impossible end-time windows block focus with a reason", () => {
+  const blocked = {
+    mode: "end_time",
+    available: false,
+    deadlineMs: null,
+    totalSeconds: 0,
+    elapsedSeconds: 0,
+    remainingSeconds: 0,
+    progress: { ratio: 0, percent: 0 },
+    reason: "invalid_window",
+  };
+  const base = {
+    schedule_input_mode: "end_time",
+    scheduled_date: "2026-12-07",
+    // A half-entered window must not fall back to the estimate.
+    estimate_minutes: 30,
+  };
+  for (const window of [
+    { start_time: "09:00", end_time: null },
+    { start_time: null, end_time: "10:00" },
+    { start_time: "10:00", end_time: "10:00" },
+    { start_time: "10:00", end_time: "09:00", end_day_offset: 0 },
+  ]) {
+    for (const scheduledDate of ["2026-12-07", null]) {
+      assert.deepEqual(
+        taskCountdownState({
+          ...base,
+          ...window,
+          scheduled_date: scheduledDate,
+        }, {
+          elapsedSeconds: 120,
+          timeZone: "Asia/Seoul",
+        }),
+        blocked,
+        JSON.stringify({ ...window, scheduled_date: scheduledDate }),
+      );
+    }
+  }
+});
+
+test("a plan without any budget reports no_budget", () => {
+  for (const task of [
+    {
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: null,
+      end_time: null,
+      estimate_minutes: 0,
+    },
+    {
+      schedule_input_mode: "duration",
+      duration_minutes: null,
+      estimate_minutes: 0,
+    },
+  ]) {
+    const state = taskCountdownState(task, { timeZone: "Asia/Seoul" });
+    assert.equal(state.available, false);
+    assert.equal(state.totalSeconds, 0);
+    assert.equal(state.remainingSeconds, 0);
+    assert.equal(state.reason, "no_budget");
+  }
+});
+
+test("a used-up budget reports budget_used in both input modes", () => {
+  for (const [task, totalSeconds] of [
+    [{
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: null,
+      end_time: null,
+      estimate_minutes: 30,
+    }, 1_800],
+    [{
+      schedule_input_mode: "end_time",
+      scheduled_date: "2026-12-07",
+      start_time: "21:00",
+      end_time: "21:20",
+    }, 1_200],
+    [{
+      schedule_input_mode: "duration",
+      duration_minutes: 25,
+      estimate_minutes: 99,
+    }, 1_500],
+  ]) {
+    for (const elapsedSeconds of [totalSeconds, totalSeconds + 4_000]) {
+      const state = taskCountdownState(task, {
+        elapsedSeconds,
+        timeZone: "Asia/Seoul",
+      });
+      assert.equal(state.available, true);
+      assert.equal(state.totalSeconds, totalSeconds);
+      assert.equal(state.remainingSeconds, 0);
+      assert.equal(state.reason, "budget_used");
+    }
+    const oneSecondLeft = taskCountdownState(task, {
+      elapsedSeconds: totalSeconds - 1,
+      timeZone: "Asia/Seoul",
+    });
+    assert.equal(oneSecondLeft.remainingSeconds, 1);
+    assert.equal(oneSecondLeft.reason, null);
+  }
 });
 
 test("ambiguous DST deadlines use the domain's deterministic first instant", () => {
