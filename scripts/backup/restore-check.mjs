@@ -7,18 +7,24 @@
 //   node scripts/backup/restore-check.mjs filter <data.sql> <out.sql> auth,public
 //     Writes the dump restricted to those schemas and fails if a left-out
 //     table holds rows.
-//   node scripts/backup/restore-check.mjs verify <data.sql> <database-url>
-//     Counts the same tables in the restored database and fails on a mismatch.
+//   node scripts/backup/restore-check.mjs verify <data.sql> <database-url> <catalog-snapshot.json>
+//     Counts the same tables in the restored database, then reads its auth
+//     triggers, API role privileges and pg_cron jobs with catalog-snapshot.sql
+//     and compares them with the snapshot dump.sh took. Fails on any mismatch.
 //
-// Only table names and row counts are printed. Row data never reaches the log
-// or the job summary.
+// This repository is public and so are its workflow logs, and the production
+// backup prints through this same code. So only names and verdicts are
+// printed: table names with row counts, and auth trigger, cron job and
+// privilege object names with match or difference verdicts, naming privilege
+// keywords only where a grant differs. Row data, trigger definitions, cron
+// schedules, commands and their hashes never reach the log or the job summary.
 
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const COPY_START = /^COPY\s+((?:"(?:[^"]|"")+"|[A-Za-z0-9_$]+)\.(?:"(?:[^"]|"")+"|[A-Za-z0-9_$]+))\s.*FROM stdin;$/;
 
@@ -153,6 +159,138 @@ export function formatSummary(result) {
   return `${verdict}\n\n${lines.join("\n")}\n`;
 }
 
+// dump.sh runs the same file against the source database; see its header.
+const CATALOG_QUERY = fileURLToPath(new URL("./catalog-snapshot.sql", import.meta.url));
+const CATALOG_SECTIONS = ["auth_triggers", "privileges", "cron_jobs"];
+const COMPARED_GRANTEES = "anon, authenticated, service_role, PUBLIC in public";
+
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringList(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/**
+ * Parses the one line of JSON that catalog-snapshot.sql prints through
+ * `psql -At`. Errors name the broken part, never its content: the snapshot
+ * holds trigger definitions and cron schedules that must stay out of logs.
+ */
+export function parseCatalogSnapshot(text) {
+  const lines = text.split("\n").filter((line) => line.trim());
+  if (lines.length !== 1) throw new Error(`Expected one line of JSON, found ${lines.length}.`);
+  let snapshot;
+  try {
+    snapshot = JSON.parse(lines[0]);
+  } catch {
+    throw new Error("The catalog snapshot is not JSON.");
+  }
+  if (!isPlainObject(snapshot) || snapshot.version !== 1) {
+    throw new Error("The catalog snapshot is not version 1.");
+  }
+  for (const section of CATALOG_SECTIONS) {
+    if (!isPlainObject(snapshot[section])) throw new Error(`The catalog snapshot has no ${section} object.`);
+  }
+  if (!Object.values(snapshot.auth_triggers).every((definition) => typeof definition === "string")) {
+    throw new Error("An auth trigger definition is not a string.");
+  }
+  if (!Object.values(snapshot.privileges).every((byGrantee) =>
+    isPlainObject(byGrantee) && Object.values(byGrantee).every(isStringList)
+  )) {
+    throw new Error("A privilege entry is not a list of privileges per role.");
+  }
+  if (!Object.values(snapshot.cron_jobs).every((job) =>
+    isPlainObject(job) && typeof job.schedule === "string" && typeof job.command_sha256 === "string"
+  )) {
+    throw new Error("A cron job entry has no schedule or command hash.");
+  }
+  return snapshot;
+}
+
+// Own keys only, so a cron job or trigger named like an Object.prototype
+// member is never mistaken for one that exists.
+function own(record, key) {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function unionOfKeys(left, right) {
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].sort();
+}
+
+function presence(name, expected, actual, same) {
+  if (own(actual, name) === undefined) return "missing";
+  if (own(expected, name) === undefined) return "unexpected";
+  return same(own(expected, name), own(actual, name)) ? "match" : "differs";
+}
+
+/**
+ * Compares the snapshot taken at dump time with the restored database's.
+ * Every auth trigger and cron job gets a row so the summary shows what was
+ * checked; privileges get a row per differing (object, role) pair, or one
+ * `match` row, because listing every matching grant would bury a real change.
+ */
+export function compareCatalogs(expected, actual) {
+  const rows = [];
+  for (const name of unionOfKeys(expected.auth_triggers, actual.auth_triggers)) {
+    const result = presence(name, expected.auth_triggers, actual.auth_triggers, (a, b) => a === b);
+    rows.push({ check: "auth trigger", name, result });
+  }
+  for (const name of unionOfKeys(expected.cron_jobs, actual.cron_jobs)) {
+    const result = presence(name, expected.cron_jobs, actual.cron_jobs, (a, b) =>
+      a.schedule === b.schedule && a.command_sha256 === b.command_sha256
+    );
+    rows.push({ check: "cron job", name, result });
+  }
+  let privilegeDifferences = 0;
+  for (const object of unionOfKeys(expected.privileges, actual.privileges)) {
+    const before = own(expected.privileges, object) ?? {};
+    const after = own(actual.privileges, object) ?? {};
+    for (const grantee of unionOfKeys(before, after)) {
+      const had = new Set(own(before, grantee) ?? []);
+      const has = new Set(own(after, grantee) ?? []);
+      const added = [...has].filter((privilege) => !had.has(privilege)).sort();
+      const removed = [...had].filter((privilege) => !has.has(privilege)).sort();
+      if (added.length === 0 && removed.length === 0) continue;
+      const verdict = removed.length === 0 ? "wider" : added.length === 0 ? "narrower" : "differs";
+      const changes = [
+        ...added.map((privilege) => `+${privilege}`),
+        ...removed.map((privilege) => `-${privilege}`),
+      ];
+      rows.push({
+        check: "privileges",
+        name: `${object} (${grantee})`,
+        result: `${verdict} (${changes.join(", ")})`,
+      });
+      privilegeDifferences += 1;
+    }
+  }
+  if (privilegeDifferences === 0) {
+    rows.push({ check: "privileges", name: COMPARED_GRANTEES, result: "match" });
+  }
+  const differences = rows.filter((row) => row.result !== "match").length;
+  return { ok: differences === 0, differences, rows };
+}
+
+// A pipe would split a Markdown table cell, and a line break would end the
+// row and could start a workflow command in the log, so neither passes
+// through from a catalog name.
+function tableCell(text) {
+  return text.replaceAll("|", "\\|").replace(/\s*[\r\n]+\s*/g, " ");
+}
+
+export function formatCatalogSummary(result) {
+  const verdict = result.ok
+    ? "Catalog verified: auth triggers, privileges and cron jobs match the dump."
+    : `Catalog FAILED: ${result.differences} differences from the dump.`;
+  const lines = [
+    "| Check | Name | Result |",
+    "| --- | --- | --- |",
+    ...result.rows.map((row) => `| ${tableCell(row.check)} | ${tableCell(row.name)} | ${tableCell(row.result)} |`),
+  ];
+  return `${verdict}\n\n${lines.join("\n")}\n`;
+}
+
 function readLines(path) {
   return createInterface({
     input: createReadStream(path, { encoding: "utf8" }),
@@ -160,8 +298,27 @@ function readLines(path) {
   });
 }
 
+/** Runs catalog-snapshot.sql on the restored database, as dump.sh ran it on the source. */
+function readRestoredCatalog(databaseUrl) {
+  const psql = spawnSync(
+    "psql",
+    ["--no-psqlrc", "--quiet", "-v", "ON_ERROR_STOP=1", "-At", "-f", CATALOG_QUERY, "--dbname", databaseUrl],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (psql.status !== 0) {
+    console.error(psql.stderr || "psql failed while reading the restored catalog.");
+    return null;
+  }
+  try {
+    return parseCatalogSnapshot(psql.stdout);
+  } catch {
+    console.error("The restored database did not return a version 1 catalog snapshot.");
+    return null;
+  }
+}
+
 async function main(argv) {
-  const [command, dataPath, databaseUrl] = argv;
+  const [command, dataPath, databaseUrl, snapshotPath] = argv;
   if (command === "filter" && dataPath && argv[2] && argv[3]) {
     const [, , outputPath, schemaList] = argv;
     const schemas = new Set(schemaList.split(",").map((name) => name.trim()).filter(Boolean));
@@ -189,7 +346,28 @@ async function main(argv) {
     process.stdout.write(`${JSON.stringify(Object.fromEntries(counts), null, 2)}\n`);
     return 0;
   }
-  if (command === "verify" && dataPath && databaseUrl) {
+  if (command === "verify" && dataPath && databaseUrl && snapshotPath) {
+    // The snapshot is checked first so a broken backup fails before any query.
+    let snapshotText;
+    try {
+      snapshotText = await readFile(snapshotPath, "utf8");
+    } catch (error) {
+      console.error(`Cannot read the catalog snapshot: ${error.message}`);
+      return 1;
+    }
+    let expectedCatalog;
+    try {
+      expectedCatalog = parseCatalogSnapshot(snapshotText);
+    } catch {
+      console.error(`The catalog snapshot is not a version 1 snapshot: ${snapshotPath}`);
+      return 1;
+    }
+    // Every Molip database grants something to the API roles, so an empty
+    // list means the snapshot query saw nothing, not that nothing is granted.
+    if (Object.keys(expectedCatalog.privileges).length === 0) {
+      console.error("The catalog snapshot holds no privileges; refusing to call it verified.");
+      return 1;
+    }
     const expected = await countCopyRows(readLines(dataPath));
     if (expected.size === 0) {
       console.error("The data dump holds no COPY blocks; refusing to call it verified.");
@@ -213,11 +391,20 @@ async function main(argv) {
     if (process.env.GITHUB_STEP_SUMMARY) {
       await appendFile(process.env.GITHUB_STEP_SUMMARY, `\n${summary}`);
     }
-    return result.ok ? 0 : 1;
+    // Runs even when row counts differ, so one drill reports both problems.
+    const actualCatalog = readRestoredCatalog(databaseUrl);
+    if (actualCatalog === null) return 1;
+    const catalog = compareCatalogs(expectedCatalog, actualCatalog);
+    const catalogSummary = formatCatalogSummary(catalog);
+    process.stdout.write(`\n${catalogSummary}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, `\n${catalogSummary}`);
+    }
+    return result.ok && catalog.ok ? 0 : 1;
   }
   console.error(
     "Usage: restore-check.mjs counts <data.sql> | filter <data.sql> <out.sql> <schemas>"
-      + " | verify <data.sql> <database-url>",
+      + " | verify <data.sql> <database-url> <catalog-snapshot.json>",
   );
   return 2;
 }
