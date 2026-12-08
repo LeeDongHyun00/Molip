@@ -6,11 +6,13 @@ import type {
 } from "./api";
 import { translate as t } from "./i18n";
 import {
+  MIN_SCHEDULE_INPUT_MINUTES,
   normalizeClockTime,
   parseIsoDate,
   resolveScheduleTiming,
   validateDurationMinutes,
 } from "./schedule.js";
+import { TASK_DURATION_MINUTES } from "../supabase/functions/_shared/data-contract";
 
 const MAX_REMINDER_OFFSET_MINUTES = 525_600;
 const MAX_REPEAT_INTERVAL = 365;
@@ -50,6 +52,33 @@ export const TASK_SCHEDULE_FIELDS = [
 ] as const satisfies readonly (keyof TaskInput)[];
 
 export type TaskScheduleField = (typeof TASK_SCHEDULE_FIELDS)[number];
+
+/** The fields that make up a time range; changing one is new time input. */
+const TASK_TIMING_FIELDS = [
+  "start_time",
+  "end_time",
+  "end_day_offset",
+  "schedule_input_mode",
+  "duration_minutes",
+] as const satisfies readonly TaskScheduleField[];
+
+/** The time range of a task as the server last returned it. */
+export type TaskScheduleSnapshot = Pick<
+  TaskInput,
+  (typeof TASK_TIMING_FIELDS)[number]
+>;
+
+export interface TaskScheduleValidationOptions {
+  /**
+   * The server's copy of the task being edited, or null for a task not
+   * created yet. A new task, or a time range that differs from this copy, is
+   * held to the web's minimum for a newly entered time. Without this option,
+   * and for an unchanged range, the range the server stores is accepted, so a
+   * short plan saved through the API stays editable and startable.
+   */
+  persisted?: TaskScheduleSnapshot | null;
+}
+
 export type TaskScheduleFieldErrors = Partial<
   Record<TaskScheduleField, string>
 >;
@@ -83,6 +112,17 @@ function isIntegerInRange(
     && Number(value) >= minimum
     && Number(value) <= maximum
   );
+}
+
+function minimumDurationMinutes(
+  input: TaskInput,
+  persisted: TaskScheduleSnapshot | null | undefined,
+): number {
+  if (persisted === undefined) return TASK_DURATION_MINUTES.min;
+  if (persisted === null) return MIN_SCHEDULE_INPUT_MINUTES;
+  return TASK_TIMING_FIELDS.some((field) => input[field] !== persisted[field])
+    ? MIN_SCHEDULE_INPUT_MINUTES
+    : TASK_DURATION_MINUTES.min;
 }
 
 function inputMode(input: TaskInput): ScheduleInputMode | null {
@@ -122,10 +162,12 @@ function repeatEndType(input: TaskInput): RepeatEndType | null {
  */
 export function validateTaskScheduleInput(
   input: TaskInput,
+  options: TaskScheduleValidationOptions = {},
 ): TaskScheduleValidationResult {
   const errors: TaskScheduleFieldErrors = {};
   const value: TaskInput = { ...input };
   const mode = inputMode(input);
+  const minimumDuration = minimumDurationMinutes(input, options.persisted);
 
   if (!mode) {
     errors.schedule_input_mode = t("시간 입력 방식을 확인해 주세요.");
@@ -173,7 +215,10 @@ export function validateTaskScheduleInput(
       errors.start_time = t("소요 시간과 함께 시작 시각을 입력해 주세요.");
     }
     if (hasDuration) {
-      const duration = validateDurationMinutes(input.duration_minutes);
+      const duration = validateDurationMinutes(
+        input.duration_minutes,
+        minimumDuration,
+      );
       if (!duration.valid) {
         errors.duration_minutes = duration.message;
       }
@@ -207,6 +252,7 @@ export function validateTaskScheduleInput(
       endDayOffset:
         mode === "end_time" ? input.end_day_offset : undefined,
       durationMinutes: input.duration_minutes,
+      minimumDurationMinutes: minimumDuration,
     });
 
     if (!timing.valid) {

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import {
-  MIN_SCHEDULE_DURATION_MINUTES,
+  MIN_SCHEDULE_INPUT_MINUTES,
   changeIsoDatePart,
   composeClockTime,
   formatRecurrenceSummary,
@@ -1015,7 +1015,7 @@ export function ScheduleOptionsFields({
                   </label>
                   <span id={durationHelpId} className="schedule-options-help">
                     {t("{minimum}분 이상 23시간 59분 이하", {
-                      minimum: MIN_SCHEDULE_DURATION_MINUTES,
+                      minimum: MIN_SCHEDULE_INPUT_MINUTES,
                     })}
                   </span>
                   <ErrorMessage

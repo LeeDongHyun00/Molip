@@ -212,3 +212,13 @@ test("the latest SQL definitions check the contract limits", async () => {
     assert.deepEqual(bounds(constraints.get(name)), expected, `${name}: ${constraints.get(name)}`);
   }
 });
+
+test("the web's schedule limits stay inside the stored duration contract", async () => {
+  // schedule.js keeps its own numbers: tests/schedule.test.mjs loads it
+  // without Vite, so it cannot import the TypeScript contract.
+  const schedule = await vite.ssrLoadModule("/src/schedule.js");
+  const { TASK_DURATION_MINUTES: D } = contract;
+  assert.equal(schedule.MAX_SCHEDULE_DURATION_MINUTES, D.max);
+  // A newly entered time may be held to a longer minimum, never a shorter one.
+  assert.ok(schedule.MIN_SCHEDULE_INPUT_MINUTES >= D.min);
+});

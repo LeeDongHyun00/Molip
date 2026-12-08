@@ -534,7 +534,10 @@ export function NewTaskForm({
         values.end_time,
         values.end_day_offset,
       );
-  const scheduleValidation = validateTaskScheduleInput(values);
+  // A task not created yet: every time in it is newly entered.
+  const scheduleValidation = validateTaskScheduleInput(values, {
+    persisted: null,
+  });
   const scheduleFitsBounds = taskScheduleFitsDateBounds(
     values,
     scheduleDateMin,
@@ -2211,7 +2214,11 @@ export function QuickEditPanel({
   const isTimed = currentTimer?.task_id === currentTask.id;
   const roadmapProjectLocked = Boolean(currentTask.roadmap_stage_id);
   const roadmapProjectHelpId = `quick-${currentTask.id}-project-lock`;
-  const scheduleValidation = validateTaskScheduleInput(currentEditing);
+  // Compared with the server's copy, so a stored range shorter than the
+  // input minimum still saves while the person edits another field.
+  const scheduleValidation = validateTaskScheduleInput(currentEditing, {
+    persisted: draft?.persisted ?? currentTask,
+  });
   const scheduleFitsBounds = taskScheduleFitsDateBounds(
     currentEditing,
     scheduleDateMin,

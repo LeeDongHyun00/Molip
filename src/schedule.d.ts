@@ -58,7 +58,7 @@ export function stepIsoDatePart(
   amount?: number,
 ): string | null;
 
-export const MIN_SCHEDULE_DURATION_MINUTES: 5;
+export const MIN_SCHEDULE_INPUT_MINUTES: 5;
 export const MAX_SCHEDULE_DURATION_MINUTES: 1439;
 
 export type ValidationResult<T> =
@@ -77,6 +77,7 @@ export interface ResolvedScheduleTiming {
 
 export function validateDurationMinutes(
   value: unknown,
+  minimum?: number,
 ): ValidationResult<number>;
 
 export function resolveScheduleTiming(input: {
@@ -85,6 +86,7 @@ export function resolveScheduleTiming(input: {
   endTime?: string | null;
   endDayOffset?: EndDayOffset;
   durationMinutes?: number | null;
+  minimumDurationMinutes?: number;
 }): ValidationResult<ResolvedScheduleTiming>;
 
 export function shiftScheduleStartPreservingDuration(input: {

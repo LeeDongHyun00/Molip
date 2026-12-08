@@ -1,0 +1,145 @@
+import { TODAY, task, taskId } from "./support/backend.mjs";
+import { expect, isPhone, openView, test } from "./support/fixtures.mjs";
+
+// Mismatch 1 of #66: the server stores a time range of 1 to 1439 minutes,
+// while the web asks for at least 5 minutes only when a person enters a new
+// time. A shorter plan stored through the API, the GPT or the MCP must stay
+// editable in the quick edit: changing only its title saves, the PATCH
+// carries only the title, and focus still starts on it.
+
+const SHORT_RANGE = task({
+  id: taskId(61),
+  title: "3분 스트레칭",
+  scheduled_date: TODAY,
+  start_time: "09:00",
+  end_time: "09:03",
+  duration_minutes: 3,
+  estimate_minutes: 3,
+});
+const SHORT_DURATION = task({
+  id: taskId(62),
+  title: "3분 호흡 정리",
+  scheduled_date: TODAY,
+  schedule_input_mode: "duration",
+  start_time: "11:00",
+  end_time: "11:03",
+  duration_minutes: 3,
+  estimate_minutes: 3,
+});
+const TIME_FIELDS = [
+  "start_time",
+  "end_time",
+  "end_day_offset",
+  "schedule_input_mode",
+  "duration_minutes",
+  "estimate_minutes",
+];
+
+// Each test seeds the one task it edits, so it is the day's only task.
+test.use({ worldOptions: { tasks: [] } });
+
+function seed(world, ...entries) {
+  world.tasks.push(...entries.map((entry) => ({ ...entry })));
+}
+
+function stored(world, entry) {
+  return world.tasks.find((candidate) => candidate.id === entry.id);
+}
+
+function timeOf(entry) {
+  return Object.fromEntries(TIME_FIELDS.map((key) => [key, entry[key]]));
+}
+
+function writesTo(world, method, path) {
+  return world.writes.filter((write) =>
+    write.method === method && write.path === path
+  );
+}
+
+function row(page, entry) {
+  return page.locator(`.quiet-task-row[data-task-id="${entry.id}"]`);
+}
+
+/**
+ * Opens the day's only task in the quick edit. A wide screen selects the
+ * first open task on load, which opens it in the side panel; a phone opens
+ * the sheet from the row's swipe action, which the arrow key reveals without
+ * a drag.
+ */
+async function openQuickEdit(page, entry, testInfo) {
+  const main = row(page, entry).locator(".task-row-main");
+  if (isPhone(testInfo)) {
+    await main.focus();
+    await main.press("ArrowLeft");
+    await page.getByRole("button", { name: `${entry.title} 편집`, exact: true })
+      .click();
+  } else {
+    await expect(main).toHaveAttribute("aria-pressed", "true");
+  }
+  const title = page.locator(`#quick-${entry.id}-title`);
+  await expect(title).toHaveValue(entry.title);
+  return title;
+}
+
+for (const entry of [SHORT_RANGE, SHORT_DURATION]) {
+  test(`a stored 3-minute plan (${entry.schedule_input_mode}) saves a title-only edit`, async ({ page, world }, testInfo) => {
+    seed(world, entry);
+    await openView(page, "/today");
+    const title = await openQuickEdit(page, entry, testInfo);
+    const form = page.locator(".quick-edit-form");
+    // The stored length is valid data, so the editor does not ask to fix it.
+    // Soft, so a failure also shows whether the save below goes through.
+    await expect.soft(form.getByText(/소요 시간은/)).toHaveCount(0);
+
+    const renamed = `${entry.title} 다시 보기`;
+    await title.fill(renamed);
+    const save = form.getByRole("button", { name: "변경 저장", exact: true });
+    await expect(save).toBeEnabled();
+    await save.click();
+
+    await expect(form.getByRole("button", { name: "저장됨", exact: true }))
+      .toBeVisible();
+    const path = `/tasks/${entry.id}`;
+    expect(writesTo(world, "PATCH", path).map((write) => write.body))
+      .toStrictEqual([{ title: renamed, base_version: entry.version }]);
+    expect(world.writes).toHaveLength(1);
+    expect(stored(world, entry).title).toBe(renamed);
+    expect(timeOf(stored(world, entry))).toStrictEqual(timeOf(entry));
+    await expect(title).toHaveValue(renamed);
+    await expect(row(page, entry).locator(".task-title-line strong"))
+      .toHaveText(renamed);
+    await expect(page.locator(".global-error")).toHaveCount(0);
+  });
+}
+
+test("focus starts on a stored 3-minute plan the quick edit has opened", async ({ page, world }, testInfo) => {
+  seed(world, SHORT_RANGE);
+  await openView(page, "/today");
+  await openQuickEdit(page, SHORT_RANGE, testInfo);
+  if (isPhone(testInfo)) {
+    // The phone sheet covers the list; its draft stays after it closes.
+    await page.getByRole("dialog", { name: "빠른 편집" })
+      .getByRole("button", { name: "빠른 편집 닫기", exact: true })
+      .click();
+    await expect(page.locator(`#quick-${SHORT_RANGE.id}-title`))
+      .toHaveCount(0);
+  }
+
+  const startName = { name: `${SHORT_RANGE.title} 집중 시작`, exact: true };
+  if (!isPhone(testInfo)) {
+    // The dock offers the selected task, whose draft the quick edit holds.
+    await expect(
+      page.getByRole("region", { name: "집중 타이머" }).getByRole("button", startName),
+    ).toBeEnabled();
+  }
+  const start = page.getByRole("region", { name: "오늘 계획" })
+    .getByRole("button", startName);
+  if (isPhone(testInfo)) await start.tap();
+  else await start.click();
+
+  await expect.poll(() => writesTo(world, "POST", "/timers/start").length)
+    .toBe(1);
+  expect(writesTo(world, "POST", "/timers/start")[0].body.task_id)
+    .toBe(SHORT_RANGE.id);
+  await expect(page.locator(".global-error")).toHaveCount(0);
+});

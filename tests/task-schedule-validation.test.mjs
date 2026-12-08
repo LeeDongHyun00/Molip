@@ -19,6 +19,10 @@ test.after(async () => {
   await vite.close();
 });
 
+// A task not created yet, held to the web's minimum for a newly entered time.
+// Without options the validator accepts the range the server stores.
+const NEW_TASK = { persisted: null };
+
 function scheduledTask(overrides = {}) {
   return {
     title: "집중 작업",
@@ -156,6 +160,7 @@ test("rejects partial time shapes with field-keyed Korean errors", () => {
       end_time: null,
       duration_minutes: 4,
     }),
+    NEW_TASK,
   );
   assert.equal(durationWithoutStart.valid, false);
   assert.match(durationWithoutStart.errors.start_time, /시작 시각/);
@@ -180,7 +185,7 @@ test("rejects malformed dates, clocks, equal, short, or contradictory ranges", (
   for (const end_time of ["09:00", "09:04"]) {
     const result = validation.validateTaskScheduleInput(scheduledTask({
       end_time,
-    }));
+    }), NEW_TASK);
     assert.equal(result.valid, false);
     assert.equal(typeof result.errors.end_time, "string");
   }
@@ -225,7 +230,7 @@ test("enforces duration 5-1439 and derives an overnight boundary", () => {
     const result = validation.validateTaskScheduleInput(scheduledTask({
       schedule_input_mode: "duration",
       duration_minutes,
-    }));
+    }), NEW_TASK);
     assert.equal(result.valid, false);
     assert.match(result.errors.duration_minutes, /소요 시간/);
   }
@@ -233,7 +238,7 @@ test("enforces duration 5-1439 and derives an overnight boundary", () => {
   const fiveMinutes = validation.validateTaskScheduleInput(scheduledTask({
     schedule_input_mode: "duration",
     duration_minutes: 5,
-  }));
+  }), NEW_TASK);
   assert.equal(fiveMinutes.valid, true);
 
   const latestSameDay = validation.validateTaskScheduleInput(scheduledTask({
@@ -262,6 +267,99 @@ test("enforces duration 5-1439 and derives an overnight boundary", () => {
   assert.equal(maximum.valid, true);
   assert.equal(maximum.value.end_time, "00:00");
   assert.equal(maximum.value.end_day_offset, 1);
+});
+
+test("a stored range shorter than the input minimum stays valid until its time changes", () => {
+  const storedRanges = [
+    scheduledTask({ end_time: "09:03", duration_minutes: 3 }),
+    scheduledTask({
+      schedule_input_mode: "duration",
+      end_time: "09:03",
+      duration_minutes: 3,
+    }),
+  ];
+  for (const stored of storedRanges) {
+    const mode = stored.schedule_input_mode;
+    const timeField = mode === "duration" ? "duration_minutes" : "end_time";
+
+    // No options: the range the server and the database accept.
+    const saved = validation.validateTaskScheduleInput(stored);
+    assert.equal(saved.valid, true, mode);
+    assert.equal(saved.value.end_time, "09:03", mode);
+    assert.equal(saved.value.duration_minutes, 3, mode);
+    assert.equal(saved.value.estimate_minutes, 3, mode);
+
+    // Only the title changed against the server's copy.
+    const retitled = validation.validateTaskScheduleInput(
+      { ...stored, title: "다른 제목" },
+      { persisted: stored },
+    );
+    assert.equal(retitled.valid, true, mode);
+    assert.equal(retitled.value.duration_minutes, 3, mode);
+
+    // The same three minutes entered for a task not created yet.
+    const created = validation.validateTaskScheduleInput(stored, NEW_TASK);
+    assert.equal(created.valid, false, mode);
+    assert.equal(
+      created.errors[timeField],
+      "소요 시간은 5분 이상 1439분 이하여야 합니다.",
+      mode,
+    );
+
+    // The stored three minutes changed to four: a newly entered time.
+    const changed = validation.validateTaskScheduleInput(
+      mode === "duration"
+        ? { ...stored, duration_minutes: 4 }
+        : { ...stored, end_time: "09:04" },
+      { persisted: stored },
+    );
+    assert.equal(changed.valid, false, mode);
+    assert.equal(
+      changed.errors[timeField],
+      "소요 시간은 5분 이상 1439분 이하여야 합니다.",
+      mode,
+    );
+  }
+
+  // The storage contract's own minimum and maximum.
+  const oneMinute = scheduledTask({ end_time: "09:01", duration_minutes: 1 });
+  assert.equal(validation.validateTaskScheduleInput(oneMinute).valid, true);
+  assert.equal(
+    validation.validateTaskScheduleInput(oneMinute, { persisted: oneMinute })
+      .valid,
+    true,
+  );
+});
+
+test("0 and 1440 minutes fail with and without the server's copy", () => {
+  for (const duration_minutes of [0, 1_440]) {
+    const input = scheduledTask({
+      schedule_input_mode: "duration",
+      duration_minutes,
+    });
+    for (const options of [undefined, { persisted: input }]) {
+      const result = validation.validateTaskScheduleInput(input, options);
+      assert.equal(result.valid, false, `${duration_minutes}`);
+      assert.equal(
+        result.errors.duration_minutes,
+        "소요 시간은 1분 이상 1439분 이하여야 합니다.",
+      );
+    }
+    const created = validation.validateTaskScheduleInput(input, NEW_TASK);
+    assert.equal(created.valid, false, `${duration_minutes}`);
+    assert.match(created.errors.duration_minutes, /5분 이상 1439분 이하/);
+  }
+
+  // An end clock equal to the start is 0 minutes the same day and 1440
+  // minutes across midnight.
+  for (const end_day_offset of [0, 1]) {
+    const input = scheduledTask({ end_time: "09:00", end_day_offset });
+    for (const options of [undefined, { persisted: input }, NEW_TASK]) {
+      const result = validation.validateTaskScheduleInput(input, options);
+      assert.equal(result.valid, false, `${end_day_offset}`);
+      assert.equal(typeof result.errors.end_time, "string");
+    }
+  }
 });
 
 test("requires a scheduled start and a bounded integer for enabled reminders", () => {
