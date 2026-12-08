@@ -21,13 +21,18 @@
 
 매일 03:23(KST)에 `Database Backup` workflow가 다음 순서로 실행됩니다.
 
-1. 운영 DB의 role, schema, data를 `supabase db dump`로 받고, pg_cron 작업 정의를
-   `cron-jobs.sql`로 함께 저장합니다.
-2. 세 파일과 manifest, 테이블별 행 수를 묶어 age 공개키로 암호화합니다.
+1. 운영 DB의 role, schema, data를 `supabase db dump`로 받고, dump에 빠지는 pg_cron
+   작업 정의(`cron-jobs.sql`)와 auth 트리거 정의(`auth-triggers.sql`), 복원 결과와
+   비교할 카탈로그 스냅샷(`catalog-snapshot.json`)을 함께 저장합니다. 스냅샷에는
+   auth 트리거 정의, API 역할별 권한, pg_cron 작업의 이름·일정·명령 해시만 들어
+   있습니다.
+2. 이 파일들과 manifest, 테이블별 행 수를 묶어 age 공개키로 암호화합니다.
 3. 암호화 파일만 workflow artifact로 올리고 7일 뒤 GitHub가 자동 삭제합니다.
-4. 빈 로컬 Supabase를 띄워 백업 중 `auth`, `public` 스키마를 복원합니다(복원 연습).
-5. 복원된 테이블별 행 수가 dump와 같은지 `scripts/backup/restore-check.mjs`로
-   비교합니다.
+4. 빈 로컬 Supabase를 띄워 백업 중 `auth`, `public` 스키마를 복원하고, auth
+   트리거와 pg_cron 작업을 다시 만듭니다(복원 연습).
+5. 복원된 테이블별 행 수, auth 트리거, API 역할(`anon`, `authenticated`,
+   `service_role`, `PUBLIC`)의 권한, pg_cron 작업이 dump와 같은지
+   `scripts/backup/restore-check.mjs`로 비교합니다.
 6. 성공·실패와 관계없이 runner의 평문 파일을 지웁니다.
 
 운영 백업은 저장소 variable `BACKUP_ENABLED`가 `true`일 때만 돌고, 꺼져 있으면
@@ -37,12 +42,13 @@
 PR에서 workflow, `scripts/backup/`, migration, `supabase/config.toml`이 바뀌면
 리허설 job이 같은 스크립트(`dump.sh`, `encrypt.sh`, `restore-drill.sh`)로
 `supabase/fixtures/backup_rehearsal.sql`의 합성 데이터를 덤프하고, 임시 키로
-암호화·복호화한 뒤 빈 DB에 복원해 행 수를 비교합니다. 리허설은 운영 비밀값과
+암호화·복호화한 뒤 빈 DB에 복원해 같은 비교를 합니다. 리허설은 운영 비밀값과
 `backup` environment를 쓰지 않습니다.
 
 암호화 파일을 먼저 올리고 복원 연습을 하므로, 복원 연습이 실패해도 그날의
-백업은 남습니다. 로그와 job summary에는 테이블 이름과 행 수만 나옵니다. 복원
-오류는 `ERROR` 줄만, 따옴표 안의 값을 가린 채로 출력합니다.
+백업은 남습니다. 로그와 job summary에는 테이블 이름과 행 수, 그리고 트리거·cron
+작업·권한 객체의 이름과 판정만 나옵니다. 트리거 정의와 cron 일정·명령은 나오지
+않습니다. 복원 오류는 `ERROR` 줄만, 따옴표 안의 값을 가린 채로 출력합니다.
 
 ### 처음 설정하기
 
@@ -86,7 +92,8 @@ PR에서 workflow, `scripts/backup/`, migration, `supabase/config.toml`이 바�
    Actions → Variables에 `BACKUP_ENABLED`=`true`를 추가합니다. environment가 아닌
    저장소 variable이어야 job 실행 조건에서 읽힙니다.
 5. Actions → Database Backup → Run workflow로 첫 백업을 실행해 summary의
-   "Restore verified"를 확인합니다. 이후에는 매일 예약 실행됩니다.
+   "Restore verified"와 "Catalog verified"를 확인합니다. 이후에는 매일 예약
+   실행됩니다.
 
 ### 백업 받기와 복원하기
 
@@ -98,18 +105,27 @@ age --decrypt -i molip-backup.key -o backup.tar.gz backup/*/molip-backup-*.tar.g
 mkdir restore && tar -xzf backup.tar.gz -C restore
 # 3. Molip 데이터가 있는 auth, public만 골라내기(다른 스키마에 행이 있으면 멈춤)
 node scripts/backup/restore-check.mjs filter restore/data.sql restore/data.app.sql auth,public
-# 4. 새 Supabase 프로젝트(또는 로컬 DB)에 복원
+# 4. 새 Supabase 프로젝트(또는 로컬 DB)에 한 트랜잭션으로 복원
 psql --single-transaction --variable ON_ERROR_STOP=1 \
   --file restore/roles.sql \
+  --file scripts/backup/clear-default-privileges.sql \
   --file restore/schema.sql \
   --command 'SET session_replication_role = replica' \
   --file restore/data.app.sql \
+  --command 'SET session_replication_role = origin' \
+  --file restore/auth-triggers.sql \
+  --file restore/cron-jobs.sql \
   --dbname "<새 프로젝트의 session pooler 연결 문자열>"
-# 5. 백업 시점의 pg_cron 정리 작업 다시 등록
-psql --variable ON_ERROR_STOP=1 --file restore/cron-jobs.sql --dbname "<같은 연결 문자열>"
-# 6. 행 수 확인
-node scripts/backup/restore-check.mjs verify restore/data.app.sql "<같은 연결 문자열>"
+# 5. 행 수, auth 트리거, 권한, pg_cron 작업이 백업 시점과 같은지 확인
+node scripts/backup/restore-check.mjs verify restore/data.app.sql "<같은 연결 문자열>" restore/catalog-snapshot.json
 ```
+
+pg_dump는 객체 권한을 PostgreSQL 기본값과의 차이로만 적습니다. 그래서 새
+프로젝트의 public 기본 권한이 남아 있으면 migration이 회수한 권한이 되살아납니다.
+`clear-default-privileges.sql`은 schema를 적재하는 동안만 이 기본 권한을 비우고,
+`schema.sql` 끝의 `ALTER DEFAULT PRIVILEGES` 문이 백업 시점의 값으로 되돌립니다.
+트리거와 pg_cron 작업은 데이터를 넣은 뒤에 만들고, 5번 단계가 결과를 스냅샷과
+비교합니다.
 
 storage 같은 Supabase 관리 스키마는 서비스 전용 role이 소유해 `postgres`로 쓸 수
 없고, Molip은 그곳에 데이터를 두지 않으므로 복원에서 뺍니다. 제외한 스키마에
@@ -143,6 +159,7 @@ supabase migration repair --status applied \
 | dump 단계 연결 실패 | DB 비밀번호 변경 여부, Supabase 프로젝트 일시정지 여부 |
 | `The backup did not restore into an empty database` | 출력된 `ERROR` 줄. 로컬 CLI와 운영의 Auth·Storage 버전 차이일 수 있으므로 같은 날 artifact로 수동 복원을 시험합니다 |
 | `Restore FAILED` 표 | 차이 나는 테이블. dump 이후 생긴 변화가 아니라 복원 누락이므로 원인을 찾을 때까지 매일 결과를 확인합니다 |
+| `Catalog FAILED` 표 | 다른 항목. `wider`는 복원본 권한이 원본보다 넓다는 뜻이므로 그 DB를 쓰기 전에 원인을 고칩니다. auth trigger나 cron job의 `missing`은 `auth-triggers.sql`이나 `cron-jobs.sql`이 적용되지 않았다는 뜻입니다 |
 
 예약 workflow가 실패하면 GitHub가 workflow를 마지막으로 바꾼 사용자에게 알림을
 보냅니다. GitHub 알림 설정에서 Actions 실패 알림이 켜져 있는지 확인합니다.
