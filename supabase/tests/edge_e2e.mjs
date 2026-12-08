@@ -2412,6 +2412,23 @@ async function main() {
     0,
     "account deletion must remove the product profile",
   );
+  // The deleted account's access token is still signed and unexpired. Auth or
+  // the database's identity check must refuse it as a 401, not a 500.
+  for (const path of ["/tasks", "/auth/me"]) {
+    expectError(await rawRequest(deletionActor, path), 401, "unauthorized");
+  }
+  const deletedIdentity = await deletionActor.db.rpc(
+    "api_current_consent_status",
+  );
+  assert.equal(
+    deletedIdentity.error?.code,
+    "28000",
+    JSON.stringify(deletedIdentity.error),
+  );
+  assert.equal(
+    deletedIdentity.error?.message,
+    "MOLIP_AUTH: Authenticated account no longer exists",
+  );
   const survivingAlice = await request(alice, "/auth/me");
   assert.equal(
     survivingAlice.data.user.id,
