@@ -94,6 +94,8 @@ alter table public.oauth_action_clients
         )
     );
 
+-- Redirect URIs are visible ASCII (anything else must be percent-encoded),
+-- which also keeps every primary-key entry within the btree size limit.
 create table public.oauth_action_client_redirect_uris (
     client_id text not null
         references public.oauth_action_clients(client_id) on delete cascade,
@@ -102,6 +104,7 @@ create table public.oauth_action_client_redirect_uris (
     primary key (client_id, redirect_uri),
     constraint oauth_action_client_redirect_uris_redirect_uri check (
         char_length(redirect_uri) between 12 and 2048
+        and redirect_uri ~ '^[!-~]+$'
         and (
             redirect_uri ~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^#[:space:]]*)?(\?[^#[:space:]]*)?$'
             or redirect_uri ~ '^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/[^?#@[:space:]]*$'
@@ -151,7 +154,10 @@ create index oauth_action_access_tokens_grant_idx
 -- for byte. A loopback redirect is accepted only for Claude Code, whose
 -- native client listens on a port chosen at run time (RFC 8252 section 7.3):
 -- the request and a registered loopback row must be equal apart from the
--- port, and the request may not carry userinfo, a query or a fragment.
+-- port, and the request may not carry userinfo, a query or a fragment. Its
+-- port can make it longer than the row, so it is also held to the 2048
+-- characters an authorization request may store; a longer one is refused
+-- here instead of failing the insert with a check violation.
 create or replace function public._molip_oauth_redirect_allowed(
     client_id text,
     redirect_uri text
@@ -174,6 +180,7 @@ as $$
                            and allowed.redirect_uri = _molip_oauth_redirect_allowed.redirect_uri
                     )
                 when client.vendor = 'claude_code'
+                 and char_length(_molip_oauth_redirect_allowed.redirect_uri) <= 2048
                  and _molip_oauth_redirect_allowed.redirect_uri
                      ~ '^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/[^?#@[:space:]]*$'
                  and coalesce(
@@ -386,6 +393,7 @@ begin
                   as candidate(uri)
             where not (
                 char_length(candidate.uri) between 12 and 2048
+                and candidate.uri ~ '^[!-~]+$'
                 -- Web vendors return to https on their own host; only Claude
                 -- Code's native client returns to a loopback port.
                 and case api_oauth_upsert_metadata_client.vendor
