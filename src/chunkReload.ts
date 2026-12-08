@@ -35,20 +35,37 @@ export function chunkReloadCheck(error: unknown): ChunkReloadCheck | undefined {
 }
 
 /**
- * Takes the one reload allowed per minute and records it for the reloaded
- * page. If the chunk is still missing after the reload, the next failure finds
- * the record and the error screen shows instead of a reload loop. Without
- * sessionStorage the reload cannot be recorded, so it does not happen.
+ * Takes a reload and records it under `key` for the page the reload brings,
+ * so that page can refuse to reload again for the same reason. `allow` reads
+ * the record an earlier page of this tab left there, if any. Without
+ * sessionStorage the reload cannot be recorded, so it does not happen: the
+ * reloaded page could not tell, and the tab could loop.
  */
-export function claimChunkReload(now = Date.now()): boolean {
+export function claimReload(
+  key: string,
+  record: string,
+  allow: (previous: string | null) => boolean,
+): boolean {
   try {
-    const last = Number(window.sessionStorage.getItem(KEY) ?? 0);
-    if (now - last < RELOAD_INTERVAL_MS) return false;
-    window.sessionStorage.setItem(KEY, String(now));
+    if (!allow(window.sessionStorage.getItem(key))) return false;
+    window.sessionStorage.setItem(key, record);
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Takes the one reload allowed per minute and records it for the reloaded
+ * page. If the chunk is still missing after the reload, the next failure finds
+ * the record and the error screen shows instead of a reload loop.
+ */
+export function claimChunkReload(now = Date.now()): boolean {
+  return claimReload(
+    KEY,
+    String(now),
+    (previous) => !(now - Number(previous ?? 0) < RELOAD_INTERVAL_MS),
+  );
 }
 
 /**

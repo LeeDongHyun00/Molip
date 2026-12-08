@@ -303,7 +303,7 @@ export default function OAuthConsentPage() {
       if (response.user.consent_required) {
         const acceptedLocale = api.pendingGoogleOAuthConsentLocale();
         if (acceptedLocale) {
-          response = await api.acceptCurrentConsent(acceptedLocale, {
+          response = await api.acceptConsentFromSignIn(response, acceptedLocale, {
             expectedOwnerId: sessionUser.id,
           });
         }
@@ -343,12 +343,17 @@ export default function OAuthConsentPage() {
       locale,
     });
     if (response.user.consent_required) {
-      response = await api.acceptCurrentConsent(locale, {
+      response = await api.acceptConsentFromSignIn(response, locale, {
         expectedOwnerId: response.user.id,
       });
     }
     if (operation.current !== operationId) return;
     setUser(response.user);
+    // Not posted for another legal version: the gate explains it.
+    if (response.user.consent_required) {
+      setPhase("legal-consent");
+      return;
+    }
     await loadAuthorization(response.user, operationId);
   }, [authorizationId, loadAuthorization, locale]);
 
@@ -435,6 +440,10 @@ export default function OAuthConsentPage() {
   if (phase === "legal-consent" && user) {
     return (
       <ConsentScreen
+        requiredVersion={user.required_consent_version}
+        readRequiredVersion={async () =>
+          (await api.me({ expectedOwnerId: user.id })).user
+            .required_consent_version}
         onAccept={acceptLegalConsent}
         onLogout={useOtherAccount}
       />

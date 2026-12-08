@@ -1,4 +1,5 @@
 import { appMessages } from "./app";
+import { consentVersionMessages } from "./consentVersion";
 import { coreMessages } from "./core";
 import { introExampleMessages } from "./introExamples";
 import { legalRevisionNoticeMessages } from "./legalRevisionNotice";
@@ -20,6 +21,7 @@ const segments: NamedMessageSegment[] = [
   { name: "tasks", messages: taskMessages },
   { name: "roadmap", messages: roadmapMessages },
   { name: "legal-revision-notice", messages: legalRevisionNoticeMessages },
+  { name: "consent-version", messages: consentVersionMessages },
 ];
 
 type MessageCatalog = Record<
