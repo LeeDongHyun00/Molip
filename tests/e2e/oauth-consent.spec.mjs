@@ -36,7 +36,7 @@ const COPY = [
     locale: "ja",
     browserLocale: "ja-JP",
     title: "Molipとの接続を承認",
-    notice: "許可すると、{client}が確認済みロードマップのプロジェクト・ステージ・タスクをこのMolipアカウントに保存できます。Googleパスワードは共有されません。",
+    notice: "許可すると、{client}は、あなたが確認したロードマップのプロジェクト・ステージ・タスクをこのMolipアカウントに保存できます。Googleパスワードは共有されません。",
     destination: "承認後の戻り先",
   },
   {
