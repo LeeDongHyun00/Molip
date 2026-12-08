@@ -78,7 +78,12 @@ export interface UpstreamFetchOptions {
  *
  * A deadline rejects with an AbortError: postgrest-js does not retry it and
  * auth-js passes its message on. A caller's own abort keeps the caller's
- * reason, so it is never counted as a deadline.
+ * reason, so it is never counted as a deadline. The caller's signal is
+ * forwarded only until the response headers arrive.
+ *
+ * Near the end of the budget, a failure postgrest-js would retry becomes a
+ * failed request instead, so a GET answered 503 or 520 there is logged as
+ * database:fetch_failed, not under the PostgREST code.
  */
 export function upstreamFetch(
   budgetEndsAt: number | null,
