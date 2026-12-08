@@ -30,6 +30,7 @@ import {
 import { useFeatureFlags } from "../featureFlags";
 import { formatNumber, useI18n } from "../i18n";
 import { addIsoDate } from "../domain.js";
+import { TEXT_LIMITS } from "../../supabase/functions/_shared/data-contract";
 import {
   todayRoadmapLoader,
   type TodayRoadmapLoadProgress,
@@ -384,7 +385,7 @@ function StageEditor({
         ref={inputRef}
         id={titleId}
         value={draft.title}
-        maxLength={120}
+        maxLength={TEXT_LIMITS.stageTitle}
         disabled={draft.saving || !available}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !draft.saving) onCancel();
@@ -485,7 +486,7 @@ function StageComposer({
         ref={inputRef}
         id="roadmap-stage-title"
         value={draft.title}
-        maxLength={120}
+        maxLength={TEXT_LIMITS.stageTitle}
         disabled={draft.saving}
         placeholder={t("예: 베타 준비")}
         onKeyDown={keyDown}

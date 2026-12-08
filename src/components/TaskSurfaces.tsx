@@ -53,6 +53,7 @@ import {
   validateTaskScheduleInput,
 } from "../taskScheduleValidation";
 import { taskWriteValues } from "../taskState";
+import { TEXT_LIMITS } from "../../supabase/functions/_shared/data-contract";
 import {
   useTaskDraft,
   type UseTaskDraftSyncResult,
@@ -260,7 +261,7 @@ function TaskFormFields({
         <input
           id={`${idPrefix}-title`}
           required
-          maxLength={300}
+          maxLength={TEXT_LIMITS.taskTitle}
           value={values.title}
           onChange={(event) => onChange({ ...values, title: event.target.value })}
         />
@@ -420,7 +421,7 @@ function TaskFormFields({
         <textarea
           id={`${idPrefix}-notes`}
           rows={2}
-          maxLength={5000}
+          maxLength={TEXT_LIMITS.taskNotes}
           value={values.notes ?? ""}
           onChange={(event) => onChange({ ...values, notes: event.target.value })}
         />
@@ -2512,7 +2513,7 @@ export function QuickEditPanel({
             <input
               id={`quick-${task.id}-title`}
               required
-              maxLength={300}
+              maxLength={TEXT_LIMITS.taskTitle}
               value={editing.title}
               placeholder={t("할 일 제목")}
               onChange={(event) => updateEditing({ title: event.currentTarget.value })}
@@ -2733,7 +2734,7 @@ export function QuickEditPanel({
                   <textarea
                     id={`quick-${task.id}-notes`}
                     rows={1}
-                    maxLength={5000}
+                    maxLength={TEXT_LIMITS.taskNotes}
                     value={editing.notes ?? ""}
                     placeholder={t("메모 추가")}
                     onChange={(event) =>

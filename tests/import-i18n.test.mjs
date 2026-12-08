@@ -14,6 +14,7 @@ let routeMessages;
 let plan;
 let goal;
 let compose;
+let contract;
 
 test.before(async () => {
   vite = await createServer({
@@ -37,6 +38,7 @@ test.before(async () => {
   plan = await vite.ssrLoadModule("/src/plan-import/plan.ts");
   goal = await vite.ssrLoadModule("/src/plan-import/goal.ts");
   compose = await vite.ssrLoadModule("/src/plan-import/compose.ts");
+  contract = await vite.ssrLoadModule("/supabase/functions/_shared/data-contract.ts");
 });
 
 test.after(async () => {
@@ -145,6 +147,36 @@ test("sentences from the Korean-only plan modules reach /import translated", () 
   runtime.configureI18nRuntime(messages, "ko");
   for (const sentence of sentences) {
     assert.equal(localize(sentence, shownIn), sentence);
+  }
+});
+
+test("the import limit sentences state the contract's numbers in every language", () => {
+  // plan.ts builds these Korean sentences from the contract, and they are the
+  // catalog keys, so a limit change that leaves a key or a translation behind
+  // fails here instead of showing the old number or untranslated Korean.
+  const { IMPORT_LIMITS: L } = contract;
+  const tasks = (length) => Array.from({ length }, () => ({ title: "T" }));
+  const withStages = (count, perStage) => ({
+    project: { name: "Launch" },
+    stages: Array.from({ length: count }, () => ({ title: "S", tasks: tasks(perStage) })),
+  });
+  const sentences = [
+    [failure(() => plan.validatePlan(withStages(L.stages + 1, 1))), [L.stages]],
+    [failure(() => plan.validatePlan(withStages(1, L.tasksPerStage + 1))), [L.tasksPerStage]],
+    [failure(() => plan.validatePlan(withStages(Math.ceil((L.tasks + 1) / L.tasksPerStage), L.tasksPerStage))), [L.tasks]],
+    [plan.PLAN_PROMPT, [L.stages, L.tasksPerStage, L.tasks]],
+  ];
+  // Other numbers, such as the lower bound 1 or the prompt's 0 for an unknown
+  // duration, are not limits; the limits must appear once each, in order.
+  const limits = (sentence, expected) =>
+    (sentence.match(/\d+/g) ?? []).map(Number).filter((number) => expected.includes(number));
+  for (const [source, expected] of sentences) {
+    assert.deepEqual(limits(source, expected), expected, source);
+    for (const locale of ["en", "ja", "zh-CN"]) {
+      const translated = routeMessages[locale][source];
+      assert.equal(typeof translated, "string", `${locale} has no sentence for: ${source}`);
+      assert.deepEqual(limits(translated, expected), expected, `${locale}: ${translated}`);
+    }
   }
 });
 
