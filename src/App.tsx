@@ -4370,7 +4370,17 @@ export default function App() {
       openFocusView(task);
       return;
     }
-    if (compactLayout) {
+    // A phone row starts focus in one tap, as on a wide screen, and the start
+    // opens the focus screen. Only a plan that cannot start opens it without
+    // starting: a phone row has no room for the reason, and that screen
+    // prints it next to the fix.
+    if (
+      compactLayout
+      && taskCountdownState(task, {
+        elapsedSeconds: task.tracked_seconds,
+        timeZone: user?.timezone ?? "UTC",
+      }).reason
+    ) {
       openFocusView(task);
       return;
     }
