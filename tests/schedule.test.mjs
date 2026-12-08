@@ -185,6 +185,18 @@ test("checks a stored duration against the minimum its caller passes", () => {
     // Without the option the same three minutes count as newly entered.
     assert.equal(resolveScheduleTiming(input).code, "duration-out-of-range");
   }
+
+  const storedTiming = {
+    startTime: "09:00",
+    endTime: "09:03",
+    endDayOffset: 0,
+    durationMinutes: 3,
+  };
+  assert.equal(formatScheduleTimingSummary(storedTiming), null);
+  assert.equal(
+    formatScheduleTimingSummary({ ...storedTiming, minimumDurationMinutes: 1 }),
+    "09:00–09:03 · 3분",
+  );
 });
 
 test("converts end-time and duration modes into one canonical timing", () => {

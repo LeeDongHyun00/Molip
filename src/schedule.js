@@ -688,7 +688,8 @@ function formatMinuteDuration(minutes) {
  *   startTime:string,
  *   endTime:string,
  *   endDayOffset?:0|1,
- *   durationMinutes?:number
+ *   durationMinutes?:number,
+ *   minimumDurationMinutes?:number
  * }} timing
  */
 export function formatScheduleTimingSummary(timing) {
@@ -697,6 +698,7 @@ export function formatScheduleTimingSummary(timing) {
     startTime: timing?.startTime,
     endTime: timing?.endTime,
     endDayOffset: timing?.endDayOffset,
+    minimumDurationMinutes: timing?.minimumDurationMinutes,
   });
   if (!resolved.valid) return null;
   const endLabel = resolved.value.endDayOffset === 1

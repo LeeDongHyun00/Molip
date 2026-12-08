@@ -144,6 +144,7 @@ export function formatScheduleTimingSummary(timing: {
   endTime: string;
   endDayOffset?: EndDayOffset;
   durationMinutes?: number;
+  minimumDurationMinutes?: number;
 }): string | null;
 
 export function formatRecurrenceSummary(

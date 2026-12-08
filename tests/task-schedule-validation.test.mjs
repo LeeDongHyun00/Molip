@@ -321,6 +321,28 @@ test("a stored range shorter than the input minimum stays valid until its time c
     );
   }
 
+  // The same choice, which the quick edit gives to its timing summary.
+  const [stored] = storedRanges;
+  assert.equal(validation.minimumDurationMinutesFor(stored), 1);
+  assert.equal(validation.minimumDurationMinutesFor(stored, null), 5);
+  assert.equal(
+    validation.minimumDurationMinutesFor({ ...stored, title: "다른 제목" }, stored),
+    1,
+  );
+  for (const [field, changed] of Object.entries({
+    start_time: "08:59",
+    end_time: "09:04",
+    end_day_offset: 1,
+    schedule_input_mode: "duration",
+    duration_minutes: 4,
+  })) {
+    assert.equal(
+      validation.minimumDurationMinutesFor({ ...stored, [field]: changed }, stored),
+      5,
+      field,
+    );
+  }
+
   // The storage contract's own minimum and maximum.
   const oneMinute = scheduledTask({ end_time: "09:01", duration_minutes: 1 });
   assert.equal(validation.validateTaskScheduleInput(oneMinute).valid, true);

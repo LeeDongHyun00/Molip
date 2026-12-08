@@ -48,7 +48,10 @@ import {
   scheduleEndDayOffset,
   shiftScheduleStartPreservingDuration,
 } from "../schedule.js";
-import { validateTaskScheduleInput } from "../taskScheduleValidation";
+import {
+  minimumDurationMinutesFor,
+  validateTaskScheduleInput,
+} from "../taskScheduleValidation";
 import { taskWriteValues } from "../taskState";
 import {
   useTaskDraft,
@@ -2216,8 +2219,9 @@ export function QuickEditPanel({
   const roadmapProjectHelpId = `quick-${currentTask.id}-project-lock`;
   // Compared with the server's copy, so a stored range shorter than the
   // input minimum still saves while the person edits another field.
+  const persistedSchedule = draft?.persisted ?? currentTask;
   const scheduleValidation = validateTaskScheduleInput(currentEditing, {
-    persisted: draft?.persisted ?? currentTask,
+    persisted: persistedSchedule,
   });
   const scheduleFitsBounds = taskScheduleFitsDateBounds(
     currentEditing,
@@ -2628,6 +2632,10 @@ export function QuickEditPanel({
                     className="schedule-options-compact"
                     compactControls
                     sections={["timing"]}
+                    minimumDurationMinutes={minimumDurationMinutesFor(
+                      currentEditing,
+                      persistedSchedule,
+                    )}
                     value={scheduleOptions}
                     scheduledDate={editing.scheduled_date}
                     startTime={editing.start_time ?? "09:00"}

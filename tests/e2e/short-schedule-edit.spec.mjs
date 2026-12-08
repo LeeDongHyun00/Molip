@@ -87,9 +87,13 @@ for (const entry of [SHORT_RANGE, SHORT_DURATION]) {
     await openView(page, "/today");
     const title = await openQuickEdit(page, entry, testInfo);
     const form = page.locator(".quick-edit-form");
-    // The stored length is valid data, so the editor does not ask to fix it.
-    // Soft, so a failure also shows whether the save below goes through.
+    // The stored length is valid data, so the editor does not ask to fix it
+    // and summarizes the range as usual. Soft, so a failure also shows
+    // whether the save below goes through.
     await expect.soft(form.getByText(/소요 시간은/)).toHaveCount(0);
+    await expect.soft(
+      page.locator(`#quick-${entry.id}-schedule-timing-summary`),
+    ).toHaveText(`${entry.start_time}–${entry.end_time} · 3분`);
 
     const renamed = `${entry.title} 다시 보기`;
     await title.fill(renamed);
@@ -111,6 +115,22 @@ for (const entry of [SHORT_RANGE, SHORT_DURATION]) {
     await expect(page.locator(".global-error")).toHaveCount(0);
   });
 }
+
+test("a stored 3-minute range moved to 4 minutes is new input and keeps the 5-minute rule", async ({ page, world }, testInfo) => {
+  seed(world, SHORT_RANGE);
+  await openView(page, "/today");
+  await openQuickEdit(page, SHORT_RANGE, testInfo);
+  const form = page.locator(".quick-edit-form");
+
+  await page.locator(`#quick-${SHORT_RANGE.id}-end-time`).fill("09:04");
+
+  await expect(
+    form.getByText("소요 시간은 5분 이상 1439분 이하여야 합니다.").first(),
+  ).toBeVisible();
+  await expect(form.getByRole("button", { name: "변경 저장", exact: true }))
+    .toBeDisabled();
+  expect(world.writes).toHaveLength(0);
+});
 
 test("focus starts on a stored 3-minute plan the quick edit has opened", async ({ page, world }, testInfo) => {
   seed(world, SHORT_RANGE);

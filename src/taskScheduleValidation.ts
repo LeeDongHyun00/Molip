@@ -114,9 +114,15 @@ function isIntegerInRange(
   );
 }
 
-function minimumDurationMinutes(
-  input: TaskInput,
-  persisted: TaskScheduleSnapshot | null | undefined,
+/**
+ * The shortest duration a schedule may have: the web's rule for a newly
+ * entered time when the task is new (`persisted` is null) or its time range
+ * differs from the server's copy, and otherwise the range the server stores.
+ * The quick edit gives the same value to its timing summary.
+ */
+export function minimumDurationMinutesFor(
+  input: TaskScheduleSnapshot,
+  persisted?: TaskScheduleSnapshot | null,
 ): number {
   if (persisted === undefined) return TASK_DURATION_MINUTES.min;
   if (persisted === null) return MIN_SCHEDULE_INPUT_MINUTES;
@@ -167,7 +173,7 @@ export function validateTaskScheduleInput(
   const errors: TaskScheduleFieldErrors = {};
   const value: TaskInput = { ...input };
   const mode = inputMode(input);
-  const minimumDuration = minimumDurationMinutes(input, options.persisted);
+  const minimumDuration = minimumDurationMinutesFor(input, options.persisted);
 
   if (!mode) {
     errors.schedule_input_mode = t("시간 입력 방식을 확인해 주세요.");
