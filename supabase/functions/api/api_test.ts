@@ -68,6 +68,7 @@ import {
   parseOAuthGrantRevocationResponse,
   requireEmptyOAuthGrantRevokeBody,
 } from "./oauth-grant-revoke.ts";
+import { MCP_RESOURCE } from "./mcp.ts";
 import {
   base64UrlDecode,
   base64UrlEncode,
@@ -1368,11 +1369,10 @@ Deno.test("identity, missing-profile and outage database errors map to 401, 500 
       code: "validation_error",
       message: "document_version is not current",
     },
-    // A JWT outlives a deleted account; every MOLIP_AUTH: 28000 is a 401.
+    // A JWT outlives a deleted account, so MOLIP_AUTH: 28000 is a 401.
     ...[
       "MOLIP_AUTH: Authenticated account no longer exists",
       "MOLIP_AUTH: Authentication is required",
-      "MOLIP_AUTH: Authenticated email is unavailable",
     ].map((message) => ({
       error: { code: "28000", message },
       status: 401,
@@ -1430,6 +1430,16 @@ Deno.test("identity, missing-profile and outage database errors map to 401, 500 
       status: 500,
       code: "internal_error",
       category: "database:unknown",
+    },
+    // Signing in again cannot give an account the email it lacks.
+    {
+      error: {
+        code: "28000",
+        message: "MOLIP_AUTH: Authenticated email is unavailable",
+      },
+      status: 500,
+      code: "internal_error",
+      category: "database:28000",
     },
     {
       error: { code: "28000", message: "PRIVATE role is not permitted" },
@@ -2377,6 +2387,11 @@ interface FakeServices {
   model?: (call: RecordedCall) => Response;
   /** Answers requests to push services. */
   pushService?: (call: RecordedCall) => Response;
+  /**
+   * Opts in to the service role, which every other test must not use. Runs
+   * each time the route reads its key, that is, makes a service client.
+   */
+  serviceRole?: () => void;
 }
 
 interface RouteRun {
@@ -2419,7 +2434,10 @@ function databaseAnswer(call: RecordedCall, services: FakeServices): Response {
   const read = table === undefined ? undefined : services.tables?.[table];
   if (read) return read();
   const name = rpcName(call);
-  if (name === "api_require_current_consent") {
+  if (
+    name === "api_require_current_consent" &&
+    !services.rpc?.api_require_current_consent
+  ) {
     return services.legalConsent === false
       ? postgrestError(
         400,
@@ -2474,7 +2492,10 @@ async function withRoutes(
       else Deno.env.set(name, value);
     }
     env.get = (name: string) => {
-      if (name === "SUPABASE_SERVICE_ROLE_KEY") serviceRoleReads += 1;
+      if (name === "SUPABASE_SERVICE_ROLE_KEY") {
+        serviceRoleReads += 1;
+        services.serviceRole?.();
+      }
       return realGet.call(Deno.env, name);
     };
     const capture = (...values: unknown[]) => {
@@ -2525,9 +2546,13 @@ async function withRoutes(
       logs,
     });
 
-    // The push routes and the consent withdrawal never use the service role.
-    assert(serviceRoleReads === 0, "the service role key was read");
-    for (const call of calls) {
+    // The push routes and the consent withdrawal never use the service role;
+    // only a test that opts in may.
+    assert(
+      services.serviceRole !== undefined || serviceRoleReads === 0,
+      "the service role key was read",
+    );
+    for (const call of services.serviceRole ? [] : calls) {
       const sent = [
         call.url.href,
         ...[...call.headers].map(([, value]) => value),
@@ -4520,4 +4545,285 @@ Deno.test("plan generation records its result after the model even past the requ
       );
     });
   });
+});
+
+Deno.test("the consent gate's identity check answers 401 for a deleted account and 500 for a missing profile", async () => {
+  const cases = [
+    {
+      message: "MOLIP_AUTH: Authenticated account no longer exists",
+      status: 401,
+      code: "unauthorized",
+      category: null,
+    },
+    {
+      message: "MOLIP_PROFILE_MISSING: Authenticated profile is unavailable",
+      status: 500,
+      code: "profile_missing",
+      category: "database:profile_missing",
+    },
+  ];
+  for (const item of cases) {
+    await withRoutes({}, {
+      rpc: {
+        api_require_current_consent: () =>
+          postgrestError(403, "28000", item.message),
+      },
+    }, async (routes) => {
+      const response = await routes.send(apiRequest("GET", "/tasks"));
+      assert(
+        response.status === item.status,
+        `${item.message}: ${response.status}`,
+      );
+      assert(await errorCode(response) === item.code, item.message);
+      assert(routes.consentChecks() === 1);
+      assertSameJson(routes.rpcCalls(), [], `${item.message}: went on`);
+      const logged = errorLogs(routes.logs);
+      if (item.category === null) {
+        assertSameJson(logged, [], `${item.message} was logged`);
+      } else {
+        assert(
+          logged.length === 1 && logged[0].category === item.category,
+          `${item.message}: ${JSON.stringify(logged)}`,
+        );
+      }
+    });
+  }
+});
+
+// Service-role routes: OAuth authorize, the GPT import and MCP stop at the
+// request budget, while the token exchange deliberately has no deadline.
+
+const OAUTH_CLIENT_ID = "molip-gpt-client";
+const OAUTH_CLIENT_SECRET = "client-secret-value-123456";
+
+/**
+ * Opts a test in to the service role and spends the request budget when the
+ * route makes its `nth` service client, so before that client's first call.
+ */
+function spendBudgetAtServiceClient(clock: TestClock, nth = 1): () => void {
+  let made = 0;
+  return () => {
+    made += 1;
+    if (made === nth) clock.advance(UPSTREAM_REQUEST_BUDGET_MS + 1);
+  };
+}
+
+function endpointBinding(mcp: boolean): Record<string, () => Response> {
+  return {
+    oauth_action_endpoint_clients: () =>
+      Response.json([{
+        endpoint: mcp ? "mcp.roadmaps.create" : "gpt.roadmaps.create",
+      }]),
+  };
+}
+
+function authorizeRequest(mcp: boolean): Request {
+  const url = new URL(`${API_BASE}${mcp ? "/mcp" : ""}/oauth/authorize`);
+  url.search = new URLSearchParams({
+    client_id: OAUTH_CLIENT_ID,
+    redirect_uri: "https://chat.openai.com/aip/callback",
+    response_type: "code",
+    state: "budget-test-state",
+    scope: "roadmap.write",
+    ...(mcp
+      ? {
+        resource: MCP_RESOURCE,
+        code_challenge: "a".repeat(43),
+        code_challenge_method: "S256",
+      }
+      : {}),
+  }).toString();
+  return new Request(url);
+}
+
+const CREATE_AUTHORIZATION = {
+  api_oauth_create_authorization_request: () =>
+    Response.json({ authorization_id: "5d7e8f90-1a2b-4c3d-8e4f-5a6b7c8d9e0f" }),
+};
+
+Deno.test("OAuth authorize makes no service-role call after the request budget", async () => {
+  for (const mcp of [false, true]) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        serviceRole: spendBudgetAtServiceClient(clock),
+        tables: endpointBinding(mcp),
+        rpc: CREATE_AUTHORIZATION,
+      }, async (routes) => {
+        const response = await routes.send(authorizeRequest(mcp));
+        assert(response.status === 503, `mcp=${mcp}: ${response.status}`);
+        assert((await response.json()).error === "temporarily_unavailable");
+        assertSameJson(routes.databaseCalls(), [], `mcp=${mcp} was sent`);
+      });
+    });
+  }
+
+  // The authorization request is bounded on its own: the client check fits
+  // in the budget, which ends before the request is made.
+  await withClock(async (clock) => {
+    await withRoutes({}, {
+      serviceRole: spendBudgetAtServiceClient(clock, 2),
+      tables: endpointBinding(false),
+      rpc: CREATE_AUTHORIZATION,
+    }, async (routes) => {
+      const response = await routes.send(authorizeRequest(false));
+      assert(response.status === 503, `answered ${response.status}`);
+      assert(response.headers.get("retry-after") === "3");
+      assert(await errorCode(response) === "unavailable");
+      assert(routes.databaseCalls().length === 1, "no client check was sent");
+      assertSameJson(routes.rpcCalls(), []);
+      const logged = errorLogs(routes.logs);
+      assert(
+        logged.length === 1 && logged[0].category === "upstream_timeout",
+        JSON.stringify(logged),
+      );
+    });
+  });
+});
+
+Deno.test("GPT and MCP saves make no service-role call after the request budget", async () => {
+  const receipt = {
+    project: {
+      id: "d6347f15-3b31-4471-a867-f6ea79a14c70",
+      name: "Budget",
+      color: null,
+    },
+    created: { stages: 1, tasks: 1 },
+  };
+  const stages = [{ title: "Start", tasks: [{ title: "First step" }] }];
+  const requests = [
+    () =>
+      apiRequest("POST", "/gpt/roadmaps", {
+        signedIn: false,
+        headers: { authorization: `Bearer ${"g".repeat(40)}` },
+        body: {
+          request_id: "gpt-budget-request",
+          project: { name: "Budget" },
+          stages,
+        },
+      }),
+    () =>
+      new Request(`${API_BASE}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${"m".repeat(40)}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "save_roadmap",
+            arguments: {
+              request_id: "bcb1b74f-7a76-4ab8-a7f0-836a3c07e952",
+              project: { name: "Budget" },
+              stages,
+            },
+          },
+        }),
+      }),
+  ];
+  for (const request of requests) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        serviceRole: spendBudgetAtServiceClient(clock),
+        rpc: {
+          api_import_gpt_roadmap_oauth: () =>
+            Response.json(receipt, { status: 201 }),
+          _molip_mcp_user: () => Response.json(PUSH_USER_ID),
+          api_import_mcp_roadmap_oauth: () => Response.json(receipt),
+        },
+      }, async (routes) => {
+        const sent = request();
+        const path = new URL(sent.url).pathname;
+        const response = await routes.send(sent);
+        assert(response.status === 503, `${path}: ${response.status}`);
+        assert(response.headers.get("retry-after") === "3", path);
+        assert(await errorCode(response) === "unavailable", path);
+        assertSameJson(routes.databaseCalls(), [], `${path} was sent`);
+        const logged = errorLogs(routes.logs);
+        assert(
+          logged.length === 1 && logged[0].category === "upstream_timeout",
+          `${path}: ${JSON.stringify(logged)}`,
+        );
+      });
+    });
+  }
+});
+
+Deno.test("the OAuth token exchange keeps running after the request budget", async () => {
+  const token = {
+    access_token: "a".repeat(32),
+    refresh_token: "r".repeat(32),
+    token_type: "Bearer",
+    expires_in: 3600,
+    scope: "roadmap.write",
+  };
+  const cases: Array<{
+    path: string;
+    mcp: boolean;
+    grant: Record<string, string>;
+    exchange: string;
+  }> = [
+    {
+      path: "/oauth/token",
+      mcp: false,
+      grant: {
+        grant_type: "authorization_code",
+        code: "c".repeat(32),
+        redirect_uri: "https://chat.openai.com/aip/callback",
+      },
+      exchange: "api_oauth_exchange_authorization_code",
+    },
+    {
+      path: "/mcp/oauth/token",
+      mcp: true,
+      grant: {
+        grant_type: "refresh_token",
+        refresh_token: "r".repeat(64),
+        resource: MCP_RESOURCE,
+      },
+      exchange: "api_oauth_refresh_access_token",
+    },
+  ];
+  for (const item of cases) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        // Spent before the client check, the first call of the route.
+        serviceRole: spendBudgetAtServiceClient(clock),
+        tables: endpointBinding(item.mcp),
+        rpc: {
+          api_oauth_record_token_attempt: () =>
+            new Response(null, { status: 204 }),
+          [item.exchange]: () => Response.json(token),
+        },
+      }, async (routes) => {
+        const response = await routes.send(
+          new Request(`${API_BASE}${item.path}`, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              client_id: OAUTH_CLIENT_ID,
+              client_secret: OAUTH_CLIENT_SECRET,
+              ...item.grant,
+            }),
+          }),
+        );
+        assert(response.status === 200, `${item.path}: ${response.status}`);
+        assert((await response.json()).access_token === token.access_token);
+        assertSameJson(routes.rpcCalls().map((call) => call.name), [
+          "api_oauth_record_token_attempt",
+          item.exchange,
+        ]);
+        assert(
+          routes.databaseCalls().some((call) =>
+            call.url.pathname === "/rest/v1/oauth_action_endpoint_clients"
+          ),
+          `${item.path}: no client check`,
+        );
+      });
+    });
+  }
 });

@@ -32,6 +32,9 @@ const CONNECTION_EXCEPTION_CODE = /^08[0-9A-Z]{3}$/;
 // api_import_gpt_roadmap, still raise a missing profile with this text.
 const LEGACY_PROFILE_MISSING_MESSAGE =
   "MOLIP_AUTH: Authenticated profile is unavailable";
+// api_oauth_authorization_details raises this for an account without an
+// email. Signing in again cannot fix that, so it stays a reported 500.
+const MISSING_EMAIL_MESSAGE = "MOLIP_AUTH: Authenticated email is unavailable";
 
 function unavailable(logCategory: string): ApiError {
   return new ApiError(
@@ -88,7 +91,10 @@ export function databaseError(
         "database:profile_missing",
       );
     }
-    if (message.startsWith("MOLIP_AUTH:")) {
+    if (
+      message.startsWith("MOLIP_AUTH:") &&
+      message !== MISSING_EMAIL_MESSAGE
+    ) {
       return new ApiError(401, "unauthorized", "Authentication required");
     }
   }
