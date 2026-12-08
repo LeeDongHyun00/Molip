@@ -187,8 +187,9 @@ select is(
 -- outlives the account it names, so the account deleted above stands in for
 -- a token that is still unexpired after deletion.
 
--- Every entry point reports the deleted account, including the Google-only
--- web RPCs, which run the same helper before the provider check.
+-- The RPCs below identify the caller with _molip_require_user(), directly or
+-- through _molip_require_google_web_user(), so a Google web session of the
+-- deleted account gets the deleted-account error from each.
 select set_config(
     'request.jwt.claims',
     jsonb_build_object(
@@ -226,7 +227,29 @@ select throws_ok(
     $$ select public.api_push_settings() $$,
     '28000',
     'MOLIP_AUTH: Authenticated account no longer exists',
-    'Google-only web RPCs report the deleted account before the provider check'
+    'a deleted account''s Google web token cannot read push settings'
+);
+
+-- Without Google app_metadata the provider check would refuse the token with
+-- 42501, so the deleted-account error shows that the identity check runs
+-- first.
+reset role;
+select set_config(
+    'request.jwt.claims',
+    jsonb_build_object(
+        'sub', 'a3000000-0000-4000-8000-000000000003',
+        'role', 'authenticated',
+        'session_id', 'b3000000-0000-4000-8000-000000000003'
+    )::text,
+    true
+);
+set local role authenticated;
+
+select throws_ok(
+    $$ select public.api_push_settings() $$,
+    '28000',
+    'MOLIP_AUTH: Authenticated account no longer exists',
+    'the deleted-account check runs before the Google-only provider check'
 );
 
 -- An auth user without its profile row is an operator fault, not a deleted
