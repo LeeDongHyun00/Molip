@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 
+import { currentLegalVersion } from "./support/legal-version.mjs";
 import {
   MIGRATIONS_URL,
   extractFunction,
@@ -231,4 +232,17 @@ test("from the real migrations each function comes from the latest file that def
   assert.equal(helper?.file ?? null, plainLatest("_molip_current_legal_version"));
   const { file } = await latestDefinition("_molip_require_user");
   assert.ok(file > "20260802010000_gpt_roadmap_import.sql", `_molip_require_user comes from ${file}`);
+});
+
+test("the latest consent migrations require the legal version src/legal.ts exports", async () => {
+  const db = await consentDatabase();
+  try {
+    await loadFunctions(db, ["_molip_require_user"]);
+    await loadConsentFunctions(db);
+    const required = await requiredLegalVersion(db, member);
+    assert.equal(required, currentLegalVersion,
+      `the database requires ${required} but src/legal.ts exports ${currentLegalVersion}; a legal release moves both`);
+  } finally {
+    await db.close();
+  }
 });
