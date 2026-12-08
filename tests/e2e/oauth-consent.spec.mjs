@@ -8,6 +8,7 @@ import { expect, test } from "./support/fixtures.mjs";
 // approves or denies: a decision sends the browser to the client, and the
 // fake backend aborts every request that leaves the app.
 
+const API_PREFIX = "/functions/v1/api/api/v1";
 const AUTHORIZATION_ID = "6f1c2a9e-3b7d-4c55-9a10-2f8e4d6b7c31";
 const AUTHORIZATION_PATH = `/oauth/authorization/${AUTHORIZATION_ID}`;
 // Near the decoder's 120-character limit, with one token too long for a line.
@@ -73,16 +74,30 @@ function authorizationDetails(world, redirectUri) {
   };
 }
 
-/** Answers the consent request; the fixture's backend still answers the rest. */
-async function serveAuthorization(page, world, redirectUri) {
+/**
+ * Answers the consent request and, for each decision `decisions` names, its
+ * POST with that redirect_url; the fixture's backend still answers the rest.
+ */
+async function serveAuthorization(page, world, redirectUri, decisions = {}) {
   const origin = new URL(SUPABASE_URL).origin;
+  const answers = new Map([
+    [`GET ${AUTHORIZATION_PATH}`, authorizationDetails(world, redirectUri)],
+    ...Object.entries(decisions).map(([decision, redirectUrl]) => [
+      `POST ${AUTHORIZATION_PATH}/${decision}`,
+      { redirect_url: redirectUrl },
+    ]),
+  ]);
   await page.route(
     (url) =>
       url.origin === origin
-      && url.pathname === `/functions/v1/api/api/v1${AUTHORIZATION_PATH}`,
+      && url.pathname.startsWith(`${API_PREFIX}${AUTHORIZATION_PATH}`),
     (route) => {
-      if (route.request().method() !== "GET") return route.fallback();
-      world.requests.push(`GET ${AUTHORIZATION_PATH}`);
+      const request = route.request();
+      const call = `${request.method()} ${
+        new URL(request.url()).pathname.slice(API_PREFIX.length)
+      }`;
+      if (!answers.has(call)) return route.fallback();
+      world.requests.push(call);
       return route.fulfill({
         status: 200,
         headers: {
@@ -90,10 +105,28 @@ async function serveAuthorization(page, world, redirectUri) {
           "access-control-expose-headers": "*",
           "content-type": "application/json",
         },
-        body: JSON.stringify(authorizationDetails(world, redirectUri)),
+        body: JSON.stringify(answers.get(call)),
       });
     },
   );
+}
+
+/**
+ * Full URLs of the navigations that leave the app, in order. The fixture
+ * aborts them and keeps only their origin and path in world.blocked.
+ */
+function leavingNavigations(page, baseURL) {
+  const appOrigin = new URL(baseURL).origin;
+  const targets = [];
+  page.on("request", (request) => {
+    if (
+      request.isNavigationRequest()
+      && new URL(request.url()).origin !== appOrigin
+    ) {
+      targets.push(request.url());
+    }
+  });
+  return targets;
 }
 
 /**
@@ -147,8 +180,8 @@ function overflow(page) {
 }
 
 /** Opens the consent page for `redirectUri` and checks the copy both share. */
-async function openConsent(page, world, copy, redirectUri) {
-  await serveAuthorization(page, world, redirectUri);
+async function openConsent(page, world, copy, redirectUri, decisions = {}) {
+  await serveAuthorization(page, world, redirectUri, decisions);
   await page.goto(`/oauth/consent?authorization_id=${AUTHORIZATION_ID}`);
 
   const panel = page.locator(".oauth-consent-panel");
@@ -166,6 +199,7 @@ async function openConsent(page, world, copy, redirectUri) {
       has: page.getByText(copy.destination, { exact: true }),
     }).locator("dd"),
     approve: panel.locator(".oauth-consent-actions .primary-button"),
+    deny: panel.locator(".oauth-consent-actions .secondary-button"),
   };
 }
 
@@ -222,3 +256,74 @@ for (const copy of COPY) {
     });
   });
 }
+
+test.describe("ko OAuth consent decisions", () => {
+  const [ko] = COPY;
+  const httpsShown = `https://${REDIRECT_HOST}/oauth/callback`;
+  const loopbackShown = `http://${LOOPBACK_HOST}/callback`;
+  test.use({
+    locale: ko.browserLocale,
+    worldOptions: { profile: { locale: ko.locale } },
+  });
+
+  for (const [name, shown, decision, returned] of [
+    [
+      "approving sends the code to the HTTPS redirect",
+      httpsShown,
+      "approve",
+      `${httpsShown}?code=approved-code&state=state-1`,
+    ],
+    [
+      "approving a loopback request sends the code to this computer",
+      loopbackShown,
+      "approve",
+      `${loopbackShown}?code=approved-code&state=state-1`,
+    ],
+    [
+      "denying sends access_denied to the redirect",
+      httpsShown,
+      "deny",
+      `${httpsShown}?error=access_denied&state=state-1`,
+    ],
+  ]) {
+    test(name, async ({ page, world, baseURL }) => {
+      const targets = leavingNavigations(page, baseURL);
+      const buttons = await openConsent(page, world, ko, shown, {
+        [decision]: returned,
+      });
+      await buttons[decision].click();
+
+      const { origin, pathname } = new URL(shown);
+      await expect.poll(() => world.blocked).toEqual([`GET ${origin}${pathname}`]);
+      expect(targets).toEqual([returned]);
+      expect(world.requests).toContain(`POST ${AUTHORIZATION_PATH}/${decision}`);
+      expect(world.unhandled).toEqual([]);
+    });
+  }
+
+  test("a decision redirect other than the shown one is blocked for good", async ({ page, world, baseURL }) => {
+    const targets = leavingNavigations(page, baseURL);
+    const { approve } = await openConsent(page, world, ko, httpsShown, {
+      approve: `${loopbackShown}?code=x&state=y`,
+    });
+    await approve.click();
+
+    await expect(page.getByRole("alert")).toHaveText(
+      "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.",
+    );
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "연결 요청을 확인할 수 없습니다",
+    );
+    await expect(page.getByRole("button", { name: "허용하고 연결" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "허용하지 않음" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "다시 시도" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Molip 홈으로 이동" })).toBeVisible();
+    await expect(page).toHaveURL(
+      new URL(`/oauth/consent?authorization_id=${AUTHORIZATION_ID}`, baseURL).href,
+    );
+    expect(targets).toEqual([]);
+    expect(world.blocked).toEqual([]);
+    expect(world.requests).toContain(`POST ${AUTHORIZATION_PATH}/approve`);
+    expect(world.unhandled).toEqual([]);
+  });
+});

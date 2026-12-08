@@ -398,6 +398,7 @@ export default function OAuthConsentPage() {
     const operationId = ++operation.current;
     setBusy(true);
     setError("");
+    let decided = false;
     try {
       assertAuthorizationOwner(details, authorizationId, user.id);
       const response = decision === "approve"
@@ -408,12 +409,15 @@ export default function OAuthConsentPage() {
           expectedOwnerId: user.id,
         });
       if (operation.current !== operationId) return;
+      decided = true;
       redirectToClient(response.redirect_url, details.redirect_uri);
       setPhase("redirecting");
     } catch (nextError) {
       if (operation.current !== operationId) return;
       setError(errorMessage(nextError));
       setBusy(false);
+      // The broker has already recorded the decision; another click would fail.
+      if (decided) setPhase("error");
     }
   }, [authorizationId, busy, details, user]);
 
