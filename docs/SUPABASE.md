@@ -357,7 +357,12 @@ Dashboard secret으로만 관리합니다.
    token은 거부합니다.
 4. 같은 client로 RPC와 query를 실행합니다. RLS와 `api_*` 함수가 호출자 JWT로
    다시 판단하고, `_molip_require_user()`가 계정과 프로필이 실제로 있는지
-   확인합니다. 법률 문서 동의는 `api_require_current_consent`가 확인합니다.
+   확인합니다.
+5. 법률 문서 동의는 동의 게이트(`api_require_current_consent`)가 확인합니다.
+   `/auth/me`, `/auth/me/preferences/claim`, `/auth/me/consent`,
+   `/oauth/authorization/*`, `/oauth/grants/revoke`, `/push/subscriptions/:id`,
+   `DELETE /plans/generation/consent`는 동의 전에도 쓸 수 있어야 하므로 이
+   게이트를 거치지 않습니다.
 
 JWT는 탈퇴한 계정보다 오래 남을 수 있으므로 계정이 있는지는 DB가 판정합니다.
 오류는 다음과 같이 나눕니다. 4xx는 보고하지 않고, 5xx는 `errorResponse`가
@@ -367,7 +372,8 @@ JWT는 탈퇴한 계정보다 오래 남을 수 있으므로 계정이 있는지
 | --- | --- | --- |
 | 토큰 없음, 서명 오류, 만료 | 401 `unauthorized` | 없음 |
 | Google-only가 아닌 세션 | 401 `authentication_provider_not_allowed` | 없음 |
-| 탈퇴한 계정에 남은 토큰(`28000 MOLIP_AUTH:`) | 401 `unauthorized` | 없음 |
+| 탈퇴한 계정에 남은 토큰(`28000 MOLIP_AUTH:`, 아래 이메일 경우 제외) | 401 `unauthorized` | 없음 |
+| 계정에 이메일이 없음(`28000 MOLIP_AUTH: Authenticated email is unavailable`, 다시 로그인해도 고쳐지지 않음) | 500 `internal_error` | `database:28000` |
 | auth 사용자는 있는데 프로필 행만 없음(`28000 MOLIP_PROFILE_MISSING:`, 옛 문구 `MOLIP_AUTH: Authenticated profile is unavailable` 포함) | 500 `profile_missing` | `database:profile_missing` |
 | Auth 일시 장애와 기한 초과 | 503 `authentication_unavailable`, `retry-after: 3` | 기한 초과는 `upstream_timeout` |
 | DB·PostgREST 일시 장애(`57014`, `53300`, class `08`, `PGRST000`–`PGRST003`), 전송 실패, 기한 초과 | 503 `unavailable`, `retry-after: 3` | `database:<code>`, `database:fetch_failed`, `upstream_timeout` |
@@ -394,8 +400,10 @@ Auth와 PostgREST 호출에는 기한이 있습니다. 값은
 - push dispatch는 Supabase client를 쓰지 않고 자체 기한(요청당 5초, 배치
   20초)을 씁니다. 모델 호출(45초)과 Sentry 전송(3초)도 각자의 기한을 씁니다.
 
-호출을 끊어도 DB transaction은 취소되지 않습니다. 쓰기는 `Idempotency-Key`로
-같은 결과를 재생하고, MCP 저장은 기한 초과를 `unconfirmed`로 알립니다.
+기한으로 끊긴 호출의 DB transaction이 취소됐는지는 알 수 없으므로 결과를 모르는
+것으로 다룹니다. 대부분의 쓰기는 `Idempotency-Key`로 같은 결과를 재생합니다.
+계정 삭제는 RPC 자체의 멱등성에 기대고, 커밋 뒤에 끊긴 OAuth 승인은 사용자가
+연결을 다시 시작해야 합니다. MCP 저장은 기한 초과를 `unconfirmed`로 알립니다.
 
 ## 브라우저 오류 리포팅
 
@@ -577,9 +585,12 @@ timer v3 릴리스도 **DB migration → Edge Function → frontend** 순서로
 수 있습니다(OAuth broker 전용 함수는 `service_role`만 실행합니다). 그래서 각
 함수가 신원(`_molip_require_user()`), 입력 검증, 소유권을 DB 안에서 다시
 검사합니다. 법률 문서 동의는 Edge의 동의 게이트가 먼저 확인하고, 가져오기,
-계획 생성, 알림 같은 일부 함수는 DB 안에서도 다시 확인합니다. Edge Function의
-검사는 1차 방어이며 유일한 경계가 아닙니다. 스키마 변경 뒤에는 `public` schema
-lint와 pgTAP을 모두 통과해야 합니다.
+계획 생성, 알림 같은 일부 함수는 DB 안에서도 다시 확인합니다. Google-only
+provider 검사도 `_molip_require_google_web_user()`를 쓰는 함수(가져오기, 계획
+생성, 알림, OAuth)만 DB에서 다시 확인하고, task, project, timer RPC는
+`_molip_require_user()`만 부릅니다. Edge Function의 검사는 1차 방어이며 유일한
+경계가 아닙니다. 스키마 변경 뒤에는 `public` schema lint와 pgTAP을 모두
+통과해야 합니다.
 
 ## 7. 로컬 실행과 검증
 
