@@ -1,11 +1,19 @@
 -- Product metrics for the operator, as aggregate figures only.
 --
--- Run it in the Supabase SQL editor (read-only). It reads data the service
--- already stores and returns counts and sums, never a user ID, email, or task
--- content: the privacy policy promises aggregate figures that cannot identify
--- a person, and nothing is collected for this. Do not add per-user columns,
--- LIMITed samples, or exports of rows here. Definitions are in
--- docs/OPERATIONS.md, and CI runs this file against the migrated schema.
+-- Do not run it against production data before the revised privacy policy
+-- takes effect on 2027-01-18: the policy in force until then says stored data
+-- is not used to analyze usage. The date is scheduledLegalRevision in
+-- src/legalRevisionNotice.ts; if that moves, update it here and in
+-- docs/OPERATIONS.md.
+--
+-- Once the revised policy is in effect, run it in the Supabase SQL editor
+-- (read-only). It reads data the service already stores and returns counts
+-- and sums, never a user ID, email, or task content: the revised privacy
+-- policy promises aggregate figures that cannot identify a person, and
+-- nothing is collected for this. Do not add per-user columns, LIMITed
+-- samples, or exports of rows here. Definitions are in docs/OPERATIONS.md.
+-- CI runs this file against the migrated schema of a local test database;
+-- the date above only applies to production data.
 --
 -- "Active" means the person created or completed a task, or focused, in the
 -- window. Background jobs (recurrence, carry-over) touch updated_at, so it is

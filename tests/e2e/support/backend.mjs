@@ -204,8 +204,8 @@ function profile(overrides = {}) {
     locale: "ko",
     preferences_initialized: true,
     consent_required: false,
-    consent_version: "2026-12-14",
-    required_consent_version: "2026-12-14",
+    consent_version: "2026-08-02",
+    required_consent_version: "2026-08-02",
     consent_accepted_at: "2026-12-01T00:00:00.000Z",
     ...overrides,
   };

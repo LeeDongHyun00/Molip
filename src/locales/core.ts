@@ -300,6 +300,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "GPT disconnected.",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "Couldn’t disconnect GPT. Please try again.",
+    "준비 중": "Coming soon",
     "Molip 연결 승인": "Authorize Molip connection",
     "Molip 연결 확인 중": "Checking the Molip connection",
     "Molip 홈으로 이동": "Go to Molip home",
@@ -325,8 +326,8 @@ export const coreMessages: MessageSegment = {
       "Couldn’t return to a secure OAuth consent page.",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "An insecure OAuth return URL was blocked.",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "Revoke the connected GPT’s permission to save roadmaps to this account.",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "If you’ve already connected the GPT, you can revoke its permission to save roadmaps to this account.",
     "연결 요청을 확인할 수 없습니다": "Can’t verify the connection request",
     "연결할 계정": "Account to connect",
     "요청한 OAuth 권한 목록": "Requested OAuth permissions",
@@ -648,6 +649,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "GPT連携を解除しました。",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "GPT連携を解除できませんでした。もう一度お試しください。",
+    "준비 중": "準備中",
     "Molip 연결 승인": "Molipとの接続を承認",
     "Molip 연결 확인 중": "Molipとの接続を確認中",
     "Molip 홈으로 이동": "Molipホームへ移動",
@@ -673,8 +675,8 @@ export const coreMessages: MessageSegment = {
       "安全なOAuth同意画面に戻れませんでした。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "安全でないOAuth戻り先URLをブロックしました。",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "連携済みGPTがこのアカウントにロードマップを保存する権限を取り消します。",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "すでに連携している場合は、GPTがこのアカウントにロードマップを保存する権限を取り消せます。",
     "연결 요청을 확인할 수 없습니다": "接続リクエストを確認できません",
     "연결할 계정": "接続するアカウント",
     "요청한 OAuth 권한 목록": "要求されたOAuth権限",
@@ -994,6 +996,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "已解除GPT连接。",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "无法解除GPT连接。请重试。",
+    "준비 중": "即将推出",
     "Molip 연결 승인": "授权连接Molip",
     "Molip 연결 확인 중": "正在检查Molip连接",
     "Molip 홈으로 이동": "前往Molip首页",
@@ -1019,8 +1022,8 @@ export const coreMessages: MessageSegment = {
       "无法返回安全的OAuth同意页面。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "已拦截不安全的OAuth返回地址。",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "撤销已连接GPT将路线图保存到此账户的权限。",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "如果已经连接，可以撤销GPT将路线图保存到此账户的权限。",
     "연결 요청을 확인할 수 없습니다": "无法确认连接请求",
     "연결할 계정": "要连接的账户",
     "요청한 OAuth 권한 목록": "请求的OAuth权限",

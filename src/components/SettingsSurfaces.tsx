@@ -19,6 +19,7 @@ import {
 } from "../i18n";
 import type { SupportedLocale } from "../locales/types";
 import { dateTimeFormat } from "../intlCache.js";
+import { AccountDeletionRetention } from "./AccountDeletionRetention";
 import { PushSettings } from "./PushSettings";
 
 const ACCOUNT_TIMEZONE_EDITOR_ID = "account-timezone-editor";
@@ -629,11 +630,19 @@ export function AccountSettings({
         <h2 id="settings-gpt-connection-title">{t("GPT 연결")}</h2>
         <div className="settings-list">
           <div className="settings-row">
+            {/* GPT and MCP show as coming soon, though the server routes and
+                /oauth/consent still work. The privacy policy and terms name
+                this button as the way to revoke an existing connection, so it
+                stays. "준비 중" means coming soon here, not loading as in
+                "Google 로그인 준비 중…". */}
             <span className="settings-row-copy">
-              <strong>Molip Roadmap GPT / MCP</strong>
+              <span className="settings-row-title">
+                <strong>Molip Roadmap GPT / MCP</strong>{" "}
+                <span className="settings-row-badge">{t("준비 중")}</span>
+              </span>
               <small id="settings-gpt-connection-description">
                 {t(
-                  "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.",
+                  "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.",
                 )}
               </small>
             </span>
@@ -712,9 +721,7 @@ export function AccountSettings({
             {t(
               "보안을 위해 계정 삭제는 로그인 후 10분 안에만 가능합니다. 이전에 로그인했다면 취소한 다음 로그아웃하고 다시 로그인해 주세요.",
             )}{" "}
-            {t(
-              "운영 데이터베이스의 계정 데이터는 즉시 삭제되어 되돌릴 수 없습니다. 암호화된 백업 사본에는 최대 7일 동안 남아 있다가 자동으로 삭제됩니다.",
-            )}
+            <AccountDeletionRetention />
           </p>
           <label htmlFor="delete-account-confirmation">
             {t("확인을 위해 로그인 이메일을 입력하세요.")}
