@@ -4,9 +4,9 @@ import { expect, test } from "./support/fixtures.mjs";
 // The consent screen as a client reaches it, with the broker's answer stubbed
 // here: a long client name with an HTTPS redirect, and the same name with a
 // loopback redirect. The server (Edge and database) hands out loopback
-// redirects only once the broker accepts loopback clients. Nothing here
-// approves or denies: a decision sends the browser to the client, and the
-// fake backend aborts every request that leaves the app.
+// redirects only once the broker accepts loopback clients. The decision
+// cases stub approve and deny too and only record where the browser would
+// go, because the fake backend aborts every request that leaves the app.
 
 const API_PREFIX = "/functions/v1/api/api/v1";
 const AUTHORIZATION_ID = "6f1c2a9e-3b7d-4c55-9a10-2f8e4d6b7c31";
