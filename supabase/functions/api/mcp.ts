@@ -1,8 +1,8 @@
 import { Server } from "@modelcontextprotocol/sdk/server";
 // Deno 2.5 needs the extensionless type export for the SDK's wildcard exports.
-// @deno-types="npm:@modelcontextprotocol/sdk@1.30.0/server/webStandardStreamableHttp"
+// @deno-types="npm:@modelcontextprotocol/sdk@1.32.2/server/webStandardStreamableHttp"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-// @deno-types="npm:@modelcontextprotocol/sdk@1.30.0/types"
+// @deno-types="npm:@modelcontextprotocol/sdk@1.32.2/types"
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
