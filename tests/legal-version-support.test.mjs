@@ -42,6 +42,15 @@ test("the legal version parser takes one real date and rejects anything else", (
     ),
     "2027-01-18",
   );
+  // A CRLF checkout: under the m flag "$" also matches before "\r", which
+  // JavaScript counts as a line terminator.
+  assert.equal(
+    parseCurrentLegalVersion(
+      ['export type LegalPageKind = "terms";', declare("2031-05-06"), ""]
+        .join("\r\n"),
+    ),
+    "2031-05-06",
+  );
 
   rejects(
     source('export const legalVersion = "2027-01-18";'),
