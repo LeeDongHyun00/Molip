@@ -60,6 +60,27 @@ test("the GPT Action schema states the contract limits", async () => {
   assert.match(stages.description, new RegExp(`no more than ${L.tasks} tasks across all stages`));
 });
 
+test("the GPT instructions state the contract limits", async () => {
+  const { IMPORT_LIMITS: L } = contract;
+  const instructions = await readFile(new URL("gpt-store/molip-roadmap/GPT_INSTRUCTIONS.md", root), "utf8");
+  // The GPT's own copy of the import limits, as prose with thousands separators.
+  const sentence = /API limits: ([^.]*)\./.exec(instructions.replace(/\s+/g, " "))?.[1];
+  assert.ok(sentence, "GPT_INSTRUCTIONS.md has no API limits sentence");
+  const n = (value) => value.toLocaleString("en-US");
+  for (const clause of [
+    `project name 1–${n(L.projectName)} characters`,
+    `1–${n(L.stages)} stages`,
+    `stage title 1–${n(L.stageTitle)}`,
+    `description at most ${n(L.stageDescription)}`,
+    `1–${n(L.tasksPerStage)} tasks per stage and ${n(L.tasks)} total`,
+    `task title 1–${n(L.taskTitle)}`,
+    `notes at most ${n(L.taskNotes)}`,
+  ]) {
+    // No digit may extend a number at either end of the clause.
+    assert.match(sentence, new RegExp(`(?<![\\d,])${clause}(?![\\d,]*\\d)`), `"${clause}" not in: ${sentence}`);
+  }
+});
+
 // Replays the migrations in file-name order, as the database applies them, and
 // keeps the latest body of each function and the latest named check
 // constraint. A rename moves a body to its new name: the 20260730010000
