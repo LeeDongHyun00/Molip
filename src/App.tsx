@@ -207,6 +207,14 @@ const ConsentScreen = lazy(() =>
     default: module.ConsentScreen,
   }))
 );
+/**
+ * Profiles sent to the consent gate because a request was refused with 403
+ * consent_required. They were read before the server started to require a
+ * new legal version, so the version they name is stale: the gate reads it
+ * again before it compares it with this page's. Any profile read from the
+ * server afterwards is a new object and is not in here.
+ */
+const consentGatedByRequest = new WeakSet<User>();
 
 const ACTIVE_TASK_QUERY = "active";
 const FOCUS_TASK_QUERY = "focus";
@@ -2551,7 +2559,7 @@ export default function App() {
       locale,
     });
     if (response.user.consent_required) {
-      response = await api.acceptCurrentConsent(locale, {
+      response = await api.acceptConsentFromSignIn(response, locale, {
         expectedOwnerId: response.user.id,
       });
     }
@@ -3165,9 +3173,11 @@ export default function App() {
           if (response.user.consent_required) {
             const consentLocale = api.pendingGoogleOAuthConsentLocale();
             if (consentLocale) {
-              response = await api.acceptCurrentConsent(consentLocale, {
-                expectedOwnerId: ownerId,
-              });
+              response = await api.acceptConsentFromSignIn(
+                response,
+                consentLocale,
+                { expectedOwnerId: ownerId },
+              );
               api.clearGoogleOAuthConsentIntent();
             }
           }
@@ -3415,11 +3425,14 @@ export default function App() {
   // answer 403 consent_required. Route the signed-in owner to the consent gate
   // instead of leaving them on a workspace that can only show errors.
   useEffect(() => onConsentRequired((ownerId) => {
-    setUser((current) =>
-      current && current.id === ownerId && !current.consent_required
-        ? { ...current, consent_required: true }
-        : current
-    );
+    setUser((current) => {
+      if (!current || current.id !== ownerId || current.consent_required) {
+        return current;
+      }
+      const gated = { ...current, consent_required: true };
+      consentGatedByRequest.add(gated);
+      return gated;
+    });
   }), []);
 
   useEffect(() => {
@@ -4555,6 +4568,17 @@ export default function App() {
     return (
       <ConsentScreen
         email={user.email}
+        requiredVersion={
+          consentGatedByRequest.has(user)
+            ? undefined
+            : user.required_consent_version
+        }
+        readRequiredVersion={async () => {
+          const response = await runForCurrentAccount((ownerId) =>
+            api.me({ expectedOwnerId: ownerId })
+          );
+          return response.user.required_consent_version;
+        }}
         onAccept={async () => {
           const response = await runForCurrentAccount((ownerId) =>
             api.acceptCurrentConsent(locale, { expectedOwnerId: ownerId })

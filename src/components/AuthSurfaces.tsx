@@ -5,6 +5,12 @@ import {
   type FormEvent,
 } from "react";
 
+import { isConsentVersionError } from "../api";
+import {
+  compareLegalVersion,
+  consentVersionStep,
+  type ConsentVersionStep,
+} from "../consentVersion";
 import {
   hasGoogleIdentityClient,
   renderGoogleIdentityButton,
@@ -20,6 +26,7 @@ import {
   type LegalRevisionNotice,
 } from "../legalRevisionNotice";
 import { AccountDeletionRetention } from "./AccountDeletionRetention";
+import AppLoading from "./AppLoading";
 import {
   LegalRevisionBanner,
   LegalRevisionSummary,
@@ -258,9 +265,92 @@ const CONSENT_DELETE_TITLE_ID = "consent-delete-title";
 const CONSENT_DELETE_DESCRIPTION_ID = "consent-delete-description";
 const CONSENT_DELETE_EMAIL_ID = "consent-delete-email";
 
+/** Until the first judgement is made the gate is `checking`. */
+type ConsentGateStep = ConsentVersionStep | "checking";
+
+function openingConsentGateStep(
+  requiredVersion: string | undefined,
+  canRead: boolean,
+): ConsentGateStep {
+  if (requiredVersion === undefined) return canRead ? "checking" : "form";
+  switch (compareLegalVersion(requiredVersion)) {
+    // Whether the page reloads is decided after the first render, so the
+    // loading screen shows meanwhile instead of a flash of form or notice.
+    case "server-newer":
+      return "checking";
+    case "bundle-newer":
+      return "update";
+    default:
+      return "form";
+  }
+}
+
+/**
+ * Shown instead of the consent form when this page cannot record a consent
+ * the server accepts: `reload` when the server requires newer documents and
+ * the page already reloaded once (or cannot), `update` when the page is ahead
+ * of the server. Accepting is not offered; leaving still is.
+ */
+export function ConsentVersionNotice({
+  kind,
+  busy,
+  disabled,
+  onReload,
+  onRetry,
+  onLogout,
+}: {
+  kind: "reload" | "update";
+  busy: boolean;
+  disabled: boolean;
+  onReload(): void;
+  onRetry(): void;
+  onLogout(): void;
+}) {
+  const { t } = useI18n();
+  const reload = kind === "reload";
+  return (
+    <>
+      <div className="consent-version-notice" role="alert">
+        <h2>
+          {reload
+            ? t("새 버전의 화면을 불러와야 합니다")
+            : t("서비스를 업데이트하고 있습니다")}
+        </h2>
+        <p>
+          {reload
+            ? t(
+              "몰입이 업데이트되어 이 화면에서는 계속할 수 없습니다. 새로고침해 주세요. 새로고침한 뒤에도 이 안내가 보이면 잠시 후 다시 시도해 주세요.",
+            )
+            : t("업데이트가 끝나면 계속할 수 있습니다. 잠시 후 다시 시도해 주세요.")}
+        </p>
+      </div>
+      <div className="consent-version-actions">
+        <button
+          className="primary-button auth-submit"
+          type="button"
+          disabled={disabled || busy}
+          onClick={reload ? onReload : onRetry}
+        >
+          {busy ? t("처리 중…") : reload ? t("새로고침") : t("다시 시도")}
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={disabled}
+          onClick={onLogout}
+        >
+          {t("로그아웃")}
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function ConsentScreen({
   email,
   legalRevisionNotice = currentLegalRevisionNotice(),
+  requiredVersion,
+  readRequiredVersion,
   onAccept,
   onDeleteAccount,
   onLogout,
@@ -269,11 +359,25 @@ export function ConsentScreen({
   // not offer deletion yet, so the path is omitted there.
   email?: string;
   legalRevisionNotice?: LegalRevisionNotice;
+  /**
+   * The legal version the server required in the profile that opened the
+   * gate. Leave it out when that profile may predate the version the server
+   * requires now: the gate then reads it first with `readRequiredVersion`.
+   * Without either, the gate shows the form as it did before the check.
+   */
+  requiredVersion?: string;
+  /** Reads the legal version the server requires now. */
+  readRequiredVersion?(): Promise<string>;
   onAccept(): Promise<void>;
   onDeleteAccount?(): Promise<void>;
   onLogout(): Promise<void>;
 }) {
   const { locale, setLocale, t } = useI18n();
+  const [versionStep, setVersionStep] = useState<ConsentGateStep>(() =>
+    openingConsentGateStep(requiredVersion, Boolean(readRequiredVersion))
+  );
+  const [versionBusy, setVersionBusy] = useState(false);
+  const openingCheck = useRef(versionStep === "checking");
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
@@ -293,6 +397,41 @@ export function ConsentScreen({
   const complete =
     ageConfirmed && termsAccepted && privacyAcknowledged;
 
+  /** The version the server requires: `known`, or read now. */
+  async function readRequired(known?: string): Promise<unknown> {
+    if (known !== undefined) return known;
+    if (!readRequiredVersion) return undefined;
+    try {
+      return await readRequiredVersion();
+    } catch {
+      // An unread version leaves the gate as it was before the check.
+      return undefined;
+    }
+  }
+
+  // The opening judgement, once. It may start the page's one reload, so it
+  // runs after the render; a judgement that StrictMode's remount abandons is
+  // dropped before it can reload.
+  useEffect(() => {
+    if (!openingCheck.current) return;
+    let active = true;
+    void readRequired(requiredVersion).then((required) => {
+      if (!active) return;
+      openingCheck.current = false;
+      setVersionStep(consentVersionStep(required));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function retryVersion() {
+    if (versionBusy) return;
+    setVersionBusy(true);
+    setVersionStep(consentVersionStep(await readRequired()));
+    setVersionBusy(false);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!complete || busy || deletionFlow.step() === "deleting") return;
@@ -301,6 +440,17 @@ export function ConsentScreen({
     try {
       await onAccept();
     } catch (nextError) {
+      // The server changed its legal version after the gate judged it:
+      // judge again with what it requires now. If that still allows the
+      // form, the refusal's own message says to reload.
+      if (readRequiredVersion && isConsentVersionError(nextError)) {
+        const step = consentVersionStep(await readRequired());
+        if (step !== "form") {
+          setVersionStep(step);
+          setBusy(false);
+          return;
+        }
+      }
       setError(errorMessage(nextError));
       setBusy(false);
     }
@@ -332,6 +482,12 @@ export function ConsentScreen({
       setDeletionError(errorMessage(nextError));
     }
   }
+
+  if (versionStep === "checking" || versionStep === "reloading") {
+    return <AppLoading />;
+  }
+  const versionNotice =
+    versionStep === "reload" || versionStep === "update" ? versionStep : null;
 
   return (
     <main className="auth-shell legal-consent-shell">
@@ -370,6 +526,17 @@ export function ConsentScreen({
           <span>{t("몰입")}</span>
         </div>
         <h1 id="consent-title">{t("서비스 이용 확인")}</h1>
+        {versionNotice ? (
+          <ConsentVersionNotice
+            kind={versionNotice}
+            busy={versionBusy}
+            disabled={locked}
+            onReload={() => window.location.reload()}
+            onRetry={() => void retryVersion()}
+            onLogout={() => void onLogout()}
+          />
+        ) : (
+        <>
         <p>{t("현재 정책을 확인해야 할 일과 집중 기능을 계속 사용할 수 있습니다.")}</p>
         <LegalRevisionSummary notice={legalRevisionNotice} />
         {error ? <p role="alert" className="error">{t(error)}</p> : null}
@@ -428,6 +595,8 @@ export function ConsentScreen({
             {t("로그아웃")}
           </button>
         </form>
+        </>
+        )}
         {/*
           Users who reject a revision must be able to leave without accepting
           it first; the API serves DELETE /auth/me before the consent check.
