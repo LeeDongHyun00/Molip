@@ -625,11 +625,19 @@ export function AccountSettings({
         <h2 id="settings-gpt-connection-title">{t("GPT 연결")}</h2>
         <div className="settings-list">
           <div className="settings-row">
+            {/* GPT and MCP show as coming soon, though the server routes and
+                /oauth/consent still work. The privacy policy and terms name
+                this button as the way to revoke an existing connection, so it
+                stays. "준비 중" means coming soon here, not loading as in
+                "Google 로그인 준비 중…". */}
             <span className="settings-row-copy">
-              <strong>Molip Roadmap GPT / MCP</strong>
+              <span className="settings-row-title">
+                <strong>Molip Roadmap GPT / MCP</strong>{" "}
+                <span className="settings-row-badge">{t("준비 중")}</span>
+              </span>
               <small id="settings-gpt-connection-description">
                 {t(
-                  "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.",
+                  "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.",
                 )}
               </small>
             </span>

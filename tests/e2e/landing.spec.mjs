@@ -7,7 +7,7 @@ import { expect, openView, test } from "./support/fixtures.mjs";
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SHARE_IMAGE = "https://www.molip.app/og-seo.png";
 // Features that are not public stay off the landing in every language.
-const UNRELEASED_NAMES = /ChatGPT|GPT|Codex/i;
+const UNRELEASED_NAMES = /ChatGPT|GPT|Codex|MCP|OpenAI/i;
 
 const LANDING_COPY = [
   {
@@ -64,7 +64,9 @@ async function seriousViolations(page, selector) {
     );
 }
 
-/** Text a person can see or hear: rendered text and naming attributes. */
+/** Text a person can see or hear: rendered text and naming attributes, plus
+ * the head's metadata and structured data that search results and link
+ * previews show. */
 function pageWording(page) {
   return page.evaluate(() => {
     const attributes = ["aria-label", "alt", "title", "placeholder"];
@@ -73,7 +75,18 @@ function pageWording(page) {
     )].flatMap((element) =>
       attributes.map((name) => element.getAttribute(name) ?? "")
     );
-    return [document.title, document.body.innerText, ...named].join("\n");
+    const metadata = [...document.head.querySelectorAll("meta[content]")]
+      .map((meta) => meta.getAttribute("content"));
+    const structured = [...document.querySelectorAll(
+      'script[type="application/ld+json"]',
+    )].map((script) => script.textContent);
+    return [
+      document.title,
+      document.body.innerText,
+      ...named,
+      ...metadata,
+      ...structured,
+    ].join("\n");
   });
 }
 
@@ -250,4 +263,44 @@ test("settings lists support after privacy and terms", async ({ page }) => {
   );
   // The GPT connection stays until the feature is removed.
   await expect(page.getByRole("heading", { name: "GPT 연결" })).toBeVisible();
+});
+
+test("settings shows Molip Roadmap GPT / MCP as coming soon and keeps its disconnect", async ({ page }) => {
+  await openView(page, "/settings");
+  const connection = page.getByRole("region", { name: "GPT 연결", exact: true });
+  await connection.scrollIntoViewIfNeeded();
+  await expect(
+    connection.getByText("Molip Roadmap GPT / MCP", { exact: true }),
+  ).toBeVisible();
+  await expect(connection.getByText("준비 중", { exact: true })).toBeVisible();
+  // The privacy policy names this button as the way to revoke a connection.
+  const disconnect = connection.getByRole("button", {
+    name: "GPT 연결 해제",
+    exact: true,
+  });
+  await expect(disconnect).toBeEnabled();
+  await expect(disconnect).toHaveAccessibleDescription(
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.",
+  );
+
+  // Neither the name nor the badge is cut off or runs into the button; on a
+  // phone the badge wraps under the name instead.
+  const layout = await connection.locator(".settings-row-copy").evaluate((copy) => {
+    const box = copy.getBoundingClientRect();
+    const title = copy.querySelector(".settings-row-title");
+    const name = title.querySelector("strong");
+    return {
+      outside: [...title.children]
+        .filter((child) => {
+          const inner = child.getBoundingClientRect();
+          return inner.left < box.left - 0.5
+            || inner.right > box.right + 0.5
+            || inner.top < box.top - 0.5
+            || inner.bottom > box.bottom + 0.5;
+        })
+        .map((child) => child.className || child.tagName),
+      nameClipped: name.scrollWidth > name.clientWidth,
+    };
+  });
+  expect(layout).toEqual({ outside: [], nameClipped: false });
 });
