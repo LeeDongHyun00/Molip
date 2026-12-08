@@ -7,6 +7,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { createServer } from "vite";
 
+import { currentLegalVersion } from "./support/legal-version.mjs";
+
+const currentVersionMarkup = new RegExp(
+  `<time dateTime="${currentLegalVersion}">${currentLegalVersion}</time>`,
+);
+
 test("legal locale catalogs contain exactly the published document copy", async () => {
   const source = await readFile(
     new URL("../src/LegalPage.tsx", import.meta.url),
@@ -419,10 +425,8 @@ test("privacy, terms, and support pages render complete documents in all support
       assert.match(privacy, new RegExp(item.brokerRetention));
       assert.doesNotMatch(privacy, item.draftMarker);
       assert.doesNotMatch(privacy, /OpenAI Sites|ChatGPT Sites/);
-      assert.match(
-        privacy,
-        /<time dateTime="2026-08-02">2026-08-02<\/time>/,
-      );
+      assert.match(privacy, currentVersionMarkup);
+      assert.match(terms, currentVersionMarkup);
       assert.match(
         support,
         new RegExp(`<h1 id="support-title">${item.supportTitle}</h1>`),
