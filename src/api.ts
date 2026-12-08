@@ -10,6 +10,7 @@ import { currentLegalVersion } from "./legal";
 import {
   canonicalOAuthConsentReturnTarget,
   isSafeOAuthAuthorizationId,
+  parseOAuthClientRedirect,
   rememberOAuthConsentAuthorization,
 } from "./oauthConsent";
 import {
@@ -1371,7 +1372,10 @@ function decodeOAuthAuthorizationDetails(
     || value.user.email !== value.user.email.trim()
     || value.user.email.length > 320
     || value.scope !== "roadmap.write"
-    || !isSafeBrokerUrl(value.redirect_uri)
+    // Redirects follow the consent screen's rule, which admits loopback
+    // clients; the client's own pages above stay HTTPS only.
+    || typeof value.redirect_uri !== "string"
+    || parseOAuthClientRedirect(value.redirect_uri) === null
   ) {
     invalidResponse(status, "OAuth authorization response is malformed");
   }
@@ -1396,7 +1400,8 @@ function decodeOAuthAuthorizationRedirect(
   if (
     !isObject(value)
     || !hasExactKeys(value, ["redirect_url"])
-    || !isSafeBrokerUrl(value.redirect_url)
+    || typeof value.redirect_url !== "string"
+    || parseOAuthClientRedirect(value.redirect_url) === null
   ) {
     invalidResponse(status, "OAuth authorization redirect is malformed");
   }

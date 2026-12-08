@@ -77,6 +77,7 @@
 }
 
 .oauth-client-summary strong {
+  overflow-wrap: anywhere;
   font-size: 16px;
 }
 
@@ -135,6 +136,18 @@
   color: var(--focus-deep);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
+}
+
+.oauth-consent-loopback {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
+  border-radius: 12px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.55;
 }
 
 .oauth-consent-notice {

@@ -326,6 +326,7 @@ export const coreMessages: MessageSegment = {
       "Couldn’t return to a secure OAuth consent page.",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "An insecure OAuth return URL was blocked.",
+    "이 컴퓨터({host})": "This computer ({host})",
     "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
       "If you’ve already connected the GPT, you can revoke its permission to save roadmaps to this account.",
     "연결 요청을 확인할 수 없습니다": "Can’t verify the connection request",
@@ -339,8 +340,10 @@ export const coreMessages: MessageSegment = {
       "This OAuth authorization request is not allowed.",
     "허용하고 연결": "Allow and connect",
     "허용하지 않음": "Don’t allow",
-    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
-      "If allowed, the service can save the roadmap projects, stages, and tasks you confirmed to this Molip account. Your Google password is never shared.",
+    "허용하면 {client}에서 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "If allowed, {client} can save the roadmap projects, stages, and tasks you confirmed to this Molip account. Your Google password is never shared.",
+    "허용하면 이 컴퓨터에서 실행 중인 앱이 승인 결과를 받습니다. 직접 시작한 연결이 아니면 허용하지 마세요.":
+      "If you allow this, an app running on this computer receives the authorization result. Don’t allow it unless you started this connection yourself.",
     "해제 중…": "Disconnecting…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "Couldn’t set up the real-time subscription. ({status})",
@@ -675,6 +678,7 @@ export const coreMessages: MessageSegment = {
       "安全なOAuth同意画面に戻れませんでした。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "安全でないOAuth戻り先URLをブロックしました。",
+    "이 컴퓨터({host})": "このコンピューター（{host}）",
     "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
       "すでに連携している場合は、GPTがこのアカウントにロードマップを保存する権限を取り消せます。",
     "연결 요청을 확인할 수 없습니다": "接続リクエストを確認できません",
@@ -688,8 +692,10 @@ export const coreMessages: MessageSegment = {
       "許可されていないOAuth承認リクエストです。",
     "허용하고 연결": "許可して接続",
     "허용하지 않음": "許可しない",
-    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
-      "許可すると、確認済みロードマップのプロジェクト・ステージ・タスクをこのMolipアカウントに保存できます。Googleパスワードは共有されません。",
+    "허용하면 {client}에서 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "許可すると、{client}は、あなたが確認したロードマップのプロジェクト・ステージ・タスクをこのMolipアカウントに保存できます。Googleパスワードは共有されません。",
+    "허용하면 이 컴퓨터에서 실행 중인 앱이 승인 결과를 받습니다. 직접 시작한 연결이 아니면 허용하지 마세요.":
+      "許可すると、このコンピューターで実行中のアプリが承認結果を受け取ります。ご自身で始めた接続でない場合は許可しないでください。",
     "해제 중…": "解除中…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "リアルタイム購読を設定できませんでした。（{status}）",
@@ -1022,6 +1028,7 @@ export const coreMessages: MessageSegment = {
       "无法返回安全的OAuth同意页面。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "已拦截不安全的OAuth返回地址。",
+    "이 컴퓨터({host})": "这台电脑（{host}）",
     "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
       "如果已经连接，可以撤销GPT将路线图保存到此账户的权限。",
     "연결 요청을 확인할 수 없습니다": "无法确认连接请求",
@@ -1035,8 +1042,10 @@ export const coreMessages: MessageSegment = {
       "此OAuth授权请求不被允许。",
     "허용하고 연결": "允许并连接",
     "허용하지 않음": "不允许",
-    "허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
-      "允许后，服务可将您确认的路线图项目、阶段和待办保存到此Molip账户。不会共享您的Google密码。",
+    "허용하면 {client}에서 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.":
+      "允许后，{client}可将您确认的路线图项目、阶段和待办保存到此Molip账户。不会共享您的Google密码。",
+    "허용하면 이 컴퓨터에서 실행 중인 앱이 승인 결과를 받습니다. 직접 시작한 연결이 아니면 허용하지 마세요.":
+      "允许后，这台电脑上正在运行的应用会收到授权结果。如果这不是您自己发起的连接，请不要允许。",
     "해제 중…": "正在解除…",
     "Realtime 구독 설정에 실패했습니다. ({status})":
       "无法设置实时订阅。（{status}）",
