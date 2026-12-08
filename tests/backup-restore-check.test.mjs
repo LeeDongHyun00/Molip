@@ -582,6 +582,66 @@ test("the dump's auth trigger query writes statements a restore can run as is", 
   }
 });
 
+// The fixture's public objects as pg_dump --schema-only writes them (shape
+// taken from PostgreSQL 16's pg_dump): grants only as differences from
+// PostgreSQL's built-in defaults, so nothing revokes anon, and the default
+// privileges at the very end.
+const schemaDump = `
+  SELECT pg_catalog.set_config('search_path', '', false);
+  CREATE OR REPLACE FUNCTION "public"."_molip_handle_new_auth_user"() RETURNS "trigger"
+      LANGUAGE "plpgsql" AS $$ begin return new; end $$;
+  CREATE OR REPLACE FUNCTION "public"."api_ping"() RETURNS integer
+      LANGUAGE "sql" AS 'select 1';
+  CREATE TABLE IF NOT EXISTS "public"."tasks" ("id" bigint NOT NULL);
+  ALTER TABLE "public"."tasks" ALTER COLUMN "id" ADD GENERATED ALWAYS AS IDENTITY (
+      SEQUENCE NAME "public"."tasks_id_seq" START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1
+  );
+  ALTER TABLE ONLY "public"."tasks" ADD CONSTRAINT "tasks_pkey" PRIMARY KEY ("id");
+  REVOKE ALL ON FUNCTION "public"."_molip_handle_new_auth_user"() FROM PUBLIC;
+  GRANT ALL ON FUNCTION "public"."_molip_handle_new_auth_user"() TO "service_role";
+  GRANT ALL ON FUNCTION "public"."api_ping"() TO "anon";
+  GRANT ALL ON FUNCTION "public"."api_ping"() TO "authenticated";
+  GRANT ALL ON FUNCTION "public"."api_ping"() TO "service_role";
+  GRANT ALL ON TABLE "public"."tasks" TO "authenticated";
+  GRANT ALL ON TABLE "public"."tasks" TO "service_role";
+  GRANT ALL ON SEQUENCE "public"."tasks_id_seq" TO "anon";
+  GRANT ALL ON SEQUENCE "public"."tasks_id_seq" TO "authenticated";
+  GRANT ALL ON SEQUENCE "public"."tasks_id_seq" TO "service_role";
+  ${["SEQUENCES", "FUNCTIONS", "TABLES"].flatMap((kind) => ["anon", "authenticated", "service_role"].map((role) =>
+    `ALTER DEFAULT PRIVILEGES FOR ROLE "postgres" IN SCHEMA "public" GRANT ALL ON ${kind} TO "${role}";`)).join("\n  ")}
+`;
+
+test("clearing default privileges keeps a restore from widening what migrations revoked", async () => {
+  const db = await fixtureDatabase();
+  const dumped = await snapshot(db);
+  const clearDefaults = await readFile("scripts/backup/clear-default-privileges.sql", "utf8");
+  // Restores into a project that still has Supabase's default privileges, as
+  // restore-drill.sh does, with or without the clearing step.
+  const restore = (steps) => snapshotAfter(db, `
+    drop trigger molip_create_profile on auth.users;
+    drop table public.tasks;
+    drop function public._molip_handle_new_auth_user();
+    drop function public.api_ping();
+    ${steps.join("\n")}
+    CREATE OR REPLACE TRIGGER molip_create_profile AFTER INSERT ON auth.users
+      FOR EACH ROW EXECUTE FUNCTION public._molip_handle_new_auth_user();
+  `);
+
+  const cleared = compareCatalogs(dumped, await restore([clearDefaults, schemaDump]));
+  assert.equal(cleared.ok, true, formatCatalogSummary(cleared));
+
+  const widened = compareCatalogs(dumped, await restore([schemaDump]));
+  assert.equal(widened.ok, false);
+  assert.deepEqual(
+    widened.rows.filter((row) => row.check === "privileges").map((row) => `${row.name}: ${row.result.split(" ")[0]}`),
+    [
+      "function public._molip_handle_new_auth_user() (anon): wider",
+      "function public._molip_handle_new_auth_user() (authenticated): wider",
+      "table public.tasks (anon): wider",
+    ],
+  );
+});
+
 test("catalog-snapshot.sql lists a privilege granted by two grantors once", async () => {
   const db = await fixtureDatabase();
   const taken = await snapshotAfter(db, `

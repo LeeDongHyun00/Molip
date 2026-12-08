@@ -127,6 +127,66 @@ test("the dump and the restore check read the catalog with one query and the sam
   assert.match(checkScript, /\["--no-psqlrc", "--quiet", "-v", "ON_ERROR_STOP=1", "-At", "-f", CATALOG_QUERY,/);
 });
 
+test("the restore drill loads the dump in the order that keeps grants, triggers and cron jobs", () => {
+  const start = drillScript.indexOf("if ! psql ");
+  const call = drillScript.slice(start, drillScript.indexOf("--dbname \"$local_db\"", start));
+  assert.match(call, /--single-transaction/);
+  assert.match(call, /--variable ON_ERROR_STOP=1/);
+  const steps = [...call.matchAll(/--(?:file|command) ('[^']*'|\S+)/g)].map((m) => m[1]);
+  assert.deepEqual(steps, [
+    "\"$work/roles.sql\"",
+    // Before schema.sql, or the new project's default grants widen what
+    // migrations revoked; schema.sql's own default privileges come last.
+    "scripts/backup/clear-default-privileges.sql",
+    "\"$work/schema.sql\"",
+    "'SET session_replication_role = replica'",
+    "\"$work/data.app.sql\"",
+    "'SET session_replication_role = origin'",
+    "\"$work/auth-triggers.sql\"",
+    "\"$work/cron-jobs.sql\"",
+  ]);
+  assert.match(
+    drillScript,
+    /\nnode scripts\/backup\/restore-check\.mjs verify "\$work\/data\.app\.sql" "\$local_db" "\$work\/catalog-snapshot\.json"\n/,
+  );
+});
+
+test("a backup without the restore fidelity files fails before the drill stack starts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "molip-drill-"));
+  try {
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    // Records any call: the check must fail before supabase is ever started.
+    await writeFile(join(bin, "supabase"), `#!/bin/sh\necho "$*" >> "${join(dir, "supabase-calls")}"\nexit 99\n`);
+    await chmod(join(bin, "supabase"), 0o755);
+    const required = ["auth-triggers.sql", "cron-jobs.sql", "catalog-snapshot.json"];
+    for (const absent of required) {
+      const work = join(dir, `backup-without-${absent}`);
+      await mkdir(work);
+      for (const name of [...dumpedFiles, "data.app.sql"].filter((name) => name !== absent)) {
+        await writeFile(join(work, name), "");
+      }
+      const result = spawnSync("bash", ["scripts/backup/restore-drill.sh", work], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir },
+      });
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.equal(
+        result.stdout,
+        `::error::The backup has no ${absent}; it predates the restore fidelity checks.\n`,
+      );
+    }
+    assert.equal(await readFile(join(dir, "supabase-calls"), "utf8").catch(() => ""), "");
+    assert.equal(
+      await readFile(join(dir, "restore-drill", "supabase", "config.toml"), "utf8").catch(() => null),
+      null,
+      "nothing was prepared for the drill stack",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("restore errors are masked before they reach the log", () => {
   assert.match(drillScript, /2> "\$errors"/);
   assert.match(drillScript, /grep -E 'ERROR:'/);

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restores a dump directory into an empty local Supabase, the way a disaster
-# restore into a new project would, then compares row counts with the dump.
+# restore into a new project would, then checks that row counts, auth
+# triggers, API role privileges and pg_cron jobs match the dump.
 #
 #   scripts/backup/restore-drill.sh <dump-dir>
 #
@@ -11,6 +12,15 @@ set -euo pipefail
 work="$1"
 drill="${RUNNER_TEMP:?RUNNER_TEMP must point at a scratch directory}/restore-drill"
 local_db="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+
+# A backup without these files cannot show that its triggers, privileges and
+# cron jobs came back, so it fails here instead of after the slow stack start.
+for name in auth-triggers.sql cron-jobs.sql catalog-snapshot.json; do
+  if [[ ! -f "$work/$name" ]]; then
+    echo "::error::The backup has no $name; it predates the restore fidelity checks."
+    exit 1
+  fi
+done
 
 # An empty project directory: no migrations and no seed, like the new project a
 # disaster restore would target. [functions.api] in the config expects its
@@ -28,14 +38,23 @@ supabase start --workdir "$drill" \
 # left out, and the filter fails if any of them ever holds rows.
 node scripts/backup/restore-check.mjs filter "$work/data.sql" "$work/data.app.sql" auth,public
 
+# The new project's default privileges would widen what migrations revoked,
+# because pg_dump writes grants only as differences from PostgreSQL's defaults;
+# clear-default-privileges.sql explains. Auth triggers and cron jobs, which the
+# schema dump leaves out, are created after the data and back in origin mode,
+# as in any normal session: pg_cron's job table has a trigger replica mode skips.
 errors="$(mktemp)"
 if ! psql --no-psqlrc --quiet \
   --single-transaction \
   --variable ON_ERROR_STOP=1 \
   --file "$work/roles.sql" \
+  --file scripts/backup/clear-default-privileges.sql \
   --file "$work/schema.sql" \
   --command 'SET session_replication_role = replica' \
   --file "$work/data.app.sql" \
+  --command 'SET session_replication_role = origin' \
+  --file "$work/auth-triggers.sql" \
+  --file "$work/cron-jobs.sql" \
   --dbname "$local_db" \
   > /dev/null 2> "$errors"
 then
@@ -49,4 +68,4 @@ then
 fi
 rm -f "$errors"
 
-node scripts/backup/restore-check.mjs verify "$work/data.app.sql" "$local_db"
+node scripts/backup/restore-check.mjs verify "$work/data.app.sql" "$local_db" "$work/catalog-snapshot.json"
