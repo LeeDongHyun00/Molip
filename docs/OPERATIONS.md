@@ -180,14 +180,61 @@ DSN이 비어 있으면 아무것도 보내지 않습니다.
 
 개정된 개인정보 처리방침이 시행된 뒤에만 DSN을 넣습니다.
 
+오류 메시지를 가리는 코드가 들어간 commit(`c48531d`를 포함하는 commit)을 웹과
+Edge Function 모두에 DSN 없이 먼저 배포하고, 배포된 commit을 아래 3번으로 확인한
+뒤에만 DSN을 넣습니다. `c48531d` 전의 브라우저 코드는 DSN만 있으면 오류 메시지를
+가리지 않고 보내므로, 그런 commit을 DSN과 함께 다시 빌드하면 메시지에 담긴
+이메일·식별자가 그대로 전송됩니다. 브라우저 stack frame에 원문 메시지 일부가
+남는 문제(이슈 #35의 MON-5)가 고쳐지기 전에는 DSN을 넣지 않습니다.
+
+2026-12-08 릴리스(`1d35e2b75ceef4187bc6ef69adf532fc1458b7ef`)로 가림 처리가
+들어간 코드가 웹과 `api` Edge Function에 배포됐고, 그날 공개 번들의 commit이 이
+값이며 번들에 Sentry DSN과 오류 보고 주소가 없음을 확인했습니다(이슈 #35의
+"고지 릴리스 기록 (2026-12-08)"). Supabase Function secret `SENTRY_DSN`이 비어
+있는지는 확인하지 못해 운영자 확인으로 남아 있습니다(이슈 #35의 REL-10). 그 뒤의
+릴리스, rollback, 재빌드로 배포된 commit이 바뀔 수 있으므로 이 기록으로 3번을
+대신하지 않고, DSN을 넣기 직전에 3번을 다시 합니다.
+
 1. Sentry 조직을 만들 때 Data Storage Location을 **US**로 고릅니다. 처리방침의
    이전 국가가 미국이고, 이 값은 조직을 만든 뒤 바꿀 수 없습니다.
 2. 프로젝트를 만들고 DSN을 확인합니다.
-3. 브라우저: Vercel 환경 변수 `VITE_SENTRY_DSN`과 `VITE_APP_RELEASE`(배포
-   commit SHA)를 설정합니다. `vercel.json`의 `Content-Security-Policy`
-   `connect-src`에 DSN의 ingest origin(예: `https://o123.ingest.us.sentry.io`)을
-   추가하는 변경을 함께 배포해야 브라우저가 전송을 막지 않습니다.
-4. Edge Function: Supabase Function secret으로 `SENTRY_DSN`을 설정합니다.
+3. 웹과 Edge Function에 배포된 commit이 `c48531d`를 포함하는지 확인합니다.
+   포함하지 않으면 `docs/DEPLOYMENT.md`의 release 절차로 현재 `main`을 DSN 없이
+   먼저 배포하고 다시 확인합니다.
+
+   웹은 공개 번들로 확인합니다. 진입 스크립트에 든
+   `VITE_VERCEL_GIT_COMMIT_SHA` 값이 배포된 commit입니다. 두 번째 명령의 출력은
+   `VITE_VERCEL_ENV`(`production`)와 `VITE_VERCEL_GIT_COMMIT_SHA` 두 줄이어야
+   하고, `sentry.io`가 들어간 줄이 있으면 DSN 없이 배포된 상태가 아닙니다.
+   마지막 명령은 `<SHA>`에 그 commit을 넣어 저장소에서 실행하며 `ok`가 나와야
+   합니다.
+
+   ```bash
+   entry="$(curl -fsS https://www.molip.app/ | grep -o 'src="/assets/[^"]*\.js"' | head -n 1 | cut -d'"' -f2)"
+   curl -fsS "https://www.molip.app${entry}" \
+     | grep -o -E 'VITE_VERCEL_(GIT_COMMIT_SHA|ENV):.[0-9a-z]+|[0-9a-z.-]*sentry\.io' | sort -u
+   git merge-base --is-ancestor c48531d <SHA> && echo ok
+   ```
+
+   Edge Function은 `/health`를 포함한 공개 응답에 commit을 내보내지 않으므로
+   배포 기록으로 확인합니다. Actions의
+   `Controlled Backend Release, Vercel Handoff, and Smoke`에서 `api`를
+   마지막으로 배포한 `backend_handoff` 실행의 `DB then Edge Function` job이
+   성공했는지 보고, 그 실행의 commit(`gh run view <run-id> --json headSha`)으로
+   위 마지막 명령을 실행해 `ok`가 나오는지 봅니다. 그 실행의
+   `vercel-handoff-<commit SHA>` artifact는 7일 뒤 목록에서 사라지므로 commit은
+   실행 정보에서 읽습니다. Supabase Dashboard의 Edge Functions에서 `api`가 그
+   실행 시각에 마지막으로 배포됐는지, Edge Functions → Secrets에 `SENTRY_DSN`이
+   아직 없는지도 확인합니다.
+4. 브라우저: Vercel 환경 변수 `VITE_SENTRY_DSN`과 `VITE_APP_RELEASE`(배포
+   commit SHA)를 설정합니다. `VITE_SENTRY_DSN`은 Production 환경에만 넣고
+   Preview와 Development에는 넣지 않습니다. `vercel.json`의
+   `Content-Security-Policy` `connect-src`는 Sentry ingest host를 이미
+   허용하므로 DSN의 ingest origin이 그중 하나에 포함되는지 확인합니다(예:
+   `https://o123.ingest.us.sentry.io`는 `https://*.ingest.us.sentry.io`에
+   포함됩니다). 포함되지 않을 때만 그 origin을 `connect-src`에 추가하는 변경을
+   함께 배포해야 브라우저가 전송을 막지 않습니다.
+5. Edge Function: Supabase Function secret으로 `SENTRY_DSN`을 설정합니다.
    `SENTRY_ENVIRONMENT`(기본 `production`)와 `SENTRY_RELEASE`는 선택입니다.
    값이 명령줄에 남지 않도록 파일로 넘깁니다.
 
@@ -197,10 +244,10 @@ DSN이 비어 있으면 아무것도 보내지 않습니다.
    npx supabase secrets set --env-file sentry.env --project-ref <project-ref>
    rm sentry.env
    ```
-5. 브라우저 개발자 도구 콘솔에서 `setTimeout(() => { throw new Error("sentry check") })`를
+6. 브라우저 개발자 도구 콘솔에서 `setTimeout(() => { throw new Error("sentry check") })`를
    실행해 이벤트가 도착하는지 확인합니다. Edge Function은 첫 500 응답에서
    확인합니다.
-6. Sentry 프로젝트의 Alerts에서 새 이슈와 급증 알림을 이메일로 받도록 둡니다.
+7. Sentry 프로젝트의 Alerts에서 새 이슈와 급증 알림을 이메일로 받도록 둡니다.
 
 ### 보내는 정보와 보내지 않는 정보
 
