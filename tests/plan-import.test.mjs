@@ -54,6 +54,35 @@ test("enforces task, stage, byte and integer bounds", () => {
   assert.throws(() => parser.parsePlan("가".repeat(17000)),/48 KB/);
   assert.throws(() => parser.parsePlan("  "));
 });
+// The web sends every text trimmed, and the server counts the code points of
+// what it receives (supabase/functions/_shared/validation.ts, char_length in
+// api_import_browser_roadmap). An emoji is two UTF-16 units but one character.
+test("text limits count the trimmed text in code points like the server", async () => {
+  const { IMPORT_LIMITS: L } = await vite.ssrLoadModule("/supabase/functions/_shared/data-contract.ts");
+  const emoji = "😀";
+  const fields = [
+    ["project name", L.projectName, false, (p, v) => { p.project.name = v; }, (r) => r.project.name],
+    ["stage title", L.stageTitle, false, (p, v) => { p.stages[0].title = v; }, (r) => r.stages[0].title],
+    ["task title", L.taskTitle, false, (p, v) => { p.stages[0].tasks[0].title = v; }, (r) => r.stages[0].tasks[0].title],
+    ["stage description", L.stageDescription, true, (p, v) => { p.stages[0].description = v; }, (r) => r.stages[0].description],
+    ["task notes", L.taskNotes, true, (p, v) => { p.stages[0].tasks[0].notes = v; }, (r) => r.stages[0].tasks[0].notes],
+  ];
+  for (const [field, max, optional, set, get] of fields) {
+    const validated = (value) => { const p = plan(); set(p, value); return get(parser.validatePlan(p)); };
+    const tooLong = new RegExp(`: 1~${max}자 이내로 입력해 주세요\\.$`);
+    // More UTF-16 units than the limit, which the old UTF-16 count rejected.
+    const overHalf = emoji.repeat(Math.floor(max / 2) + 1);
+    assert.equal(validated(overHalf), overHalf, `${field}: ${[...overHalf].length} emoji`);
+    assert.equal(validated(emoji.repeat(max)), emoji.repeat(max), `${field}: ${max} emoji`);
+    // Spaces around the text are not sent, so they do not count.
+    assert.equal(validated(`  ${"x".repeat(max)}  `), "x".repeat(max), `${field}: ${max} characters in spaces`);
+    assert.throws(() => validated(emoji.repeat(max + 1)), tooLong, `${field}: ${max + 1} emoji`);
+    assert.throws(() => validated(`  ${"x".repeat(max - 1)}${emoji}${emoji}  `), tooLong, `${field}: ${max + 1} code points in spaces`);
+    // The required and optional rules stay as they were.
+    if (optional) assert.equal(validated("   "), "", field);
+    else assert.throws(() => validated("   "), tooLong, field);
+  }
+});
 
 // Goal composer: the chips are intake answers given up front.
 test("composer answers feed the server goal and only unanswered gaps reach intake", async () => {

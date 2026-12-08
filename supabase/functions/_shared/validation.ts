@@ -1,3 +1,4 @@
+import { characterCount } from "./data-contract.ts";
 import { ApiError } from "./http.ts";
 
 export type JsonObject = Record<string, unknown>;
@@ -296,7 +297,7 @@ export function stringValue(
     throw validationError(`${field} must be a string`);
   }
   const parsed = options.trim ? value.trim() : value;
-  const length = [...parsed].length;
+  const length = characterCount(parsed);
   if (options.min !== undefined && length < options.min) {
     throw validationError(
       `${field} must be at least ${options.min} character${

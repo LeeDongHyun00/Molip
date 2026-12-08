@@ -44,6 +44,10 @@ import {
   uuidValue,
 } from "../_shared/validation.ts";
 import {
+  TASK_WRITE_FIELDS,
+  type TaskWriteField,
+} from "../_shared/data-contract.ts";
+import {
   gptRoadmapImportKey,
   parseGptRoadmapImport,
   parseGptRoadmapImportResponse,
@@ -4826,4 +4830,242 @@ Deno.test("the OAuth token exchange keeps running after the request budget", asy
       });
     });
   }
+});
+
+// The routes keep the range they accepted before the web and the server
+// shared one data contract. The numbers are written out on purpose: they are
+// public (openapi.json, the SQL checks), so moving one must change these tests
+// as well as _shared/data-contract.ts.
+
+const CONTRACT_PROJECT_ID = "4d5e6f70-8192-4a3b-8c4d-5e6f708192a3";
+const CONTRACT_TASK_ID = "5e6f7081-92a3-4b4c-9d5e-6f708192a3b4";
+
+/** Answers the project and task writes with the stored values. */
+const contractWrites: FakeServices = {
+  rpc: {
+    api_create_project: (args) =>
+      Response.json({ id: CONTRACT_PROJECT_ID, name: args.name, color: null }),
+    api_update_project: (args) =>
+      Response.json({ id: CONTRACT_PROJECT_ID, ...(args.patch as JsonObject) }),
+    api_create_task: (args) =>
+      Response.json({ id: CONTRACT_TASK_ID, ...(args.payload as JsonObject) }),
+    api_update_task: (args) =>
+      Response.json({ id: CONTRACT_TASK_ID, ...(args.patch as JsonObject) }),
+  },
+};
+
+function projectNameWrites(name: string): Request[] {
+  return [
+    apiRequest("POST", "/projects", {
+      body: { name },
+      headers: { "idempotency-key": "contract-project-create" },
+    }),
+    apiRequest("PATCH", `/projects/${CONTRACT_PROJECT_ID}`, {
+      body: { name },
+      headers: { "idempotency-key": "contract-project-update" },
+    }),
+  ];
+}
+
+Deno.test("project names hold 120 characters, counted in code points after trimming", async () => {
+  const emoji = "\u{1F600}";
+  await withRoutes({}, contractWrites, async (routes) => {
+    // 120 emoji are 240 UTF-16 code units but 120 characters.
+    for (const name of [emoji.repeat(120), ` ${"a".repeat(120)} `]) {
+      for (const request of projectNameWrites(name)) {
+        const response = await routes.send(request);
+        assert(
+          response.status === (request.method === "POST" ? 201 : 200),
+          `${request.method} answered ${response.status}`,
+        );
+      }
+    }
+    for (const name of ["a".repeat(121), emoji.repeat(121)]) {
+      for (const request of projectNameWrites(name)) {
+        const response = await routes.send(request);
+        assert(
+          response.status === 422,
+          `${request.method} answered ${response.status}`,
+        );
+        const { error } = await response.json();
+        assert(error.code === "validation_error", error.code);
+        assert(
+          error.message === "name must be at most 120 characters",
+          error.message,
+        );
+      }
+    }
+    // Only the accepted names reached the database, already trimmed.
+    assertSameJson(
+      routes.rpcCalls().map(({ name, args }) =>
+        name === "api_create_project"
+          ? args.name
+          : (args.patch as JsonObject).name
+      ),
+      [
+        emoji.repeat(120),
+        emoji.repeat(120),
+        "a".repeat(120),
+        "a".repeat(120),
+      ],
+    );
+  });
+});
+
+Deno.test("task duration_minutes accepts the stored range of 1 to 1439", async () => {
+  const durationWrites = (minutes: number) => {
+    const schedule = {
+      scheduled_date: "2026-12-08",
+      start_time: "09:00",
+      schedule_input_mode: "duration",
+      duration_minutes: minutes,
+    };
+    return [
+      apiRequest("POST", "/tasks", {
+        body: { title: "Short focus", ...schedule },
+        headers: { "idempotency-key": "contract-duration-create" },
+      }),
+      apiRequest("PATCH", `/tasks/${CONTRACT_TASK_ID}`, {
+        body: { ...schedule, base_version: 1 },
+        headers: { "idempotency-key": "contract-duration-update" },
+      }),
+    ];
+  };
+  await withRoutes({}, contractWrites, async (routes) => {
+    for (const minutes of [1, 1439]) {
+      for (const request of durationWrites(minutes)) {
+        const response = await routes.send(request);
+        assert(
+          response.status === (request.method === "POST" ? 201 : 200),
+          `${request.method} ${minutes} answered ${response.status}`,
+        );
+      }
+    }
+    for (const minutes of [0, 1440]) {
+      for (const request of durationWrites(minutes)) {
+        const response = await routes.send(request);
+        assert(
+          response.status === 422,
+          `${request.method} ${minutes} answered ${response.status}`,
+        );
+        const { error } = await response.json();
+        assert(error.code === "validation_error", error.code);
+        assert(
+          error.message ===
+            "duration_minutes must be an integer between 1 and 1439",
+          error.message,
+        );
+      }
+    }
+    assertSameJson(
+      routes.rpcCalls().map(({ name, args }) => [
+        name,
+        ((args.payload ?? args.patch) as JsonObject).duration_minutes,
+      ]),
+      [
+        ["api_create_task", 1],
+        ["api_update_task", 1],
+        ["api_create_task", 1439],
+        ["api_update_task", 1439],
+      ],
+    );
+  });
+});
+
+Deno.test("task routes accept exactly the shared task write fields", async () => {
+  // One valid value for every contract field. With `satisfies`, a field added
+  // to or removed from the contract fails the type check until this matches.
+  const everyField = {
+    project_id: CONTRACT_PROJECT_ID,
+    title: "Every field",
+    notes: "Written by the contract test",
+    estimate_minutes: 30,
+    priority: 3,
+    due_at: "2026-12-09T09:00:00Z",
+    scheduled_date: "2026-12-08",
+    start_time: "09:00",
+    end_time: "09:30",
+    end_day_offset: 0,
+    schedule_input_mode: "end_time",
+    duration_minutes: 30,
+    reminder_enabled: true,
+    reminder_offset_minutes: 10,
+    repeat_frequency: "weekly",
+    repeat_interval: 1,
+    repeat_end_type: "count",
+    repeat_end_date: null,
+    repeat_end_count: 4,
+  } satisfies Record<TaskWriteField, unknown>;
+  // Task fields only the server writes; base_version is a PATCH condition.
+  const serverOwned = {
+    id: CONTRACT_TASK_ID,
+    user_id: "6f708192-a3b4-4c5d-8e6f-708192a3b4c5",
+    roadmap_stage_id: null,
+    roadmap_position: null,
+    recurrence_series_id: null,
+    recurrence_sequence: 1,
+    recurrence_anchor_date: null,
+    next_occurrence_id: null,
+    completed_at: null,
+    deleted_at: null,
+    tracked_seconds: 0,
+    version: 1,
+    created_at: "2026-12-08T00:00:00Z",
+    updated_at: "2026-12-08T00:00:00Z",
+  };
+  const contractFields = [...TASK_WRITE_FIELDS].sort();
+  await withRoutes({}, contractWrites, async (routes) => {
+    const created = await routes.send(apiRequest("POST", "/tasks", {
+      body: everyField,
+      headers: { "idempotency-key": "contract-fields-create" },
+    }));
+    assert(created.status === 201, `POST answered ${created.status}`);
+    const updated = await routes.send(
+      apiRequest("PATCH", `/tasks/${CONTRACT_TASK_ID}`, {
+        body: { ...everyField, base_version: 1 },
+        headers: { "idempotency-key": "contract-fields-update" },
+      }),
+    );
+    assert(updated.status === 200, `PATCH answered ${updated.status}`);
+    // Every contract field reached the database, and nothing else.
+    const [create, update] = routes.rpcCalls();
+    assertSameJson(
+      Object.keys(create.args.payload as JsonObject).sort(),
+      contractFields,
+    );
+    assertSameJson(
+      Object.keys(update.args.patch as JsonObject).sort(),
+      contractFields,
+    );
+
+    const owned = { title: "Owned", ...serverOwned, base_version: 1 };
+    for (
+      const [request, rejected] of [
+        [
+          apiRequest("POST", "/tasks", {
+            body: owned,
+            headers: { "idempotency-key": "contract-owned-create" },
+          }),
+          [...Object.keys(serverOwned), "base_version"],
+        ],
+        [
+          apiRequest("PATCH", `/tasks/${CONTRACT_TASK_ID}`, {
+            body: owned,
+            headers: { "idempotency-key": "contract-owned-update" },
+          }),
+          Object.keys(serverOwned),
+        ],
+      ] as const
+    ) {
+      const response = await routes.send(request);
+      assert(
+        response.status === 422,
+        `${request.method} answered ${response.status}`,
+      );
+      const { error } = await response.json();
+      assert(error.code === "validation_error", error.code);
+      assertSameJson(error.details.fields, rejected);
+    }
+    assert(routes.rpcCalls().length === 2, "a rejected write was sent");
+  });
 });

@@ -48,7 +48,12 @@ import {
   scheduleEndDayOffset,
   shiftScheduleStartPreservingDuration,
 } from "../schedule.js";
-import { validateTaskScheduleInput } from "../taskScheduleValidation";
+import {
+  minimumDurationMinutesFor,
+  validateTaskScheduleInput,
+} from "../taskScheduleValidation";
+import { taskWriteValues } from "../taskState";
+import { TEXT_LIMITS } from "../../supabase/functions/_shared/data-contract";
 import {
   useTaskDraft,
   type UseTaskDraftSyncResult,
@@ -116,27 +121,7 @@ function priorityName(priority: number): string {
 }
 
 function taskToInput(task: Task): TaskInput {
-  return {
-    project_id: task.project_id,
-    title: task.title,
-    notes: task.notes,
-    estimate_minutes: task.estimate_minutes,
-    priority: task.priority,
-    due_at: task.due_at,
-    scheduled_date: task.scheduled_date,
-    start_time: task.start_time,
-    end_time: task.end_time,
-    end_day_offset: task.end_day_offset,
-    schedule_input_mode: task.schedule_input_mode,
-    duration_minutes: task.duration_minutes,
-    reminder_enabled: task.reminder_enabled,
-    reminder_offset_minutes: task.reminder_offset_minutes,
-    repeat_frequency: task.repeat_frequency,
-    repeat_interval: task.repeat_interval,
-    repeat_end_type: task.repeat_end_type,
-    repeat_end_date: task.repeat_end_date,
-    repeat_end_count: task.repeat_end_count,
-  };
+  return taskWriteValues(task);
 }
 
 export function taskScheduleFitsDateBounds(
@@ -276,7 +261,7 @@ function TaskFormFields({
         <input
           id={`${idPrefix}-title`}
           required
-          maxLength={300}
+          maxLength={TEXT_LIMITS.taskTitle}
           value={values.title}
           onChange={(event) => onChange({ ...values, title: event.target.value })}
         />
@@ -436,7 +421,7 @@ function TaskFormFields({
         <textarea
           id={`${idPrefix}-notes`}
           rows={2}
-          maxLength={5000}
+          maxLength={TEXT_LIMITS.taskNotes}
           value={values.notes ?? ""}
           onChange={(event) => onChange({ ...values, notes: event.target.value })}
         />
@@ -553,7 +538,10 @@ export function NewTaskForm({
         values.end_time,
         values.end_day_offset,
       );
-  const scheduleValidation = validateTaskScheduleInput(values);
+  // A task not created yet: every time in it is newly entered.
+  const scheduleValidation = validateTaskScheduleInput(values, {
+    persisted: null,
+  });
   const scheduleFitsBounds = taskScheduleFitsDateBounds(
     values,
     scheduleDateMin,
@@ -2230,7 +2218,12 @@ export function QuickEditPanel({
   const isTimed = currentTimer?.task_id === currentTask.id;
   const roadmapProjectLocked = Boolean(currentTask.roadmap_stage_id);
   const roadmapProjectHelpId = `quick-${currentTask.id}-project-lock`;
-  const scheduleValidation = validateTaskScheduleInput(currentEditing);
+  // Compared with the server's copy, so a stored range shorter than the
+  // input minimum still saves while the person edits another field.
+  const persistedSchedule = draft?.persisted ?? currentTask;
+  const scheduleValidation = validateTaskScheduleInput(currentEditing, {
+    persisted: persistedSchedule,
+  });
   const scheduleFitsBounds = taskScheduleFitsDateBounds(
     currentEditing,
     scheduleDateMin,
@@ -2520,7 +2513,7 @@ export function QuickEditPanel({
             <input
               id={`quick-${task.id}-title`}
               required
-              maxLength={300}
+              maxLength={TEXT_LIMITS.taskTitle}
               value={editing.title}
               placeholder={t("할 일 제목")}
               onChange={(event) => updateEditing({ title: event.currentTarget.value })}
@@ -2640,6 +2633,10 @@ export function QuickEditPanel({
                     className="schedule-options-compact"
                     compactControls
                     sections={["timing"]}
+                    minimumDurationMinutes={minimumDurationMinutesFor(
+                      currentEditing,
+                      persistedSchedule,
+                    )}
                     value={scheduleOptions}
                     scheduledDate={editing.scheduled_date}
                     startTime={editing.start_time ?? "09:00"}
@@ -2737,7 +2734,7 @@ export function QuickEditPanel({
                   <textarea
                     id={`quick-${task.id}-notes`}
                     rows={1}
-                    maxLength={5000}
+                    maxLength={TEXT_LIMITS.taskNotes}
                     value={editing.notes ?? ""}
                     placeholder={t("메모 추가")}
                     onChange={(event) =>

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import {
-  MIN_SCHEDULE_DURATION_MINUTES,
+  MIN_SCHEDULE_INPUT_MINUTES,
   changeIsoDatePart,
   composeClockTime,
   formatRecurrenceSummary,
@@ -638,6 +638,12 @@ export interface ScheduleOptionsFieldsProps {
    * component to a particular clock control.
    */
   endTimeControl?: ReactNode;
+  /**
+   * Shortest range the timing summary accepts. Defaults to the rule for a
+   * newly entered time; an editor passes the stored range's minimum while
+   * that range is unchanged.
+   */
+  minimumDurationMinutes?: number;
   defaultReminderExpanded?: boolean;
   defaultRecurrenceExpanded?: boolean;
 }
@@ -804,6 +810,7 @@ export function ScheduleOptionsFields({
   sections = ["timing", "reminder", "recurrence"],
   startTimeControl,
   endTimeControl,
+  minimumDurationMinutes = MIN_SCHEDULE_INPUT_MINUTES,
   defaultReminderExpanded = value.reminder_enabled,
   defaultRecurrenceExpanded = value.repeat_frequency !== "none",
 }: ScheduleOptionsFieldsProps) {
@@ -860,13 +867,20 @@ export function ScheduleOptionsFields({
             ? value.end_day_offset
             : undefined,
         durationMinutes: value.duration_minutes,
+        minimumDurationMinutes,
       })
     : null;
   const timingSummary =
     resolvedTiming?.valid
-      ? formatScheduleTimingSummary(resolvedTiming.value)
+      ? formatScheduleTimingSummary({
+          ...resolvedTiming.value,
+          minimumDurationMinutes,
+        })
       : value.schedule_input_mode === "duration"
-        ? validateDurationMinutes(value.duration_minutes).valid
+        ? validateDurationMinutes(
+            value.duration_minutes,
+            minimumDurationMinutes,
+          ).valid
           ? t("{minutes}분 소요", {
               minutes: value.duration_minutes ?? 0,
             })
@@ -1015,7 +1029,7 @@ export function ScheduleOptionsFields({
                   </label>
                   <span id={durationHelpId} className="schedule-options-help">
                     {t("{minimum}분 이상 23시간 59분 이하", {
-                      minimum: MIN_SCHEDULE_DURATION_MINUTES,
+                      minimum: MIN_SCHEDULE_INPUT_MINUTES,
                     })}
                   </span>
                   <ErrorMessage

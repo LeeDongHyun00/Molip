@@ -13,8 +13,9 @@ import {
 
 // Server limits for a task write: a clock range or a duration lasts 1 to 1439
 // minutes, and an estimate is at most a week.
-const MAX_RANGE_MINUTES = 1_439;
-const MAX_ESTIMATE_MINUTES = 10_080;
+// Plain JS for Node: tests/data-contract.test.mjs ties these to the contract.
+export const MAX_RANGE_MINUTES = 1_439;
+export const MAX_ESTIMATE_MINUTES = 10_080;
 
 /**
  * Convert a planned duration and server-derived elapsed time into the remaining

@@ -12,6 +12,10 @@ import type {
 } from "../api";
 import { newIdempotencyKey } from "../api";
 import { useI18n } from "../i18n";
+import {
+  TEXT_LIMITS,
+  characterCount,
+} from "../../supabase/functions/_shared/data-contract";
 import { NewTaskForm } from "./TaskSurfaces";
 
 export type AppView =
@@ -320,6 +324,11 @@ export function ProjectComposerDialog({
   const wasOpenRef = useRef(false);
   const [name, setName] = useState("");
   const [createKey, setCreateKey] = useState(newIdempotencyKey);
+  // The server trims the name and counts code points, so the limit is checked
+  // the same way here. No maxLength on the input: it counts UTF-16 units of
+  // the untrimmed text and would refuse 61 emoji the server accepts.
+  const nameLength = characterCount(name.trim());
+  const nameTooLong = nameLength > TEXT_LIMITS.projectName;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -356,7 +365,8 @@ export function ProjectComposerDialog({
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed || busy) return;
+    // Enter or a script can submit past the disabled button.
+    if (!trimmed || nameTooLong || busy) return;
     if (await onCreate(trimmed, createKey)) {
       resetDraft();
       onClose();
@@ -424,10 +434,10 @@ export function ProjectComposerDialog({
               ref={nameInputRef}
               id="new-project-name"
               required
-              maxLength={100}
               autoComplete="off"
               enterKeyHint="done"
               aria-describedby="new-project-name-help"
+              aria-invalid={nameTooLong}
               value={name}
               placeholder={t("예: 웹 출시")}
               onChange={(event) => {
@@ -439,12 +449,13 @@ export function ProjectComposerDialog({
           <div className="project-name-help" id="new-project-name-help">
             <span>{t("목적이 바로 보이는 짧은 이름이 좋아요.")}</span>
             <span
+              className={nameTooLong ? "is-over-limit" : undefined}
               aria-label={t("{count}자, 최대 {maximum}자", {
-                count: name.length,
-                maximum: 100,
+                count: nameLength,
+                maximum: TEXT_LIMITS.projectName,
               })}
             >
-              {name.length}/100
+              {nameLength}/{TEXT_LIMITS.projectName}
             </span>
           </div>
 
@@ -475,7 +486,7 @@ export function ProjectComposerDialog({
           <button
             type="submit"
             className="primary-button project-create-button"
-            disabled={busy || !name.trim()}
+            disabled={busy || !name.trim() || nameTooLong}
           >
             <span aria-live="polite" aria-atomic="true">
               {busy ? t("만드는 중…") : t("프로젝트 만들기")}

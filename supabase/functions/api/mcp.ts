@@ -8,6 +8,11 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
+  IMPORT_LIMITS,
+  TASK_ESTIMATE_MINUTES,
+  TASK_PRIORITY,
+} from "../_shared/data-contract.ts";
+import {
   ApiError,
   jsonResponse,
   type RequestContext,
@@ -65,10 +70,18 @@ const object = (properties: Record<string, unknown>, required: string[]) => ({
   additionalProperties: false,
 });
 const task = object({
-  title: { ...text(300), minLength: 1 },
-  notes: text(5000),
-  estimate_minutes: { type: "integer", minimum: 0, maximum: 10080 },
-  priority: { type: "integer", minimum: 0, maximum: 4 },
+  title: { ...text(IMPORT_LIMITS.taskTitle), minLength: 1 },
+  notes: text(IMPORT_LIMITS.taskNotes),
+  estimate_minutes: {
+    type: "integer",
+    minimum: TASK_ESTIMATE_MINUTES.min,
+    maximum: TASK_ESTIMATE_MINUTES.max,
+  },
+  priority: {
+    type: "integer",
+    minimum: TASK_PRIORITY.min,
+    maximum: TASK_PRIORITY.max,
+  },
   scheduled_date: date,
 }, ["title"]);
 export const roadmapInputSchema = object({
@@ -79,19 +92,24 @@ export const roadmapInputSchema = object({
       "UUID that identifies one previewed roadmap. For 24 hours after the first successful save, save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; the same request_id with different contents is rejected.",
   },
   project: object({
-    name: { ...text(120), minLength: 1 },
+    name: { ...text(IMPORT_LIMITS.projectName), minLength: 1 },
     color: { type: ["string", "null"], pattern: "^#[0-9A-Fa-f]{6}$" },
   }, ["name"]),
   stages: {
     type: "array",
     minItems: 1,
-    maxItems: 12,
+    maxItems: IMPORT_LIMITS.stages,
     items: object({
-      title: { ...text(120), minLength: 1 },
-      description: text(1000),
+      title: { ...text(IMPORT_LIMITS.stageTitle), minLength: 1 },
+      description: text(IMPORT_LIMITS.stageDescription),
       start_date: date,
       target_date: date,
-      tasks: { type: "array", minItems: 1, maxItems: 25, items: task },
+      tasks: {
+        type: "array",
+        minItems: 1,
+        maxItems: IMPORT_LIMITS.tasksPerStage,
+        items: task,
+      },
     }, ["title", "tasks"]),
   },
 }, ["request_id", "project", "stages"]);

@@ -1,3 +1,5 @@
+import { characterCount, IMPORT_LIMITS, TASK_ESTIMATE_MINUTES, TASK_PRIORITY } from "../../supabase/functions/_shared/data-contract";
+
 export interface PlanTask {
   title: string;
   notes: string;
@@ -28,7 +30,10 @@ function object(value: unknown, keys: string[]): Record<string, unknown> {
 }
 function text(value: unknown, label: string, max: number, optional = false): string {
   if (value === undefined && optional) return "";
-  if (typeof value !== "string" || value.length > max || (!optional && !value.trim())) fail(`${label}: 1~${max}자 이내로 입력해 주세요.`);
+  // Count what is sent the way the server counts it. The web sends the trimmed
+  // value, and the Edge Function and the database count code points, so an
+  // emoji is one character and the spaces around the text do not count.
+  if (typeof value !== "string" || characterCount(value.trim()) > max || (!optional && !value.trim())) fail(`${label}: 1~${max}자 이내로 입력해 주세요.`);
   return value.trim();
 }
 function integer(value: unknown, fallback: number, max: number): number {
@@ -52,26 +57,26 @@ export function validatePlan(value: unknown): Plan {
   const project = object(root.project, ["name", "color"]);
   const color = project.color ?? null;
   if (color !== null && (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color))) fail("프로젝트 색상을 확인해 주세요.");
-  if (!Array.isArray(root.stages) || root.stages.length < 1 || root.stages.length > 12) fail("단계는 1~12개까지 가져올 수 있습니다.");
+  if (!Array.isArray(root.stages) || root.stages.length < 1 || root.stages.length > IMPORT_LIMITS.stages) fail(`단계는 1~${IMPORT_LIMITS.stages}개까지 가져올 수 있습니다.`);
   let count = 0;
   const stages = root.stages.map((raw): PlanStage => {
     const stage = object(raw, ["title", "description", "start_date", "target_date", "tasks"]);
     const start = date(stage.start_date), end = date(stage.target_date);
     if (start && end && start > end) fail("단계의 시작일이 종료일보다 늦습니다.");
-    if (!Array.isArray(stage.tasks) || stage.tasks.length < 1 || stage.tasks.length > 25) fail("각 단계에는 할 일이 1~25개 필요합니다.");
+    if (!Array.isArray(stage.tasks) || stage.tasks.length < 1 || stage.tasks.length > IMPORT_LIMITS.tasksPerStage) fail(`각 단계에는 할 일이 1~${IMPORT_LIMITS.tasksPerStage}개 필요합니다.`);
     count += stage.tasks.length;
     return {
-      title: text(stage.title, "단계 이름", 120), description: text(stage.description, "단계 설명", 1000, true), start_date: start, target_date: end,
+      title: text(stage.title, "단계 이름", IMPORT_LIMITS.stageTitle), description: text(stage.description, "단계 설명", IMPORT_LIMITS.stageDescription, true), start_date: start, target_date: end,
       tasks: stage.tasks.map((raw): PlanTask => {
         const task = object(raw, ["title", "notes", "estimate_minutes", "priority", "scheduled_date"]);
         const scheduled = date(task.scheduled_date);
         if (scheduled && ((start && scheduled < start) || (end && scheduled > end))) fail("할 일의 날짜가 단계 기간을 벗어납니다.");
-        return { title: text(task.title, "할 일", 300), notes: text(task.notes, "메모", 5000, true), estimate_minutes: integer(task.estimate_minutes, 0, 10080), priority: integer(task.priority, 2, 4), scheduled_date: scheduled };
+        return { title: text(task.title, "할 일", IMPORT_LIMITS.taskTitle), notes: text(task.notes, "메모", IMPORT_LIMITS.taskNotes, true), estimate_minutes: integer(task.estimate_minutes, 0, TASK_ESTIMATE_MINUTES.max), priority: integer(task.priority, 2, TASK_PRIORITY.max), scheduled_date: scheduled };
       }),
     };
   });
-  if (count > 100) fail("한 번에 할 일 100개까지 가져올 수 있습니다.");
-  const plan = { project: { name: text(project.name, "프로젝트 이름", 120), color: color as string | null }, stages };
+  if (count > IMPORT_LIMITS.tasks) fail(`한 번에 할 일 ${IMPORT_LIMITS.tasks}개까지 가져올 수 있습니다.`);
+  const plan = { project: { name: text(project.name, "프로젝트 이름", IMPORT_LIMITS.projectName), color: color as string | null }, stages };
   // Reserve space for PostgreSQL jsonb's whitespace when enforcing its 64 KiB cap.
   if (new TextEncoder().encode(JSON.stringify(plan)).length > MAX_INPUT_BYTES) fail("정리한 계획이 너무 큽니다. 나누어 가져와 주세요.");
   return plan;
@@ -184,5 +189,8 @@ export const SAMPLE_PLAN = `# 나만의 포트폴리오 만들기
 - 모바일 화면 확인하기
 - 친구에게 피드백 받기`;
 
-export const PLAN_PROMPT = `이제부터 내가 요청하는 계획은 Molip에 붙여넣을 수 있도록 아래 JSON 형식으로 작성해 줘. JSON 코드 블록 하나만 출력하고, 원문에 없는 날짜와 소요 시간은 만들지 마. 날짜는 YYYY-MM-DD 또는 null, 소요 시간 미정은 0. 단계 12개, 단계당 할 일 25개, 전체 할 일 100개 이내로 작성해 줘.
+// This prompt and the limit messages above are also keys of
+// src/locales/planImport.ts; tests/import-i18n.test.mjs checks that the
+// translated sentences state the same contract numbers.
+export const PLAN_PROMPT = `이제부터 내가 요청하는 계획은 Molip에 붙여넣을 수 있도록 아래 JSON 형식으로 작성해 줘. JSON 코드 블록 하나만 출력하고, 원문에 없는 날짜와 소요 시간은 만들지 마. 날짜는 YYYY-MM-DD 또는 null, 소요 시간 미정은 0. 단계 ${IMPORT_LIMITS.stages}개, 단계당 할 일 ${IMPORT_LIMITS.tasksPerStage}개, 전체 할 일 ${IMPORT_LIMITS.tasks}개 이내로 작성해 줘.
 {"project":{"name":"계획 제목"},"stages":[{"title":"단계 제목","tasks":[{"title":"할 일","notes":"상세 내용","estimate_minutes":0,"scheduled_date":null}]}]}`;

@@ -1,3 +1,8 @@
+import {
+  IMPORT_LIMITS,
+  TASK_ESTIMATE_MINUTES,
+  TASK_PRIORITY,
+} from "../_shared/data-contract.ts";
 import { ApiError } from "../_shared/http.ts";
 import {
   assertAllowedKeys,
@@ -106,7 +111,7 @@ function parseProject(value: unknown): JsonObject {
     name: stringValue(input.name, "name", {
       trim: true,
       min: 1,
-      max: 120,
+      max: IMPORT_LIMITS.projectName,
     }),
     color: hasOwn(input, "color") ? colorValue(input.color) : null,
   };
@@ -144,16 +149,26 @@ function parseTask(
     title: stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 300,
+      max: IMPORT_LIMITS.taskTitle,
     }),
     notes: hasOwn(input, "notes")
-      ? stringValue(input.notes, "notes", { max: 5000 })
+      ? stringValue(input.notes, "notes", { max: IMPORT_LIMITS.taskNotes })
       : "",
     estimate_minutes: hasOwn(input, "estimate_minutes")
-      ? integerValue(input.estimate_minutes, "estimate_minutes", 0, 10080)
+      ? integerValue(
+        input.estimate_minutes,
+        "estimate_minutes",
+        TASK_ESTIMATE_MINUTES.min,
+        TASK_ESTIMATE_MINUTES.max,
+      )
       : 0,
     priority: hasOwn(input, "priority")
-      ? integerValue(input.priority, "priority", 0, 4)
+      ? integerValue(
+        input.priority,
+        "priority",
+        TASK_PRIORITY.min,
+        TASK_PRIORITY.max,
+      )
       : 2,
     scheduled_date: scheduledDate,
   };
@@ -174,7 +189,12 @@ function parseStage(value: unknown, stageIndex: number): JsonObject {
     );
   }
 
-  const tasks = boundedArray(input.tasks, `${path}.tasks`, 1, 25).map(
+  const tasks = boundedArray(
+    input.tasks,
+    `${path}.tasks`,
+    1,
+    IMPORT_LIMITS.tasksPerStage,
+  ).map(
     (task, taskIndex) =>
       parseTask(task, stageIndex, taskIndex, startDate, targetDate),
   );
@@ -183,10 +203,12 @@ function parseStage(value: unknown, stageIndex: number): JsonObject {
     title: stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 120,
+      max: IMPORT_LIMITS.stageTitle,
     }),
     description: hasOwn(input, "description")
-      ? stringValue(input.description, "description", { max: 1000 })
+      ? stringValue(input.description, "description", {
+        max: IMPORT_LIMITS.stageDescription,
+      })
       : "",
     start_date: startDate,
     target_date: targetDate,
@@ -198,15 +220,16 @@ export function parseGptRoadmapImport(input: JsonObject): GptRoadmapImport {
   assertAllowedKeys(input, IMPORT_FIELDS);
   for (const field of IMPORT_FIELDS) requiredField(input, field);
 
-  const stages = boundedArray(input.stages, "stages", 1, 12).map(
-    parseStage,
-  );
+  const stages = boundedArray(input.stages, "stages", 1, IMPORT_LIMITS.stages)
+    .map(parseStage);
   const taskCount = stages.reduce(
     (total, stage) => total + (stage.tasks as unknown[]).length,
     0,
   );
-  if (taskCount > 100) {
-    throw validationError("stages must contain at most 100 tasks in total");
+  if (taskCount > IMPORT_LIMITS.tasks) {
+    throw validationError(
+      `stages must contain at most ${IMPORT_LIMITS.tasks} tasks in total`,
+    );
   }
 
   return {
@@ -247,13 +270,23 @@ export function parseGptRoadmapImportResponse(
         name: stringValue(project.name, "project.name", {
           trim: true,
           min: 1,
-          max: 120,
+          max: IMPORT_LIMITS.projectName,
         }) as string,
         color: colorValue(project.color),
       },
       created: {
-        stages: integerValue(created.stages, "created.stages", 1, 12),
-        tasks: integerValue(created.tasks, "created.tasks", 1, 100),
+        stages: integerValue(
+          created.stages,
+          "created.stages",
+          1,
+          IMPORT_LIMITS.stages,
+        ),
+        tasks: integerValue(
+          created.tasks,
+          "created.tasks",
+          1,
+          IMPORT_LIMITS.tasks,
+        ),
       },
     };
   } catch {
