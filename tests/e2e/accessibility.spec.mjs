@@ -1,7 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 
 import {
+  BUILD_LEGAL_VERSION,
   EMPTY_ACCOUNT,
+  owingConsentTo,
   PLAN_GENERATION,
   PUSH_REMINDERS,
   PUSH_REMINDERS_WITH_DEVICE,
@@ -322,3 +324,31 @@ test.describe("/import after server AI consent", () => {
     expect(await seriousViolations(page)).toEqual([]);
   });
 });
+
+// REL-2 of #35: the consent gate's form, and the notices that replace it when
+// the server requires another legal version than the build's
+// (consent-version.spec.mjs reaches each state the same way).
+for (const [state, required, ready] of [
+  ["form", BUILD_LEGAL_VERSION, (page) => page.getByRole("button", { name: "동의하고 계속" })],
+  [
+    "reload notice",
+    shiftDate(BUILD_LEGAL_VERSION, 169),
+    (page) => page.getByRole("heading", { name: "새 버전의 화면을 불러와야 합니다" }),
+  ],
+  [
+    "update notice",
+    shiftDate(BUILD_LEGAL_VERSION, -30),
+    (page) => page.getByRole("heading", { name: "서비스를 업데이트하고 있습니다" }),
+  ],
+]) {
+  test.describe(`the consent gate's ${state}`, () => {
+    test.use({ worldOptions: owingConsentTo(required) });
+
+    test("has no serious accessibility violations", async ({ page }) => {
+      // The reload notice comes after the tab's one reload.
+      await page.goto("/today", { waitUntil: "commit" });
+      await expect(ready(page)).toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+  });
+}
