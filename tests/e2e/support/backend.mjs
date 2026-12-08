@@ -2,6 +2,8 @@
 // answered from this file, so a run never reaches a hosted service and never
 // uses a real account. Response shapes follow the decoders in src/api.ts.
 
+import { readFileSync } from "node:fs";
+
 // A reserved TLD: even a request that slipped past the interception below
 // could not resolve to a real host.
 export const SUPABASE_URL = "https://molip-e2e.supabase.invalid";
@@ -208,6 +210,27 @@ function profile(overrides = {}) {
     required_consent_version: "2026-08-02",
     consent_accepted_at: "2026-12-01T00:00:00.000Z",
     ...overrides,
+  };
+}
+
+/** The legal version the build under test shows (currentLegalVersion). */
+export const BUILD_LEGAL_VERSION =
+  /export const currentLegalVersion = "(\d{4}-\d{2}-\d{2})";/.exec(
+    readFileSync(new URL("../../../src/legal.ts", import.meta.url), "utf8"),
+  )[1];
+
+/**
+ * World options for an account that owes a consent to `version`, the legal
+ * version the server requires: the consent gate opens on sign-in.
+ */
+export function owingConsentTo(version) {
+  return {
+    profile: {
+      consent_required: true,
+      consent_version: null,
+      consent_accepted_at: null,
+      required_consent_version: version,
+    },
   };
 }
 
@@ -795,6 +818,34 @@ function apiResponse(world, method, apiPath, url, input) {
         push_reminders: world.push?.enabled === true,
       },
     }];
+  }
+  // The Edge serves the profile and consent routes before its consent check
+  // and refuses every other route while the account owes a consent, as it
+  // does from the moment a release requires a new legal version.
+  if (
+    world.profile.consent_required
+    && !/^\/auth\/me(?:\/|$)/.test(apiPath)
+  ) {
+    return [403, {
+      error: {
+        code: "consent_required",
+        message: "Current legal consent is required",
+      },
+    }];
+  }
+  if (apiPath === "/auth/me/consent" && method === "POST") {
+    // api_record_current_consent records only the version the database
+    // requires and refuses any other.
+    if (input.document_version !== world.profile.required_consent_version) {
+      return errorResponse(422, "document_version is not current");
+    }
+    world.profile = {
+      ...world.profile,
+      consent_required: false,
+      consent_version: world.profile.required_consent_version,
+      consent_accepted_at: now(world).toISOString(),
+    };
+    return [200, { user: world.profile }];
   }
   if (apiPath === "/plans/generation" && method === "GET" && world.planGeneration) {
     return [200, world.planGeneration];
