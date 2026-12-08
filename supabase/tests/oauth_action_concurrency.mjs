@@ -304,9 +304,7 @@ function setup() {
     );
 
     insert into public.oauth_action_endpoint_clients(endpoint, client_id)
-    values ('gpt.roadmaps.create', '${fixtures.clientId}')
-    on conflict (endpoint) do update
-      set client_id = excluded.client_id;
+    values ('gpt.roadmaps.create', '${fixtures.clientId}');
 
     with refresh_grant as (
       insert into public.oauth_action_grants(user_id, client_id)
