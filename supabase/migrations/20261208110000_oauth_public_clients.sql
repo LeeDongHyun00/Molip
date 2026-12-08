@@ -24,12 +24,14 @@
 
 begin;
 
--- Take every table lock first, in the order the request paths reach these
--- tables (authorize: clients, the PKCE trigger's binding lookup,
--- authorizations; exchange: grants, then token hashes), so no lock is
--- upgraded halfway through. A deploy blocked by a long-running request fails
--- after five seconds instead of queueing every OAuth request behind it; the
--- migration is atomic, so the release can be retried. The tables are small:
+-- Take every table lock up front, so no lock is upgraded halfway through and
+-- a deploy blocked by a long-running request gives up after five seconds
+-- instead of queueing every OAuth request behind it. No single table order
+-- matches every request path: authorize goes clients, the PKCE trigger's
+-- binding lookup, authorizations; a token lookup goes access tokens, grants,
+-- clients; the purge and revoke-all paths differ again. A deploy can
+-- therefore still end in a deadlock or the lock timeout. Either way the whole
+-- migration rolls back atomically and is simply re-run. The tables are small:
 -- no statement below rewrites one.
 set local lock_timeout = '5s';
 lock table public.oauth_action_clients in access exclusive mode;
@@ -420,10 +422,16 @@ begin
             message = 'MOLIP_VALIDATION: OAuth client metadata is invalid';
     end if;
 
-    -- The authorization endpoint takes this per-client queue lock before it
-    -- counts and inserts requests, so a request never sees half of a replaced
-    -- redirect set. Nothing takes the vendor lock below before a queue lock,
-    -- and the token paths take neither, so the order cannot form a cycle.
+    -- Two first fetches of one document would otherwise both find no row and
+    -- race on the primary key (23505). This per-client queue lock makes the
+    -- second wait and take the refresh path; across clients, the vendor lock
+    -- below serializes the count. It does not make the authorization
+    -- endpoint see a replaced redirect set atomically: MVCC does that, and
+    -- the endpoint checks the redirect before it takes this lock, which is
+    -- harmless because approval and the code exchange use the redirect
+    -- stored with the request. Nothing takes the vendor lock before a queue
+    -- lock, and the token paths take neither, so the order cannot form a
+    -- cycle.
     perform pg_catalog.pg_advisory_xact_lock(
         pg_catalog.hashtext(api_oauth_upsert_metadata_client.client_id),
         2
@@ -562,8 +570,13 @@ begin
     -- client gets its own bucket; anything else shares the bounded invalid
     -- bucket with failed confidential attempts. Knowing the client ID alone
     -- therefore cannot exhaust a real user's allowance. A credential that was
-    -- already used still counts as real, so its replay reaches the exchange or
-    -- refresh, which detects the reuse, instead of stopping at a rate limit.
+    -- already used still counts as real, so its replay reaches the exchange
+    -- or refresh instead of stopping at a rate limit. There a replayed
+    -- refresh token revokes its whole family, while a replayed authorization
+    -- code is only refused (invalid_grant): the grant it issued stays active,
+    -- as on the confidential path. Revoking that grant needs a link from the
+    -- code to its grant and a committed marker, and is left to the decision
+    -- for the Edge release that turns public clients on.
     if api_oauth_record_public_token_attempt.credential is not null
        and char_length(api_oauth_record_public_token_attempt.credential) between 16 and 512
        and exists (
