@@ -736,7 +736,7 @@ test("quick edit is manual, compact, and absent from Search", async () => {
   }
   assert.doesNotMatch(
     app,
-    /scheduled_date: task\.scheduled_date \?\? todayInTimeZone/,
+    /scheduled_date: task\.scheduled_date \?\? (?:todayInTimeZone|profileToday|workspaceToday)/,
   );
   assert.doesNotMatch(app, /start_time: task\.start_time \?\? ["']09:00["']/);
   assert.doesNotMatch(app, /task \? \{ \.\.\.task \} : null/);
@@ -1035,7 +1035,20 @@ test("compact navigation uses an immediate focus toolbar and resets page scroll"
   // plan blocks opens the focus screen, which prints the reason (#51).
   assert.match(
     app,
-    /async function openOrStartFocusForTask\(task: Task\) \{\s*if \(timer\?\.task_id === task\.id\) \{\s*openFocusView\(task\);\s*return;\s*\}[\s\S]*?if \(\s*compactLayout\s*&& taskCountdownState\(task, \{\s*elapsedSeconds: task\.tracked_seconds,\s*timeZone: user\?\.timezone \?\? "UTC",\s*\}\)\.reason\s*\) \{\s*openFocusView\(task\);\s*return;\s*\}\s*await startTaskFromSavedState\(task\);\s*\}/,
+    /async function openOrStartFocusForTask\(task: Task\) \{\s*if \(timer\?\.task_id === task\.id\) \{\s*openFocusView\(task\);\s*return;\s*\}[\s\S]*?if \(\s*compactLayout\s*&& taskCountdownState\(task, \{\s*elapsedSeconds: task\.tracked_seconds,\s*timeZone,\s*\}\)\.reason\s*\) \{\s*openFocusView\(task\);\s*return;\s*\}\s*await startTaskFromSavedState\(task\);\s*\}/,
+  );
+  // The start check must read the account's zone (UTC when there is none), so
+  // pin the component-level value and keep the function from shadowing it.
+  assert.match(
+    app,
+    /const \[user, setUser\] = useState<User \| null>\(null\);\s*const timeZone = user\?\.timezone \?\? "UTC";/,
+  );
+  const openStart = app.indexOf("async function openOrStartFocusForTask(");
+  const openEnd = app.indexOf("await startTaskFromSavedState(task);", openStart);
+  assert.ok(openStart >= 0 && openEnd > openStart);
+  assert.doesNotMatch(
+    app.slice(openStart, openEnd),
+    /\b(?:const|let|var)\s+(?:timeZone\b|[{[][^}\]]*\btimeZone\b)/,
   );
   assert.match(app, /context="focus"/);
   assert.match(app, /mobileChromeClosing/);
