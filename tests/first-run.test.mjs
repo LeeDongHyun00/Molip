@@ -5,6 +5,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
+import { readStyles } from "./read-styles.mjs";
+
 // Criteria 5 to 7 of #37 (phase 2): the getting-started guide's visibility
 // rule and where it renders. The browser spec covers the screens; the timer
 // branch is checked here because the browser suite cannot hold a timer
@@ -128,4 +130,19 @@ test("an empty list renders the guide in place of the no-tasks message", () => {
   // Without it, every other empty list keeps the existing message.
   assert.match(renderList(), /<h3>할 일이 없습니다<\/h3>/);
   assert.doesNotMatch(renderList(), /first-run-guide/);
+});
+
+test("the idle timer dock is set aside while the guide is shown", async () => {
+  // The dock floats over the bottom of a wide screen, where the steps can
+  // sit. The guide never shows with a timer, so only the idle dock goes.
+  const css = await readStyles();
+  assert.match(
+    css,
+    /\.molip-app:has\(\.first-run-guide\) \.timer-dock \{\s*display: none;\s*\}/,
+  );
+  const markup = renderToStaticMarkup(React.createElement(FirstRunGuide, {
+    onAddTask() {},
+    onOpenActivity() {},
+  }));
+  assert.match(markup, /^<section class="first-run-guide"/);
 });
