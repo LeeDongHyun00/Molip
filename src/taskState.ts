@@ -1,31 +1,20 @@
 import type { Task, TaskInput } from "./api";
 import { translate as t } from "./i18n";
+import { TASK_WRITE_FIELDS } from "../supabase/functions/_shared/data-contract";
 
-export const TASK_INPUT_FIELDS = [
-  "project_id",
-  "title",
-  "notes",
-  "estimate_minutes",
-  "priority",
-  "due_at",
-  "scheduled_date",
-  "start_time",
-  "end_time",
-  "end_day_offset",
-  "schedule_input_mode",
-  "duration_minutes",
-  "reminder_enabled",
-  "reminder_offset_minutes",
-  "repeat_frequency",
-  "repeat_interval",
-  "repeat_end_type",
-  "repeat_end_date",
-  "repeat_end_count",
-] as const satisfies readonly (keyof TaskInput)[];
+/**
+ * The fields draft sync edits and sends: the API's write fields, from the
+ * contract the Edge Function shares, so the two lists cannot drift apart.
+ */
+export const TASK_INPUT_FIELDS =
+  TASK_WRITE_FIELDS satisfies readonly (keyof TaskInput)[];
 
 export type TaskInputField = (typeof TASK_INPUT_FIELDS)[number];
 type AssertNever<Value extends never> = Value;
-/** Fails type-checking when TaskInput gains a field not covered by draft sync. */
+/**
+ * Fails type-checking when TaskInput gains a field the write contract lacks;
+ * the `satisfies` above fails when the contract gains one TaskInput lacks.
+ */
 export type TaskInputFieldCoverage = AssertNever<
   Exclude<keyof TaskInput, TaskInputField>
 >;
@@ -98,28 +87,14 @@ interface VersionedTask {
   updated_at?: string | null;
 }
 
-function taskValues(task: Task): TaskDraftValues {
-  return {
-    project_id: task.project_id,
-    title: task.title,
-    notes: task.notes,
-    estimate_minutes: task.estimate_minutes,
-    priority: task.priority,
-    due_at: task.due_at,
-    scheduled_date: task.scheduled_date,
-    start_time: task.start_time,
-    end_time: task.end_time,
-    end_day_offset: task.end_day_offset,
-    schedule_input_mode: task.schedule_input_mode,
-    duration_minutes: task.duration_minutes,
-    reminder_enabled: task.reminder_enabled,
-    reminder_offset_minutes: task.reminder_offset_minutes,
-    repeat_frequency: task.repeat_frequency,
-    repeat_interval: task.repeat_interval,
-    repeat_end_type: task.repeat_end_type,
-    repeat_end_date: task.repeat_end_date,
-    repeat_end_count: task.repeat_end_count,
-  };
+/**
+ * A task's write fields in API order, each copied as it is: a null stays null
+ * and no default is filled in, so an unchanged field never becomes an edit.
+ */
+export function taskWriteValues(task: Task): TaskDraftValues {
+  const values: Partial<Record<TaskInputField, unknown>> = {};
+  for (const field of TASK_INPUT_FIELDS) values[field] = task[field];
+  return values as TaskDraftValues;
 }
 
 function sameTask(left: Task | undefined, right: Task): boolean {
@@ -242,7 +217,7 @@ export function createTaskDraft(
     taskId: task.id,
     persisted: task,
     baseVersion,
-    values: taskValues(task),
+    values: taskWriteValues(task),
     dirtyFields: new Set(),
     status: "clean",
     error: null,
@@ -320,7 +295,7 @@ export function mergeServerTaskIntoDraft(
   serverTask: Task,
   version: TaskVersion = taskVersion(serverTask),
 ): TaskDraft {
-  const serverValues = taskValues(serverTask);
+  const serverValues = taskWriteValues(serverTask);
   const values = { ...serverValues };
   const dirtyFields = new Set<TaskInputField>();
   const conflictingFields: TaskInputField[] = [];
@@ -368,7 +343,7 @@ export function acknowledgeTaskDraftSave(
   sentChanges: TaskPatch = {},
   version: TaskVersion = taskVersion(serverTask),
 ): TaskDraft {
-  const serverValues = taskValues(serverTask);
+  const serverValues = taskWriteValues(serverTask);
   const values = { ...serverValues };
   const dirtyFields = new Set<TaskInputField>();
 

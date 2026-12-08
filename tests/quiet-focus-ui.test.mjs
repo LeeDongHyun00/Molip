@@ -711,29 +711,13 @@ test("quick edit is manual, compact, and absent from Search", async () => {
     readStyles(),
   ]);
 
-  assert.match(app, /function taskToInput\(task: Task\): TaskInput/);
-  for (const field of [
-    "project_id",
-    "title",
-    "notes",
-    "estimate_minutes",
-    "priority",
-    "due_at",
-    "scheduled_date",
-    "start_time",
-    "end_time",
-    "schedule_input_mode",
-    "duration_minutes",
-    "reminder_enabled",
-    "reminder_offset_minutes",
-    "repeat_frequency",
-    "repeat_interval",
-    "repeat_end_type",
-    "repeat_end_date",
-    "repeat_end_count",
-  ]) {
-    assert.match(app, new RegExp(`${field}: task\\.${field}`));
-  }
+  // The quick edit starts from every write field copied as it is, with no
+  // default filled in. task-state.test.mjs checks taskWriteValues field by
+  // field against the shared contract list.
+  assert.match(
+    app,
+    /function taskToInput\(task: Task\): TaskInput \{\s*return taskWriteValues\(task\);\s*\}/,
+  );
   assert.doesNotMatch(
     app,
     /scheduled_date: task\.scheduled_date \?\? todayInTimeZone/,

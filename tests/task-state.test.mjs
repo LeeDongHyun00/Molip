@@ -90,6 +90,67 @@ test("normalizes entities once and keeps only ordered IDs per query", () => {
   assert.deepEqual(collection.queryIdsByKey["today:2026-07-27"], ["task-2"]);
 });
 
+test("task write values follow the shared field list and copy each value as it is", async () => {
+  const contract = await vite.ssrLoadModule(
+    "/supabase/functions/_shared/data-contract.ts",
+  );
+  // The same array, so a field added to the contract reaches draft sync.
+  assert.equal(state.TASK_INPUT_FIELDS, contract.TASK_WRITE_FIELDS);
+
+  const copyOf = (entry) => Object.fromEntries(
+    contract.TASK_WRITE_FIELDS.map((field) => [field, entry[field]]),
+  );
+  const empty = task();
+  const emptyValues = state.taskWriteValues(empty);
+  assert.deepEqual(Object.keys(emptyValues), contract.TASK_WRITE_FIELDS);
+  // Nulls stay null: no date, clock, project or reminder default appears.
+  assert.deepEqual(emptyValues, copyOf(empty));
+  for (const field of [
+    "project_id",
+    "due_at",
+    "scheduled_date",
+    "start_time",
+    "end_time",
+    "duration_minutes",
+    "reminder_offset_minutes",
+    "repeat_end_date",
+    "repeat_end_count",
+  ]) {
+    assert.equal(emptyValues[field], null, field);
+  }
+
+  // Every field differs from the fixture's defaults, so a field copied from
+  // the wrong key or replaced by a default fails.
+  const filled = task({
+    project_id: "project-1",
+    title: "Short stretch",
+    notes: "Before lunch",
+    estimate_minutes: 3,
+    priority: 4,
+    due_at: "2026-07-28T09:00:00.000Z",
+    scheduled_date: "2026-07-27",
+    start_time: "23:58",
+    end_time: "00:01",
+    end_day_offset: 1,
+    schedule_input_mode: "duration",
+    duration_minutes: 3,
+    reminder_enabled: true,
+    reminder_offset_minutes: 5,
+    repeat_frequency: "weekly",
+    repeat_interval: 2,
+    repeat_end_type: "date",
+    repeat_end_date: "2026-08-31",
+    repeat_end_count: 7,
+  });
+  const filledValues = state.taskWriteValues(filled);
+  assert.deepEqual(Object.keys(filledValues), contract.TASK_WRITE_FIELDS);
+  assert.deepEqual(filledValues, copyOf(filled));
+  for (const field of ["id", "completed_at", "tracked_seconds", "version"]) {
+    assert.equal(Object.hasOwn(filledValues, field), false, field);
+  }
+  assert.deepEqual(state.createTaskDraft(filled).values, filledValues);
+});
+
 test("creates a minimal patch and never invents schedule defaults", () => {
   const draft = state.createTaskDraft(task());
   const edited = state.editTaskDraft(draft, { title: "Local title" });

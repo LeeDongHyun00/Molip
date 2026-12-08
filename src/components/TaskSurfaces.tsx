@@ -49,6 +49,7 @@ import {
   shiftScheduleStartPreservingDuration,
 } from "../schedule.js";
 import { validateTaskScheduleInput } from "../taskScheduleValidation";
+import { taskWriteValues } from "../taskState";
 import {
   useTaskDraft,
   type UseTaskDraftSyncResult,
@@ -116,27 +117,7 @@ function priorityName(priority: number): string {
 }
 
 function taskToInput(task: Task): TaskInput {
-  return {
-    project_id: task.project_id,
-    title: task.title,
-    notes: task.notes,
-    estimate_minutes: task.estimate_minutes,
-    priority: task.priority,
-    due_at: task.due_at,
-    scheduled_date: task.scheduled_date,
-    start_time: task.start_time,
-    end_time: task.end_time,
-    end_day_offset: task.end_day_offset,
-    schedule_input_mode: task.schedule_input_mode,
-    duration_minutes: task.duration_minutes,
-    reminder_enabled: task.reminder_enabled,
-    reminder_offset_minutes: task.reminder_offset_minutes,
-    repeat_frequency: task.repeat_frequency,
-    repeat_interval: task.repeat_interval,
-    repeat_end_type: task.repeat_end_type,
-    repeat_end_date: task.repeat_end_date,
-    repeat_end_count: task.repeat_end_count,
-  };
+  return taskWriteValues(task);
 }
 
 export function taskScheduleFitsDateBounds(
