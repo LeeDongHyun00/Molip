@@ -131,3 +131,84 @@ values
         '2026-12-01T00:15:00Z',
         '2026-12-01T00:30:00Z'
     );
+
+-- Web Push rows. The endpoint and keys only have the real shapes; no push
+-- service knows them. Times are relative so the hourly retention job cannot
+-- remove the rows between this insert and the dump.
+update public.profiles
+   set push_show_task_title = false
+ where id = '22222222-2222-4222-8222-222222222222';
+
+insert into public.push_subscriptions(
+    id,
+    user_id,
+    endpoint,
+    endpoint_hash,
+    p256dh,
+    auth_secret,
+    last_success_at
+)
+values (
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1',
+    '11111111-1111-4111-8111-111111111111',
+    'https://fcm.googleapis.com/fcm/send/rehearsal-synthetic-device',
+    sha256(convert_to('https://fcm.googleapis.com/fcm/send/rehearsal-synthetic-device', 'UTF8')),
+    'BB' || repeat('r', 85),
+    'rehearsal-auth-secret0',
+    clock_timestamp() - interval '1 hour'
+);
+
+insert into public.push_dispatch_batches(
+    id,
+    net_request_id,
+    message_count,
+    status,
+    created_at,
+    applied_at
+)
+values (
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf1',
+    1,
+    1,
+    'applied',
+    clock_timestamp() - interval '1 hour',
+    clock_timestamp() - interval '59 minutes'
+);
+
+insert into public.reminder_deliveries(
+    id,
+    user_id,
+    task_id,
+    subscription_id,
+    fire_at,
+    status,
+    attempts,
+    batch_id,
+    http_status,
+    sent_at
+)
+values (
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01',
+    '11111111-1111-4111-8111-111111111111',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaae1',
+    clock_timestamp() - interval '1 hour',
+    'sent',
+    1,
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaf1',
+    201,
+    clock_timestamp() - interval '59 minutes'
+);
+
+-- What a production database holds once push dispatch is switched on: a
+-- Vault secret and pg_net requests and responses. Both are synthetic; the
+-- request goes to the discard port of the runner itself and fails there. The
+-- dump step then shows whether `supabase db dump --data-only` carries vault
+-- or net rows: the restore keeps only auth and public, and its filter fails
+-- naming any other table that holds rows.
+select vault.create_secret(
+    'https://push-dispatch.invalid/functions/v1/api/api/v1/internal/push/dispatch',
+    'molip_push_dispatch_url'
+) is not null as rehearsal_vault_secret_created;
+
+select net.http_get('http://127.0.0.1:9/') is not null as rehearsal_pg_net_request_queued;

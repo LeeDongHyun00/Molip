@@ -10,6 +10,7 @@ import {
   type User,
 } from "../api";
 import { isValidTimeZone } from "../domain.js";
+import { useFeatureFlags } from "../featureFlags";
 import {
   intlLocale,
   supportedLocales,
@@ -19,6 +20,7 @@ import {
 import type { SupportedLocale } from "../locales/types";
 import { dateTimeFormat } from "../intlCache.js";
 import { AccountDeletionRetention } from "./AccountDeletionRetention";
+import { PushSettings } from "./PushSettings";
 
 const ACCOUNT_TIMEZONE_EDITOR_ID = "account-timezone-editor";
 const ACCOUNT_TIMEZONE_HELP_ID = "account-timezone-help";
@@ -115,6 +117,7 @@ export function AccountSettings({
   logoutDisabled: boolean;
 }) {
   const { locale, setLocale } = useI18n();
+  const { pushReminders } = useFeatureFlags();
   const [timezone, setTimezone] = useState(user.timezone);
   const [editingTimezone, setEditingTimezone] = useState(false);
   const [error, setError] = useState("");
@@ -593,6 +596,8 @@ export function AccountSettings({
           {statusMessage}
         </p>
       </section>
+
+      {pushReminders ? <PushSettings userId={user.id} /> : null}
 
       <section
         className="settings-group"

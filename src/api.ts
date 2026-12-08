@@ -208,6 +208,39 @@ export interface ApiCapabilities {
   roadmap_today: boolean;
   /** Versioned roadmap-stage PATCH contract. */
   roadmap_stage_update: boolean;
+  /** Web Push task reminders: /push/settings and /push/subscriptions. */
+  push_reminders: boolean;
+  /** Server AI plan drafts on /import, including consent withdrawal. */
+  plan_generation: boolean;
+}
+
+/** GET and PATCH /push/settings. */
+export interface PushSettings {
+  /** VAPID public key: an uncompressed P-256 point in base64url. */
+  vapid_public_key: string;
+  /** Account-wide: whether a reminder may show the task title. */
+  show_task_title: boolean;
+}
+
+/** PUT /push/subscriptions: a browser PushSubscription in API field names. */
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  /** Epoch milliseconds, or null when the push service sets no expiry. */
+  expiration_time: number | null;
+  /**
+   * true from the start-up refresh: the server only renews a row this account
+   * already holds and answers 404 not_found otherwise, so another account's
+   * device never moves without a click. false from the "알림 켜기" click.
+   */
+  refresh_only: boolean;
+}
+
+/** The server's record of one device. Endpoint and keys never come back. */
+export interface PushSubscriptionRecord {
+  id: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PlanGenerationQuota {
@@ -1672,6 +1705,8 @@ function decodeApiCapabilities(
       roadmap: false,
       roadmap_today: false,
       roadmap_stage_update: false,
+      push_reminders: false,
+      plan_generation: false,
     };
   }
   if (!isObject(value.capabilities)) {
@@ -1698,12 +1733,89 @@ function decodeApiCapabilities(
       "health roadmap_stage_update capability must be boolean",
     );
   }
+  // Both features ship dark: a deployment that does not name them has them
+  // off, so the web shows no reminder controls and no AI entry point.
+  if (
+    value.capabilities.push_reminders !== undefined
+    && typeof value.capabilities.push_reminders !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health push_reminders capability must be boolean",
+    );
+  }
+  if (
+    value.capabilities.plan_generation !== undefined
+    && typeof value.capabilities.plan_generation !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health plan_generation capability must be boolean",
+    );
+  }
   return {
     roadmap: value.capabilities.roadmap,
     roadmap_today: value.capabilities.roadmap_today ?? false,
     roadmap_stage_update:
       value.capabilities.roadmap_stage_update ?? false,
+    push_reminders: value.capabilities.push_reminders ?? false,
+    plan_generation: value.capabilities.plan_generation ?? false,
   };
+}
+
+const vapidPublicKeyPattern = /^[A-Za-z0-9_-]{87}$/;
+
+function decodePushSettings(value: unknown, status: number): PushSettings {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["vapid_public_key", "show_task_title"])
+    || typeof value.vapid_public_key !== "string"
+    || !vapidPublicKeyPattern.test(value.vapid_public_key)
+    || typeof value.show_task_title !== "boolean"
+  ) {
+    invalidResponse(status, "push settings response is malformed");
+  }
+  return {
+    vapid_public_key: value.vapid_public_key,
+    show_task_title: value.show_task_title,
+  };
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function decodePushSubscriptionRecord(
+  value: unknown,
+  status: number,
+): PushSubscriptionRecord {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["subscription"])
+    || !isObject(value.subscription)
+    || !hasExactKeys(value.subscription, ["id", "created_at", "updated_at"])
+    || typeof value.subscription.id !== "string"
+    || !uuidPattern.test(value.subscription.id)
+    || !isTimestamp(value.subscription.created_at)
+    || !isTimestamp(value.subscription.updated_at)
+  ) {
+    invalidResponse(status, "push subscription response is malformed");
+  }
+  return {
+    id: value.subscription.id,
+    created_at: value.subscription.created_at,
+    updated_at: value.subscription.updated_at,
+  };
+}
+
+/**
+ * The DELETE routes answer 204. Any other success means a server with a
+ * different contract handled the call, so it is not reported as done.
+ */
+function decodeNoContent(value: unknown, status: number): void {
+  if (status !== 204 || value !== undefined) {
+    invalidResponse(status, "expected an empty 204 response");
+  }
 }
 
 function decodeTimer(value: unknown, status: number): Timer {
@@ -2656,6 +2768,14 @@ export const api = {
       options,
       decodePlanGenerationStatus,
     ),
+  /** Deletes the caller's server AI consent; succeeds when there is none. */
+  withdrawPlanGenerationConsent: (options: ApiRequestOptions = {}) =>
+    request<void>(
+      "/plans/generation/consent",
+      { method: "DELETE" },
+      options,
+      decodeNoContent,
+    ),
   /**
    * Generates a dated draft on the server. Reusing `idempotencyKey` replays
    * the same draft without using another daily unit. The model step can take
@@ -2798,6 +2918,64 @@ export const api = {
       options,
       decodeOAuthActionGrantRevocation,
     ),
+
+  // Web Push reminders. Every call is idempotent on the server (PUT is an
+  // upsert by endpoint), so none of them sends an idempotency key.
+  pushSettings: (options: ApiRequestOptions = {}) =>
+    request<PushSettings>(
+      "/push/settings",
+      {},
+      options,
+      decodePushSettings,
+    ),
+  updatePushSettings: (
+    settings: Pick<PushSettings, "show_task_title">,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PushSettings>(
+      "/push/settings",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ show_task_title: settings.show_task_title }),
+      },
+      options,
+      decodePushSettings,
+    ),
+  putPushSubscription: (
+    subscription: PushSubscriptionInput,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PushSubscriptionRecord>(
+      "/push/subscriptions",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          endpoint: subscription.endpoint,
+          keys: {
+            p256dh: subscription.keys.p256dh,
+            auth: subscription.keys.auth,
+          },
+          expiration_time: subscription.expiration_time,
+          refresh_only: subscription.refresh_only,
+        }),
+      },
+      options,
+      decodePushSubscriptionRecord,
+    ),
+  deletePushSubscription: async (
+    id: string,
+    options: ApiRequestOptions = {},
+  ) => {
+    if (!uuidPattern.test(id)) {
+      throw new RangeError("Push subscription id must be a UUID");
+    }
+    return request<void>(
+      `/push/subscriptions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      options,
+      decodeNoContent,
+    );
+  },
   updateMe: (timezone: string, options: ApiRequestOptions = {}) =>
     request<{ user: User }>("/auth/me", {
       method: "PATCH",

@@ -207,7 +207,13 @@ export async function drainRequestBody(request: Request): Promise<void> {
   assertReadableRequestBody(result);
 }
 
-export async function readJsonObject(request: Request): Promise<JsonObject> {
+export async function readJsonObject(
+  request: Request,
+  // Only the internal push dispatch route, whose batches the database
+  // builds, raises this limit.
+  options: { maxBytes?: number } = {},
+): Promise<JsonObject> {
+  const maxBytes = options.maxBytes ?? MAX_JSON_BODY_BYTES;
   const contentType = request.headers.get("content-type")?.split(";", 1)[0]
     .trim().toLowerCase();
   const unsupportedMediaType = contentType !== "application/json";
@@ -219,12 +225,12 @@ export async function readJsonObject(request: Request): Promise<JsonObject> {
 
   const declaredOversized = parsedContentLength !== null &&
     Number.isFinite(parsedContentLength) &&
-    parsedContentLength > MAX_JSON_BODY_BYTES;
+    parsedContentLength > maxBytes;
   // Small rejected bodies are still consumed to EOF for transport reuse. A
   // byte, chunk, or absolute time limit prevents oversized and slow bodies
   // from pinning an Edge worker while the gateway waits for the upload.
   const body = await readBoundedRequestBody(request, {
-    maxBytes: MAX_JSON_BODY_BYTES,
+    maxBytes,
     alreadyRejected: unsupportedMediaType || declaredOversized,
   });
 

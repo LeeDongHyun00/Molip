@@ -1985,6 +1985,44 @@
   font-size: 17px;
 }
 
+.roadmap-empty-lead {
+  max-width: 36ch;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.roadmap-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.roadmap-empty-primary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 10px;
+  color: #ffffff;
+  background: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.roadmap-empty-primary:hover { background: #33342f; }
+.roadmap-empty-primary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+.roadmap-empty-actions .roadmap-import-link {
+  min-height: 44px;
+  font-size: 13px;
+}
+
 @media (max-width: 1180px) {
   .roadmap-edit-layout.has-editor {
     --detail-column-width: 330px;

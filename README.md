@@ -56,8 +56,11 @@ React + Vite (Vercel / www.molip.app)
 
 Figma export 자산은 만료되는 원격 URL을 사용하지 않고
 `public/assets/figma`에 저장합니다. 알림 필요 여부와 반복 규칙은 task API와
-DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 브라우저·푸시 알림
-전송 서비스는 이 저장소의 범위에 포함하지 않습니다.
+DB에 저장하며, 반복 task 완료 시 다음 일정을 생성합니다. 할 일 알림은 Web
+Push로 보냅니다. 서버가 `/health`의 `push_reminders`를 켜야 설정에 알림 구역이
+나타나고, 이용자가 그 기기에서 "알림 켜기"를 눌러야 service
+worker(`public/sw.js`)가 등록됩니다. 기본값은 꺼짐이며 켜는 순서는
+`docs/PUSH_REMINDERS.md`에 있습니다.
 
 결제·구독과 네이티브 래퍼는 포함하지 않습니다. GPT는 사용자의 ChatGPT 사용량을
 쓰며 Molip 서버는 OpenAI API를 호출하지 않습니다.

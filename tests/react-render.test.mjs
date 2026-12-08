@@ -103,6 +103,64 @@ test("the roadmap shell exposes three views and contextual stage creation", asyn
   }
 });
 
+test("an empty roadmap offers the server AI only while plan generation is on", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { RoadmapView } = await vite.ssrLoadModule(
+      "/src/components/RoadmapSurfaces.tsx",
+    );
+    const { FeatureFlagsContext } = await vite.ssrLoadModule(
+      "/src/featureFlags.ts",
+    );
+    const view = React.createElement(RoadmapView, {
+      userId: "00000000-0000-4000-8000-000000000001",
+      projects: [],
+      selectedProjectId: null,
+      today: "2026-12-07",
+      onProjectChange: () => undefined,
+      onRequestCreateTask: () => undefined,
+      onEditTask: () => undefined,
+      onCompleteTask: () => undefined,
+      onStartTask: () => undefined,
+      currentTimer: null,
+    });
+    const withFlags = (planGeneration) => renderToStaticMarkup(
+      React.createElement(
+        FeatureFlagsContext.Provider,
+        { value: { pushReminders: false, planGeneration } },
+        view,
+      ),
+    );
+
+    for (const markup of [renderToStaticMarkup(view), withFlags(false)]) {
+      assert.match(
+        markup,
+        /<a class="roadmap-import-link" href="\/import">계획 가져오기<\/a>/,
+      );
+      assert.doesNotMatch(markup, /AI로 계획 만들기|import#paste/);
+    }
+
+    const on = withFlags(true);
+    assert.match(
+      on,
+      /<a class="roadmap-empty-primary" href="\/import">AI로 계획 만들기<\/a>/,
+    );
+    assert.match(
+      on,
+      /<a class="roadmap-import-link" href="\/import#paste">만든 계획 가져오기<\/a>/,
+    );
+    assert.match(on, /목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일, 날짜를 나눈 초안을 만들어요/);
+    assert.doesNotMatch(on, />계획 가져오기</);
+  } finally {
+    await vite.close();
+  }
+});
+
 test("roadmap periods surface context on Today and progress counts completed tasks only", async () => {
   const vite = await createServer({
     appType: "custom",
