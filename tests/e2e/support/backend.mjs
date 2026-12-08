@@ -2,7 +2,7 @@
 // answered from this file, so a run never reaches a hosted service and never
 // uses a real account. Response shapes follow the decoders in src/api.ts.
 
-import { readFileSync } from "node:fs";
+import { currentLegalVersion } from "../../support/legal-version.mjs";
 
 // A reserved TLD: even a request that slipped past the interception below
 // could not resolve to a real host.
@@ -206,18 +206,15 @@ function profile(overrides = {}) {
     locale: "ko",
     preferences_initialized: true,
     consent_required: false,
-    consent_version: "2026-08-02",
-    required_consent_version: "2026-08-02",
+    consent_version: currentLegalVersion,
+    required_consent_version: currentLegalVersion,
     consent_accepted_at: "2026-12-01T00:00:00.000Z",
     ...overrides,
   };
 }
 
 /** The legal version the build under test shows (currentLegalVersion). */
-export const BUILD_LEGAL_VERSION =
-  /export const currentLegalVersion = "(\d{4}-\d{2}-\d{2})";/.exec(
-    readFileSync(new URL("../../../src/legal.ts", import.meta.url), "utf8"),
-  )[1];
+export const BUILD_LEGAL_VERSION = currentLegalVersion;
 
 /**
  * World options for an account that owes a consent to `version`, the legal

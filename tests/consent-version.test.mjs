@@ -91,6 +91,8 @@ test("one judgement compares the server's legal version with the bundle's", () =
   assert.equal(compareLegalVersion(current), "same");
   assert.equal(compareLegalVersion(later), "server-newer");
   assert.equal(compareLegalVersion(earlier), "bundle-newer");
+  // Explicit pairs leave the bundle's version out: real revision dates, then
+  // a year boundary.
   assert.equal(compareLegalVersion("2027-01-18", "2026-08-02"), "server-newer");
   assert.equal(compareLegalVersion("2026-08-02", "2027-01-18"), "bundle-newer");
   assert.equal(compareLegalVersion("2026-12-31", "2027-01-01"), "bundle-newer");

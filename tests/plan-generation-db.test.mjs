@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+
+import { loadConsentFunctions, loadFunctions, readMigration, requiredLegalVersion } from "./support/migrations.mjs";
 
 // Runs the plan generation migrations and the real identity/consent helpers in
 // PostgreSQL WASM. Surrounding tables are a minimal fixture. The push reminder
@@ -12,14 +13,11 @@ const alice = "a1111111-1111-4111-8111-111111111111";
 const bob = "b2222222-2222-4222-8222-222222222222";
 const seoul = "c3333333-3333-4333-8333-333333333333";
 const goal = { goal: "8주 동안 영어 회화, 평일 하루 60분", start_date: "2026-10-26" };
+// A document pair an earlier revision replaced
+// (20260801040000_google_only_legal_consent.sql), never the version in force.
+const SUPERSEDED_LEGAL_VERSION = "2026-08-01";
 let consentVersion;
 
-function extract(sql, name) {
-  const start = sql.indexOf(`create or replace function public.${name}(`);
-  const end = sql.indexOf("\n$$;", start);
-  assert.ok(start >= 0 && end > start, name);
-  return sql.slice(start, end + 4);
-}
 async function as(user, extra = {}) {
   await db.query("select set_config('request.jwt.claims', $1, false)", [
     JSON.stringify({ sub: user, app_metadata: { provider: "google", providers: ["google"] }, ...extra }),
@@ -54,18 +52,17 @@ test.before(async () => {
       reminder_enabled boolean not null default false, reminder_offset_minutes integer,
       completed_at timestamptz, deleted_at timestamptz, unique (id, user_id)
     );
-    create table account_consents(user_id uuid,terms_version text,privacy_version text);
+    create table account_consents(user_id uuid,terms_version text,privacy_version text,accepted_at timestamptz);
     insert into profiles values ('${alice}','UTC'),('${bob}','Not/AZone'),('${seoul}','Asia/Seoul');
-    insert into account_consents values ('${alice}','2026-08-02','2026-08-02'),('${bob}','2026-08-02','2026-08-02'),('${seoul}','2026-08-02','2026-08-02');
   `);
-  const gpt = await readFile("supabase/migrations/20260802010000_gpt_roadmap_import.sql", "utf8");
-  const initial = await readFile("supabase/migrations/20260726082843_20260726000000_molip_initial.sql", "utf8");
-  for (const name of ["_molip_require_user", "_molip_require_google_web_user"]) await db.exec(extract(gpt, name));
-  await db.exec(extract(gpt.slice(gpt.lastIndexOf("create or replace function public.api_require_current_consent(")), "api_require_current_consent"));
-  await db.exec(extract(initial, "_molip_request_hash"));
-  await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
-  await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
-  await db.exec(await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"));
+  // Each helper comes from the latest migration that defines it, and every
+  // user consents to the version the status reports as required.
+  await loadFunctions(db, ["_molip_require_user", "_molip_require_google_web_user", "_molip_request_hash"]);
+  await loadConsentFunctions(db);
+  await db.query("insert into account_consents select id, $1, $1 from profiles", [await requiredLegalVersion(db, alice)]);
+  await db.exec(await readMigration("20261023010000_plan_generation.sql"));
+  await db.exec(await readMigration("20261031010000_plan_generation_claude_consent.sql"));
+  await db.exec(await readMigration("20261207100000_push_reminders.sql"));
   consentVersion = (await db.query("select public._molip_plan_generation_consent_version() as v")).rows[0].v;
 });
 test.after(async () => { await db?.close(); });
@@ -213,8 +210,9 @@ test("the server AI consent can be withdrawn at any time, and only the caller's 
   assert.equal((await consenting()).includes(alice), false);
   assert.equal((await consenting()).includes(bob), true, "another user's consent stays");
   // Withdrawing needs neither the current legal consent nor a feature consent.
-  await db.query("update account_consents set terms_version = '2026-08-02' where user_id = $1", [bob]);
+  await db.query("update account_consents set terms_version = $2 where user_id = $1", [bob, SUPERSEDED_LEGAL_VERSION]);
   await as(bob);
+  await assert.rejects(call("select public.api_require_current_consent() as result"), /MOLIP_CONSENT_REQUIRED/, "bob lacks the current legal consent");
   await withdraw();
   await withdraw();
   assert.equal((await consenting()).includes(bob), false);

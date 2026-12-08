@@ -1,27 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+
+import { extractFunction, latestDefinition, readMigration } from "./support/migrations.mjs";
 
 // Runs the whole 20261208100000 migration, revoke included, in PostgreSQL
 // WASM. Supabase's roles, auth.users, profiles and JWT helpers are minimal
 // stand-ins with the real names, defined only here. pgTAP
 // (supabase/tests/account_deletion_reauthentication.test.sql) covers the
 // real schema, grants and the API RPCs that call the helper.
-const MIGRATION = "supabase/migrations/20261208100000_require_user_states.sql";
-const PREVIOUS = "supabase/migrations/20260802010000_gpt_roadmap_import.sql";
+// Pinned, not latestDefinition: these tests compare this migration with the text it replaced.
+// test.before fails once a later migration redefines the helper, so the pin cannot go stale.
+const MIGRATION = "20261208100000_require_user_states.sql";
+const PREVIOUS = "20260802010000_gpt_roadmap_import.sql";
 let db;
 let migration;
 const member = "a1111111-1111-4111-8111-111111111111";
 const deleted = "b2222222-2222-4222-8222-222222222222";
 const orphan = "c3333333-3333-4333-8333-333333333333";
 
-function extract(sql, name) {
-  const start = sql.indexOf(`create or replace function public.${name}(`);
-  const end = sql.indexOf("\n$$;", start);
-  assert.ok(start >= 0 && end > start, name);
-  return sql.slice(start, end + 4);
-}
 async function requireUser(claims) {
   await db.query("select set_config('request.jwt.claims', $1, false)", [claims ? JSON.stringify(claims) : ""]);
   return (await db.query("select public._molip_require_user() as id")).rows[0].id;
@@ -34,6 +31,12 @@ const raises = (code, message) => (error) => {
 };
 
 test.before(async () => {
+  const { file } = await latestDefinition("_molip_require_user");
+  assert.equal(
+    file,
+    MIGRATION,
+    `_molip_require_user is last defined in ${file}, not the pinned ${MIGRATION}: the behaviour tests must run the body in force, so move the pin when a later migration redefines the function`,
+  );
   db = new PGlite();
   await db.exec(`
     create role anon; create role authenticated;
@@ -48,7 +51,7 @@ test.before(async () => {
     -- orphan keeps its auth user but never got a profile row.
     delete from auth.users where id = '${deleted}';
   `);
-  migration = await readFile(MIGRATION, "utf8");
+  migration = await readMigration(MIGRATION);
   await db.exec(migration);
 });
 test.after(async () => { await db?.close(); });
@@ -123,8 +126,8 @@ test("outside the missing-profile branch the text equals 20260802010000", async 
     assert.ok(start >= open.length && end >= start, "missing-profile branch");
     return { outside: definition.slice(0, start) + definition.slice(end), branch: definition.slice(start, end) };
   };
-  const before = split(extract(await readFile(PREVIOUS, "utf8"), "_molip_require_user"));
-  const after = split(extract(migration, "_molip_require_user"));
+  const before = split(extractFunction(await readMigration(PREVIOUS), "_molip_require_user", PREVIOUS));
+  const after = split(extractFunction(migration, "_molip_require_user", MIGRATION));
   assert.equal(after.outside, before.outside);
   assert.notEqual(after.branch, before.branch);
 });
