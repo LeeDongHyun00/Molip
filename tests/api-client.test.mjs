@@ -4,6 +4,8 @@ import test from "node:test";
 
 import { createServer } from "vite";
 
+import { currentLegalVersion } from "./support/legal-version.mjs";
+
 process.env.VITE_SUPABASE_URL = "https://molip-test.supabase.co";
 process.env.VITE_SUPABASE_PUBLISHABLE_KEY = "test-publishable-key";
 
@@ -1417,7 +1419,7 @@ test("profile responses use rolling-deploy defaults and reject malformed users",
     assert.equal(legacyProfile.user.preferences_initialized, true);
     assert.equal(legacyProfile.user.consent_required, false);
     assert.equal(legacyProfile.user.consent_version, null);
-    assert.equal(legacyProfile.user.required_consent_version, "2026-08-02");
+    assert.equal(legacyProfile.user.required_consent_version, currentLegalVersion);
 
     const updated = await api.updateLocale("en");
     assert.equal(updated.user.locale, "en");
@@ -1468,9 +1470,9 @@ test("current legal consent sends the exact version and decodes server status", 
           locale: "ja",
           preferences_initialized: true,
           consent_required: false,
-          consent_version: "2026-08-02",
-          required_consent_version: "2026-08-02",
-          consent_accepted_at: "2026-08-02T03:00:00.000Z",
+          consent_version: currentLegalVersion,
+          required_consent_version: currentLegalVersion,
+          consent_accepted_at: `${currentLegalVersion}T03:00:00.000Z`,
         },
       }), {
         status: 200,
@@ -1488,14 +1490,14 @@ test("current legal consent sends the exact version and decodes server status", 
     );
     assert.equal(request.method, "POST");
     assert.deepEqual(request.body, {
-      document_version: "2026-08-02",
+      document_version: currentLegalVersion,
       locale: "ja",
       age_confirmed_14_plus: true,
       terms_accepted: true,
       privacy_acknowledged: true,
     });
     assert.equal(response.user.consent_required, false);
-    assert.equal(response.user.consent_version, "2026-08-02");
+    assert.equal(response.user.consent_version, currentLegalVersion);
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
