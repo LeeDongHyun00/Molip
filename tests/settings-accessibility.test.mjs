@@ -64,8 +64,20 @@ test("settings exposes an accessible, account-bound GPT disconnect action", asyn
   assert.match(app, /onDisconnectGpt=\{revokeAllOAuthActionGrants\}/);
   assert.match(styles, /\.settings-connection-status/);
   assert.match(styles, /\.settings-connection-error/);
+  // The coming-soon badge wraps under the name on narrow screens instead of
+  // being cut off by the name's ellipsis.
+  assert.match(styles, /\.settings-row-title \{[^}]*flex-wrap: wrap/);
+  assert.match(styles, /\.settings-row-badge \{[^}]*white-space: nowrap/);
 
   assert.match(localeMessages, /"GPT 연결 해제": "Disconnect GPT"/);
   assert.match(localeMessages, /"GPT 연결 해제": "GPT連携を解除"/);
   assert.match(localeMessages, /"GPT 연결 해제": "解除GPT连接"/);
+  // The sentence that described only revoking is replaced, not kept beside
+  // the new one.
+  assert.equal(
+    localeMessages.includes(
+      "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.",
+    ),
+    false,
+  );
 });
