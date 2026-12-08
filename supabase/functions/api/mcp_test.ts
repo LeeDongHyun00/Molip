@@ -113,24 +113,34 @@ Deno.test("MCP descriptions state facts and instructions carry the model guidanc
   assert(initialized.serverInfo.version === "1.1.0");
   const instructions: string = initialized.instructions;
   assert(instructions.length < 1500, `${instructions.length} characters`);
+  // Clients may weigh only the start of the instructions, so the
+  // preview-approval-save sequence must end within the first 512 characters.
+  for (
+    const step of [
+      "first call preview_roadmap and show the user every stage and task",
+      "ask the user to explicitly approve that exact preview",
+      "Signing in or connecting Molip is not approval",
+      "Only after that approval, call save_roadmap with the same request_id and identical contents",
+      "If the user changes anything, create a new preview with a new request_id and ask for approval again",
+    ]
+  ) {
+    const start = instructions.indexOf(step);
+    assert(start >= 0 && start + step.length <= 512, step);
+  }
   for (
     const guidance of [
       "cannot read, list, edit or delete existing Molip projects or tasks",
       "call no tool",
       "general planning advice needs no tool call",
-      "Call preview_roadmap first",
-      "show the user every stage and task",
-      "explicitly approve that exact preview",
-      "Signing in or connecting Molip is not approval",
-      "Only after that approval, call save_roadmap with the same request_id and identical contents",
-      "If the user changes anything, create a new preview with a new request_id",
-      "Report a save only from the returned project, counts and URL",
       "Keep the user's language",
-      "same_request_id means retry with the same request_id and identical contents after the user agrees",
+      "Report a save only from the returned project, counts and URL",
+      "for save_roadmap, retry with the same request_id and identical contents after the user agrees",
+      "within 24 hours of the original call",
+      "for preview_roadmap, call it again",
       "new_preview means create a new preview with a new request_id",
       "none means do not retry",
       "may or may not have been saved",
-      "after 24 hours, ask them to check Molip before any retry",
+      "more than 24 hours after the original call, ask them to check Molip before any retry",
     ]
   ) {
     assert(instructions.includes(guidance), guidance);
@@ -145,17 +155,17 @@ Deno.test("MCP descriptions state facts and instructions carry the model guidanc
   for (const fact of facts) {
     for (
       const directive of [
-        /\bask/i,
+        /\bask\b/i,
         /call only after/i,
         /report success/i,
         /preserve/i,
-        /approv/i,
-        /retry/i,
       ]
     ) {
       assert(!directive.test(fact), `${directive} in: ${fact}`);
     }
   }
+  assert(tools[0].description.includes("Use this when the user wants"));
+  assert(tools[1].description.includes("Use this when the user has"));
   assert(tools[0].description.includes("Stores nothing"));
   assert(tools[0].description.includes("at most 100 tasks in total"));
   assert(
@@ -163,9 +173,9 @@ Deno.test("MCP descriptions state facts and instructions carry the model guidanc
       "Never modifies or deletes existing projects or tasks",
     ),
   );
-  assert(
-    tools[1].description.includes("Idempotent per request_id for 24 hours"),
-  );
+  for (const fact of facts.slice(1)) {
+    assert(fact.includes("24 hours after the first successful save"), fact);
+  }
 });
 
 Deno.test("MCP preview normalizes all contents without saving", async () => {
@@ -199,12 +209,17 @@ Deno.test("MCP save uses scoped stable idempotency key and verified receipt", as
 
 Deno.test("MCP rejects malformed UUID and unknown fields before writes", async () => {
   let calls = 0;
-  for (
-    const input of [{ ...roadmap, request_id: "not-a-valid-uuid" }, {
-      ...roadmap,
-      user_id: "someone-else",
-    }]
-  ) {
+  const cases: [unknown, string][] = [
+    [
+      { ...roadmap, request_id: "not-a-valid-uuid" },
+      "request_id must be a valid UUID",
+    ],
+    [
+      { ...roadmap, user_id: "someone-else" },
+      "Request contains unsupported fields: user_id",
+    ],
+  ];
+  for (const [input, detail] of cases) {
     const result = await rpc("tools/call", {
       name: "save_roadmap",
       arguments: input,
@@ -216,8 +231,30 @@ Deno.test("MCP rejects malformed UUID and unknown fields before writes", async (
     const error = JSON.parse(result.content[0].text);
     assert(error.error === "validation_error" && error.status === "not_saved");
     assert(error.retry === "new_preview");
+    assert(error.message.includes(detail), error.message);
   }
   assert(calls === 0);
+});
+
+Deno.test("MCP validation errors name at most five bounded unknown fields", async () => {
+  const input: Record<string, unknown> = { ...roadmap, ["f".repeat(100)]: 1 };
+  for (let index = 1; index <= 7; index++) input[`extra_${index}`] = index;
+  for (const name of ["preview_roadmap", "save_roadmap"]) {
+    const result = await rpc("tools/call", { name, arguments: input });
+    const error = JSON.parse(result.content[0].text);
+    assert(error.error === "validation_error", name);
+    assert(error.retry === "new_preview", name);
+    assert(
+      error.message.includes(
+        `Request contains unsupported fields: ${
+          "f".repeat(59)
+        }…, extra_1, extra_2, extra_3, extra_4 and 3 more.`,
+      ),
+      error.message,
+    );
+    assert(!error.message.includes("f".repeat(60)), error.message);
+    assert(!error.message.includes("extra_5"), error.message);
+  }
 });
 
 Deno.test("MCP preview validation errors ask for a new preview without save wording", async () => {
@@ -228,7 +265,7 @@ Deno.test("MCP preview validation errors ask for a new preview without save word
     ],
     [
       { ...roadmap, user_id: "someone-else" },
-      "Request contains unsupported fields",
+      "Request contains unsupported fields: user_id",
     ],
     [{ ...roadmap, stages: [] }, "stages must contain between 1 and 12 items"],
     [undefined, "Roadmap arguments are required"],
@@ -312,8 +349,9 @@ Deno.test("MCP save errors say whether anything was saved and how to retry", asy
       retry: "same_request_id",
       url: site,
       mentions: [
-        "Terms of Service and Privacy Policy",
-        `sign in at ${site}`,
+        "has not agreed to the current Terms of Service",
+        "acknowledged the current Privacy Policy",
+        `sign in at ${site} and complete that step`,
         "same request_id and identical contents",
       ],
     },
@@ -326,7 +364,14 @@ Deno.test("MCP save errors say whether anything was saved and how to retry", asy
       error: "conflict",
       status: "not_saved",
       retry: "new_preview",
-      mentions: ["already used for different contents", "new request_id"],
+      url: site,
+      mentions: [
+        "different contents already created a Molip project in the last 24 hours",
+        "may have been deleted since",
+        `check Molip at ${site} before saving again`,
+        "exactly the original contents returns that earlier result",
+        "new preview with a new request_id",
+      ],
     },
     {
       name: "save limit reached",
@@ -337,7 +382,10 @@ Deno.test("MCP save errors say whether anything was saved and how to retry", asy
       error: "rate_limited",
       status: "not_saved",
       retry: "same_request_id",
-      mentions: ["later", "same request_id"],
+      mentions: [
+        "frees up within an hour",
+        "same request_id and identical contents",
+      ],
     },
     {
       name: "project from the earlier save deleted",
@@ -452,11 +500,20 @@ Deno.test("MCP save errors say whether anything was saved and how to retry", asy
     assert(error.status === item.status, `${item.name}: ${error.status}`);
     assert(error.retry === item.retry, `${item.name}: ${error.retry}`);
     assert(error.url === item.url, `${item.name}: ${error.url}`);
+    // A not_saved body speaks only for this call; an earlier unconfirmed call
+    // with the same request_id may still have committed.
+    if (item.status === "not_saved") {
+      assert(
+        error.message.startsWith("This call saved nothing because "),
+        `${item.name}: ${error.message}`,
+      );
+    }
     const mentions = item.status === "unconfirmed"
       ? [
         "may or may not have been saved",
+        "Within 24 hours of the original call",
         "same request_id and identical contents",
-        "24 hours",
+        "More than 24 hours after the original call",
         `check Molip at ${site}`,
       ]
       : item.mentions ?? [];

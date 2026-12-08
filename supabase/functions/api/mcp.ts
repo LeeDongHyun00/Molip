@@ -76,7 +76,7 @@ export const roadmapInputSchema = object({
     type: "string",
     format: "uuid",
     description:
-      "UUID that identifies one previewed roadmap. For 24 hours, save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; the same request_id with different contents is rejected.",
+      "UUID that identifies one previewed roadmap. For 24 hours after the first successful save, save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; the same request_id with different contents is rejected.",
   },
   project: object({
     name: { ...text(120), minLength: 1 },
@@ -107,10 +107,37 @@ export interface McpToolError {
 }
 
 const MOLIP_APP_URL = "https://www.molip.app";
-// The controlled conflict for a request_id bound to other contents. Other
-// conflicts, such as a concurrent save with the same request_id, stay
-// unconfirmed because that other save may have committed.
+// The controlled conflict for a request_id bound to other contents. The
+// idempotency row is written only when an import commits, so it proves that an
+// earlier call with this request_id created a project. Other conflicts, such as
+// a concurrent save with the same request_id, stay unconfirmed because that
+// other save may have committed.
 const REUSED_REQUEST_ID = "key was already used for a different request";
+const MAX_LISTED_FIELDS = 5;
+const MAX_FIELD_NAME_LENGTH = 60;
+
+// Unknown-field errors carry the offending names in details, and the model
+// needs them to fix its call. The names come from the call's own arguments, so
+// both the list and each name are bounded.
+function validationDetail(error: ApiError): string {
+  const fields = isJsonObject(error.details) ? error.details.fields : undefined;
+  if (
+    !Array.isArray(fields) || fields.length === 0 ||
+    !fields.every((field) => typeof field === "string")
+  ) {
+    return error.message;
+  }
+  const listed = fields.slice(0, MAX_LISTED_FIELDS).map((field: string) => {
+    const characters = [...field];
+    return characters.length > MAX_FIELD_NAME_LENGTH
+      ? `${characters.slice(0, MAX_FIELD_NAME_LENGTH - 1).join("")}…`
+      : field;
+  });
+  const more = fields.length - listed.length;
+  return `${error.message}: ${listed.join(", ")}${
+    more > 0 ? ` and ${more} more` : ""
+  }`;
+}
 
 /**
  * Tells the model whether a failed call stored anything and how it may retry.
@@ -136,7 +163,7 @@ export function mcpToolError(tool: string, error: unknown): McpToolError {
   // they are the only error messages passed on to the model.
   const invalid = error instanceof ApiError && error.status === 422 &&
       error.code === "validation_error"
-    ? error.message
+    ? validationDetail(error)
     : null;
   if (tool === "preview_roadmap") {
     return invalid === null
@@ -149,47 +176,51 @@ export function mcpToolError(tool: string, error: unknown): McpToolError {
         "new_preview",
       );
   }
+  // Save failures speak only for this call: the token, account, consent and
+  // validation checks run before the idempotency lookup, so an earlier
+  // unconfirmed call with the same request_id may still have committed.
   if (invalid !== null) {
     return notSaved(
-      `The roadmap was not saved because it is invalid: ${invalid}. Correct it, show the user a new preview with a new request_id and get approval before saving.`,
+      `This call saved nothing because the roadmap is invalid: ${invalid}. Correct it, show the user a new preview with a new request_id and get approval before saving.`,
       "new_preview",
     );
   }
   if (error instanceof ApiError) {
     if (error.status === 401) {
       return notSaved(
-        "The roadmap was not saved because the Molip connection expired or was revoked. Ask the user to reconnect Molip, then retry save_roadmap with the same request_id and identical contents.",
+        "This call saved nothing because the Molip connection expired or was revoked. Ask the user to reconnect Molip, then retry save_roadmap with the same request_id and identical contents.",
         "same_request_id",
       );
     }
     if (error.code === "consent_required") {
       return notSaved(
-        `The roadmap was not saved because this Molip account has not accepted the current Terms of Service and Privacy Policy. Ask the user to sign in at ${MOLIP_APP_URL} and accept them, then retry save_roadmap with the same request_id and identical contents.`,
+        `This call saved nothing because this Molip account has not agreed to the current Terms of Service and acknowledged the current Privacy Policy. Ask the user to sign in at ${MOLIP_APP_URL} and complete that step, then retry save_roadmap with the same request_id and identical contents.`,
         "same_request_id",
         MOLIP_APP_URL,
       );
     }
     if (error.code === "conflict" && error.message === REUSED_REQUEST_ID) {
       return notSaved(
-        "The roadmap was not saved because this request_id was already used for different contents. Show the user a new preview with a new request_id and get approval before saving.",
+        `This call saved nothing because an earlier save_roadmap call with this request_id and different contents already created a Molip project in the last 24 hours; that project may have been deleted since. Tell the user and ask them to check Molip at ${MOLIP_APP_URL} before saving again. A retry with exactly the original contents returns that earlier result. To save these contents as another project, show the user a new preview with a new request_id and get approval.`,
         "new_preview",
+        MOLIP_APP_URL,
       );
     }
     if (error.code === "rate_limited") {
       return notSaved(
-        "The roadmap was not saved because this Molip account has reached its roadmap save limit. Try again later with the same request_id and identical contents.",
+        "This call saved nothing because this Molip account has reached its limit for saving roadmaps; the limit frees up within an hour. Try again later with the same request_id and identical contents.",
         "same_request_id",
       );
     }
     if (error.code === "not_found") {
       return notSaved(
-        "Nothing new was saved because the project saved earlier with this request_id is no longer available in Molip. To save the roadmap again, show the user a new preview with a new request_id and get approval.",
+        "This call saved nothing because the project saved earlier with this request_id is no longer available in Molip. To save the roadmap again, show the user a new preview with a new request_id and get approval.",
         "new_preview",
       );
     }
     if (error.code === "forbidden") {
       return notSaved(
-        "The roadmap was not saved because this Molip account or connection is not allowed to save roadmaps. Do not retry.",
+        "This call saved nothing because this Molip account or connection is not allowed to save roadmaps. Do not retry.",
         "none",
       );
     }
@@ -198,7 +229,7 @@ export function mcpToolError(tool: string, error: unknown): McpToolError {
     error: code,
     status: "unconfirmed",
     message:
-      `Saving is unconfirmed: the roadmap may or may not have been saved. Within 24 hours, a retry of save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; retry only if the user agrees. After 24 hours, ask the user to check Molip at ${MOLIP_APP_URL} before any retry.`,
+      `Saving is unconfirmed: the roadmap may or may not have been saved. Within 24 hours of the original call, a retry of save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; retry only if the user agrees. More than 24 hours after the original call, ask the user to check Molip at ${MOLIP_APP_URL} before any retry.`,
     retry: "same_request_id",
     url: MOLIP_APP_URL,
   };
@@ -227,7 +258,7 @@ export async function handleMcp(
   }, {
     capabilities: { tools: {} },
     instructions:
-      "Molip Roadmap only creates new Molip projects from a roadmap in the conversation. It cannot read, list, edit or delete existing Molip projects or tasks; when asked to, say that it is not possible and call no tool. Use the tools only when the user wants a roadmap previewed for saving or saved to Molip; general planning advice needs no tool call. Call preview_roadmap first, show the user every stage and task, and ask the user to explicitly approve that exact preview. Signing in or connecting Molip is not approval. Only after that approval, call save_roadmap with the same request_id and identical contents. If the user changes anything, create a new preview with a new request_id and ask for approval again. Report a save only from the returned project, counts and URL. Keep the user's language for project, stage and task text. On a tool error, follow its retry field: same_request_id means retry with the same request_id and identical contents after the user agrees (within 24 hours this returns the original result instead of a duplicate); new_preview means create a new preview with a new request_id; none means do not retry. When status is unconfirmed, tell the user the roadmap may or may not have been saved; after 24 hours, ask them to check Molip before any retry.",
+      "To save a roadmap from the conversation to Molip, first call preview_roadmap and show the user every stage and task. Then ask the user to explicitly approve that exact preview. Signing in or connecting Molip is not approval. Only after that approval, call save_roadmap with the same request_id and identical contents. If the user changes anything, create a new preview with a new request_id and ask for approval again. Molip Roadmap only creates new projects. It cannot read, list, edit or delete existing Molip projects or tasks; if asked to, say it is not possible and call no tool. Use the tools only for a roadmap the user wants in Molip; general planning advice needs no tool call. Keep the user's language for project, stage and task text. Report a save only from the returned project, counts and URL. On a tool error, follow its retry field. same_request_id means: for save_roadmap, retry with the same request_id and identical contents after the user agrees (within 24 hours of the original call this returns the original result, not a duplicate); for preview_roadmap, call it again. new_preview means create a new preview with a new request_id. none means do not retry. When status is unconfirmed, tell the user the roadmap may or may not have been saved; more than 24 hours after the original call, ask them to check Molip before any retry.",
   });
   const securitySchemes = [{ type: "oauth2", scopes: ["roadmap.write"] }];
   server.setRequestHandler(ListToolsRequestSchema, () => ({
@@ -236,7 +267,7 @@ export async function handleMcp(
         name: "preview_roadmap",
         title: "Preview a Molip roadmap",
         description:
-          "Validates and normalizes one new Molip project with its stages and tasks, and returns the normalized contents with saved: false and confirmation_required: true. Stores nothing. Limits: 1 to 12 stages, 1 to 25 tasks per stage, at most 100 tasks in total, and at most 64 KiB per request. save_roadmap with the same request_id and identical contents stores exactly this preview.",
+          "Validates and normalizes one new Molip project with its stages and tasks, and returns the normalized contents with saved: false and confirmation_required: true. Use this when the user wants to review a roadmap from the conversation before it is saved to Molip as a new project. Stores nothing. Limits: 1 to 12 stages, 1 to 25 tasks per stage, at most 100 tasks in total, and at most 64 KiB per request. save_roadmap with the same request_id and identical contents stores exactly this preview.",
         inputSchema: roadmapInputSchema,
         securitySchemes,
         annotations: {
@@ -251,7 +282,7 @@ export async function handleMcp(
         name: "save_roadmap",
         title: "Save an approved Molip roadmap",
         description:
-          "Creates one NEW Molip project with all of its stages and tasks in a single all-or-nothing operation. Never modifies or deletes existing projects or tasks. Idempotent per request_id for 24 hours: the same request_id with identical contents returns the original result without creating a duplicate, and the same request_id with different contents is rejected without saving anything. Returns the project, the created stage and task counts, and the project URL.",
+          "Creates one NEW Molip project with all of its stages and tasks in a single all-or-nothing operation. Use this when the user has explicitly approved a preview_roadmap result and wants it saved to Molip. Never modifies or deletes existing projects or tasks. Idempotent per request_id for 24 hours after the first successful save: the same request_id with identical contents returns the original result without creating a duplicate, and the same request_id with different contents is rejected without saving anything. Returns the project, the created stage and task counts, and the project URL.",
         inputSchema: roadmapInputSchema,
         securitySchemes,
         annotations: {
