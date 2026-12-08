@@ -218,6 +218,17 @@ test("redirectToClient sends a decision only to the redirect the screen showed",
         ["https://evil.example/oauth/callback?code=c1&state=s1", shownHttps],
         [`${shownHttps}?code=c1&state=s1`, "http://LOCALHOST/cb"],
         [`${shownHttps}?code=c1&state=s1`, "not a url"],
+        // Only the scheme differs.
+        ["https://127.0.0.1:53682/callback?code=c1", shownLoopback],
+        ["https://localhost/callback?code=c1", "http://localhost/callback"],
+        ["http://localhost/callback?code=c1", "https://localhost/callback"],
+        // A longer path on the same origin.
+        ["https://connector.example/oauth/callbackx?code=c1", shownHttps],
+        ["https://connector.example/oauth/callback/?code=c1", shownHttps],
+        // A path-less redirect is not a prefix of another host.
+        ["https://connector.example.evil.example/?code=c1", "https://connector.example"],
+        // A shown redirect the rule rejects allows nothing.
+        ["http://localhost/callback?code=c1", "http://LOCALHOST/callback"],
       ]) {
         assert.throws(
           () => redirectToClient(returned, shown),
@@ -571,6 +582,11 @@ test("OAuth consent uses the Molip session broker and manual redirects", async (
     page,
     /\|\| !parseOAuthClientRedirect\(details\.redirect_uri\)/,
     "the loaded request must pass the same redirect rule as the final redirect",
+  );
+  assert.match(
+    page,
+    /redirectToClient\(response\.redirect_url, details\.redirect_uri\);\s*setPhase\("redirecting"\);/,
+    "a decision navigates before it shows the redirecting state",
   );
   assert.match(api, /loginWithGoogle\([\s\S]*?optionalReturnTarget\?: string/);
   assert.match(api, /canonicalOAuthConsentReturnTarget/);
