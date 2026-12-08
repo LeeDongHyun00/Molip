@@ -2,9 +2,9 @@
 // It renders the OAuth consent panel from synthetic details: no login, no API
 // call, and the decision buttons only log. Query parameters:
 //   lang=ko|en|ja|zh-CN      display language (read by I18nProvider)
-//   redirect=https|loopback  loopback shows the this-computer warning, which a
-//                            real request cannot reach until the broker
-//                            accepts loopback redirects
+//   redirect=https|loopback  loopback shows the this-computer warning; real
+//                            requests carry a loopback redirect only once the
+//                            server (Edge and database) accepts one
 //   long=1                   a long client name and host, to check wrapping
 import { createRoot } from "react-dom/client";
 import type { OAuthAuthorizationDetails } from "../../src/api";
