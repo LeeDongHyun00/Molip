@@ -67,6 +67,7 @@ import {
   translate as t,
   useI18n,
 } from "./i18n";
+import { errorMessage } from "./errorMessage";
 import {
   affectedReportCacheKeys,
   canonicalReportAnchor,
@@ -269,6 +270,41 @@ function dayPlansFromTaskState(
   return plans;
 }
 
+// localToday stays empty until the date-boundary effect first runs, so the
+// profile's own clock fills in. Each caller evaluates this when it runs, so a
+// request or a click reads the clock at that moment.
+function profileToday(localToday: string, timeZone: string): string {
+  return localToday || todayInTimeZone(timeZone);
+}
+
+interface TaskSelection {
+  ids: ReadonlySet<string>;
+  primaryId: string | null;
+}
+
+// Shared by deleteTasks and moveTasksToToday so both drop the tasks they
+// handled from the selection the same way.
+function selectionWithout(
+  current: TaskSelection,
+  removedIds: ReadonlySet<string>,
+): TaskSelection {
+  const nextIds = new Set(
+    [...current.ids].filter((taskId) => !removedIds.has(taskId)),
+  );
+  const remaining = [...nextIds];
+  return {
+    ids: nextIds,
+    primaryId:
+      current.primaryId && nextIds.has(current.primaryId)
+        ? current.primaryId
+        : remaining[remaining.length - 1] ?? null,
+  };
+}
+
+function nextRevision(current: number): number {
+  return current + 1;
+}
+
 // The last profile time zone seen on this device lets sign-in start the
 // dashboard read before /auth/me answers. Cleared with the account's other
 // browser data on logout.
@@ -296,11 +332,6 @@ function rememberTimezone(userId: string, timezone: string): void {
 interface PrefetchedBootstrap {
   today: string;
   response: Promise<BootstrapResponse>;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return t("알 수 없는 오류가 발생했습니다.");
 }
 
 function isLocalePreferenceUnavailable(error: unknown): boolean {
@@ -469,6 +500,7 @@ export default function App() {
     ),
   );
   const [user, setUser] = useState<User | null>(null);
+  const timeZone = user?.timezone ?? "UTC";
   // Null until /health has been read for a signed-in workspace. Consumers see
   // the dark defaults until then, and the start-up push sync waits for it.
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags | null>(null);
@@ -516,10 +548,9 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>("today");
   const [roadmapProjectId, setRoadmapProjectId] = useState<string | null>(null);
   const [roadmapDataRevision, setRoadmapDataRevision] = useState(0);
-  const [taskSelection, setTaskSelection] = useState<{
-    ids: ReadonlySet<string>;
-    primaryId: string | null;
-  }>(() => ({ ids: new Set(), primaryId: null }));
+  const [taskSelection, setTaskSelection] = useState<TaskSelection>(
+    () => ({ ids: new Set(), primaryId: null }),
+  );
   const selectedTaskId = taskSelection.primaryId;
   const selectedTaskIds = taskSelection.ids;
   const [compactEditingTaskId, setCompactEditingTaskId] =
@@ -793,6 +824,12 @@ export default function App() {
     setRetryAvailable(false);
   }, []);
 
+  // A retry button belongs to the error it came with, so both clear together.
+  const clearError = useCallback(() => {
+    setError("");
+    clearRetry();
+  }, [clearRetry]);
+
   const announceStatus = useCallback((message: string) => {
     setStatusAnnouncement((current) => ({
       revision: current.revision + 1,
@@ -815,14 +852,13 @@ export default function App() {
     setRetrying(true);
     try {
       await retry();
-      setError("");
-      clearRetry();
+      clearError();
     } catch (nextError) {
       setError(errorMessage(nextError));
     } finally {
       setRetrying(false);
     }
-  }, [clearRetry, retrying]);
+  }, [clearError, retrying]);
 
   const retrySessionBootstrap = useCallback(() => {
     sessionBootstrapRetryRef.current?.();
@@ -1004,8 +1040,8 @@ export default function App() {
           !taskMatchesFilters(
             updated,
             filters,
-            user?.timezone ?? "UTC",
-            localToday || todayInTimeZone(user?.timezone ?? "UTC"),
+            timeZone,
+            profileToday(localToday, timeZone),
           )
         ) {
           return withoutUpdated;
@@ -1030,7 +1066,7 @@ export default function App() {
       const withoutUpdated = current.filter(
         (task) => task.id !== updated.id,
       );
-      if (!isFocusTaskCandidate(updated, user?.timezone ?? "UTC")) {
+      if (!isFocusTaskCandidate(updated, timeZone)) {
         return withoutUpdated;
       }
       const insertAt = existingIndex < 0
@@ -1050,7 +1086,7 @@ export default function App() {
           continue;
         }
         const withoutUpdated = items.filter((task) => task.id !== updated.id);
-        if (taskBelongsToDay(updated, date, user?.timezone ?? "UTC")) {
+        if (taskBelongsToDay(updated, date, timeZone)) {
           const insertAt = existingIndex < 0
             ? withoutUpdated.length
             : Math.min(existingIndex, withoutUpdated.length);
@@ -1071,7 +1107,7 @@ export default function App() {
     localToday,
     rememberTasks,
     setFocusTasks,
-    user?.timezone,
+    timeZone,
   ]);
 
   const refreshTrackedTask = useCallback(async (
@@ -1118,21 +1154,20 @@ export default function App() {
         return false;
       }
       taskDataGeneration.current += 1;
-      const timezone = user?.timezone ?? "UTC";
-      const today = localToday || todayInTimeZone(timezone);
+      const today = profileToday(localToday, timeZone);
       commitTaskEntityState((current) => {
         let next = replaceTaskQuery(
           current,
           FOCUS_TASK_QUERY,
           response.tasks.filter((task) =>
-            isFocusTaskCandidate(task, timezone)
+            isFocusTaskCandidate(task, timeZone)
           ),
         );
         next = replaceTaskQuery(
           next,
           ACTIVE_TASK_QUERY,
           response.tasks.filter((task) =>
-            taskMatchesFilters(task, filters, timezone, today)
+            taskMatchesFilters(task, filters, timeZone, today)
           ),
         );
         for (const queryKey of Object.keys(current.queryIdsByKey)) {
@@ -1142,7 +1177,7 @@ export default function App() {
             next,
             queryKey,
             response.tasks.filter((task) =>
-              taskBelongsToDay(task, date, timezone)
+              taskBelongsToDay(task, date, timeZone)
             ),
           );
         }
@@ -1206,7 +1241,7 @@ export default function App() {
     filters,
     localToday,
     refreshTrackedTask,
-    user?.timezone,
+    timeZone,
   ]);
 
   const refreshFocusTaskRef = useRef(refreshFocusTask);
@@ -1314,8 +1349,8 @@ export default function App() {
         && !taskMatchesFilters(
           created,
           filters,
-          user?.timezone ?? "UTC",
-          localToday || todayInTimeZone(user?.timezone ?? "UTC"),
+          timeZone,
+          profileToday(localToday, timeZone),
         )
       ) {
         return existing
@@ -1328,7 +1363,7 @@ export default function App() {
     });
     setFocusTasks((current) => {
       const withoutCreated = current.filter((task) => task.id !== created.id);
-      return isFocusTaskCandidate(created, user?.timezone ?? "UTC")
+      return isFocusTaskCandidate(created, timeZone)
         ? [...withoutCreated, created]
         : withoutCreated;
     }, { onlyIfLoaded: true });
@@ -1337,7 +1372,7 @@ export default function App() {
       const next: Record<string, Task[]> = {};
       for (const [date, items] of Object.entries(current)) {
         if (
-          taskBelongsToDay(created, date, user?.timezone ?? "UTC")
+          taskBelongsToDay(created, date, timeZone)
           && !items.some((task) => task.id === created.id)
         ) {
           next[date] = [...items, created];
@@ -1348,7 +1383,7 @@ export default function App() {
       }
       return changed ? next : current;
     });
-  }, [filters, localToday, rememberTasks, setFocusTasks, user?.timezone]);
+  }, [filters, localToday, rememberTasks, setFocusTasks, timeZone]);
   insertTaskEverywhereRef.current = insertTaskEverywhere;
 
   const removeTaskEverywhere = useCallback((taskId: string) => {
@@ -1377,11 +1412,11 @@ export default function App() {
       }
       taskDataGeneration.current += 1;
       setFocusTasks(response.tasks.filter((task) =>
-        isFocusTaskCandidate(task, user?.timezone ?? "UTC")
+        isFocusTaskCandidate(task, timeZone)
       ));
       return;
     }
-  }, [setFocusTasks, user?.timezone]);
+  }, [setFocusTasks, timeZone]);
 
   const loadTasks = useCallback(async (nextFilters: Filters) => {
     const ownerId = focusOwnerRef.current;
@@ -1457,7 +1492,7 @@ export default function App() {
             ([-1, 0, 1] as DayOffset[]).map((offset) =>
               api.tasksForDate(
                 dates[offset],
-                user?.timezone ?? "UTC",
+                timeZone,
                 {
                   signal: controller.signal,
                   expectedOwnerId: ownerId,
@@ -1514,16 +1549,16 @@ export default function App() {
         dayPlanAbortController.current = null;
       }
     }
-  }, [rememberTasks, setDayPlans, setTasks, user?.timezone]);
+  }, [rememberTasks, setDayPlans, setTasks, timeZone]);
 
   const scopedReportKey = useCallback((
     period: ReportPeriod,
     anchor: string,
   ) => [
     user?.id ?? "anonymous",
-    user?.timezone ?? "UTC",
+    timeZone,
     reportCacheKey(period, anchor),
-  ].join(":"), [user?.id, user?.timezone]);
+  ].join(":"), [timeZone, user?.id]);
 
   const fetchReportBundle = useCallback((
     period: ReportPeriod,
@@ -1632,7 +1667,7 @@ export default function App() {
     ...dates: Array<string | null | undefined>
   ) => {
     const keys = affectedReportCacheKeys(...dates).map(
-      (key) => `${user?.id ?? "anonymous"}:${user?.timezone ?? "UTC"}:${key}`,
+      (key) => `${user?.id ?? "anonymous"}:${timeZone}:${key}`,
     );
     if (dates.length > 0 && keys.length === 0) return;
     reportPrefetchRequest.current += 1;
@@ -1660,16 +1695,14 @@ export default function App() {
     }
     setReportLoadingKey(null);
     setReportRevision((current) => current + 1);
-  }, [user?.id, user?.timezone]);
+  }, [timeZone, user?.id]);
   invalidateReportsRef.current = () => invalidateReports();
 
   const loadReports = useCallback(async (force = false) => {
     const generation = activityRequest.current;
     const anchor = canonicalReportAnchor(
       reportPeriod,
-      reportAnchor
-        || localToday
-        || todayInTimeZone(user?.timezone ?? "UTC"),
+      reportAnchor || profileToday(localToday, timeZone),
     );
     const key = scopedReportKey(reportPeriod, anchor);
     const cached = activityCache.current.get(key);
@@ -1695,7 +1728,7 @@ export default function App() {
     reportAnchor,
     reportPeriod,
     scopedReportKey,
-    user?.timezone,
+    timeZone,
   ]);
 
   const refreshFocusReportsForTransition = useCallback((
@@ -1714,17 +1747,16 @@ export default function App() {
       // no longer present in the canonical timer snapshot.
       invalidateReports();
     } else {
-      const timezone = user?.timezone ?? "UTC";
       invalidateReports(
         dateTimeDateInTimeZone(
           transition.previous?.timer?.started_at ?? null,
-          timezone,
+          timeZone,
         ),
         dateTimeDateInTimeZone(
           transition.current.timer?.started_at ?? null,
-          timezone,
+          timeZone,
         ),
-        localToday || todayInTimeZone(timezone),
+        profileToday(localToday, timeZone),
       );
     }
 
@@ -1744,7 +1776,7 @@ export default function App() {
     invalidateReports,
     localToday,
     showRetryableError,
-    user?.timezone,
+    timeZone,
   ]);
   refreshFocusReportsRef.current = refreshFocusReportsForTransition;
 
@@ -2058,13 +2090,14 @@ export default function App() {
     }
   }, [activeView, session]);
   const importantInboxTasks = useMemo(
-    () => importantTasksTop4(tasks, user?.timezone ?? "UTC"),
-    [tasks, user?.timezone],
+    () => importantTasksTop4(tasks, timeZone),
+    [tasks, timeZone],
   );
   const inboxTasks = hasActiveInboxSearch ? tasks : importantInboxTasks;
 
+  // Reads the clock: keyed on user?.timezone so a UTC sign-in recomputes it.
   const dayDates = useMemo(() => {
-    const baseDate = localToday || todayInTimeZone(user?.timezone ?? "UTC");
+    const baseDate = profileToday(localToday, user?.timezone ?? "UTC");
     return {
       [-1]: addIsoDate(baseDate, -1),
       0: baseDate,
@@ -2094,19 +2127,19 @@ export default function App() {
   // repeating or finished tasks offers no button at all.
   const selectedMoveCount = useMemo(
     () => selectedTasks.filter((task) =>
-      moveToTodayStatus(task, dayDates[0], user?.timezone ?? "UTC")
+      moveToTodayStatus(task, dayDates[0], timeZone)
         === "eligible"
     ).length,
-    [dayDates, selectedTasks, user?.timezone],
+    [dayDates, selectedTasks, timeZone],
   );
   const yesterdayCandidates = useMemo(
     () => yesterdayMoveCandidates(
       plannerPlans[dayDates[-1]] ?? EMPTY_TASKS,
       plannerPlans[dayDates[0]] ?? EMPTY_TASKS,
       dayDates[0],
-      user?.timezone ?? "UTC",
+      timeZone,
     ),
-    [dayDates, plannerPlans, user?.timezone],
+    [dayDates, plannerPlans, timeZone],
   );
   const yesterdayNoticeKey = `${user?.id ?? ""}:${dayDates[-1]}`;
   const firstRunGuideShown = firstRunGuideVisible({
@@ -2349,8 +2382,7 @@ export default function App() {
   const perform = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
     } catch (nextError) {
@@ -2359,13 +2391,12 @@ export default function App() {
     } finally {
       finishBusyOperation(busyToken, generation);
     }
-  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
+  }, [beginBusyOperation, clearError, finishBusyOperation]);
 
   const performRead = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
     } catch (nextError) {
@@ -2376,7 +2407,7 @@ export default function App() {
     }
   }, [
     beginBusyOperation,
-    clearRetry,
+    clearError,
     finishBusyOperation,
     showRetryableError,
   ]);
@@ -2387,8 +2418,7 @@ export default function App() {
   ) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
       return true;
@@ -2400,7 +2430,7 @@ export default function App() {
     } finally {
       finishBusyOperation(busyToken, generation);
     }
-  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
+  }, [beginBusyOperation, clearError, finishBusyOperation]);
 
   const runForCurrentAccount = useCallback(async <Result,>(
     action: (ownerId: string) => Promise<Result>,
@@ -2451,8 +2481,7 @@ export default function App() {
     taskId: string,
     action: (ownerId: string) => Promise<Result>,
   ): Promise<Result | null> => {
-    setError("");
-    clearRetry();
+    clearError();
     try {
       return await executeTaskMutation(taskId, action);
     } catch (nextError) {
@@ -2460,7 +2489,7 @@ export default function App() {
       setError(errorMessage(nextError));
       return null;
     }
-  }, [clearRetry, executeTaskMutation]);
+  }, [clearError, executeTaskMutation]);
 
   async function currentAuthenticatedUser(
     expectedOwnerId: string,
@@ -2659,7 +2688,7 @@ export default function App() {
       setMobileChromeDismissed(false);
       setMobileChromeClosing(false);
       const affectedDate = created.scheduled_date
-        ?? dateTimeDateInTimeZone(created.due_at, user?.timezone ?? "UTC");
+        ?? dateTimeDateInTimeZone(created.due_at, timeZone);
       invalidateReports(affectedDate);
       if (affectedDate) {
         revalidateVisibleReport(
@@ -2685,7 +2714,7 @@ export default function App() {
       );
       insertTaskEverywhere(created);
       rememberTasks([created]);
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
       openRoadmapTaskEditor(created, context.stage);
     });
   };
@@ -2750,13 +2779,13 @@ export default function App() {
         replaceTaskEverywhere(task);
         // Roadmap views apply the checkbox optimistically; a revision bump
         // makes them reload the canonical state after the rollback.
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       return;
     }
     replaceTaskEverywhere(updated);
     if (updated.roadmap_stage_id) {
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
     }
     if (completesActiveTimer && updated.completed_at) {
       const latestCanonical = focusSessionSync.getSnapshot();
@@ -2807,14 +2836,14 @@ export default function App() {
     );
 
     const affectedDate = updated.scheduled_date
-      ?? dateTimeDateInTimeZone(updated.due_at, user?.timezone ?? "UTC");
+      ?? dateTimeDateInTimeZone(updated.due_at, timeZone);
     const nextOccurrenceDate = nextOccurrence?.scheduled_date
       ?? dateTimeDateInTimeZone(
         nextOccurrence?.due_at ?? null,
-        user?.timezone ?? "UTC",
+        timeZone,
       );
     const focusDate = completesActiveTimer
-      ? localToday || todayInTimeZone(user?.timezone ?? "UTC")
+      ? profileToday(localToday, timeZone)
       : null;
     invalidateReports(affectedDate, nextOccurrenceDate, focusDate);
     if (affectedDate || nextOccurrenceDate || focusDate) {
@@ -2856,7 +2885,7 @@ export default function App() {
     if (draftOwnerRef.current !== mutationOwner) return updated;
     replaceTaskEverywhere(updated);
     if (updated.roadmap_stage_id) {
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
     }
     await hydrateNextOccurrence(
       updated,
@@ -2870,9 +2899,9 @@ export default function App() {
       removeTaskEverywhere(previous.next_occurrence_id);
     }
     const previousDate = previous?.scheduled_date
-      ?? dateTimeDateInTimeZone(previous?.due_at ?? null, user?.timezone ?? "UTC");
+      ?? dateTimeDateInTimeZone(previous?.due_at ?? null, timeZone);
     const updatedDate = updated.scheduled_date
-      ?? dateTimeDateInTimeZone(updated.due_at, user?.timezone ?? "UTC");
+      ?? dateTimeDateInTimeZone(updated.due_at, timeZone);
     invalidateReports(previousDate, updatedDate);
     if (previousDate || updatedDate) {
       revalidateVisibleReport(
@@ -3563,30 +3592,18 @@ export default function App() {
       if (results.some((result) =>
         result.deleted && Boolean(result.task.roadmap_stage_id)
       )) {
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       setCompactEditingTaskId((current) =>
         current && deletedIds.has(current) ? null : current
       );
-      setTaskSelection((current) => {
-        const nextIds = new Set(
-          [...current.ids].filter((taskId) => !deletedIds.has(taskId)),
-        );
-        const remaining = [...nextIds];
-        return {
-          ids: nextIds,
-          primaryId:
-            current.primaryId && nextIds.has(current.primaryId)
-              ? current.primaryId
-              : remaining[remaining.length - 1] ?? null,
-        };
-      });
+      setTaskSelection((current) => selectionWithout(current, deletedIds));
     }
     const affectedDates = results
       .filter((result) => result.deleted)
       .map(({ task }) =>
         task.scheduled_date
-        ?? dateTimeDateInTimeZone(task.due_at, user?.timezone ?? "UTC")
+        ?? dateTimeDateInTimeZone(task.due_at, timeZone)
       )
       .filter((date): date is string => Boolean(date));
     if (affectedDates.length > 0) {
@@ -3645,7 +3662,6 @@ export default function App() {
   ): Promise<void> => {
     if (movingToTodayRef.current) return;
     const operationGeneration = accountStateGeneration.current;
-    const timeZone = user?.timezone ?? "UTC";
     const today = dayDates[0];
     // One instant for the batch, so every window is judged at the same time.
     const nowMs = Date.now();
@@ -3663,8 +3679,7 @@ export default function App() {
 
     movingToTodayRef.current = true;
     setMovingToToday(true);
-    setError("");
-    clearRetry();
+    clearError();
     // Counted on success only: a refused move keeps its time on the server.
     let timeClearedCount = 0;
     let results: Array<{
@@ -3732,21 +3747,9 @@ export default function App() {
       .map((result) => result.task);
     const movedIds = new Set(movedTasks.map((task) => task.id));
     if (movedIds.size > 0) {
-      setTaskSelection((current) => {
-        const nextIds = new Set(
-          [...current.ids].filter((taskId) => !movedIds.has(taskId)),
-        );
-        const remaining = [...nextIds];
-        return {
-          ids: nextIds,
-          primaryId:
-            current.primaryId && nextIds.has(current.primaryId)
-              ? current.primaryId
-              : remaining[remaining.length - 1] ?? null,
-        };
-      });
+      setTaskSelection((current) => selectionWithout(current, movedIds));
       if (movedTasks.some((task) => Boolean(task.roadmap_stage_id))) {
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       invalidateReports(
         ...movedTasks.map((task) =>
@@ -3860,8 +3863,7 @@ export default function App() {
 
     timerActionPending.current = true;
     const mutationLease = focusSessionSync.beginMutation();
-    setError("");
-    clearRetry();
+    clearError();
 
     try {
       let commandResponse: TimerSnapshot;
@@ -4334,8 +4336,7 @@ export default function App() {
     }
 
     timerCommandStateRef.current = nextCommandState;
-    setError("");
-    clearRetry();
+    clearError();
     setTimerEnded(action === "stop");
     renderTimerCommandState();
 
@@ -4353,7 +4354,7 @@ export default function App() {
   const startTimer = async (task: Task) => {
     const countdown = taskCountdownState(task, {
       elapsedSeconds: task.tracked_seconds,
-      timeZone: user?.timezone ?? "UTC",
+      timeZone,
     });
     if (countdown.reason) {
       setError(countdownBlockMessage(countdown.reason));
@@ -4479,7 +4480,7 @@ export default function App() {
       compactLayout
       && taskCountdownState(task, {
         elapsedSeconds: task.tracked_seconds,
-        timeZone: user?.timezone ?? "UTC",
+        timeZone,
       }).reason
     ) {
       openFocusView(task);
@@ -4619,8 +4620,7 @@ export default function App() {
           setUser(response.user);
           setFilters(initialFilters);
           // Errors raised by requests refused before consent no longer apply.
-          setError("");
-          clearRetry();
+          clearError();
         }}
         onDeleteAccount={deleteAccountWithoutConsent}
         onLogout={logout}
@@ -4726,6 +4726,7 @@ export default function App() {
     );
   }
 
+  const workspaceToday = profileToday(localToday, user.timezone);
   const mobileControlsActive =
     compactLayout
     && !mobileChromeDismissed
@@ -5006,7 +5007,7 @@ export default function App() {
                 userId={user.id}
                 projects={projects}
                 selectedProjectId={roadmapProjectId ?? projects[0]?.id ?? null}
-                today={localToday || todayInTimeZone(user.timezone)}
+                today={workspaceToday}
                 refreshRevision={roadmapDataRevision}
                 onProjectChange={(projectId) => {
                   clearTaskSelection();
@@ -5035,12 +5036,12 @@ export default function App() {
                   draftSync={taskDraftSync}
                   defaultScheduleDate={
                     roadmapEditStage?.start_date
-                    && (localToday || todayInTimeZone(user.timezone)) < roadmapEditStage.start_date
+                    && workspaceToday < roadmapEditStage.start_date
                       ? roadmapEditStage.start_date
                       : roadmapEditStage?.target_date
-                        && (localToday || todayInTimeZone(user.timezone)) > roadmapEditStage.target_date
+                        && workspaceToday > roadmapEditStage.target_date
                         ? roadmapEditStage.target_date
-                        : localToday || todayInTimeZone(user.timezone)
+                        : workspaceToday
                   }
                   scheduleDateMin={roadmapEditStage?.start_date ?? undefined}
                   scheduleDateMax={roadmapEditStage?.target_date ?? undefined}
@@ -5059,7 +5060,7 @@ export default function App() {
                 focusReport={visibleFocusReport}
                 period={reportPeriod}
                 anchor={expectedReportAnchor}
-                today={localToday || todayInTimeZone(user.timezone)}
+                today={workspaceToday}
                 loading={reportLoading}
                 onPeriodChange={(period) => {
                   setReportAnchor((current) => canonicalReportAnchor(
@@ -5083,7 +5084,7 @@ export default function App() {
                 }}
                 onToday={() => setReportAnchor(canonicalReportAnchor(
                   reportPeriod,
-                  localToday || todayInTimeZone(user.timezone),
+                  profileToday(localToday, user.timezone),
                 ))}
                 onSelectDay={(date) => {
                   setReportAnchor(date);
@@ -5203,7 +5204,7 @@ export default function App() {
             : projects}
           today={roadmapComposerContext
             ? (() => {
-                const current = localToday || todayInTimeZone(user.timezone);
+                const current = workspaceToday;
                 if (
                   roadmapComposerContext.stage.start_date
                   && current < roadmapComposerContext.stage.start_date
@@ -5218,7 +5219,7 @@ export default function App() {
               ? selectedDayDate
               : activeView === "calendar" && reportAnchor
                 ? reportAnchor
-                : localToday || todayInTimeZone(user.timezone)}
+                : workspaceToday}
           timeZone={user.timezone}
           busy={busy}
           onClose={() => {
