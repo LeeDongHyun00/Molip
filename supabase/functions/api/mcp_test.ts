@@ -12,6 +12,7 @@ import {
   parseOAuthAuthorizationRequest,
   parseOAuthTokenRequest,
 } from "./oauth-broker.ts";
+import { POSTGREST_DEADLINE_MESSAGE } from "../_shared/upstream-deadline.ts";
 
 function assert(value: unknown, message = "Assertion failed"): asserts value {
   if (!value) throw new Error(message);
@@ -533,6 +534,97 @@ Deno.test("MCP save errors say whether anything was saved and how to retry", asy
         item.name,
       );
     } else {
+      assert(!("_meta" in result), item.name);
+    }
+  }
+});
+
+Deno.test("MCP save keeps outages and a missing profile unconfirmed and a deleted account not saved", async () => {
+  const database = (code: string, message: string) =>
+    mapOAuthAccessDatabaseError({ code, message });
+  const cases: {
+    name: string;
+    thrown: ApiError;
+    status: number;
+    error: string;
+    result: "not_saved" | "unconfirmed";
+  }[] = [
+    // A deadline or a lost connection can strike after the import committed.
+    {
+      name: "upstream deadline",
+      thrown: database("", POSTGREST_DEADLINE_MESSAGE),
+      status: 503,
+      error: "unavailable",
+      result: "unconfirmed",
+    },
+    {
+      name: "fetch failed",
+      thrown: database("", "TypeError: error sending request for url"),
+      status: 503,
+      error: "unavailable",
+      result: "unconfirmed",
+    },
+    {
+      name: "statement timeout",
+      thrown: database("57014", "canceling statement due to statement timeout"),
+      status: 503,
+      error: "unavailable",
+      result: "unconfirmed",
+    },
+    // Reconnecting cannot fix a missing profile row, so it is no 401.
+    {
+      name: "missing profile under the old text",
+      thrown: database(
+        "28000",
+        "MOLIP_AUTH: Authenticated profile is unavailable",
+      ),
+      status: 500,
+      error: "profile_missing",
+      result: "unconfirmed",
+    },
+    {
+      name: "missing profile",
+      thrown: database(
+        "28000",
+        "MOLIP_PROFILE_MISSING: Authenticated profile is unavailable",
+      ),
+      status: 500,
+      error: "profile_missing",
+      result: "unconfirmed",
+    },
+    // 28000 is raised before the import writes anything.
+    {
+      name: "deleted account",
+      thrown: database(
+        "28000",
+        "MOLIP_AUTH: Authenticated account no longer exists",
+      ),
+      status: 401,
+      error: "unauthorized",
+      result: "not_saved",
+    },
+  ];
+  for (const item of cases) {
+    assert(item.thrown.status === item.status, item.name);
+    const result = await rpc(
+      "tools/call",
+      { name: "save_roadmap", arguments: roadmap },
+      () => Promise.reject(item.thrown),
+    );
+    assert(result.isError === true, item.name);
+    const error = JSON.parse(result.content[0].text);
+    assert(error.error === item.error, `${item.name}: ${error.error}`);
+    assert(error.status === item.result, `${item.name}: ${error.status}`);
+    assert(error.retry === "same_request_id", `${item.name}: ${error.retry}`);
+    if (item.result === "not_saved") {
+      assert(error.message.includes("reconnect Molip"), item.name);
+      assert(
+        JSON.stringify(result._meta) ===
+          JSON.stringify({ "mcp/www_authenticate": [MCP_CHALLENGE] }),
+        item.name,
+      );
+    } else {
+      assert(error.message.includes("may or may not have been saved"));
       assert(!("_meta" in result), item.name);
     }
   }

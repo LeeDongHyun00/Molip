@@ -1,3 +1,5 @@
+import { createClient } from "@supabase/supabase-js";
+
 import {
   ApiError,
   createRequestContext,
@@ -11,7 +13,17 @@ import {
   controlledDatabaseDetails,
   controlledDatabaseMessage,
 } from "../_shared/database.ts";
-import { databaseError } from "../_shared/database-error.ts";
+import {
+  type DatabaseError,
+  databaseError,
+} from "../_shared/database-error.ts";
+import {
+  POSTGREST_DEADLINE_MESSAGE,
+  UPSTREAM_DEADLINE_MESSAGE,
+  UPSTREAM_FETCH_FAILED_MESSAGE,
+  UPSTREAM_REQUEST_BUDGET_MS,
+  upstreamFetch,
+} from "../_shared/upstream-deadline.ts";
 import {
   hasGoogleOnlyProvider,
   requireGoogleOnlyAuthProvider,
@@ -56,6 +68,7 @@ import {
   parseOAuthGrantRevocationResponse,
   requireEmptyOAuthGrantRevokeBody,
 } from "./oauth-grant-revoke.ts";
+import { MCP_RESOURCE } from "./mcp.ts";
 import {
   base64UrlDecode,
   base64UrlEncode,
@@ -1331,6 +1344,137 @@ Deno.test("missing legal acceptance maps to an explicit non-retryable gate", () 
   );
 });
 
+Deno.test("identity, missing-profile and outage database errors map to 401, 500 and 503", () => {
+  const outage = (code: string) => ({
+    error: { code, message: "PRIVATE_DATABASE_TEXT" },
+    status: 503,
+    code: "unavailable",
+    category: `database:${code}`,
+  });
+  const cases: Array<{
+    error: DatabaseError;
+    status: number;
+    code: string;
+    category?: string;
+    message?: string;
+  }> = [
+    // The web recognizes a stale consent version by exactly this 422, code
+    // and message, so no rule above the validation mapping may take it.
+    {
+      error: {
+        code: "22023",
+        message: "MOLIP_VALIDATION: document_version is not current",
+      },
+      status: 422,
+      code: "validation_error",
+      message: "document_version is not current",
+    },
+    // A JWT outlives a deleted account, so MOLIP_AUTH: 28000 is a 401.
+    ...[
+      "MOLIP_AUTH: Authenticated account no longer exists",
+      "MOLIP_AUTH: Authentication is required",
+    ].map((message) => ({
+      error: { code: "28000", message },
+      status: 401,
+      code: "unauthorized",
+    })),
+    // A missing profile row is an operator fault, under the new text and the
+    // text older functions still raise.
+    ...[
+      "MOLIP_PROFILE_MISSING: Authenticated profile is unavailable",
+      "MOLIP_AUTH: Authenticated profile is unavailable",
+    ].map((message) => ({
+      error: { code: "28000", message },
+      status: 500,
+      code: "profile_missing",
+      category: "database:profile_missing",
+    })),
+    // api_delete_account raises MOLIP_AUTH: as a 42501.
+    {
+      error: { code: "42501", message: "MOLIP_AUTH: Authentication required" },
+      status: 403,
+      code: "forbidden",
+    },
+    ...[
+      "57014",
+      "53300",
+      "08000",
+      "08006",
+      "08P01",
+      "PGRST000",
+      "PGRST001",
+      "PGRST002",
+      "PGRST003",
+    ].map(outage),
+    // postgrest-js reports a fetch without an answer with an empty code.
+    {
+      error: { code: "", message: POSTGREST_DEADLINE_MESSAGE },
+      status: 503,
+      code: "unavailable",
+      category: "upstream_timeout",
+    },
+    ...[
+      "TypeError: error sending request for url",
+      `AbortError: ${UPSTREAM_FETCH_FAILED_MESSAGE}`,
+      // Transport text is never read as a database message.
+      "TypeError: already running",
+    ].map((message) => ({
+      error: { code: "", message },
+      status: 503,
+      code: "unavailable",
+      category: "database:fetch_failed",
+    })),
+    // A body that is not JSON has no code at all.
+    {
+      error: { message: "<html>PRIVATE_GATEWAY_PAGE</html>" },
+      status: 500,
+      code: "internal_error",
+      category: "database:unknown",
+    },
+    // Signing in again cannot give an account the email it lacks.
+    {
+      error: {
+        code: "28000",
+        message: "MOLIP_AUTH: Authenticated email is unavailable",
+      },
+      status: 500,
+      code: "internal_error",
+      category: "database:28000",
+    },
+    {
+      error: { code: "28000", message: "PRIVATE role is not permitted" },
+      status: 500,
+      code: "internal_error",
+      category: "database:28000",
+    },
+  ];
+  for (const item of cases) {
+    const mapped = databaseError(item.error, "User");
+    const label = JSON.stringify(item.error);
+    assert(mapped.status === item.status, `${label}: ${mapped.status}`);
+    assert(mapped.code === item.code, `${label}: ${mapped.code}`);
+    assert(
+      mapped.logCategory === item.category,
+      `${label}: ${mapped.logCategory}`,
+    );
+    assert(mapped.details === undefined, label);
+    assert(!mapped.message.includes("PRIVATE"), label);
+    if (item.message !== undefined) {
+      assert(mapped.message === item.message, `${label}: ${mapped.message}`);
+    }
+    if (item.status === 503) {
+      assertSameJson(mapped.headers, { "retry-after": "3" }, label);
+      assert(
+        mapped.message ===
+          "The service is temporarily unavailable. Try again shortly",
+        label,
+      );
+    } else {
+      assert(mapped.headers === undefined, `${label}: has headers`);
+    }
+  }
+});
+
 Deno.test("only validated canonical focus conflict details are public", () => {
   const current = {
     timer: {
@@ -2233,10 +2377,21 @@ interface RecordedCall {
 interface FakeServices {
   /** Whether the caller accepted the current legal documents. */
   legalConsent?: boolean;
+  /** Answers Auth's GET /user; the signed-in test user by default. */
+  user?: () => Response;
   /** Database functions the route may call; any other call fails. */
   rpc?: Record<string, (args: JsonObject) => Response>;
+  /** Table reads (`/rest/v1/<table>`) the route may make. */
+  tables?: Record<string, () => Response>;
+  /** Answers the model provider's Messages API. */
+  model?: (call: RecordedCall) => Response;
   /** Answers requests to push services. */
   pushService?: (call: RecordedCall) => Response;
+  /**
+   * Opts in to the service role, which every other test must not use. Runs
+   * each time the route reads its key, that is, makes a service client.
+   */
+  serviceRole?: () => void;
 }
 
 interface RouteRun {
@@ -2263,16 +2418,26 @@ function rpcName(call: RecordedCall): string | null {
   return /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(call.url.pathname)?.[1] ?? null;
 }
 
+function signedInUser(): Response {
+  return Response.json({
+    id: PUSH_USER_ID,
+    aud: "authenticated",
+    role: "authenticated",
+  });
+}
+
 function databaseAnswer(call: RecordedCall, services: FakeServices): Response {
   if (call.url.pathname === "/auth/v1/user") {
-    return Response.json({
-      id: PUSH_USER_ID,
-      aud: "authenticated",
-      role: "authenticated",
-    });
+    return services.user?.() ?? signedInUser();
   }
+  const table = /^\/rest\/v1\/([a-z_]+)$/.exec(call.url.pathname)?.[1];
+  const read = table === undefined ? undefined : services.tables?.[table];
+  if (read) return read();
   const name = rpcName(call);
-  if (name === "api_require_current_consent") {
+  if (
+    name === "api_require_current_consent" &&
+    !services.rpc?.api_require_current_consent
+  ) {
     return services.legalConsent === false
       ? postgrestError(
         400,
@@ -2327,7 +2492,10 @@ async function withRoutes(
       else Deno.env.set(name, value);
     }
     env.get = (name: string) => {
-      if (name === "SUPABASE_SERVICE_ROLE_KEY") serviceRoleReads += 1;
+      if (name === "SUPABASE_SERVICE_ROLE_KEY") {
+        serviceRoleReads += 1;
+        services.serviceRole?.();
+      }
       return realGet.call(Deno.env, name);
     };
     const capture = (...values: unknown[]) => {
@@ -2348,6 +2516,9 @@ async function withRoutes(
       calls.push(call);
       if (call.url.origin === TEST_DATABASE_URL) {
         return databaseAnswer(call, services);
+      }
+      if (services.model && call.url.pathname === "/v1/messages") {
+        return services.model(call);
       }
       if (services.pushService) return services.pushService(call);
       throw new TypeError("unexpected network request");
@@ -2375,9 +2546,13 @@ async function withRoutes(
       logs,
     });
 
-    // The push routes and the consent withdrawal never use the service role.
-    assert(serviceRoleReads === 0, "the service role key was read");
-    for (const call of calls) {
+    // The push routes and the consent withdrawal never use the service role;
+    // only a test that opts in may.
+    assert(
+      services.serviceRole !== undefined || serviceRoleReads === 0,
+      "the service role key was read",
+    );
+    for (const call of services.serviceRole ? [] : calls) {
       const sent = [
         call.url.href,
         ...[...call.headers].map(([, value]) => value),
@@ -3730,4 +3905,925 @@ Deno.test("dispatch keeps ten pushes in flight and starts none after its deadlin
     fetch: () => Promise.reject(new Error("must not be called")),
   });
   assert(broken.outcome === "failed" && broken.http_status === null);
+});
+
+// Upstream deadlines: the wrapper alone, inside supabase-js, and through the
+// real router.
+
+/** Replaces the global fetch, which the wrapper reads on every call. */
+async function withGlobalFetch(
+  fake: typeof fetch,
+  run: () => Promise<void>,
+): Promise<void> {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fake;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+/** A fetch that never answers and ignores its signal, and counts calls. */
+function silentFetch(): { fetch: typeof fetch; calls(): number } {
+  let calls = 0;
+  return {
+    fetch: () => {
+      calls += 1;
+      return new Promise<Response>(() => {});
+    },
+    calls: () => calls,
+  };
+}
+
+function isAbortError(error: unknown, message: string): boolean {
+  return error instanceof DOMException && error.name === "AbortError" &&
+    error.message === message;
+}
+
+const isDeadline = (error: unknown) =>
+  isAbortError(error, UPSTREAM_DEADLINE_MESSAGE);
+
+interface TestClock {
+  /** Moves the clock forward once. */
+  advance(ms: number): void;
+  /** Moves the clock forward by `ms` on every later read. */
+  advanceOnEveryRead(ms: number): void;
+}
+
+/**
+ * Replaces performance.now(), which the request context and the deadlines
+ * read, for one test. Timers keep real time, so no test waits for seconds.
+ */
+async function withClock(
+  run: (clock: TestClock) => Promise<void>,
+): Promise<void> {
+  const realNow = performance.now;
+  let offset = 0;
+  let step = 0;
+  performance.now = () => {
+    offset += step;
+    return realNow.call(performance) + offset;
+  };
+  try {
+    await run({
+      advance: (ms) => {
+        offset += ms;
+      },
+      advanceOnEveryRead: (ms) => {
+        step = ms;
+      },
+    });
+  } finally {
+    performance.now = realNow;
+  }
+}
+
+/** The structured lines errorResponse wrote for 5xx answers. */
+function errorLogs(logs: string[]): Array<Record<string, unknown>> {
+  return logs.flatMap((line) => {
+    try {
+      const record = JSON.parse(line);
+      return typeof record === "object" && record !== null &&
+          typeof record.category === "string" &&
+          typeof record.status === "number" && typeof record.code === "string"
+        ? [record]
+        : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+Deno.test("an upstream call that never answers ends at its deadline as an AbortError", async () => {
+  const silent = silentFetch();
+  await withGlobalFetch(
+    silent.fetch,
+    async () => {
+      const started = performance.now();
+      await rejectsWith(
+        () =>
+          upstreamFetch(null, { callTimeoutMs: 20 })(
+            `${TEST_DATABASE_URL}/rest/v1/rpc/api_require_current_consent`,
+            { method: "POST" },
+          ),
+        isDeadline,
+      );
+      assert(silent.calls() === 1);
+
+      // What is left of the budget caps a longer per-call limit.
+      await rejectsWith(
+        () =>
+          upstreamFetch(performance.now() + 20, { callTimeoutMs: 60_000 })(
+            TEST_DATABASE_URL,
+          ),
+        isDeadline,
+      );
+      assert(silent.calls() === 2);
+      assert(performance.now() - started < 1_000, "a deadline was late");
+
+      // A call that would start after the budget never reaches the network.
+      await rejectsWith(
+        () => upstreamFetch(performance.now() - 1)(TEST_DATABASE_URL),
+        isDeadline,
+      );
+      assert(silent.calls() === 2, "a call started after the budget");
+    },
+  );
+});
+
+Deno.test("a caller's abort keeps the caller's reason and is not a deadline", async () => {
+  const silent = silentFetch();
+  await withGlobalFetch(
+    silent.fetch,
+    async () => {
+      const reason = new Error("the caller gave up");
+      const before = new AbortController();
+      before.abort(reason);
+      await rejectsWith(
+        () => upstreamFetch(null)(TEST_DATABASE_URL, { signal: before.signal }),
+        (error) => error === reason,
+      );
+      assert(silent.calls() === 0);
+
+      const during = new AbortController();
+      const pending = upstreamFetch(null)(TEST_DATABASE_URL, {
+        signal: during.signal,
+      });
+      during.abort(reason);
+      await rejectsWith(() => pending, (error) => error === reason);
+      assert(silent.calls() === 1);
+    },
+  );
+});
+
+Deno.test("near the end of the budget a failure is not left to postgrest-js to retry", async () => {
+  const outage = new TypeError("PRIVATE connection reset");
+  let answer: () => Promise<Response> = () => Promise.reject(outage);
+  let cancelled = 0;
+  const unavailable = (status: number, retryAfter: string | null) =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled += 1;
+        },
+      }),
+      {
+        status,
+        headers: retryAfter === null
+          ? undefined
+          : { "retry-after": retryAfter },
+      },
+    );
+  const isFailed = (error: unknown) =>
+    isAbortError(error, UPSTREAM_FETCH_FAILED_MESSAGE);
+  await withGlobalFetch(() => answer(), async () => {
+    // A rejected fetch: postgrest-js would back off up to 4 s before a retry.
+    await rejectsWith(
+      () => upstreamFetch(performance.now() + 3_000)(TEST_DATABASE_URL),
+      isFailed,
+    );
+    await rejectsWith(
+      () =>
+        upstreamFetch(performance.now() + UPSTREAM_REQUEST_BUDGET_MS)(
+          TEST_DATABASE_URL,
+        ),
+      (error) => error === outage,
+    );
+
+    // A GET answered 503 or 520, with or without Retry-After.
+    for (
+      const { status, retryAfter, remainingMs } of [
+        { status: 503, retryAfter: null, remainingMs: 3_000 },
+        { status: 520, retryAfter: null, remainingMs: 3_000 },
+        { status: 503, retryAfter: "5", remainingMs: 4_500 },
+      ]
+    ) {
+      answer = () => Promise.resolve(unavailable(status, retryAfter));
+      await rejectsWith(
+        () =>
+          upstreamFetch(performance.now() + remainingMs)(TEST_DATABASE_URL, {
+            method: "GET",
+          }),
+        isFailed,
+      );
+    }
+    assert(cancelled === 3, "an abandoned answer kept its connection");
+
+    // Answers postgrest-js returns as they are, or retries in time, pass.
+    for (
+      const { method, retryAfter, remainingMs } of [
+        { method: "GET", retryAfter: null, remainingMs: 12_000 },
+        { method: "GET", retryAfter: "1", remainingMs: 3_000 },
+        { method: "POST", retryAfter: null, remainingMs: 3_000 },
+      ]
+    ) {
+      const response = unavailable(503, retryAfter);
+      answer = () => Promise.resolve(response);
+      const passed = await upstreamFetch(performance.now() + remainingMs)(
+        TEST_DATABASE_URL,
+        { method },
+      );
+      assert(passed === response, `${method} ${retryAfter} was replaced`);
+      await passed.body?.cancel();
+    }
+  });
+});
+
+Deno.test("a finished upstream call leaves no timer or abort listener behind", async () => {
+  const answer = new Response("[]");
+  let forwarded: RequestInit | undefined;
+  await withGlobalFetch((_input, init) => {
+    forwarded = init;
+    return Promise.resolve(answer);
+  }, async () => {
+    const caller = new AbortController();
+    const response = await upstreamFetch(
+      performance.now() + UPSTREAM_REQUEST_BUDGET_MS,
+    )(`${TEST_DATABASE_URL}/rest/v1/profiles`, {
+      method: "GET",
+      headers: { apikey: "test-publishable-key" },
+      signal: caller.signal,
+    });
+    assert(response === answer);
+    assert(forwarded?.method === "GET");
+    assert(
+      new Headers(forwarded?.headers).get("apikey") === "test-publishable-key",
+    );
+    // The call ran on its own signal, which a later abort no longer reaches.
+    assert(forwarded?.signal && forwarded.signal !== caller.signal);
+    caller.abort();
+    assert(forwarded.signal.aborted === false, "the listener was left behind");
+  });
+  // Deno's op sanitizer fails this test if the 8 s call timer still runs.
+});
+
+Deno.test("supabase-js turns a deadline into one aborted call for PostgREST and Auth", async () => {
+  const silent = silentFetch();
+  await withGlobalFetch(
+    silent.fetch,
+    async () => {
+      const client = createClient(TEST_DATABASE_URL, "test-publishable-key", {
+        global: { fetch: upstreamFetch(null, { callTimeoutMs: 20 }) },
+        auth: {
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+          persistSession: false,
+        },
+      });
+      // rpc() is a POST.
+      const write = await client.rpc("api_current_consent_status");
+      assert(write.error?.code === "", JSON.stringify(write.error));
+      assert(write.error.message === POSTGREST_DEADLINE_MESSAGE);
+      assert(silent.calls() === 1);
+      assert(databaseError(write.error).logCategory === "upstream_timeout");
+
+      // postgrest-js retries a failed GET after 1, 2 and 4 s, unless the
+      // failure is an AbortError.
+      const started = performance.now();
+      const read = await client.from("profiles").select("timezone")
+        .maybeSingle();
+      assert(read.error?.code === "", JSON.stringify(read.error));
+      assert(read.error.message === POSTGREST_DEADLINE_MESSAGE);
+      assert(
+        silent.calls() === 2,
+        `the GET was sent ${silent.calls() - 1} times`,
+      );
+      assert(performance.now() - started < 900, "the GET was retried");
+
+      // An HS256 token makes getClaims ask Auth's GET /user.
+      const claims = await client.auth.getClaims(testAccessToken());
+      assert(
+        claims.error?.name === "AuthRetryableFetchError",
+        String(claims.error),
+      );
+      assert(claims.error.status === 0);
+      assert(claims.error.message === UPSTREAM_DEADLINE_MESSAGE);
+      assert(silent.calls() === 3);
+    },
+  );
+});
+
+Deno.test("a call that would start after the request budget answers 503 without reaching the database", async () => {
+  await withClock(async (clock) => {
+    await withRoutes({}, {
+      // Auth answers just after the budget ends.
+      user: () => {
+        clock.advance(UPSTREAM_REQUEST_BUDGET_MS + 1);
+        return signedInUser();
+      },
+    }, async (routes) => {
+      const response = await routes.send(apiRequest("GET", "/tasks"));
+      assert(response.status === 503, `answered ${response.status}`);
+      assert(response.headers.get("retry-after") === "3");
+      assert(await errorCode(response) === "unavailable");
+      assert(routes.consentChecks() === 0, "the consent gate was sent");
+      assertSameJson(routes.rpcCalls(), []);
+      const logged = errorLogs(routes.logs);
+      assert(logged.length === 1, JSON.stringify(logged));
+      assert(logged[0].category === "upstream_timeout");
+      assert(logged[0].status === 503 && logged[0].code === "unavailable");
+    });
+  });
+});
+
+Deno.test("Auth past the request budget answers 503 authentication_unavailable", async () => {
+  await withRoutes({}, {}, async (routes) => {
+    // Every read of the clock moves past the whole budget, so it is spent
+    // before authentication could start.
+    await withClock(async (clock) => {
+      clock.advanceOnEveryRead(UPSTREAM_REQUEST_BUDGET_MS + 1);
+      const response = await routes.send(apiRequest("GET", "/tasks"));
+      assert(response.status === 503, `answered ${response.status}`);
+      assert(response.headers.get("retry-after") === "3");
+      assert(await errorCode(response) === "authentication_unavailable");
+    });
+    assertSameJson(routes.databaseCalls(), []);
+    const logged = errorLogs(routes.logs);
+    assert(logged.length === 1, JSON.stringify(logged));
+    assert(logged[0].category === "upstream_timeout");
+  });
+
+  // An Auth outage that does answer keeps its 503 and its old category.
+  await withRoutes({}, {
+    user: () => new Response("{}", { status: 503 }),
+  }, async (routes) => {
+    const response = await routes.send(apiRequest("GET", "/tasks"));
+    assert(response.status === 503, `answered ${response.status}`);
+    assert(response.headers.get("retry-after") === "3");
+    assert(await errorCode(response) === "authentication_unavailable");
+    assert(routes.databaseCalls().length === 1, "Auth was asked again");
+    const logged = errorLogs(routes.logs);
+    assert(logged.length === 1, JSON.stringify(logged));
+    assert(logged[0].category === "ApiError");
+  });
+});
+
+Deno.test("GET /auth/me lets the identity check answer before the profile row", async () => {
+  const consent = {
+    consent_required: false,
+    consent_version: "2026-08-02",
+    required_version: "2026-08-02",
+    accepted_at: "2026-08-02T00:00:00+00:00",
+  };
+  const row = {
+    timezone: "Asia/Seoul",
+    locale: "ko",
+    preferences_initialized: true,
+  };
+  const deleted = () =>
+    postgrestError(
+      403,
+      "28000",
+      "MOLIP_AUTH: Authenticated account no longer exists",
+    );
+  const cases: Array<{
+    name: string;
+    consent: () => Response;
+    profiles: () => Response;
+    status: number;
+    code: string;
+    category: string | null;
+  }> = [
+    {
+      name: "deleted account",
+      consent: deleted,
+      profiles: () => Response.json([]),
+      status: 401,
+      code: "unauthorized",
+      category: null,
+    },
+    {
+      name: "deleted account while profile reads fail",
+      consent: deleted,
+      // Retry-After: 0 keeps postgrest-js's GET retries immediate.
+      profiles: () =>
+        Response.json({
+          code: "PGRST001",
+          message: "PRIVATE pool error",
+          details: null,
+          hint: null,
+        }, { status: 503, headers: { "retry-after": "0" } }),
+      status: 401,
+      code: "unauthorized",
+      category: null,
+    },
+    {
+      name: "account without its profile row",
+      consent: () =>
+        postgrestError(
+          403,
+          "28000",
+          "MOLIP_PROFILE_MISSING: Authenticated profile is unavailable",
+        ),
+      profiles: () => Response.json([]),
+      status: 500,
+      code: "profile_missing",
+      category: "database:profile_missing",
+    },
+    {
+      name: "readable consent but no profile row",
+      consent: () => Response.json(consent),
+      profiles: () => Response.json([]),
+      status: 500,
+      code: "profile_missing",
+      category: "ApiError",
+    },
+  ];
+  for (const item of cases) {
+    await withRoutes({}, {
+      rpc: { api_current_consent_status: item.consent },
+      tables: { profiles: item.profiles },
+    }, async (routes) => {
+      const response = await routes.send(apiRequest("GET", "/auth/me"));
+      assert(
+        response.status === item.status,
+        `${item.name}: ${response.status}`,
+      );
+      assert(await errorCode(response) === item.code, item.name);
+      const logged = errorLogs(routes.logs);
+      if (item.category === null) {
+        assertSameJson(logged, [], `${item.name} was logged`);
+      } else {
+        assert(
+          logged.length === 1 && logged[0].category === item.category,
+          `${item.name}: ${JSON.stringify(logged)}`,
+        );
+      }
+      assertSameJson(
+        routes.rpcCalls().map((call) => call.name),
+        ["api_current_consent_status"],
+      );
+      assert(
+        routes.databaseCalls().some((call) =>
+          call.url.pathname === "/rest/v1/profiles"
+        ),
+        `${item.name}: the profile was not read`,
+      );
+    });
+  }
+
+  await withRoutes({}, {
+    rpc: { api_current_consent_status: () => Response.json(consent) },
+    tables: { profiles: () => Response.json([row]) },
+  }, async (routes) => {
+    const response = await routes.send(apiRequest("GET", "/auth/me"));
+    assert(response.status === 200, `answered ${response.status}`);
+    assertSameJson(await response.json(), {
+      user: {
+        id: PUSH_USER_ID,
+        email: "",
+        ...row,
+        consent_required: false,
+        consent_version: "2026-08-02",
+        required_consent_version: "2026-08-02",
+        consent_accepted_at: "2026-08-02T00:00:00+00:00",
+      },
+    });
+    assertSameJson(
+      routes.rpcCalls().map((call) => call.name),
+      ["api_current_consent_status"],
+    );
+    assert(
+      routes.databaseCalls().filter((call) =>
+        call.url.pathname === "/rest/v1/profiles"
+      )
+        .length === 1,
+    );
+  });
+});
+
+Deno.test("a stale consent version stays a 422 validation_error", async () => {
+  await withRoutes({}, {
+    rpc: {
+      api_record_current_consent: () =>
+        postgrestError(
+          400,
+          "22023",
+          "MOLIP_VALIDATION: document_version is not current",
+        ),
+    },
+  }, async (routes) => {
+    const response = await routes.send(
+      apiRequest("POST", "/auth/me/consent", {
+        body: {
+          document_version: "2026-07-01",
+          locale: "ko",
+          age_confirmed_14_plus: true,
+          terms_accepted: true,
+          privacy_acknowledged: true,
+        },
+      }),
+    );
+    assert(response.status === 422, `answered ${response.status}`);
+    assert(response.headers.get("retry-after") === null);
+    assertSameJson((await response.json()).error, {
+      code: "validation_error",
+      message: "document_version is not current",
+    });
+    assertSameJson(errorLogs(routes.logs), []);
+  });
+});
+
+/** A Messages API answer with a plan the shared plan core accepts. */
+function planModelAnswer(): Response {
+  const task = (title: string, sessions: number) => ({
+    title,
+    notes: "",
+    minutes_min: 30,
+    minutes_max: 30,
+    sessions,
+    priority: 2,
+    days: [],
+  });
+  const extraction = {
+    project_name: "영어",
+    goal_summary: "",
+    availability: {
+      known: true,
+      blocks: [{ scope: "weekdays", per: "day", sessions: null, minutes: 60 }],
+      rest_days: [],
+      source_quote: "평일 하루 60분",
+    },
+    horizon: { value: 8, unit: "weeks", source_quote: "8주" },
+    deadline: null,
+    scope_assessment: { level: "realistic", reason: "" },
+    assumptions: [],
+    questions: [],
+    safety_notes: [],
+    rules: [],
+    stages: [
+      { title: "준비", goal: "", done_when: "", tasks: [task("점검", 1)] },
+      { title: "연습", goal: "", done_when: "", tasks: [task("연습", 2)] },
+    ],
+  };
+  return Response.json({
+    id: "msg_test",
+    type: "message",
+    role: "assistant",
+    model: "claude-haiku-5-5",
+    content: [{ type: "text", text: JSON.stringify(extraction) }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: { input_tokens: 1, output_tokens: 2 },
+  });
+}
+
+Deno.test("plan generation records its result after the model even past the request budget", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const quota = { limit: 5, used: 1, remaining: 4, usage_date: today };
+  const reserve = () =>
+    Response.json({
+      request_id: "00000000-0000-4000-8000-000000000001",
+      replay: null,
+      quota,
+    });
+  const generate = (key: string) =>
+    apiRequest("POST", "/plans/generate", {
+      body: { goal: "8주 동안 영어 회화, 평일 하루 60분", start_date: today },
+      headers: { "idempotency-key": key },
+    });
+  const planGeneration = {
+    PLAN_GENERATION_ENABLED: "true",
+    ANTHROPIC_API_KEY: "test-model-key",
+  };
+  await withClock(async (clock) => {
+    // The model answers 13 s into the request.
+    await withRoutes(planGeneration, {
+      rpc: {
+        api_reserve_plan_generation: reserve,
+        api_complete_plan_generation: () =>
+          Response.json({ ...quota, used: 2, remaining: 3 }),
+      },
+      model: () => {
+        clock.advance(13_000);
+        return planModelAnswer();
+      },
+    }, async (routes) => {
+      const response = await routes.send(generate("plan-budget-complete"));
+      assert(response.status === 200, `answered ${response.status}`);
+      const body = await response.json();
+      assertSameJson(body.quota, { ...quota, used: 2, remaining: 3 });
+      assertSameJson(routes.rpcCalls().map((call) => call.name), [
+        "api_reserve_plan_generation",
+        "api_complete_plan_generation",
+      ]);
+      assert(
+        !routes.logs.some((line) =>
+          line.includes("plan_generation_complete_failed")
+        ),
+        "the result was not recorded",
+      );
+    });
+
+    // A model failure at the same point still gives the unit back.
+    await withRoutes(planGeneration, {
+      rpc: {
+        api_reserve_plan_generation: reserve,
+        api_release_plan_generation: () => new Response(null, { status: 204 }),
+      },
+      model: () => {
+        clock.advance(13_000);
+        return Response.json({
+          type: "error",
+          error: { type: "overloaded_error", message: "Overloaded" },
+        }, { status: 529 });
+      },
+    }, async (routes) => {
+      const response = await routes.send(generate("plan-budget-release"));
+      assert(response.status === 503, `answered ${response.status}`);
+      assert(await errorCode(response) === "plan_generation_unavailable");
+      assertSameJson(routes.rpcCalls().map((call) => call.name), [
+        "api_reserve_plan_generation",
+        "api_release_plan_generation",
+      ]);
+      assert(
+        !routes.logs.some((line) =>
+          line.includes("plan_generation_release_failed")
+        ),
+        "the unit was not given back",
+      );
+    });
+  });
+});
+
+Deno.test("the consent gate's identity check answers 401 for a deleted account and 500 for a missing profile", async () => {
+  const cases = [
+    {
+      message: "MOLIP_AUTH: Authenticated account no longer exists",
+      status: 401,
+      code: "unauthorized",
+      category: null,
+    },
+    {
+      message: "MOLIP_PROFILE_MISSING: Authenticated profile is unavailable",
+      status: 500,
+      code: "profile_missing",
+      category: "database:profile_missing",
+    },
+  ];
+  for (const item of cases) {
+    await withRoutes({}, {
+      rpc: {
+        api_require_current_consent: () =>
+          postgrestError(403, "28000", item.message),
+      },
+    }, async (routes) => {
+      const response = await routes.send(apiRequest("GET", "/tasks"));
+      assert(
+        response.status === item.status,
+        `${item.message}: ${response.status}`,
+      );
+      assert(await errorCode(response) === item.code, item.message);
+      assert(routes.consentChecks() === 1);
+      assertSameJson(routes.rpcCalls(), [], `${item.message}: went on`);
+      const logged = errorLogs(routes.logs);
+      if (item.category === null) {
+        assertSameJson(logged, [], `${item.message} was logged`);
+      } else {
+        assert(
+          logged.length === 1 && logged[0].category === item.category,
+          `${item.message}: ${JSON.stringify(logged)}`,
+        );
+      }
+    });
+  }
+});
+
+// Service-role routes: OAuth authorize, the GPT import and MCP stop at the
+// request budget, while the token exchange deliberately has no deadline.
+
+const OAUTH_CLIENT_ID = "molip-gpt-client";
+const OAUTH_CLIENT_SECRET = "client-secret-value-123456";
+
+/**
+ * Opts a test in to the service role and spends the request budget when the
+ * route makes its `nth` service client, so before that client's first call.
+ */
+function spendBudgetAtServiceClient(clock: TestClock, nth = 1): () => void {
+  let made = 0;
+  return () => {
+    made += 1;
+    if (made === nth) clock.advance(UPSTREAM_REQUEST_BUDGET_MS + 1);
+  };
+}
+
+function endpointBinding(mcp: boolean): Record<string, () => Response> {
+  return {
+    oauth_action_endpoint_clients: () =>
+      Response.json([{
+        endpoint: mcp ? "mcp.roadmaps.create" : "gpt.roadmaps.create",
+      }]),
+  };
+}
+
+function authorizeRequest(mcp: boolean): Request {
+  const url = new URL(`${API_BASE}${mcp ? "/mcp" : ""}/oauth/authorize`);
+  url.search = new URLSearchParams({
+    client_id: OAUTH_CLIENT_ID,
+    redirect_uri: "https://chat.openai.com/aip/callback",
+    response_type: "code",
+    state: "budget-test-state",
+    scope: "roadmap.write",
+    ...(mcp
+      ? {
+        resource: MCP_RESOURCE,
+        code_challenge: "a".repeat(43),
+        code_challenge_method: "S256",
+      }
+      : {}),
+  }).toString();
+  return new Request(url);
+}
+
+const CREATE_AUTHORIZATION = {
+  api_oauth_create_authorization_request: () =>
+    Response.json({ authorization_id: "5d7e8f90-1a2b-4c3d-8e4f-5a6b7c8d9e0f" }),
+};
+
+Deno.test("OAuth authorize makes no service-role call after the request budget", async () => {
+  for (const mcp of [false, true]) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        serviceRole: spendBudgetAtServiceClient(clock),
+        tables: endpointBinding(mcp),
+        rpc: CREATE_AUTHORIZATION,
+      }, async (routes) => {
+        const response = await routes.send(authorizeRequest(mcp));
+        assert(response.status === 503, `mcp=${mcp}: ${response.status}`);
+        assert((await response.json()).error === "temporarily_unavailable");
+        assertSameJson(routes.databaseCalls(), [], `mcp=${mcp} was sent`);
+      });
+    });
+  }
+
+  // The authorization request is bounded on its own: the client check fits
+  // in the budget, which ends before the request is made.
+  await withClock(async (clock) => {
+    await withRoutes({}, {
+      serviceRole: spendBudgetAtServiceClient(clock, 2),
+      tables: endpointBinding(false),
+      rpc: CREATE_AUTHORIZATION,
+    }, async (routes) => {
+      const response = await routes.send(authorizeRequest(false));
+      assert(response.status === 503, `answered ${response.status}`);
+      assert(response.headers.get("retry-after") === "3");
+      assert(await errorCode(response) === "unavailable");
+      assert(routes.databaseCalls().length === 1, "no client check was sent");
+      assertSameJson(routes.rpcCalls(), []);
+      const logged = errorLogs(routes.logs);
+      assert(
+        logged.length === 1 && logged[0].category === "upstream_timeout",
+        JSON.stringify(logged),
+      );
+    });
+  });
+});
+
+Deno.test("GPT and MCP saves make no service-role call after the request budget", async () => {
+  const receipt = {
+    project: {
+      id: "d6347f15-3b31-4471-a867-f6ea79a14c70",
+      name: "Budget",
+      color: null,
+    },
+    created: { stages: 1, tasks: 1 },
+  };
+  const stages = [{ title: "Start", tasks: [{ title: "First step" }] }];
+  const requests = [
+    () =>
+      apiRequest("POST", "/gpt/roadmaps", {
+        signedIn: false,
+        headers: { authorization: `Bearer ${"g".repeat(40)}` },
+        body: {
+          request_id: "gpt-budget-request",
+          project: { name: "Budget" },
+          stages,
+        },
+      }),
+    () =>
+      new Request(`${API_BASE}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${"m".repeat(40)}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-11-25",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "save_roadmap",
+            arguments: {
+              request_id: "bcb1b74f-7a76-4ab8-a7f0-836a3c07e952",
+              project: { name: "Budget" },
+              stages,
+            },
+          },
+        }),
+      }),
+  ];
+  for (const request of requests) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        serviceRole: spendBudgetAtServiceClient(clock),
+        rpc: {
+          api_import_gpt_roadmap_oauth: () =>
+            Response.json(receipt, { status: 201 }),
+          _molip_mcp_user: () => Response.json(PUSH_USER_ID),
+          api_import_mcp_roadmap_oauth: () => Response.json(receipt),
+        },
+      }, async (routes) => {
+        const sent = request();
+        const path = new URL(sent.url).pathname;
+        const response = await routes.send(sent);
+        assert(response.status === 503, `${path}: ${response.status}`);
+        assert(response.headers.get("retry-after") === "3", path);
+        assert(await errorCode(response) === "unavailable", path);
+        assertSameJson(routes.databaseCalls(), [], `${path} was sent`);
+        const logged = errorLogs(routes.logs);
+        assert(
+          logged.length === 1 && logged[0].category === "upstream_timeout",
+          `${path}: ${JSON.stringify(logged)}`,
+        );
+      });
+    });
+  }
+});
+
+Deno.test("the OAuth token exchange keeps running after the request budget", async () => {
+  const token = {
+    access_token: "a".repeat(32),
+    refresh_token: "r".repeat(32),
+    token_type: "Bearer",
+    expires_in: 3600,
+    scope: "roadmap.write",
+  };
+  const cases: Array<{
+    path: string;
+    mcp: boolean;
+    grant: Record<string, string>;
+    exchange: string;
+  }> = [
+    {
+      path: "/oauth/token",
+      mcp: false,
+      grant: {
+        grant_type: "authorization_code",
+        code: "c".repeat(32),
+        redirect_uri: "https://chat.openai.com/aip/callback",
+      },
+      exchange: "api_oauth_exchange_authorization_code",
+    },
+    {
+      path: "/mcp/oauth/token",
+      mcp: true,
+      grant: {
+        grant_type: "refresh_token",
+        refresh_token: "r".repeat(64),
+        resource: MCP_RESOURCE,
+      },
+      exchange: "api_oauth_refresh_access_token",
+    },
+  ];
+  for (const item of cases) {
+    await withClock(async (clock) => {
+      await withRoutes({}, {
+        // Spent before the client check, the first call of the route.
+        serviceRole: spendBudgetAtServiceClient(clock),
+        tables: endpointBinding(item.mcp),
+        rpc: {
+          api_oauth_record_token_attempt: () =>
+            new Response(null, { status: 204 }),
+          [item.exchange]: () => Response.json(token),
+        },
+      }, async (routes) => {
+        const response = await routes.send(
+          new Request(`${API_BASE}${item.path}`, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              client_id: OAUTH_CLIENT_ID,
+              client_secret: OAUTH_CLIENT_SECRET,
+              ...item.grant,
+            }),
+          }),
+        );
+        assert(response.status === 200, `${item.path}: ${response.status}`);
+        assert((await response.json()).access_token === token.access_token);
+        assertSameJson(routes.rpcCalls().map((call) => call.name), [
+          "api_oauth_record_token_attempt",
+          item.exchange,
+        ]);
+        assert(
+          routes.databaseCalls().some((call) =>
+            call.url.pathname === "/rest/v1/oauth_action_endpoint_clients"
+          ),
+          `${item.path}: no client check`,
+        );
+      });
+    });
+  }
 });

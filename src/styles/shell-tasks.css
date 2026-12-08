@@ -1347,6 +1347,13 @@
   text-decoration-thickness: 2px;
 }
 
+/* On a wide screen the idle dock floats over the bottom of the page, where a
+   notice band above can push the steps, and it has nothing to start yet. The
+   guide never shows with a timer, so a running session is never hidden. */
+.molip-app:has(.first-run-guide) .timer-dock {
+  display: none;
+}
+
 /* Quick edit */
 
 .quick-panel {

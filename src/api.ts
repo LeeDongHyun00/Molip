@@ -5,10 +5,12 @@ import { addIsoDate } from "./domain.js";
 import { translate as t } from "./i18n";
 import { getI18nRuntimeLocale } from "./i18nRuntime.js";
 import type { SupportedLocale } from "./locales/types";
+import { canPostConsent } from "./consentVersion";
 import { currentLegalVersion } from "./legal";
 import {
   canonicalOAuthConsentReturnTarget,
   isSafeOAuthAuthorizationId,
+  parseOAuthClientRedirect,
   rememberOAuthConsentAuthorization,
 } from "./oauthConsent";
 import {
@@ -572,7 +574,30 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
     "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
 };
 
-function apiErrorMessage(status: number, code: string | undefined): string {
+/**
+ * The Edge's answer to a consent that names another legal version than the
+ * one the database requires (api_record_current_consent). Its server text is
+ * English and the generic 422 text would blame the person's input, so it gets
+ * its own message.
+ */
+function isConsentVersionRejection(
+  status: number,
+  code: string | undefined,
+  serverMessage: string | undefined,
+): boolean {
+  return status === 422
+    && code === "validation_error"
+    && /document_version is not current/i.test(serverMessage ?? "");
+}
+
+function apiErrorMessage(
+  status: number,
+  code: string | undefined,
+  serverMessage?: string,
+): string {
+  if (isConsentVersionRejection(status, code, serverMessage)) {
+    return t("새 버전의 화면을 불러와야 합니다. 새로고침한 뒤 다시 시도해 주세요.");
+  }
   const source = code ? apiErrorMessages[code] : undefined;
   if (source) return t(source);
   if (status === 401) return t("로그인이 필요합니다.");
@@ -652,13 +677,16 @@ export class ApiError extends Error {
   constructor(status: number, body: ApiErrorBody) {
     const error = isObject(body.error) ? body.error : undefined;
     const code = typeof error?.code === "string" ? error.code : undefined;
-    super(apiErrorMessage(status, code));
+    const serverMessage = typeof error?.message === "string"
+      ? error.message
+      : undefined;
+    super(apiErrorMessage(status, code, serverMessage));
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = error?.details;
-    if (typeof error?.message === "string") {
-      apiErrorServerMessages.set(this, error.message);
+    if (serverMessage !== undefined) {
+      apiErrorServerMessages.set(this, serverMessage);
     }
   }
 }
@@ -821,6 +849,20 @@ export function isMissingEndpointError(error: unknown): boolean {
   return error instanceof ApiError
     && error.status === 404
     && error.code === "not_found";
+}
+
+/**
+ * True when the server refused a consent because it requires another legal
+ * version than the one this page posted, for example when a deploy changed
+ * it between reading the profile and the post.
+ */
+export function isConsentVersionError(error: unknown): boolean {
+  return error instanceof ApiError
+    && isConsentVersionRejection(
+      error.status,
+      error.code,
+      apiErrorServerMessages.get(error),
+    );
 }
 
 function isLegacyTasksForDateRoutingError(error: unknown): boolean {
@@ -1330,7 +1372,10 @@ function decodeOAuthAuthorizationDetails(
     || value.user.email !== value.user.email.trim()
     || value.user.email.length > 320
     || value.scope !== "roadmap.write"
-    || !isSafeBrokerUrl(value.redirect_uri)
+    // Redirects follow the consent screen's rule, which admits loopback
+    // clients; the client's own pages above stay HTTPS only.
+    || typeof value.redirect_uri !== "string"
+    || parseOAuthClientRedirect(value.redirect_uri) === null
   ) {
     invalidResponse(status, "OAuth authorization response is malformed");
   }
@@ -1355,7 +1400,8 @@ function decodeOAuthAuthorizationRedirect(
   if (
     !isObject(value)
     || !hasExactKeys(value, ["redirect_url"])
-    || !isSafeBrokerUrl(value.redirect_url)
+    || typeof value.redirect_url !== "string"
+    || parseOAuthClientRedirect(value.redirect_url) === null
   ) {
     invalidResponse(status, "OAuth authorization redirect is malformed");
   }
@@ -3000,6 +3046,33 @@ export const api = {
         privacy_acknowledged: true,
       }),
     }, options, decodeProfileResponse),
+  /**
+   * Posts the consent the sign-in screen collected, for a profile that still
+   * needs one. The post can only name this page's legal version, so it is
+   * sent only when the server requires that version or names none this page
+   * can read (as before the check). Otherwise nothing is recorded and the
+   * profile comes back unchanged; when the server changes its version before
+   * the post lands, the profile is read again. Either way it still needs
+   * consent, and the consent gate explains and reloads when that helps.
+   */
+  acceptConsentFromSignIn: async (
+    current: { user: User },
+    locale: SupportedLocale,
+    options: ApiRequestOptions = {},
+  ): Promise<{ user: User }> => {
+    if (
+      !current.user.consent_required
+      || !canPostConsent(current.user.required_consent_version)
+    ) {
+      return current;
+    }
+    try {
+      return await api.acceptCurrentConsent(locale, options);
+    } catch (error) {
+      if (!isConsentVersionError(error)) throw error;
+      return profile(options);
+    }
+  },
   claimInitialPreferences,
   async deleteMe(options: ApiRequestOptions = {}) {
     const initialSession = await currentSession();

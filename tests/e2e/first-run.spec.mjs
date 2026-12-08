@@ -5,16 +5,56 @@ import {
   task,
   taskId,
 } from "./support/backend.mjs";
-import { expect, openView, test } from "./support/fixtures.mjs";
+import { expect, isPhone, openView, test } from "./support/fixtures.mjs";
 
 // Criteria 5 to 7 of #37 (phase 2): today's empty list in an account with
 // nothing in it shows three getting-started steps, stores nothing and asks the
 // server for nothing more. The timer branch of the rule is covered in
 // tests/first-run.test.mjs: a timer always comes with its task, so the suite
-// cannot hold one in an account that knows no task.
+// cannot hold one in an account that knows no task. Item 1 of #51: nothing
+// floats over the steps, on a wide screen or a phone.
 
 function guide(page) {
   return page.getByRole("region", { name: "이렇게 시작해 보세요" });
+}
+
+/**
+ * What a press at the element's centre would reach: "inside" for the element
+ * itself, otherwise the covering element (with the section around it), so a
+ * failure names what is in the way.
+ */
+function elementAtCentre(locator) {
+  return locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    );
+    if (hit && element.contains(hit)) return "inside";
+    if (!hit) return "nothing";
+    const name = (node) =>
+      [node.tagName.toLowerCase(), ...node.classList].join(".");
+    const section = hit.closest("section");
+    return section && section !== hit
+      ? `${name(section)} > ${name(hit)}`
+      : name(hit);
+  });
+}
+
+function centreInViewport(locator) {
+  return locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const y = box.top + box.height / 2;
+    return y >= 0 && y < window.innerHeight;
+  });
+}
+
+/** Scrolls without the page's smooth scrolling, so boxes are final. */
+function scrollPage(page, target) {
+  return page.evaluate((top) => window.scrollTo({
+    top,
+    behavior: "instant",
+  }), target);
 }
 
 function noTasks(page) {
@@ -93,9 +133,93 @@ test.describe("an account with nothing in it", () => {
     await expect(guide(page)).toHaveCount(0);
   });
 
-  test("adding one task replaces the steps with the list", async ({ page, world }) => {
+  test("on a wide screen the idle timer dock leaves the steps uncovered", async ({ page }, testInfo) => {
+    test.skip(isPhone(testInfo), "a phone shows the dock only with a timer");
+    const dock = page.locator(".timer-dock");
+    const steps = guide(page).getByRole("listitem");
+    const add = guide(page).getByRole("button", {
+      name: "할 일 추가",
+      exact: true,
+    });
+    const activity = guide(page).getByRole("button", {
+      name: "기록 보기",
+      exact: true,
+    });
+    await openView(page, "/today");
+    await expect(steps).toHaveCount(3);
+
+    // The legal notice band can push the steps down to where the idle dock
+    // floats, so every step in view at the top of the page is pressed at
+    // its centre.
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(size);
+      await scrollPage(page, 0);
+      await expect(guide(page)).toBeVisible();
+      const label = `${size.width}x${size.height}`;
+      let stepsInView = 0;
+      for (const step of await steps.all()) {
+        if (!await centreInViewport(step)) continue;
+        stepsInView += 1;
+        expect(await elementAtCentre(step), `${label} step ${stepsInView}`)
+          .toBe("inside");
+      }
+      expect(stepsInView, label).toBeGreaterThanOrEqual(2);
+      expect(await elementAtCentre(add), `${label} add`).toBe("inside");
+      if (await centreInViewport(activity)) {
+        expect(await elementAtCentre(activity), `${label} activity`)
+          .toBe("inside");
+      }
+      await expect(dock).toBeHidden();
+    }
+
+    // Below the fold on the smaller screen, the last step scrolls into
+    // view whole and uncovered.
+    await steps.nth(2).evaluate((element) => element.scrollIntoView({
+      block: "end",
+      behavior: "instant",
+    }));
+    await expect(steps.nth(2)).toBeInViewport({ ratio: 1 });
+    expect(await elementAtCentre(steps.nth(2))).toBe("inside");
+    expect(await elementAtCentre(activity)).toBe("inside");
+  });
+
+  test("every step can be scrolled whole above the bottom bar on a phone", async ({ page }, testInfo) => {
+    test.skip(!isPhone(testInfo), "the bottom bar is the phone layout");
+    // The phone keeps the dock away until a timer runs, so only the bottom
+    // bar can sit over the steps; each one scrolls clear of it.
+    await openView(page, "/today");
+    const steps = guide(page).getByRole("listitem");
+    await expect(steps).toHaveCount(3);
+    const bar = page.locator(".app-sidebar");
+    await expect(bar).toBeVisible();
+
+    for (const [index, step] of (await steps.all()).entries()) {
+      await step.evaluate((element) => element.scrollIntoView({
+        block: "center",
+        behavior: "instant",
+      }));
+      const [box, barBox] = await Promise.all([
+        step.boundingBox(),
+        bar.boundingBox(),
+      ]);
+      expect(box.y, `step ${index + 1} top`).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, `step ${index + 1} bottom`)
+        .toBeLessThanOrEqual(barBox.y);
+      expect(await elementAtCentre(step), `step ${index + 1}`).toBe("inside");
+    }
+  });
+
+  test("adding one task replaces the steps with the list", async ({ page, world }, testInfo) => {
+    // A wide screen sets the idle dock aside only while the steps show; a
+    // phone has no dock without a timer either way.
+    const dock = page.locator(".timer-dock");
+    const wide = !isPhone(testInfo);
     await openView(page, "/today");
     await expect(guide(page)).toBeVisible();
+    await expect(dock).toBeHidden();
 
     await guide(page).getByRole("button", { name: "할 일 추가", exact: true })
       .click();
@@ -116,6 +240,8 @@ test.describe("an account with nothing in it", () => {
     // The pressed button went away with the guide; focus moves to the new
     // row instead of falling back to the page.
     await expect(row.locator(".task-row-main")).toBeFocused();
+    if (wide) await expect(dock).toBeVisible();
+    else await expect(dock).toBeHidden();
   });
 
   test("showing the steps changes no storage and sends no request", async ({ page, world }) => {

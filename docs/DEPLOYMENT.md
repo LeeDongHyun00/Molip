@@ -19,15 +19,14 @@ GitHub PR ──→ Web + Edge + Database + cross-device integration quality gat
 
 GitHub main HEAD
   └─ exact source로 미승격 Vercel deployment 준비
-       └─ backend_handoff 수동 실행
+       └─ 소유자가 backend_handoff 수동 실행
             └─ exact-SHA quality gates
-                 └─ production reviewer 승인
-                      └─ Supabase Postgres migration
-                           └─ Supabase api Edge Function
-                                └─ Vercel handoff 확인
-                                     └─ 준비한 deployment만 www로 승격
-                                          └─ post_promotion_smoke 수동 실행
-                                               └─ public JSON failure gate
+                 └─ Supabase Postgres migration
+                      └─ Supabase api Edge Function
+                           └─ Vercel handoff 확인
+                                └─ 준비한 deployment만 www로 승격
+                                     └─ 소유자가 post_promotion_smoke 수동 실행
+                                          └─ public JSON failure gate
 
 Browser ──→ Supabase Auth
 Browser ──→ /functions/v1/api/api/v1/... ──→ Postgres (user JWT + RLS)
@@ -38,21 +37,20 @@ ChatGPT ──→ Molip OAuth broker ──→ opaque token ──→ /api/v1/gp
 `workflow_dispatch`로만 실행합니다. merge만으로 production을 바꾸지 않습니다.
 Supabase Dashboard GitHub Integration과 Vercel의 `main` 자동 production 승격은
 끕니다. 동일 main SHA의 Vercel deployment를 먼저 준비하되 www로 승격하지 않고,
-승인된 workflow의 DB → Function 단계가 성공한 직후 그 deployment만 수동
+소유자가 실행한 workflow의 DB → Function 단계가 성공한 직후 그 deployment만 수동
 승격합니다. 같은 SHA와 deployment ID로 post-promotion 단계를 다시 dispatch하고
 public www smoke artifact가 생성되어야 release를 완료로 봅니다.
 
-이번 포커스 동기화 릴리스는 인증 저장소 키도 버전 분리합니다. 구형 탭의
-토큰 갱신이나 로그아웃이 신형 탭의 세션을 덮어쓰지 못하게 하기 위한 조치이며,
-기존 사용자는 배포 후 한 번만 다시 로그인합니다. 구형 refresh token을 신형
-저장소로 복사하지 마세요.
+2026-07-29 포커스 동기화 릴리스에만 해당하던 재로그인, maintenance window,
+rollback 제한은 [릴리스 기록](releases/2026-07-29-focus-sync.md)에 있습니다.
 
 ## 사용자 개입이 필요한 항목
 
 - [ ] Supabase project가 `ttxlbrejhfgiqqdgmfpp`인지 확인
 - [ ] Dashboard에서 실제 Region이 Tokyo (`ap-northeast-1`)인지 확인
 - [ ] Supabase Dashboard GitHub Integration 비활성화
-- [ ] GitHub `production` environment에 required reviewer와 `main` 제한 설정
+- [ ] GitHub `production` environment에 `main` 제한 설정(required reviewer를
+      둘지는 저장소 소유자가 결정)
 - [ ] `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_ID`, `SUPABASE_DB_PASSWORD`
       secret 설정
 - [ ] GitHub Actions secret `VERCEL_ACCESS_TOKEN`, `VERCEL_PROJECT_ID` 설정 및
@@ -173,9 +171,12 @@ Handoff, and Smoke`를 main ref로 수동
 `dpl_...` ID이며 `promotion_confirmation`은 비워 두고 `handoff_run_id`도 비워
 둡니다. workflow는 SHA가 현재 main HEAD와 정확히 일치하는지 확인하고 quality
 gate를 실행합니다. dispatch와 재실행 actor도 repository owner와 정확히 같아야
-하며 main 이외의 workflow ref는 시작 단계에서 거부됩니다. production environment
-reviewer가 Vercel deployment의 Source commit·ID·미승격 상태를 직접 대조해
-승인하기 전에는 migration이 시작되지 않습니다. workflow도 고정된
+하며 main 이외의 workflow ref는 시작 단계에서 거부됩니다. production
+environment에는 지금 required reviewer가 없어 quality gate가 끝나면 승인 대기
+없이 DB·Edge job이 시작됩니다. 승인 단계는 저장소 소유자가 직접 실행하는 두 번의
+dispatch(`backend_handoff`, `post_promotion_smoke`)이므로 Vercel deployment의
+Source commit·ID·미승격 상태는 첫 dispatch 전에 소유자가 직접 대조합니다.
+reviewer를 둘지는 소유자가 정할 일로 남아 있습니다. workflow도 고정된
 `https://api.vercel.com/v13/deployments/{id}` API를 Bearer token으로 조회해
 deployment ID, `VERCEL_PROJECT_ID`, `READY`, `gitSource.sha`가 입력 SHA와 모두
 일치하는지 확인합니다. team 소유 project는 `VERCEL_TEAM_ID` query parameter가
@@ -188,9 +189,10 @@ workflow의 직렬 순서:
 1. exact main SHA와 준비된 Vercel deployment ID 형식·official API의
    project/READY/source-SHA 검증
 2. exact SHA의 quality gate
-3. reviewer가 Vercel Source commit과 exact SHA를 대조한 뒤 production 승인
+3. `production` environment의 DB·Edge job 시작 — required reviewer가 없어
+   대기하지 않음(승인은 저장소 소유자의 dispatch)
 4. production project link와 pending migration dry-run
-5. migration 적용 — 이 시점부터 maintenance window 시작
+5. migration 적용
 6. `api` Edge Function 배포
 7. 같은 SHA와 Vercel deployment ID의 handoff artifact 생성
 8. 준비한 deployment만 Vercel에서 production으로 승격
@@ -202,8 +204,7 @@ workflow의 직렬 순서:
 11. fixed Vercel API로 `www.molip.app`이 exact deployment ID·project·source
     SHA로 해석되는지 검증한 뒤 무자격 GPT 저장 401 JSON, malformed authorize 4xx
     JSON, malformed token 4xx JSON과 `no-store`·`nosniff`를 자동 확인
-12. `production-smoke-<commit SHA>` artifact와 구버전 탭 새로고침 확인 —
-    maintenance window 종료
+12. `production-smoke-<commit SHA>` artifact 확인
 
 post-promotion job은 smoke 전에 고정된 Vercel API v13 deployment lookup으로
 `www.molip.app` alias가 handoff deployment ID, configured project, `READY`,
@@ -215,17 +216,13 @@ secret을 보내지 않고 body도 `{}` 또는 `grant_type=invalid`뿐입니다.
 아닌 응답은 모두 release 실패입니다. 로컬에서 같은 public 경계를 확인하려면
 `node scripts/smoke-public-gpt-api.mjs`를 실행합니다.
 
-migration은 5-argument CAS RPC를 추가하는 동시에 기존
-`api_timer_action(text, uuid, text)`를 replay-only로 바꿉니다. 24시간 안의
-동일 idempotency key 재전송은 저장된 응답을 복구하지만, fresh legacy
-`start/pause/resume/stop`과 authenticated direct RPC 호출은 `409 conflict`로
-fail-closed 됩니다. 타이머 테이블의 전환 guard도 transaction-local v2
-capability를 요구하므로 migration 전에 구형 함수 본문에 진입해 잠금 대기하던
-요청까지 커밋 뒤 행 변경 시점에 롤백됩니다. DB 적용부터 새 Edge와 준비된 Vercel
-deployment 승격 사이에는
-구버전 timer 조작이 의도적으로 실패하는 짧은 maintenance window가 생깁니다.
-이는 구버전의 늦은 `stop`이 다른 기기의 새 timer를 종료하는 데이터 오염보다
-안전합니다.
+DB 적용부터 준비한 deployment 승격까지는 www와 열려 있는 탭의 이전 웹 코드가 새
+DB와, 6단계 뒤에는 새 `api` Edge Function을 호출합니다. 승격 전에 연 탭은 승격
+뒤에도 새로고침할 때까지 이전 코드로 동작합니다. 이 사이 기존 탭에서 무엇이
+실패하는지는 릴리스의 DB·API 변경이 이전 웹과 호환되는지에 따라 다릅니다.
+2026-07-29 포커스 동기화 릴리스에서는 구버전 timer 조작이 의도적으로 실패하는
+maintenance window가 생겼고, 그 내용은
+[릴리스 기록](releases/2026-07-29-focus-sync.md)에 있습니다.
 
 배포 후 확인:
 
@@ -252,7 +249,7 @@ JWT로 query/RPC를 실행해 RLS를 적용합니다.
 | Output | `dist` |
 | Node | `22.13.0` 이상 |
 | Canonical URL | `https://www.molip.app` |
-| Production trigger | 승인된 backend release 직후 준비된 deployment 수동 승격 |
+| Production trigger | 소유자가 실행한 backend release 직후 준비된 deployment 수동 승격 |
 
 Production 환경 변수:
 
@@ -409,16 +406,22 @@ API 사용료가 필요하지 않습니다. 다만 사용자는 자신의 ChatGP
 
 ## 롤백과 운영
 
-- timer revision 전환 뒤에는 이전 Vercel/Edge를 rollback 대상으로 사용하지
-  않습니다. 이전 코드는 fresh timer command를 보낼 수 없으므로 항상 current
-  v2 version을 재배포하거나 forward-fix합니다.
+- 복구 방법은 릴리스마다 정해 기록합니다. 직전 Vercel/Edge deployment로 되돌릴
+  수 있는지는 그 릴리스의 migration과 API 변경에 따라 다릅니다. 다만 2026-07-29
+  포커스 동기화 릴리스의 timer revision 전환 이전 Vercel/Edge는 fresh timer
+  command를 보낼 수 없으므로 어느 릴리스에서도 rollback 대상이 아닙니다. 그
+  릴리스의 rollback 제한은 [릴리스 기록](releases/2026-07-29-focus-sync.md)에
+  있습니다.
 - migration은 이미 적용된 파일을 수정하지 않고 새 forward migration으로 복구합니다.
 - release가 DB 또는 Edge 단계 이후 실패하면 원인 수정 후 같은 workflow를
   재실행하거나 forward-fix합니다. DB push는 이미 적용된 migration을 다시 만들지
-  않으며, 준비한 current Vercel deployment를 승격해 maintenance window를 닫습니다.
-- post-promotion smoke가 실패해도 이전 Vercel/Edge로 되돌리지 않습니다. 먼저 www
-  alias가 handoff의 exact deployment를 가리키는지 확인하고, 같은 current deployment
-  재승격 또는 새 forward-fix를 거친 뒤 smoke phase를 같은 값으로 다시 실행합니다.
+  않습니다.
+- post-promotion smoke가 실패하면 먼저 www alias가 handoff의 exact deployment를
+  가리키는지 확인합니다. smoke는 www가 그 exact deployment로 해석될 때만
+  통과하므로 다른 deployment를 승격하거나 재빌드해서는 통과시킬 수 없습니다.
+  이전 deployment로 되돌릴지는 그 릴리스가 기록한 복구 방법을 따르고, 되돌리지
+  않으면 같은 current deployment 재승격 또는 새 forward-fix를 거친 뒤 smoke
+  phase를 같은 값으로 다시 실행합니다.
 - 운영 플랜에는 Supabase 자동 백업과 PITR이 없습니다. 대신
   `.github/workflows/backup.yml`이 매일 암호화 백업을 만들어 7일 보관하고, 빈
   로컬 DB에 복원해 행 수까지 확인합니다. 설정과 복원 절차는

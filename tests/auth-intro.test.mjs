@@ -150,8 +150,8 @@ test("introduction styles cover touch, responsive layouts, and reduced motion", 
   );
   assert.match(
     bootstrapSource,
-    /response\.user\.consent_required[\s\S]*?pendingGoogleOAuthConsentLocale\(\)[\s\S]*?acceptCurrentConsent\(consentLocale[\s\S]*?clearGoogleOAuthConsentIntent\(\)/,
-    "redirect OAuth must consume the already accepted legal intent once",
+    /response\.user\.consent_required[\s\S]*?pendingGoogleOAuthConsentLocale\(\)[\s\S]*?acceptConsentFromSignIn\(\s*response,\s*consentLocale[\s\S]*?clearGoogleOAuthConsentIntent\(\)/,
+    "redirect OAuth must consume the already accepted legal intent once, and post it only for this page's legal version",
   );
   assert.match(app, /api\.loginWithGoogle\(locale\)/);
 });
