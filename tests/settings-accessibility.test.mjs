@@ -81,3 +81,54 @@ test("settings exposes an accessible, account-bound GPT disconnect action", asyn
     false,
   );
 });
+
+test("project names are counted like the server when created or renamed", async () => {
+  const [settings, chrome] = await Promise.all([
+    readFile(
+      new URL("../src/components/SettingsSurfaces.tsx", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/components/AppChrome.tsx", import.meta.url), "utf8"),
+  ]);
+  const rename = settings.slice(settings.indexOf("function ProjectRow("));
+  const composer = chrome.slice(
+    chrome.indexOf("export function ProjectComposerDialog("),
+  );
+
+  for (const source of [rename, composer]) {
+    // Trimmed and counted in code points, as stringValue on the server.
+    assert.match(source, /const nameLength = characterCount\(name\.trim\(\)\);/);
+    assert.match(
+      source,
+      /const nameTooLong = nameLength > TEXT_LIMITS\.projectName;/,
+    );
+    assert.match(source, /aria-invalid=\{nameTooLong\}/);
+    assert.match(
+      source,
+      /t\("\{count\}자, 최대 \{maximum\}자", \{\s*count: nameLength,\s*maximum: TEXT_LIMITS\.projectName,\s*\}\)/,
+    );
+    assert.match(source, /\{nameLength\}\/\{TEXT_LIMITS\.projectName\}/);
+  }
+
+  // The rename field names its count, so a person hears why save is off.
+  const input = rename.match(
+    /<input\s+id=\{`project-\$\{project\.id\}`\}[\s\S]*?\/>/,
+  )?.[0];
+  assert.ok(input);
+  assert.doesNotMatch(input, /maxLength=/);
+  assert.match(input, /aria-describedby=\{nameCountId\}/);
+  assert.match(rename, /id=\{nameCountId\}/);
+  assert.match(rename, /\|\| nameTooLong\s*\|\| name\.trim\(\) === project\.name/);
+  // Enter or a script submits past a disabled button: the handler refuses too.
+  assert.match(
+    rename,
+    /if \(nextName && !nameTooLong && nextName !== project\.name\)/,
+  );
+
+  assert.doesNotMatch(
+    composer.slice(0, composer.indexOf("</form>")),
+    /maxLength=/,
+  );
+  assert.match(composer, /disabled=\{busy \|\| !name\.trim\(\) \|\| nameTooLong\}/);
+  assert.match(composer, /if \(!trimmed \|\| nameTooLong \|\| busy\) return;/);
+});

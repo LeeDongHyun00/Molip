@@ -450,3 +450,48 @@ test("roadmap periods surface context on Today and progress counts completed tas
     await vite.close();
   }
 });
+
+test("the new project composer counts its name like the server", async () => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+
+  try {
+    const { ProjectComposerDialog } = await vite.ssrLoadModule(
+      "/src/components/AppChrome.tsx",
+    );
+    const { TEXT_LIMITS } = await vite.ssrLoadModule(
+      "/supabase/functions/_shared/data-contract.ts",
+    );
+    const markup = renderToStaticMarkup(
+      React.createElement(ProjectComposerDialog, {
+        open: true,
+        busy: false,
+        onClose: () => undefined,
+        onCreate: async () => false,
+      }),
+    );
+    const input = markup.match(/<input[^>]*id="new-project-name"[^>]*>/)?.[0];
+    const maximum = TEXT_LIMITS.projectName;
+
+    assert.equal(maximum, 120);
+    assert.ok(input);
+    assert.match(input, /required=""/);
+    // A maxlength counts UTF-16 units of the untrimmed text: it refused 61
+    // emoji the server accepts. The limit is checked in code instead.
+    assert.doesNotMatch(input, /maxlength/i);
+    assert.match(input, /aria-invalid="false"/);
+    assert.match(input, /aria-describedby="new-project-name-help"/);
+    assert.match(
+      markup,
+      new RegExp(
+        `<span aria-label="0자, 최대 ${maximum}자">0(?:<!-- -->)?/(?:<!-- -->)?${maximum}</span>`,
+      ),
+    );
+    assert.match(markup, /<button type="submit"[^>]*disabled=""/);
+  } finally {
+    await vite.close();
+  }
+});
