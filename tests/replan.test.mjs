@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { createServer } from "vite";
@@ -6,8 +7,11 @@ import { createServer } from "vite";
 const TIME_ZONE = "Asia/Seoul";
 const TODAY = "2026-12-07";
 const YESTERDAY = "2026-12-06";
+// 10:00 on today's date in Seoul.
+const NOW_MS = Date.parse("2026-12-07T10:00:00+09:00");
 
 let vite;
+let moveToTodayPatch;
 let moveToTodayStatus;
 let yesterdayMoveCandidates;
 
@@ -17,9 +21,11 @@ test.before(async () => {
     logLevel: "silent",
     server: { middlewareMode: true },
   });
-  ({ moveToTodayStatus, yesterdayMoveCandidates } = await vite.ssrLoadModule(
-    "/src/replan.ts",
-  ));
+  ({
+    moveToTodayPatch,
+    moveToTodayStatus,
+    yesterdayMoveCandidates,
+  } = await vite.ssrLoadModule("/src/replan.ts"));
 });
 
 test.after(async () => {
@@ -219,4 +225,135 @@ test("yesterday's notice counts eligible tasks that today's list lacks", () => {
     yesterdayMoveCandidates([finished, repeating], [], TODAY, TIME_ZONE),
     [],
   );
+});
+
+// Item 2 of #51: a clock window that has already ended on today's clock would
+// be listed as overdue the moment it arrives, so the move drops its time.
+// `start_time: null` alone makes the server drop the end, duration and
+// next-day offset and keep the estimate and the input mode.
+const DATE_ONLY_MOVE = { scheduled_date: TODAY };
+const TIME_CLEARED_MOVE = { scheduled_date: TODAY, start_time: null };
+
+test("moveToTodayPatch clears only a clock window that already ended today", () => {
+  const endedWindow = task({
+    start_time: "09:00",
+    end_time: "09:30",
+    duration_minutes: 30,
+  });
+  const endedDuration = task({
+    schedule_input_mode: "duration",
+    start_time: "08:00",
+    end_time: "08:45",
+    duration_minutes: 45,
+    estimate_minutes: 45,
+  });
+  const endedLastWeek = task({
+    scheduled_date: "2026-12-01",
+    start_time: "07:00",
+    end_time: "07:40",
+    estimate_minutes: 40,
+  });
+  for (const ended of [endedWindow, endedDuration, endedLastWeek]) {
+    assert.deepStrictEqual(
+      moveToTodayPatch(ended, TODAY, TIME_ZONE, NOW_MS),
+      TIME_CLEARED_MOVE,
+      `${ended.start_time}-${ended.end_time}`,
+    );
+  }
+
+  // Overdue means an end strictly before now, as in today's list.
+  const endingNow = task({ start_time: "09:00", end_time: "10:00" });
+  assert.deepStrictEqual(
+    moveToTodayPatch(endingNow, TODAY, TIME_ZONE, NOW_MS),
+    DATE_ONLY_MOVE,
+  );
+  assert.deepStrictEqual(
+    moveToTodayPatch(endingNow, TODAY, TIME_ZONE, NOW_MS + 1),
+    TIME_CLEARED_MOVE,
+  );
+  // The plan's own date does not count; only its clock on today's date.
+  assert.equal(endedWindow.scheduled_date, YESTERDAY);
+});
+
+test("moveToTodayPatch turns off a reminder together with the window", () => {
+  // The server refuses an enabled reminder on a task without a start.
+  const endedWithReminder = task({
+    start_time: "08:00",
+    end_time: "08:20",
+    estimate_minutes: 20,
+    reminder_enabled: true,
+    reminder_offset_minutes: 10,
+  });
+  assert.deepStrictEqual(
+    moveToTodayPatch(endedWithReminder, TODAY, TIME_ZONE, NOW_MS),
+    { ...TIME_CLEARED_MOVE, reminder_enabled: false },
+  );
+  // A kept window keeps its reminder untouched.
+  const laterWithReminder = task({
+    start_time: "14:00",
+    end_time: "15:30",
+    estimate_minutes: 90,
+    reminder_enabled: true,
+    reminder_offset_minutes: 10,
+  });
+  assert.deepStrictEqual(
+    moveToTodayPatch(laterWithReminder, TODAY, TIME_ZONE, NOW_MS),
+    DATE_ONLY_MOVE,
+  );
+});
+
+test("moveToTodayPatch keeps future, running, overnight, date-only and due-only plans", () => {
+  const kept = {
+    "a window later today": task({
+      start_time: "14:00",
+      end_time: "15:30",
+      estimate_minutes: 90,
+    }),
+    "a window running now": task({
+      start_time: "09:30",
+      end_time: "10:30",
+      estimate_minutes: 60,
+    }),
+    "a duration running now": task({
+      schedule_input_mode: "duration",
+      start_time: "09:50",
+      end_time: "10:20",
+      duration_minutes: 30,
+      estimate_minutes: 30,
+    }),
+    "an overnight window from an earlier day": task({
+      ...SHAPES.overnight,
+      scheduled_date: "2026-12-01",
+    }),
+    "a date-only plan": task(),
+    "a due-only task": task({
+      scheduled_date: null,
+      due_at: "2026-12-06T09:00:00.000Z",
+    }),
+  };
+  for (const [name, entry] of Object.entries(kept)) {
+    assert.deepStrictEqual(
+      moveToTodayPatch(entry, TODAY, TIME_ZONE, NOW_MS),
+      DATE_ONLY_MOVE,
+      name,
+    );
+  }
+});
+
+test("every way to move to today sends the patch moveToTodayPatch builds", async () => {
+  // Yesterday's notice and every selection's move run moveTasksToToday, so
+  // they share one rule; the browser specs that press them do not run in CI.
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const start = app.indexOf("const moveTasksToToday = async (");
+  const end = app.indexOf("const moveSelectedTasksToToday = () =>", start);
+  assert.ok(start >= 0 && end > start);
+  const move = app.slice(start, end);
+  assert.match(move, /const nowMs = Date\.now\(\);/);
+  assert.match(move, /moveToTodayPatch\(task, today, timeZone, nowMs\)/);
+  assert.doesNotMatch(move, /\{ scheduled_date: today \}/);
+  assert.match(
+    app,
+    /const moveSelectedTasksToToday = \(\) =>\s*moveTasksToToday\(selectedTasks, "selection"\);/,
+  );
+  assert.match(app, /moveTasksToToday\(yesterdayCandidates, "notice"\)/);
 });

@@ -1,4 +1,5 @@
-import type { Task } from "./api";
+import type { Task, TaskPatch } from "./api";
+import { isTaskScheduleOverdue } from "./focus.js";
 import { taskBelongsToDay } from "./taskDay";
 
 /**
@@ -12,12 +13,13 @@ export type MoveToTodayStatus =
   | "eligible";
 
 /**
- * Moving a task to today only rewrites its plan date, so it applies to any
- * plan shape. Finished work stays where it was done. Repeating occurrences are
- * left alone because a plan date change to one of them is refused while a
- * later occurrence exists, and it moves the series' anchor on the first one.
- * A task already in today's list (including last night's overnight plan) has
- * nothing to move.
+ * Moving a task to today rewrites its plan date, so it applies to any plan
+ * shape; a clock window that has already ended today also loses its time
+ * (`moveToTodayPatch`). Finished work stays where it was done. Repeating
+ * occurrences are left alone because a plan date change to one of them is
+ * refused while a later occurrence exists, and it moves the series' anchor on
+ * the first one. A task already in today's list (including last night's
+ * overnight plan) has nothing to move.
  */
 export function moveToTodayStatus(
   task: Task,
@@ -33,6 +35,44 @@ export function moveToTodayStatus(
   }
   if (taskBelongsToDay(task, today, timeZone)) return "already_today";
   return "eligible";
+}
+
+/** The fields one move to today sends, before its base version. */
+export type MoveToTodayPatch = Pick<
+  TaskPatch,
+  "scheduled_date" | "start_time" | "reminder_enabled"
+>;
+
+/**
+ * What moving `task` to today sends. Usually only the plan date: the server
+ * keeps times, durations and deadlines. A clock window that has already ended
+ * on today's date at `nowMs` would arrive in today's list as overdue, so it is
+ * sent without its start, and the server then drops the end, the duration and
+ * the next-day offset itself and keeps the estimate and the input mode: the
+ * task keeps its date and its length. The end, duration, offset and mode are
+ * never sent, because the server infers the input mode from those keys. A
+ * reminder needs a start (the server refuses an enabled one without it), so it
+ * is turned off with the window.
+ */
+export function moveToTodayPatch(
+  task: Task,
+  today: string,
+  timeZone: string,
+  nowMs: number,
+): MoveToTodayPatch {
+  if (
+    !task.start_time
+    || !isTaskScheduleOverdue(
+      { ...task, scheduled_date: today },
+      timeZone,
+      nowMs,
+    )
+  ) {
+    return { scheduled_date: today };
+  }
+  return task.reminder_enabled
+    ? { scheduled_date: today, start_time: null, reminder_enabled: false }
+    : { scheduled_date: today, start_time: null };
 }
 
 /**
