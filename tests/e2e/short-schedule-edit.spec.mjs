@@ -132,6 +132,65 @@ test("a stored 3-minute range moved to 4 minutes is new input and keeps the 5-mi
   expect(world.writes).toHaveLength(0);
 });
 
+// A task the create form makes has no stored time, so every time in it is new
+// input and keeps the 5-minute rule: the form passes persisted: null to the
+// schedule check, which otherwise applies the storage minimum of 1 minute.
+const NEW_INPUT_ERROR = "소요 시간은 5분 이상 1439분 이하여야 합니다.";
+const NEW_SHORT_PLANS = [
+  {
+    mode: "end_time",
+    async enter(page) {
+      await page.locator("#new-task-schedule-start").fill("09:00");
+      await page.locator("#new-task-schedule-end").fill("09:03");
+    },
+    async lengthen(page) {
+      await page.locator("#new-task-schedule-end").fill("09:05");
+    },
+    sent: { start_time: "09:00", end_time: "09:05" },
+  },
+  {
+    mode: "duration",
+    async enter(page, dialog) {
+      await dialog.locator("label.schedule-options-radio", { hasText: "소요 시간" })
+        .click();
+      await expect(dialog.getByRole("radio", { name: "소요 시간" })).toBeChecked();
+      await dialog.locator('input[id$="-duration-hours"]').fill("0");
+      await dialog.locator('input[id$="-duration-minutes"]').fill("3");
+    },
+    async lengthen(page, dialog) {
+      await dialog.locator('input[id$="-duration-minutes"]').fill("5");
+    },
+    sent: { schedule_input_mode: "duration", duration_minutes: 5 },
+  },
+];
+
+for (const plan of NEW_SHORT_PLANS) {
+  test(`the create form refuses a new 3-minute plan (${plan.mode}) until it lasts 5 minutes`, async ({ page, world }) => {
+    await openView(page, "/today");
+    await page.locator(".add-task-button").first().click();
+    const dialog = page.getByRole("dialog", { name: /^새 할 일/ });
+    await expect(dialog).toBeVisible();
+    const title = page.locator("#new-task-title");
+    await title.fill("짧은 새 일정");
+    const add = dialog.getByRole("button", { name: "할 일 추가", exact: true });
+
+    await plan.enter(page, dialog);
+    await expect(dialog.getByText(NEW_INPUT_ERROR).first()).toBeVisible();
+    await expect(add).toBeDisabled();
+    // Enter in the title is the keyboard's way to submit the form.
+    await title.press("Enter");
+
+    await plan.lengthen(page, dialog);
+    await expect(dialog.getByText(NEW_INPUT_ERROR)).toHaveCount(0);
+    await expect(add).toBeEnabled();
+    await add.click();
+    // The 5-minute plan is the only create: the Enter above sent nothing.
+    await expect.poll(() => writesTo(world, "POST", "/tasks").length).toBe(1);
+    expect(writesTo(world, "POST", "/tasks")[0].body)
+      .toMatchObject({ title: "짧은 새 일정", ...plan.sent });
+  });
+}
+
 test("focus starts on a stored 3-minute plan the quick edit has opened", async ({ page, world }, testInfo) => {
   seed(world, SHORT_RANGE);
   await openView(page, "/today");
