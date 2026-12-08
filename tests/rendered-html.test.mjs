@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { readStyles } from "./read-styles.mjs";
+
+// Features that are not public stay out of what search results, link previews
+// and installs read.
+const UNRELEASED_NAMES = /ChatGPT|GPT|Codex|MCP|OpenAI/i;
 
 test("Vite entry mounts the Korean Molip application", async () => {
   const [html, entry, app, authSurfaces, timerSurfaces, css] =
@@ -51,6 +55,28 @@ test("Vite entry mounts the Korean Molip application", async () => {
   assert.match(css, /background:\s*#f7f7f7|--background/);
   assert.doesNotMatch(css, /background:\s*#000(?:000)?\b/i);
   assert.doesNotMatch(`${html}\n${css}`, /fonts\.(?:googleapis|gstatic)\.com/i);
+});
+
+test("the entry page and manifest name no unreleased feature and the GPT share assets are gone", async () => {
+  const [html, manifest] = await Promise.all([
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+    readFile(new URL("../public/manifest.webmanifest", import.meta.url), "utf8"),
+  ]);
+
+  assert.doesNotMatch(html, UNRELEASED_NAMES);
+  assert.doesNotMatch(manifest, UNRELEASED_NAMES);
+  // Anything in public/ is served as is, so an unused GPT image stays
+  // reachable until the file itself is gone.
+  for (const asset of [
+    "../public/og-gpt-roadmap-preview.png",
+    "../public/assets/brand/openai-mark.svg",
+  ]) {
+    await assert.rejects(
+      access(new URL(asset, import.meta.url)),
+      { code: "ENOENT" },
+      asset,
+    );
+  }
 });
 
 test("the static build keeps Sites metadata without using D1 or R2", async () => {

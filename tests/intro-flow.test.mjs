@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
 // Features that are not public stay off the landing in every language.
-const UNRELEASED_NAMES = /ChatGPT|GPT|Codex|OpenAI/i;
+const UNRELEASED_NAMES = /ChatGPT|GPT|Codex|MCP|OpenAI/i;
 
 async function withVite(run) {
   const vite = await createServer({
@@ -105,6 +105,13 @@ test("landing copy names no unreleased feature in any locale", async () => {
     );
     const keys = sources.flatMap((source) =>
       [...source.matchAll(/\bt\(\s*"([^"]+)"/g)].map((match) => match[1])
+    );
+    // App.tsx writes these into the head's title and description meta on
+    // every screen. CI runs no browser specs, so they are checked here; the
+    // rest of App.tsx names the GPT connection on purpose and is not scanned.
+    keys.push(
+      "몰입 Molip",
+      "생각을 실제로 만드는 웹 앱. 할 일과 로드맵을 계획하고, 집중 시간을 기록하며, 오늘의 실행을 끝까지 이어가세요.",
     );
 
     assert.ok(keys.includes("오늘 할 일에서 기록까지"));

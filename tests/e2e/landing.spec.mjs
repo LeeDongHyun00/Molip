@@ -7,7 +7,7 @@ import { expect, openView, test } from "./support/fixtures.mjs";
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SHARE_IMAGE = "https://www.molip.app/og-seo.png";
 // Features that are not public stay off the landing in every language.
-const UNRELEASED_NAMES = /ChatGPT|GPT|Codex/i;
+const UNRELEASED_NAMES = /ChatGPT|GPT|Codex|MCP|OpenAI/i;
 
 const LANDING_COPY = [
   {
@@ -64,7 +64,9 @@ async function seriousViolations(page, selector) {
     );
 }
 
-/** Text a person can see or hear: rendered text and naming attributes. */
+/** Text a person can see or hear: rendered text and naming attributes, plus
+ * the head's metadata and structured data that search results and link
+ * previews show. */
 function pageWording(page) {
   return page.evaluate(() => {
     const attributes = ["aria-label", "alt", "title", "placeholder"];
@@ -73,7 +75,18 @@ function pageWording(page) {
     )].flatMap((element) =>
       attributes.map((name) => element.getAttribute(name) ?? "")
     );
-    return [document.title, document.body.innerText, ...named].join("\n");
+    const metadata = [...document.head.querySelectorAll("meta[content]")]
+      .map((meta) => meta.getAttribute("content"));
+    const structured = [...document.querySelectorAll(
+      'script[type="application/ld+json"]',
+    )].map((script) => script.textContent);
+    return [
+      document.title,
+      document.body.innerText,
+      ...named,
+      ...metadata,
+      ...structured,
+    ].join("\n");
   });
 }
 
