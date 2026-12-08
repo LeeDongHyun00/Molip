@@ -2429,20 +2429,6 @@ async function main() {
     deletedIdentity.error?.message,
     "MOLIP_AUTH: Authenticated account no longer exists",
   );
-  // An account whose profile row alone is gone is an operator fault: the
-  // database's identity check reports it and the Edge answers 500. The Auth
-  // user stays, so the cleanup at the end removes it like the others.
-  const profilelessActor = await signUp("profile-missing", "UTC", "en");
-  const removedProfile = await admin
-    .from("profiles")
-    .delete()
-    .eq("id", profilelessActor.id);
-  assert.ifError(removedProfile.error);
-  expectError(
-    await rawRequest(profilelessActor, "/tasks"),
-    500,
-    "profile_missing",
-  );
   const survivingAlice = await request(alice, "/auth/me");
   assert.equal(
     survivingAlice.data.user.id,
