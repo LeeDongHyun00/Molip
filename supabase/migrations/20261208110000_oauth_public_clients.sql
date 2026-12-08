@@ -71,6 +71,27 @@ alter table public.oauth_action_clients
             and metadata_expires_at is not null
             and client_id ~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?/[^?#[:space:]]*$'
         )
+    ),
+    -- The consent screen name and the loopback permission derive from the
+    -- vendor, so the database does not take the caller's word for it: each
+    -- vendor's client IDs live under that vendor's own origin. Like the
+    -- vendor names (a closed list), these URLs change only by migration,
+    -- shipped together with the Edge Function's allow-list change.
+    add constraint oauth_action_clients_vendor_origin check (
+        vendor is null
+        or (
+            vendor = 'chatgpt'
+            and client_id like 'https://chatgpt.com/oauth/%'
+        )
+        or (
+            vendor = 'claude'
+            and client_id like 'https://claude.ai/%'
+            and client_id <> 'https://claude.ai/oauth/claude-code-client-metadata'
+        )
+        or (
+            vendor = 'claude_code'
+            and client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+        )
     );
 
 create table public.oauth_action_client_redirect_uris (
@@ -284,7 +305,9 @@ $$;
 
 -- Records a client ID metadata document that the Edge Function fetched and
 -- validated against its vendor allow list. The consent screen shows a name
--- and origin derived here, never text from the document.
+-- and origin derived here, never text from the document. Because that name
+-- and the loopback permission follow from the vendor, the vendor is checked
+-- again here against the client ID's origin and every redirect's host.
 create or replace function public.api_oauth_upsert_metadata_client(
     client_id text,
     vendor text,
@@ -321,6 +344,28 @@ begin
        or v_client_uri is null
        or char_length(v_client_uri) not between 12 and 2048
        or v_client_name is null
+       -- The vendor origins of oauth_action_clients_vendor_origin, which
+       -- backs this check up.
+       or not coalesce(
+           (
+               api_oauth_upsert_metadata_client.vendor = 'chatgpt'
+               and api_oauth_upsert_metadata_client.client_id
+                   like 'https://chatgpt.com/oauth/%'
+           )
+           or (
+               api_oauth_upsert_metadata_client.vendor = 'claude'
+               and api_oauth_upsert_metadata_client.client_id
+                   like 'https://claude.ai/%'
+               and api_oauth_upsert_metadata_client.client_id
+                   <> 'https://claude.ai/oauth/claude-code-client-metadata'
+           )
+           or (
+               api_oauth_upsert_metadata_client.vendor = 'claude_code'
+               and api_oauth_upsert_metadata_client.client_id
+                   = 'https://claude.ai/oauth/claude-code-client-metadata'
+           ),
+           false
+       )
        or api_oauth_upsert_metadata_client.redirect_uris is null
        or pg_catalog.array_ndims(api_oauth_upsert_metadata_client.redirect_uris)
           is distinct from 1
@@ -341,15 +386,22 @@ begin
                   as candidate(uri)
             where not (
                 char_length(candidate.uri) between 12 and 2048
-                and (
-                    candidate.uri
-                    ~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^#[:space:]]*)?(\?[^#[:space:]]*)?$'
-                    or (
-                        api_oauth_upsert_metadata_client.vendor = 'claude_code'
+                -- Web vendors return to https on their own host; only Claude
+                -- Code's native client returns to a loopback port.
+                and case api_oauth_upsert_metadata_client.vendor
+                    when 'chatgpt' then
+                        candidate.uri like 'https://chatgpt.com/%'
                         and candidate.uri
+                            ~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^#[:space:]]*)?(\?[^#[:space:]]*)?$'
+                    when 'claude' then
+                        candidate.uri like 'https://claude.ai/%'
+                        and candidate.uri
+                            ~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^#[:space:]]*)?(\?[^#[:space:]]*)?$'
+                    when 'claude_code' then
+                        candidate.uri
                             ~ '^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?/[^?#@[:space:]]*$'
-                    )
-                )
+                    else false
+                end
             )
        )
        or api_oauth_upsert_metadata_client.max_age_seconds is null
