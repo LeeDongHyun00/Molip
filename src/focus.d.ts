@@ -48,6 +48,9 @@ export type TimerDocumentStatus =
   | null
   | undefined;
 
+export const MAX_RANGE_MINUTES: 1439;
+export const MAX_ESTIMATE_MINUTES: 10080;
+
 export function countdownSeconds(
   estimateMinutes: number,
   elapsedSeconds: number,

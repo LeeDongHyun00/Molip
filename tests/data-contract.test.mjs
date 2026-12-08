@@ -245,3 +245,14 @@ test("the web's schedule limits stay inside the stored duration contract", async
   // A newly entered time may be held to a longer minimum, never a shorter one.
   assert.ok(schedule.MIN_SCHEDULE_INPUT_MINUTES >= D.min);
 });
+
+test("the focus timer's extension limits equal the contract", async () => {
+  // focus.js keeps its own numbers for the same reason: tests/focus.test.mjs
+  // loads it without Vite. budgetExtensionPatch stops at them, so a larger
+  // value would send a write the server refuses, a smaller one would refuse
+  // an extension the server accepts.
+  const focus = await vite.ssrLoadModule("/src/focus.js");
+  const { TASK_DURATION_MINUTES: D, TASK_ESTIMATE_MINUTES: E } = contract;
+  assert.equal(focus.MAX_RANGE_MINUTES, D.max);
+  assert.equal(focus.MAX_ESTIMATE_MINUTES, E.max);
+});
