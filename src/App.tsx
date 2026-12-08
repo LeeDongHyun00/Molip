@@ -277,6 +277,34 @@ function profileToday(localToday: string, timeZone: string): string {
   return localToday || todayInTimeZone(timeZone);
 }
 
+interface TaskSelection {
+  ids: ReadonlySet<string>;
+  primaryId: string | null;
+}
+
+// Shared by deleteTasks and moveTasksToToday so both drop the tasks they
+// handled from the selection the same way.
+function selectionWithout(
+  current: TaskSelection,
+  removedIds: ReadonlySet<string>,
+): TaskSelection {
+  const nextIds = new Set(
+    [...current.ids].filter((taskId) => !removedIds.has(taskId)),
+  );
+  const remaining = [...nextIds];
+  return {
+    ids: nextIds,
+    primaryId:
+      current.primaryId && nextIds.has(current.primaryId)
+        ? current.primaryId
+        : remaining[remaining.length - 1] ?? null,
+  };
+}
+
+function nextRevision(current: number): number {
+  return current + 1;
+}
+
 // The last profile time zone seen on this device lets sign-in start the
 // dashboard read before /auth/me answers. Cleared with the account's other
 // browser data on logout.
@@ -520,10 +548,9 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>("today");
   const [roadmapProjectId, setRoadmapProjectId] = useState<string | null>(null);
   const [roadmapDataRevision, setRoadmapDataRevision] = useState(0);
-  const [taskSelection, setTaskSelection] = useState<{
-    ids: ReadonlySet<string>;
-    primaryId: string | null;
-  }>(() => ({ ids: new Set(), primaryId: null }));
+  const [taskSelection, setTaskSelection] = useState<TaskSelection>(
+    () => ({ ids: new Set(), primaryId: null }),
+  );
   const selectedTaskId = taskSelection.primaryId;
   const selectedTaskIds = taskSelection.ids;
   const [compactEditingTaskId, setCompactEditingTaskId] =
@@ -797,6 +824,12 @@ export default function App() {
     setRetryAvailable(false);
   }, []);
 
+  // A retry button belongs to the error it came with, so both clear together.
+  const clearError = useCallback(() => {
+    setError("");
+    clearRetry();
+  }, [clearRetry]);
+
   const announceStatus = useCallback((message: string) => {
     setStatusAnnouncement((current) => ({
       revision: current.revision + 1,
@@ -819,14 +852,13 @@ export default function App() {
     setRetrying(true);
     try {
       await retry();
-      setError("");
-      clearRetry();
+      clearError();
     } catch (nextError) {
       setError(errorMessage(nextError));
     } finally {
       setRetrying(false);
     }
-  }, [clearRetry, retrying]);
+  }, [clearError, retrying]);
 
   const retrySessionBootstrap = useCallback(() => {
     sessionBootstrapRetryRef.current?.();
@@ -2350,8 +2382,7 @@ export default function App() {
   const perform = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
     } catch (nextError) {
@@ -2360,13 +2391,12 @@ export default function App() {
     } finally {
       finishBusyOperation(busyToken, generation);
     }
-  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
+  }, [beginBusyOperation, clearError, finishBusyOperation]);
 
   const performRead = useCallback(async (action: () => Promise<void>) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
     } catch (nextError) {
@@ -2377,7 +2407,7 @@ export default function App() {
     }
   }, [
     beginBusyOperation,
-    clearRetry,
+    clearError,
     finishBusyOperation,
     showRetryableError,
   ]);
@@ -2388,8 +2418,7 @@ export default function App() {
   ) => {
     const generation = accountStateGeneration.current;
     const busyToken = beginBusyOperation();
-    setError("");
-    clearRetry();
+    clearError();
     try {
       await action();
       return true;
@@ -2401,7 +2430,7 @@ export default function App() {
     } finally {
       finishBusyOperation(busyToken, generation);
     }
-  }, [beginBusyOperation, clearRetry, finishBusyOperation]);
+  }, [beginBusyOperation, clearError, finishBusyOperation]);
 
   const runForCurrentAccount = useCallback(async <Result,>(
     action: (ownerId: string) => Promise<Result>,
@@ -2452,8 +2481,7 @@ export default function App() {
     taskId: string,
     action: (ownerId: string) => Promise<Result>,
   ): Promise<Result | null> => {
-    setError("");
-    clearRetry();
+    clearError();
     try {
       return await executeTaskMutation(taskId, action);
     } catch (nextError) {
@@ -2461,7 +2489,7 @@ export default function App() {
       setError(errorMessage(nextError));
       return null;
     }
-  }, [clearRetry, executeTaskMutation]);
+  }, [clearError, executeTaskMutation]);
 
   async function currentAuthenticatedUser(
     expectedOwnerId: string,
@@ -2686,7 +2714,7 @@ export default function App() {
       );
       insertTaskEverywhere(created);
       rememberTasks([created]);
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
       openRoadmapTaskEditor(created, context.stage);
     });
   };
@@ -2751,13 +2779,13 @@ export default function App() {
         replaceTaskEverywhere(task);
         // Roadmap views apply the checkbox optimistically; a revision bump
         // makes them reload the canonical state after the rollback.
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       return;
     }
     replaceTaskEverywhere(updated);
     if (updated.roadmap_stage_id) {
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
     }
     if (completesActiveTimer && updated.completed_at) {
       const latestCanonical = focusSessionSync.getSnapshot();
@@ -2857,7 +2885,7 @@ export default function App() {
     if (draftOwnerRef.current !== mutationOwner) return updated;
     replaceTaskEverywhere(updated);
     if (updated.roadmap_stage_id) {
-      setRoadmapDataRevision((current) => current + 1);
+      setRoadmapDataRevision(nextRevision);
     }
     await hydrateNextOccurrence(
       updated,
@@ -3564,24 +3592,12 @@ export default function App() {
       if (results.some((result) =>
         result.deleted && Boolean(result.task.roadmap_stage_id)
       )) {
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       setCompactEditingTaskId((current) =>
         current && deletedIds.has(current) ? null : current
       );
-      setTaskSelection((current) => {
-        const nextIds = new Set(
-          [...current.ids].filter((taskId) => !deletedIds.has(taskId)),
-        );
-        const remaining = [...nextIds];
-        return {
-          ids: nextIds,
-          primaryId:
-            current.primaryId && nextIds.has(current.primaryId)
-              ? current.primaryId
-              : remaining[remaining.length - 1] ?? null,
-        };
-      });
+      setTaskSelection((current) => selectionWithout(current, deletedIds));
     }
     const affectedDates = results
       .filter((result) => result.deleted)
@@ -3663,8 +3679,7 @@ export default function App() {
 
     movingToTodayRef.current = true;
     setMovingToToday(true);
-    setError("");
-    clearRetry();
+    clearError();
     // Counted on success only: a refused move keeps its time on the server.
     let timeClearedCount = 0;
     let results: Array<{
@@ -3732,21 +3747,9 @@ export default function App() {
       .map((result) => result.task);
     const movedIds = new Set(movedTasks.map((task) => task.id));
     if (movedIds.size > 0) {
-      setTaskSelection((current) => {
-        const nextIds = new Set(
-          [...current.ids].filter((taskId) => !movedIds.has(taskId)),
-        );
-        const remaining = [...nextIds];
-        return {
-          ids: nextIds,
-          primaryId:
-            current.primaryId && nextIds.has(current.primaryId)
-              ? current.primaryId
-              : remaining[remaining.length - 1] ?? null,
-        };
-      });
+      setTaskSelection((current) => selectionWithout(current, movedIds));
       if (movedTasks.some((task) => Boolean(task.roadmap_stage_id))) {
-        setRoadmapDataRevision((current) => current + 1);
+        setRoadmapDataRevision(nextRevision);
       }
       invalidateReports(
         ...movedTasks.map((task) =>
@@ -3860,8 +3863,7 @@ export default function App() {
 
     timerActionPending.current = true;
     const mutationLease = focusSessionSync.beginMutation();
-    setError("");
-    clearRetry();
+    clearError();
 
     try {
       let commandResponse: TimerSnapshot;
@@ -4334,8 +4336,7 @@ export default function App() {
     }
 
     timerCommandStateRef.current = nextCommandState;
-    setError("");
-    clearRetry();
+    clearError();
     setTimerEnded(action === "stop");
     renderTimerCommandState();
 
@@ -4619,8 +4620,7 @@ export default function App() {
           setUser(response.user);
           setFilters(initialFilters);
           // Errors raised by requests refused before consent no longer apply.
-          setError("");
-          clearRetry();
+          clearError();
         }}
         onDeleteAccount={deleteAccountWithoutConsent}
         onLogout={logout}
