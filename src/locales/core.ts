@@ -45,6 +45,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{startDate}–{endDate}, {year}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "0 minutes saves the scheduled start time. This version does not send web notifications.",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "0 minutes reminds you at the start time. To get reminders, turn on notifications for this device in Settings.",
     "개월": "mo.",
     "개인": "Personal",
     "개인정보 처리방침": "Privacy Policy",
@@ -392,6 +394,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{year}年{startDate}–{endDate}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "0分にすると予定の開始時刻を保存します。現在のバージョンではWeb通知は送信されません。",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "0分にすると開始時刻にお知らせします。通知を受け取るには、設定でこのデバイスの通知をオンにしてください。",
     "개월": "か月",
     "개인": "個人",
     "개인정보 처리방침": "プライバシーポリシー",
@@ -739,6 +743,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{year}年{startDate}–{endDate}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "设为0分钟会保存日程开始时间。当前版本不会发送网页通知。",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "设为0分钟会在开始时间提醒你。要接收提醒，请在设置中为此设备开启通知。",
     "개월": "个月",
     "개인": "个人",
     "개인정보 처리방침": "隐私政策",
