@@ -242,6 +242,10 @@ Supabase SQL editor에서 `supabase/ops/product_metrics.sql`을 실행합니다.
   않습니다.
 - 계획 생성 비용은 토큰 합계로 계산합니다. 2026년 11월 기준 Claude Haiku 5.5는
   100만 토큰당 입력 $0.10, 출력 $0.50입니다(프롬프트 10만 토큰 이하).
+- 계획 생성 기록(`plan_generation_requests`)은 30일이 지나면 시간별 보관
+  작업이 지웁니다. 그래서 `plan_generations`, `plan_input_tokens`,
+  `plan_output_tokens`의 전체 기간 값은 최근 30일 값과 같습니다. 그보다 오래된
+  생성 수와 비용이 필요하면 30일이 지나기 전에 결과를 따로 적어 둡니다.
 - 이 쿼리는 집계 수치만 반환합니다. 사용자 ID, 이메일, 할 일 내용을 조회하거나
   표본 행을 꺼내는 쿼리를 추가하지 않습니다. `tests/product-metrics.test.mjs`가
   식별 가능한 컬럼과 표본 조회를 막고, CI가 migration을 적용한 스키마에서 이

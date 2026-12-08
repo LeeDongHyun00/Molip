@@ -127,3 +127,16 @@ test("the paste view is reachable directly and keeps prompt copy and JSON open",
   assert.match(markup, /브라우저 AI로 정리/);
   assert.match(markup, /aria-current="step"><span aria-hidden="true">1<\/span>붙여넣기/);
 });
+
+test("withdrawal is offered only once server AI consent is given", async () => {
+  const withdrawable = (accepted) => ({ ...serverAi(accepted), withdraw: async () => {} });
+  const given = await renderImporter({ account: "a@example.com", serverAi: withdrawable(true) });
+  assert.match(given, /<button type="button" class="pi-small">서버 AI 동의 철회<\/button>/);
+  assert.doesNotMatch(given, /type="checkbox"[^>]*><span>적은 목표를/);
+  const notGiven = await renderImporter({ account: "a@example.com", serverAi: withdrawable(false) });
+  assert.doesNotMatch(notGiven, /서버 AI 동의 철회/);
+  assert.match(notGiven, /Anthropic의 Claude로 보내 초안을 만드는 데 동의해요/);
+  // The extension and older callers pass no withdraw and get no button.
+  assert.doesNotMatch(await renderImporter({ account: "a@example.com", serverAi: serverAi(true) }), /서버 AI 동의 철회/);
+  assert.doesNotMatch(await renderImporter({ extension: true, serverAi: withdrawable(true) }), /서버 AI 동의 철회/);
+});

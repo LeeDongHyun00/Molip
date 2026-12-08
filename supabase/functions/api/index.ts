@@ -52,6 +52,21 @@ import {
 } from "./plan-generation.ts";
 import { generatePlanDraft } from "../_shared/plan-draft/index.ts";
 import {
+  dispatchPushMessages,
+  dispatchSecretMatches,
+  outcomeCounts,
+  parsePushDispatch,
+  parsePushSettingsUpdate,
+  parsePushSubscription,
+  PUSH_DISPATCH_DEADLINE_MS,
+  PUSH_DISPATCH_MAX_BODY_BYTES,
+  type PushConfig,
+  pushSettingsResponse,
+  pushSubscriptionResponse,
+  reportPushConfigProblems,
+  resolvePushConfig,
+} from "./push.ts";
+import {
   approvalRedirect,
   authorizationIdResponse,
   denialRedirect,
@@ -1034,7 +1049,9 @@ async function handlePlanGeneration(
     );
   }
   if (path === "/plans/generation/consent") {
-    requireMethod(request, ["POST"]);
+    // DELETE never gets here: the router sends it to
+    // handlePlanGenerationConsentWithdrawal.
+    requireMethod(request, ["POST", "DELETE"]);
     const version = parseConsentRequest(await readJsonObject(request));
     return jsonResponse(
       context,
@@ -1075,6 +1092,149 @@ async function handlePlanGeneration(
       })),
   });
   return jsonResponse(context, result.body);
+}
+
+// Withdrawal also deletes the caller's stored drafts. It works whether or not
+// the feature is enabled, so consent and drafts given while it was on can
+// always be taken back.
+async function handlePlanGenerationConsentWithdrawal(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  // Succeeds when there is no consent, so a repeated tap is harmless.
+  await drainRequestBody(request);
+  await rpc(
+    auth.client,
+    "api_withdraw_plan_generation_consent",
+    {},
+    "Plan generation consent",
+  );
+  return emptyResponse(context);
+}
+
+async function currentPushConfig(): Promise<PushConfig> {
+  const config = await resolvePushConfig((name) => Deno.env.get(name));
+  reportPushConfigProblems(config.problems);
+  return config;
+}
+
+async function enabledPushConfig(): Promise<PushConfig> {
+  const config = await currentPushConfig();
+  // Disabled deployments look exactly like ones without the feature.
+  if (!config.enabled) throw new ApiError(404, "not_found", "Route not found");
+  return config;
+}
+
+// Called by the database through pg_net, never by a browser. The shared
+// secret is the only credential; no database client is created here.
+async function handlePushDispatch(
+  request: Request,
+  context: RequestContext,
+): Promise<Response> {
+  const deadline = performance.now() + PUSH_DISPATCH_DEADLINE_MS;
+  const config = await enabledPushConfig();
+  requireMethod(request, ["POST"]);
+  if (
+    !await dispatchSecretMatches(
+      request.headers.get("x-molip-dispatch-secret"),
+      config.dispatchSecret,
+    )
+  ) {
+    throw new ApiError(401, "unauthorized", "Authentication required");
+  }
+  // A malformed or stale batch (not_after) is refused before any push starts.
+  const messages = parsePushDispatch(
+    await readJsonObject(request, { maxBytes: PUSH_DISPATCH_MAX_BODY_BYTES }),
+  );
+  const results = await dispatchPushMessages(messages, {
+    vapid: config.vapid,
+    deadline,
+  });
+  // Counts only: endpoints, keys and titles never reach the logs.
+  console.log(JSON.stringify({
+    request_id: context.requestId,
+    category: "push_dispatch",
+    messages: results.length,
+    ...outcomeCounts(results),
+  }));
+  return jsonResponse(context, { results });
+}
+
+async function handlePushSettings(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  const config = await enabledPushConfig();
+  requireMethod(request, ["GET", "PATCH"]);
+  if (request.method === "PATCH") {
+    const showTaskTitle = parsePushSettingsUpdate(
+      await readJsonObject(request),
+    );
+    return jsonResponse(
+      context,
+      pushSettingsResponse(
+        await rpc(auth.client, "api_update_push_settings", {
+          show_task_title: showTaskTitle,
+        }, "Push settings"),
+        config,
+      ),
+    );
+  }
+  return jsonResponse(
+    context,
+    pushSettingsResponse(
+      await rpc(auth.client, "api_push_settings", {}, "Push settings"),
+      config,
+    ),
+  );
+}
+
+async function handlePushSubscriptions(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  await enabledPushConfig();
+  requireMethod(request, ["PUT"]);
+  const subscription = parsePushSubscription(await readJsonObject(request));
+  return jsonResponse(
+    context,
+    pushSubscriptionResponse(
+      await rpc(
+        auth.client,
+        "api_upsert_push_subscription",
+        { ...subscription },
+        "Push subscription",
+      ),
+    ),
+  );
+}
+
+async function handlePushSubscription(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  subscriptionIdValue: string,
+): Promise<Response> {
+  // Turning a device off works whether or not the feature is enabled, so rows
+  // stored while it was on can always be removed. Any other method looks like
+  // a deployment without the feature while it is off.
+  if (request.method !== "DELETE") await enabledPushConfig();
+  requireMethod(request, ["DELETE"]);
+  const subscriptionId = uuidValue(
+    subscriptionIdValue,
+    "subscription id",
+  ) as string;
+  await drainRequestBody(request);
+  await rpc(
+    auth.client,
+    "api_delete_push_subscription",
+    { subscription_id: subscriptionId },
+    "Push subscription",
+  );
+  return emptyResponse(context);
 }
 
 async function requireOAuthClientBoundary(
@@ -1890,6 +2050,11 @@ async function route(
         plan_generation: planGenerationConfig((name) =>
           Deno.env.get(name)
         ).enabled,
+        // Web Push task reminders. Off unless PUSH_REMINDERS_ENABLED=true
+        // and valid VAPID keys and dispatch secret are set; needs
+        // 20261207100000_push_reminders.sql and
+        // 20261207100100_push_dispatch_schedule.sql.
+        push_reminders: (await currentPushConfig()).enabled,
         // GET /bootstrap composes projects, timer, tasks, and the three-day
         // plan window in one RPC. Web clients fall back to the individual
         // routes when this flag or the route is missing.
@@ -1938,6 +2103,9 @@ async function route(
   if (path === "/mcp/oauth/token") {
     return handleOAuthToken(request, context, true);
   }
+  if (path === "/internal/push/dispatch") {
+    return handlePushDispatch(request, context);
+  }
   if (path === "/mcp") {
     const client = serviceClient();
     let token: string;
@@ -1985,6 +2153,21 @@ async function route(
   if (path === "/oauth/grants/revoke") {
     return handleOAuthGrantRevoke(request, context, auth);
   }
+  // For the same reason, turning reminders off on a device (also part of
+  // signing out) and withdrawing the server AI consent stay available, and
+  // both also work while their feature is disabled.
+  const pushSubscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(path);
+  if (pushSubscriptionMatch) {
+    return handlePushSubscription(
+      request,
+      context,
+      auth,
+      pushSubscriptionMatch[1],
+    );
+  }
+  if (path === "/plans/generation/consent" && request.method === "DELETE") {
+    return handlePlanGenerationConsentWithdrawal(request, context, auth);
+  }
 
   if (path === "/auth/me") {
     return handleMe(request, context, auth);
@@ -2003,6 +2186,12 @@ async function route(
     path === "/plans/generate"
   ) {
     return handlePlanGeneration(request, context, auth, path);
+  }
+  if (path === "/push/settings") {
+    return handlePushSettings(request, context, auth);
+  }
+  if (path === "/push/subscriptions") {
+    return handlePushSubscriptions(request, context, auth);
   }
 
   if (path === "/roadmap/import") {

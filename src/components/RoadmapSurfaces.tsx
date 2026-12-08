@@ -27,6 +27,7 @@ import {
   type Task,
   type Timer,
 } from "../api";
+import { useFeatureFlags } from "../featureFlags";
 import { formatNumber, useI18n } from "../i18n";
 import { addIsoDate } from "../domain.js";
 import {
@@ -1226,6 +1227,7 @@ export function RoadmapView({
   currentTimer: Timer | null;
 }) {
   const { t } = useI18n();
+  const { planGeneration } = useFeatureFlags();
   const inlineRoadmapPath = useInlineRoadmapPath();
   const [snapshot, setSnapshot] = useState<RoadmapSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1646,7 +1648,24 @@ export function RoadmapView({
           <img src="/assets/figma/nav-roadmap.svg" alt="" />
         </span>
         <h2>{t("첫 로드맵을 시작해 보세요.")}</h2>
-        <a className="roadmap-import-link" href="/import">{t("계획 가져오기")}</a>
+        {planGeneration ? (
+          <>
+            <p className="roadmap-empty-lead">
+              {t("목표와 쓸 수 있는 시간을 적으면 AI가 단계와 할 일, 날짜를 나눈 초안을 만들어요")}
+            </p>
+            <div className="roadmap-empty-actions">
+              <a className="roadmap-empty-primary" href="/import">
+                {t("AI로 계획 만들기")}
+              </a>
+              {/* #paste opens /import on its paste view. */}
+              <a className="roadmap-import-link" href="/import#paste">
+                {t("만든 계획 가져오기")}
+              </a>
+            </div>
+          </>
+        ) : (
+          <a className="roadmap-import-link" href="/import">{t("계획 가져오기")}</a>
+        )}
       </section>
     );
   }

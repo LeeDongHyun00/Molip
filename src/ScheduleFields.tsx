@@ -30,6 +30,7 @@ import {
   type ClockTimeParts,
   type IsoDatePart,
 } from "./schedule.js";
+import { useFeatureFlags } from "./featureFlags";
 import {
   translate as t,
   useI18n,
@@ -841,6 +842,9 @@ export function ScheduleOptionsFields({
   const reminderPanelId = `${baseId}-reminder-panel`;
   const reminderSummaryId = `${baseId}-reminder-summary`;
   const reminderOffsetHelpId = `${baseId}-reminder-offset-help`;
+  // Reminders are delivered only while the server advertises push_reminders;
+  // until then the help keeps saying that the web sends none.
+  const { pushReminders } = useFeatureFlags();
   const recurrencePanelId = `${baseId}-recurrence-panel`;
   const recurrenceSummaryId = `${baseId}-recurrence-summary`;
   const recurrenceEndDetailId = `${baseId}-repeat-end-detail`;
@@ -1121,9 +1125,13 @@ export function ScheduleOptionsFields({
                 id={reminderOffsetHelpId}
                 className="schedule-options-help"
               >
-                {t(
-                  "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.",
-                )}
+                {pushReminders
+                  ? t(
+                    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.",
+                  )
+                  : t(
+                    "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.",
+                  )}
               </span>
               <ErrorMessage
                 id={errorId("reminder_offset_minutes")}
