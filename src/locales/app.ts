@@ -59,6 +59,8 @@ export const appMessages: MessageSegment = {
       "The latest state of {count} could not be loaded.",
     "{count}개 할 일을 삭제했습니다.": "Deleted {count} tasks.",
     "{count}개를 오늘로 옮겼습니다.": "Moved {count} to today.",
+    "그중 {count}개는 시간이 이미 지나 날짜만 남겼습니다.":
+      "For {count} of them the time had already passed, so only the date was kept.",
     "{count}개는 옮기지 못했습니다.": "{count} could not be moved.",
     "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
       "{count} could not be moved and remain selected.",
@@ -295,6 +297,8 @@ export const appMessages: MessageSegment = {
       "{count}件の最新状態を読み込めませんでした。",
     "{count}개 할 일을 삭제했습니다.": "{count}件のタスクを削除しました。",
     "{count}개를 오늘로 옮겼습니다.": "{count}件を今日に移動しました。",
+    "그중 {count}개는 시간이 이미 지나 날짜만 남겼습니다.":
+      "そのうち{count}件は時間が過ぎていたため、日付だけ残しました。",
     "{count}개는 옮기지 못했습니다.": "{count}件は移動できませんでした。",
     "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
       "{count}件は移動できなかったため、選択したままです。",
@@ -530,6 +534,8 @@ export const appMessages: MessageSegment = {
       "无法加载 {count} 项的最新状态。",
     "{count}개 할 일을 삭제했습니다.": "已删除 {count} 项任务。",
     "{count}개를 오늘로 옮겼습니다.": "已将 {count} 项移到今天。",
+    "그중 {count}개는 시간이 이미 지나 날짜만 남겼습니다.":
+      "其中 {count} 项的时间已过，只保留了日期。",
     "{count}개는 옮기지 못했습니다.": "有 {count} 项无法移动。",
     "{count}개는 옮기지 못해 선택 상태로 남겼습니다.":
       "有 {count} 项无法移动，仍保持选中状态。",
