@@ -15,6 +15,7 @@ import { normalizeLocale, useI18n } from "./i18n";
 import {
   clearOAuthConsentAuthorization,
   oauthConsentReturnTarget,
+  parseOAuthClientRedirect,
   resolveOAuthConsentRequest,
 } from "./oauthConsent";
 import { getSupabaseClient } from "./supabase";
@@ -52,13 +53,7 @@ function browserTimeZone(): string {
   }
 }
 
-function redirectHost(redirectUri: string): string | null {
-  try {
-    return new URL(redirectUri).host || null;
-  } catch {
-    return null;
-  }
-}
+const LOOPBACK_WARNING_ID = "oauth-consent-loopback-warning";
 
 function safeLogoUri(value: string | null): string | null {
   if (!value) return null;
@@ -78,27 +73,25 @@ function assertAuthorizationOwner(
   if (
     details.authorization_id !== authorizationId
     || details.user.id !== ownerId
-    || !redirectHost(details.redirect_uri)
+    || !parseOAuthClientRedirect(details.redirect_uri)
   ) {
     throw new Error("허용되지 않은 OAuth 승인 요청입니다.");
   }
 }
 
-function redirectToClient(redirectUrl: string): void {
+export function redirectToClient(redirectUrl: string): void {
   let target: URL;
   try {
     target = new URL(redirectUrl);
   } catch {
     throw new Error("OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.");
   }
-  // The broker only registers HTTPS redirect URIs (database constraint and
-  // exact match at the Edge), so a non-HTTPS target is never legitimate.
-  if (
-    target.protocol !== "https:"
-    || target.username !== ""
-    || target.password !== ""
-    || target.hash !== ""
-  ) {
+  // Web clients return over HTTPS. Native and command-line clients cannot
+  // receive an HTTPS callback and listen on a loopback port instead (RFC 8252
+  // §7.3), so plain http passes only for localhost, 127.0.0.1 and [::1]. The
+  // rule matches that authority as written, because the URL parser folds
+  // look-alikes such as LOCALHOST or 127.1 into those names.
+  if (!parseOAuthClientRedirect(redirectUrl)) {
     throw new Error("안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.");
   }
   window.location.assign(target.toString());
@@ -123,7 +116,9 @@ export function OAuthAuthorizationPanel({
   const { t } = useI18n();
   const heading = useRef<HTMLHeadingElement | null>(null);
   const scopes = details.scope.trim().split(/\s+/).filter(Boolean);
-  const host = redirectHost(details.redirect_uri) ?? details.redirect_uri;
+  const redirect = parseOAuthClientRedirect(details.redirect_uri);
+  const host = redirect?.host ?? details.redirect_uri;
+  const loopback = redirect?.loopback === true;
   const logoUri = safeLogoUri(details.client.logo_uri);
 
   useEffect(() => heading.current?.focus(), []);
@@ -141,7 +136,7 @@ export function OAuthAuthorizationPanel({
           </span>
           <span>Molip</span>
         </div>
-        <p className="eyebrow">ChatGPT · Molip</p>
+        <p className="eyebrow">{details.client.name} · Molip</p>
         <h1 id="oauth-consent-title" ref={heading} tabIndex={-1}>
           {t("Molip 연결 승인")}
         </h1>
@@ -174,12 +169,22 @@ export function OAuthAuthorizationPanel({
           </div>
           <div>
             <dt>{t("승인 후 돌아갈 곳")}</dt>
-            <dd>{host}</dd>
+            <dd aria-describedby={loopback ? LOOPBACK_WARNING_ID : undefined}>
+              {loopback ? t("이 컴퓨터({host})", { host }) : host}
+            </dd>
           </div>
         </dl>
 
+        {loopback ? (
+          <p className="oauth-consent-loopback" id={LOOPBACK_WARNING_ID}>
+            {t("허용하면 이 컴퓨터에서 실행 중인 앱이 승인 결과를 받습니다. 직접 시작한 연결이 아니면 허용하지 마세요.")}
+          </p>
+        ) : null}
         <p className="oauth-consent-notice">
-          {t("허용하면 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.")}
+          {t(
+            "허용하면 {client}에서 사용자가 확인한 로드맵의 프로젝트·단계·할 일을 이 Molip 계정에 저장할 수 있습니다. Google 비밀번호는 공유되지 않습니다.",
+            { client: details.client.name },
+          )}
         </p>
         {error ? <p className="error" role="alert">{t(error)}</p> : null}
 
@@ -188,6 +193,7 @@ export function OAuthAuthorizationPanel({
             className="primary-button"
             type="button"
             disabled={busy}
+            aria-describedby={loopback ? LOOPBACK_WARNING_ID : undefined}
             onClick={onApprove}
           >
             {busy ? t("처리 중…") : t("허용하고 연결")}
