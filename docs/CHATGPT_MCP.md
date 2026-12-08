@@ -40,8 +40,27 @@ approval. Keep CSP enforcement enabled if offered; this server has no remote UI.
 
 This release uses pre-registered credentials, not dynamic registration. Obtain
 the **exact callback URL displayed or documented for this ChatGPT connection**;
-do not reuse the GPT editor callback or assume one. In the trusted database
-operator console, register a dedicated client using:
+do not reuse the GPT editor callback or assume one.
+
+Before registering, list the enabled pre-registered clients already bound to
+the MCP endpoint in the trusted database operator console. This query only
+reads and shows no secrets:
+
+```sql
+select client.client_id, client.client_name, client.redirect_uri, client.created_at
+  from public.oauth_action_endpoint_clients as binding
+  join public.oauth_action_clients as client
+    on client.client_id = binding.client_id
+ where binding.endpoint = 'mcp.roadmaps.create'
+   and client.registration = 'manual'
+   and client.enabled
+ order by client.created_at;
+```
+
+If a listed client already serves this connection, decide whether to keep it
+or replace it before you continue: each run of the registration SQL below
+creates another live secret. In the same console, register a dedicated client
+using:
 
 ```sql
 begin;
