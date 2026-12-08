@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 // The privacy policy and docs/DATA_RETENTION.md describe this workflow. These
 // checks fail when the workflow drifts from what users were told.
 const workflow = await readFile(".github/workflows/backup.yml", "utf8");
+const dumpScript = await readFile("scripts/backup/dump.sh", "utf8");
 const encryptScript = await readFile("scripts/backup/encrypt.sh", "utf8");
 const drillScript = await readFile("scripts/backup/restore-drill.sh", "utf8");
+const checkScript = await readFile("scripts/backup/restore-check.mjs", "utf8");
 const productionJob = workflow.slice(workflow.indexOf("\n  backup:\n"), workflow.indexOf("\n  backups-off:\n"));
 const rehearsalJob = workflow.slice(workflow.indexOf("\n  rehearsal:\n"));
 const offJob = workflow.slice(workflow.indexOf("\n  backups-off:\n"), workflow.indexOf("\n  rehearsal:\n"));
@@ -56,6 +60,71 @@ test("every action is pinned to a full commit SHA", () => {
   for (const reference of uses) {
     assert.match(reference, /@[0-9a-f]{40}$/, reference);
   }
+});
+
+// Files dump.sh writes, read from the script itself so a new one cannot be
+// forgotten. migration-head.txt travels as the manifest's migration_head.
+const dumpedFiles = [...new Set([...dumpScript.matchAll(/"\$out\/([\w.-]+)"/g)].map((m) => m[1]))]
+  .filter((name) => name !== "migration-head.txt");
+
+test("every file the dump writes is archived and listed in the manifest", async () => {
+  assert.ok(dumpedFiles.includes("auth-triggers.sql"));
+  assert.ok(dumpedFiles.includes("catalog-snapshot.json"));
+  const dir = await mkdtemp(join(tmpdir(), "molip-encrypt-"));
+  try {
+    const work = join(dir, "dump");
+    const bin = join(dir, "bin");
+    await mkdir(work);
+    await mkdir(bin);
+    for (const name of [...dumpedFiles, "migration-head.txt"]) await writeFile(join(work, name), "");
+    // Stand-ins: age passes the archive through unencrypted, and supabase only
+    // reports its version for the manifest.
+    await writeFile(
+      join(bin, "age"),
+      "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output ] && out=\"$2\"; shift; done\ncat > \"$out\"\n",
+    );
+    await writeFile(join(bin, "supabase"), "#!/bin/sh\necho 2.109.1\n");
+    await chmod(join(bin, "age"), 0o755);
+    await chmod(join(bin, "supabase"), 0o755);
+    const archive = join(dir, "backup.tar.gz");
+    const result = spawnSync("bash", ["scripts/backup/encrypt.sh", work, "age1test", archive], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const archived = spawnSync("tar", ["-tzf", archive], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+    const manifest = JSON.parse(spawnSync("tar", ["-xzOf", archive, "manifest.json"], { encoding: "utf8" }).stdout);
+    for (const name of dumpedFiles) {
+      assert.ok(archived.includes(name), `${name} is archived`);
+      assert.ok(manifest.files.includes(name), `${name} is listed in the manifest`);
+    }
+    assert.deepEqual(archived.sort(), [...manifest.files, "manifest.json"].sort());
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+/** The psql call in dump.sh that writes the named file. */
+function dumpCommandFor(name) {
+  const end = dumpScript.indexOf(`> "$out/${name}"`);
+  assert.ok(end >= 0, `dump.sh writes ${name}`);
+  return dumpScript.slice(dumpScript.lastIndexOf("psql ", end), end);
+}
+
+test("the dump and the restore check read the catalog with one query and the same flags", () => {
+  const triggers = dumpCommandFor("auth-triggers.sql");
+  const snapshot = dumpCommandFor("catalog-snapshot.json");
+  // A failing statement must fail the dump before anything is uploaded.
+  for (const command of [triggers, snapshot]) {
+    assert.match(command, /^psql --no-psqlrc -At --quiet --variable ON_ERROR_STOP=1 /);
+  }
+  assert.match(triggers, /-c "set search_path = ''"/);
+  assert.match(triggers, /'CREATE OR REPLACE TRIGGER '/);
+  // Callers may run dump.sh from any directory, so the query is found beside it.
+  assert.match(dumpScript, /^script_dir="\$\(cd "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"$/m);
+  assert.match(snapshot, /--file "\$script_dir\/catalog-snapshot\.sql"/);
+  assert.match(checkScript, /new URL\("\.\/catalog-snapshot\.sql", import\.meta\.url\)/);
+  assert.match(checkScript, /\["--no-psqlrc", "--quiet", "-v", "ON_ERROR_STOP=1", "-At", "-f", CATALOG_QUERY,/);
 });
 
 test("restore errors are masked before they reach the log", () => {

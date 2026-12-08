@@ -556,6 +556,32 @@ test("catalog-snapshot.sql catches a widened grant, a dropped trigger and a dele
   assert.equal(compareCatalogs(dumped, await snapshot(db)).ok, true, "each change was rolled back");
 });
 
+test("the dump's auth trigger query writes statements a restore can run as is", async () => {
+  // The -c commands dump.sh passes to psql for auth-triggers.sql, in order.
+  const dumpScript = await readFile("scripts/backup/dump.sh", "utf8");
+  const end = dumpScript.indexOf("> \"$out/auth-triggers.sql\"");
+  const call = dumpScript.slice(dumpScript.lastIndexOf("psql ", end), end);
+  const commands = [...call.matchAll(/-c "([^"]*)"/g)].map((match) => match[1]);
+  assert.equal(commands.length, 2);
+  const db = await fixtureDatabase();
+  const results = await db.exec(commands.join(";\n"));
+  await db.exec("reset search_path");
+  const statements = results.at(-1).rows.map((row) => Object.values(row)[0]).join("\n");
+  assert.equal(statements, `${triggerDefinition.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER ")};`);
+
+  const dumped = await snapshot(db);
+  await db.exec("begin");
+  try {
+    // schema.sql leaves search_path empty, so only qualified names resolve.
+    await db.exec("drop trigger molip_create_profile on auth.users; set search_path = ''");
+    await db.exec(statements);
+    await db.exec(statements);
+    assert.equal(compareCatalogs(dumped, await snapshot(db)).ok, true, "replayed twice, the trigger is back once");
+  } finally {
+    await db.exec("rollback");
+  }
+});
+
 test("catalog-snapshot.sql lists a privilege granted by two grantors once", async () => {
   const db = await fixtureDatabase();
   const taken = await snapshotAfter(db, `
