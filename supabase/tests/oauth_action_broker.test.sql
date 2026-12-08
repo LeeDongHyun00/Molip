@@ -259,14 +259,16 @@ select ok(
         select 1
           from pg_catalog.pg_index as index_row
          where index_row.indexrelid =
-               'public.oauth_action_grants_one_active_user_client_idx'::regclass
+               'public.oauth_action_grants_one_active_slot_idx'::regclass
            and index_row.indisunique
+           and pg_catalog.pg_get_indexdef(index_row.indexrelid) like
+               '%(user_id, client_id, slot)%'
            and pg_catalog.pg_get_expr(
                index_row.indpred,
                index_row.indrelid
            ) = '(revoked_at IS NULL)'
     ),
-    'rate limits and user-client grant replacement are serialized with one active-grant invariant'
+    'rate limits and user-client grant replacement are serialized with one active grant per slot'
 );
 
 select throws_ok(

@@ -358,8 +358,10 @@ scope를 가진 다른 client 토큰도 거부됩니다.
 
 `/oauth/authorize`는 pre-login 경로라 공개 client ID와 exact callback만으로
 접근할 수 있습니다. 출처 IP나 `X-Forwarded-For`를 사용자 identity로 신뢰하지
-않습니다. 대신 client별 미청구 pending 요청을 최대 100개로 유지하고, 초과 시
-가장 오래된 미청구 요청만 새 요청으로 교체합니다. 로그인 사용자가 이미 연 요청과
+않습니다. 대신 client별 미청구 pending 요청을 미리 등록한 client는 최대 100개,
+metadata client는 최대 500개로 유지하고, 초과 시 가장 오래된 미청구 요청만 새
+요청으로 교체합니다. metadata client는 이후 Edge 릴리스가 이 방식을 켠 뒤에만
+생깁니다. 로그인 사용자가 이미 연 요청과
 승인·거부· 사용된 요청은 anonymous traffic으로 제거하지 않습니다. signed-in
 Google 사용자가 처음 consent 요청을 claim하는 동작은 details 조회뿐 아니라
 approve/deny RPC를 직접 호출하는 경우에도 client별 사용자당 10분에 10회로
