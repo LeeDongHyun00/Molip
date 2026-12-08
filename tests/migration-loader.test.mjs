@@ -202,9 +202,16 @@ test("the consent functions load and require their version with or without _moli
         assert.deepEqual(await loadConsentFunctions(db, { directory }), { helper }, label);
         const defined = await db.query("select to_regprocedure('public._molip_current_legal_version()') is not null as defined");
         assert.equal(defined.rows[0].defined, helper, label);
+        const claims = () => db.query("select current_setting('request.jwt.claims', true) as claims");
+        assert.equal((await claims()).rows[0].claims, null, `${label}: no claims are set yet`);
         assert.equal(await requiredLegalVersion(db, member), version, label);
-        const claims = await db.query("select current_setting('request.jwt.claims', true) as claims");
-        assert.equal(claims.rows[0].claims, "", `${label}: the claims are cleared again`);
+        assert.equal((await claims()).rows[0].claims, "", `${label}: claims that were never set stay empty`);
+        // A caller that is signed in stays signed in as itself.
+        await signIn(db, other);
+        const before = (await claims()).rows[0].claims;
+        assert.equal(await requiredLegalVersion(db, member), version, label);
+        assert.equal((await claims()).rows[0].claims, before, `${label}: the caller's claims survive`);
+        assert.equal((await db.query("select auth.uid()::text as id")).rows[0].id, other, `${label}: the caller's identity survives`);
         await db.query("insert into account_consents(user_id, terms_version, privacy_version) values ($1, $2, $2), ($3, $4, $4)", [member, version, other, stale]);
         await signIn(db, member);
         await assert.doesNotReject(db.query("select public.api_require_current_consent()"), label);

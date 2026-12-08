@@ -159,18 +159,22 @@ export async function loadConsentFunctions(db, { directory = MIGRATIONS_URL } = 
  * The legal version ("YYYY-MM-DD") the loaded consent status requires, read
  * as the Google user `userId`, so tests consent to it instead of naming a
  * date that the next revision makes stale. The session's JWT claims are
- * cleared again afterwards.
+ * restored afterwards, so a signed-in caller keeps its identity; claims that
+ * were never set are left empty ('').
  */
 export async function requiredLegalVersion(db, userId) {
+  const saved = (await db.query(
+    "select coalesce(current_setting('request.jwt.claims', true), '') as claims",
+  )).rows[0].claims;
   const claims = { sub: userId, app_metadata: { provider: "google", providers: ["google"] } };
-  await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify(claims)]);
   let version;
   try {
+    await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify(claims)]);
     version = (await db.query(
       "select public.api_current_consent_status() ->> 'required_version' as version",
     )).rows[0].version;
   } finally {
-    await db.query("select set_config('request.jwt.claims', '', false)");
+    await db.query("select set_config('request.jwt.claims', $1, false)", [saved]);
   }
   if (typeof version !== "string" || !LEGAL_VERSION.test(version)) {
     throw new Error(`api_current_consent_status() requires ${JSON.stringify(version)}, not a YYYY-MM-DD version`);
