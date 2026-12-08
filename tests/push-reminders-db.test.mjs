@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+
+import {
+  extractFunction,
+  loadConsentFunctions,
+  loadFunctions,
+  readMigration,
+  requiredLegalVersion,
+} from "./support/migrations.mjs";
 
 // Runs both push reminder migrations with the real identity, consent and plan
 // generation migrations in PostgreSQL WASM. Supabase's auth schema, the
@@ -20,23 +27,6 @@ const P256DH = `BB${"synthetic-p256dh-key".padEnd(85, "q")}`;
 const AUTH = "synthetic-auth-secret0";
 const endpoint = (name) => `https://fcm.googleapis.com/fcm/send/synthetic-${name}`;
 
-function extract(sql, name) {
-  const start = sql.indexOf(`create or replace function public.${name}(`);
-  const end = sql.indexOf("\n$$;", start);
-  assert.ok(start >= 0 && end > start, name);
-  return sql.slice(start, end + 4);
-}
-// A legal revision redefines the consent helpers in a new migration, so read
-// the newest definition instead of naming the file.
-async function latestDefinition(name) {
-  const marker = `create or replace function public.${name}(`;
-  const files = (await readdir("supabase/migrations")).filter((file) => file.endsWith(".sql")).sort().reverse();
-  for (const file of files) {
-    const sql = await readFile(`supabase/migrations/${file}`, "utf8");
-    if (sql.includes(marker)) return extract(sql.slice(sql.lastIndexOf(marker)), name);
-  }
-  throw new Error(`no migration defines ${name}`);
-}
 async function as(user, extra = {}) {
   await db.query("select set_config('request.jwt.claims', $1, false)", [
     JSON.stringify({ sub: user, app_metadata: { provider: "google", providers: ["google"] }, ...extra }),
@@ -130,27 +120,18 @@ test.before(async () => {
       ('${alice}', 'UTC', 'en'), ('${bob}', 'UTC', 'ko'), ('${seoul}', 'Asia/Seoul', 'ko'),
       ('${nowhere}', 'Not/AZone', 'ja'), ('${stranger}', 'UTC', 'zh-CN');
   `);
-  const gpt = await readFile("supabase/migrations/20260802010000_gpt_roadmap_import.sql", "utf8");
-  const initial = await readFile("supabase/migrations/20260726082843_20260726000000_molip_initial.sql", "utf8");
-  for (const name of ["_molip_require_user", "_molip_require_google_web_user"]) await db.exec(extract(gpt, name));
-  // A legal revision adds or removes _molip_current_legal_version(), so load it
-  // only when a migration defines it, and consent to the version the status
-  // reports as required instead of naming one. The status needs a signed-in
-  // caller; the claims are cleared again so every test starts without one.
-  const helper = await latestDefinition("_molip_current_legal_version").catch((error) => {
-    if (!error.message.startsWith("no migration defines")) throw error;
-  });
-  if (helper) await db.exec(helper);
-  for (const name of ["api_current_consent_status", "api_require_current_consent"]) await db.exec(await latestDefinition(name));
-  await as(alice);
-  const version = await call("select public.api_current_consent_status() ->> 'required_version' as result");
-  await db.query("select set_config('request.jwt.claims', '', false)");
+  // Each function comes from the latest migration that defines it, so a later
+  // redefinition (a legal revision, an identity check) is what runs here.
+  await loadFunctions(db, ["_molip_require_user", "_molip_require_google_web_user", "_molip_request_hash"]);
+  await loadConsentFunctions(db);
+  // Consent to the version the status reports as required instead of naming
+  // one; every test still starts without a signed-in caller.
+  const version = await requiredLegalVersion(db, alice);
   // The stranger never accepted the current legal documents.
   await db.query(`insert into account_consents select id, $1, $1 from profiles where id <> '${stranger}'`, [version]);
-  await db.exec(extract(initial, "_molip_request_hash"));
-  await db.exec(await readFile("supabase/migrations/20261023010000_plan_generation.sql", "utf8"));
-  await db.exec(await readFile("supabase/migrations/20261031010000_plan_generation_claude_consent.sql", "utf8"));
-  await db.exec(await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"));
+  await db.exec(await readMigration("20261023010000_plan_generation.sql"));
+  await db.exec(await readMigration("20261031010000_plan_generation_claude_consent.sql"));
+  await db.exec(await readMigration("20261207100000_push_reminders.sql"));
   await db.exec(`
     create schema vault;
     create table vault.decrypted_secrets(name text primary key, decrypted_secret text);
@@ -200,7 +181,7 @@ test.before(async () => {
       return true;
     end $$;
   `);
-  const schedule = await readFile("supabase/migrations/20261207100100_push_dispatch_schedule.sql", "utf8");
+  const schedule = await readMigration("20261207100100_push_dispatch_schedule.sql");
   const extension = "create extension if not exists pg_net with schema extensions;";
   assert.ok(schedule.includes(extension));
   await db.exec(schedule.replace(extension, ""));
@@ -216,7 +197,7 @@ test("the migration ships dark: dispatch off, defaults in place, tables empty", 
 });
 
 test("the storage migration takes its locks first, profiles before tasks, with a 5-second limit", async () => {
-  const lines = (await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8"))
+  const lines = (await readMigration("20261207100000_push_reminders.sql"))
     .split("\n").filter((line) => line.trim() && !line.startsWith("--"));
   assert.deepEqual(lines.slice(0, 4), [
     "begin;",
@@ -225,7 +206,7 @@ test("the storage migration takes its locks first, profiles before tasks, with a
     "lock table public.tasks in share row exclusive mode;",
   ]);
   assert.equal(lines.at(-1), "commit;");
-  const schedule = await readFile("supabase/migrations/20261207100100_push_dispatch_schedule.sql", "utf8");
+  const schedule = await readMigration("20261207100100_push_dispatch_schedule.sql");
   assert.doesNotMatch(schedule, /^\s*(alter|lock) table|create index/im, "the scheduler migration locks no application table");
 });
 
@@ -660,8 +641,8 @@ test("fire times are exact at the grace edges, across DST changes, for every off
 });
 
 test("the claim reads tasks through the reminder index within 16 hours of now, and the zone list once", async () => {
-  const sql = await readFile("supabase/migrations/20261207100000_push_reminders.sql", "utf8");
-  const claimSql = extract(sql, "_molip_push_claim_batches");
+  const sql = await readMigration("20261207100000_push_reminders.sql");
+  const claimSql = extractFunction(sql, "_molip_push_claim_batches", "20261207100000_push_reminders.sql");
   const window = `(task.scheduled_date + task.planned_start_time)
                  - make_interval(mins => task.reminder_offset_minutes)
                  between v_local_now - interval '16 hours'
