@@ -285,67 +285,6 @@ function openingConsentGateStep(
   }
 }
 
-/**
- * Shown instead of the consent form when this page cannot record a consent
- * the server accepts: `reload` when the server requires newer documents and
- * the page already reloaded once (or cannot), `update` when the page is ahead
- * of the server. Accepting is not offered; leaving still is.
- */
-export function ConsentVersionNotice({
-  kind,
-  busy,
-  disabled,
-  onReload,
-  onRetry,
-  onLogout,
-}: {
-  kind: "reload" | "update";
-  busy: boolean;
-  disabled: boolean;
-  onReload(): void;
-  onRetry(): void;
-  onLogout(): void;
-}) {
-  const { t } = useI18n();
-  const reload = kind === "reload";
-  return (
-    <>
-      <div className="consent-version-notice" role="alert">
-        <h2>
-          {reload
-            ? t("새 버전의 화면을 불러와야 합니다")
-            : t("서비스를 업데이트하고 있습니다")}
-        </h2>
-        <p>
-          {reload
-            ? t(
-              "몰입이 업데이트되어 이 화면에서는 계속할 수 없습니다. 새로고침해 주세요. 새로고침한 뒤에도 이 안내가 보이면 잠시 후 다시 시도해 주세요.",
-            )
-            : t("업데이트가 끝나면 계속할 수 있습니다. 잠시 후 다시 시도해 주세요.")}
-        </p>
-      </div>
-      <div className="consent-version-actions">
-        <button
-          className="primary-button auth-submit"
-          type="button"
-          disabled={disabled || busy}
-          onClick={reload ? onReload : onRetry}
-        >
-          {busy ? t("처리 중…") : reload ? t("새로고침") : t("다시 시도")}
-        </button>
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={disabled}
-          onClick={onLogout}
-        >
-          {t("로그아웃")}
-        </button>
-      </div>
-    </>
-  );
-}
-
 export function ConsentScreen({
   email,
   legalRevisionNotice = currentLegalRevisionNotice(),
@@ -674,6 +613,67 @@ export function ConsentScreen({
         ) : null}
       </section>
     </main>
+  );
+}
+
+/**
+ * Shown instead of the consent form when this page cannot record a consent
+ * the server accepts: `reload` when the server requires newer documents and
+ * the page already reloaded once (or cannot), `update` when the page is ahead
+ * of the server. Accepting is not offered; leaving still is.
+ */
+export function ConsentVersionNotice({
+  kind,
+  busy,
+  disabled,
+  onReload,
+  onRetry,
+  onLogout,
+}: {
+  kind: "reload" | "update";
+  busy: boolean;
+  disabled: boolean;
+  onReload(): void;
+  onRetry(): void;
+  onLogout(): void;
+}) {
+  const { t } = useI18n();
+  const reload = kind === "reload";
+  return (
+    <>
+      <div className="consent-version-notice" role="alert">
+        <h2>
+          {reload
+            ? t("새 버전의 화면을 불러와야 합니다")
+            : t("서비스를 업데이트하고 있습니다")}
+        </h2>
+        <p>
+          {reload
+            ? t(
+              "몰입이 업데이트되어 이 화면에서는 계속할 수 없습니다. 새로고침해 주세요. 새로고침한 뒤에도 이 안내가 보이면 잠시 후 다시 시도해 주세요.",
+            )
+            : t("업데이트가 끝나면 계속할 수 있습니다. 잠시 후 다시 시도해 주세요.")}
+        </p>
+      </div>
+      <div className="consent-version-actions">
+        <button
+          className="primary-button auth-submit"
+          type="button"
+          disabled={disabled || busy}
+          onClick={reload ? onReload : onRetry}
+        >
+          {busy ? t("처리 중…") : reload ? t("새로고침") : t("다시 시도")}
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={disabled}
+          onClick={onLogout}
+        >
+          {t("로그아웃")}
+        </button>
+      </div>
+    </>
   );
 }
 

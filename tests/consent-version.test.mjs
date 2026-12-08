@@ -254,7 +254,9 @@ test("the version notice asks for a reload or a retry in four languages", () => 
     updateTitle: "서비스를 업데이트하고 있습니다",
     updateBody: "업데이트가 끝나면 계속할 수 있습니다. 잠시 후 다시 시도해 주세요.",
   };
-  const escape = (text) => text.replaceAll("’", "’").replaceAll("&", "&amp;");
+  // React escapes these in text; the copy uses typographic apostrophes.
+  const escape = (text) =>
+    text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   try {
     for (const locale of ["ko", "en", "ja", "zh-CN"]) {
       runtime.setI18nRuntimeLocale(locale);
