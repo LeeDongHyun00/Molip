@@ -67,6 +67,7 @@ import {
   translate as t,
   useI18n,
 } from "./i18n";
+import { errorMessage } from "./errorMessage";
 import {
   affectedReportCacheKeys,
   canonicalReportAnchor,
@@ -296,11 +297,6 @@ function rememberTimezone(userId: string, timezone: string): void {
 interface PrefetchedBootstrap {
   today: string;
   response: Promise<BootstrapResponse>;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return t("알 수 없는 오류가 발생했습니다.");
 }
 
 function isLocalePreferenceUnavailable(error: unknown): boolean {

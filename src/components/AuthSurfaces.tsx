@@ -11,13 +11,13 @@ import {
   consentVersionStep,
   type ConsentVersionStep,
 } from "../consentVersion";
+import { errorMessage } from "../errorMessage";
 import {
   hasGoogleIdentityClient,
   renderGoogleIdentityButton,
 } from "../googleIdentity";
 import {
   supportedLocales,
-  translate as translateMessage,
   type SupportedLocale,
   useI18n,
 } from "../i18n";
@@ -31,11 +31,6 @@ import {
   LegalRevisionBanner,
   LegalRevisionSummary,
 } from "./LegalRevisionNotice";
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return translateMessage("알 수 없는 오류가 발생했습니다.");
-}
 
 interface AuthScreenProps {
   initialError: string;
