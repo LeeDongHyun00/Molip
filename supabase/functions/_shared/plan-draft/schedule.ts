@@ -15,20 +15,13 @@ import {
 
 import { assessGoal, type IntakeField, quoteStatesDuration } from "./intake.ts";
 export { quoteStatesDuration } from "./intake.ts";
+// Drafts are cut to what an import accepts. The limits live in the shared
+// contract; the re-export keeps this module's existing importers working.
+import { IMPORT_LIMITS } from "../data-contract.ts";
+export { IMPORT_LIMITS } from "../data-contract.ts";
 
 /** Share of capacity a plan may fill and still count as feasible. */
 export const PLANNING_BUFFER = 0.85;
-/** Import contract limits (see validatePlan and parseGptRoadmapImport). */
-export const IMPORT_LIMITS = {
-  stages: 12,
-  tasksPerStage: 25,
-  tasks: 100,
-  projectName: 120,
-  stageTitle: 120,
-  stageDescription: 1000,
-  taskTitle: 300,
-  taskNotes: 5000,
-} as const;
 const MAX_SCHEDULE_DAYS = 3 * 366;
 
 export type Feasibility = "feasible" | "tight" | "infeasible";

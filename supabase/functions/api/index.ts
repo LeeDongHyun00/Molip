@@ -46,6 +46,13 @@ import {
   validationError,
 } from "../_shared/validation.ts";
 import {
+  TASK_DURATION_MINUTES,
+  TASK_ESTIMATE_MINUTES,
+  TASK_PRIORITY,
+  TASK_WRITE_FIELDS,
+  TEXT_LIMITS,
+} from "../_shared/data-contract.ts";
+import {
   gptRoadmapImportKey,
   parseGptRoadmapImport,
   parseGptRoadmapImportResponse,
@@ -109,27 +116,9 @@ const PROJECT_FIELDS = "id,name,color";
 const AUTH_USER_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TASK_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
-const TASK_MUTABLE_FIELDS = [
-  "project_id",
-  "title",
-  "notes",
-  "estimate_minutes",
-  "priority",
-  "due_at",
-  "scheduled_date",
-  "start_time",
-  "end_time",
-  "end_day_offset",
-  "schedule_input_mode",
-  "duration_minutes",
-  "reminder_enabled",
-  "reminder_offset_minutes",
-  "repeat_frequency",
-  "repeat_interval",
-  "repeat_end_type",
-  "repeat_end_date",
-  "repeat_end_count",
-] as const;
+// The web writes the same task fields; both read them from the shared
+// contract, so a field cannot be added on one side only.
+const TASK_MUTABLE_FIELDS = TASK_WRITE_FIELDS;
 const TASK_FILTER_FIELDS = [
   "today",
   "q",
@@ -560,7 +549,7 @@ function parseProjectCreate(input: JsonObject): {
     name: stringValue(input.name, "name", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.projectName,
     }) as string,
     color: hasOwn(input, "color") ? colorValue(input.color) : null,
   };
@@ -573,7 +562,7 @@ function parseProjectUpdate(input: JsonObject): Record<string, unknown> {
     patch.name = stringValue(input.name, "name", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.projectName,
     });
   }
   if (hasOwn(input, "color")) patch.color = colorValue(input.color);
@@ -670,12 +659,12 @@ function parseRoadmapStageCreate(
     title: stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.stageTitle,
     }),
   };
   if (hasOwn(input, "description")) {
     payload.description = stringValue(input.description, "description", {
-      max: 1000,
+      max: TEXT_LIMITS.stageDescription,
     });
   }
   for (const field of ["start_date", "target_date"] as const) {
@@ -714,12 +703,12 @@ function parseRoadmapStageUpdate(input: JsonObject): {
     patch.title = stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.stageTitle,
     });
   }
   if (hasOwn(input, "description")) {
     patch.description = stringValue(input.description, "description", {
-      max: 1000,
+      max: TEXT_LIMITS.stageDescription,
     });
   }
   for (const field of ["start_date", "target_date"] as const) {
@@ -1327,11 +1316,13 @@ function parseTaskFields(
     payload.title = stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 300,
+      max: TEXT_LIMITS.taskTitle,
     });
   }
   if (hasOwn(input, "notes")) {
-    payload.notes = stringValue(input.notes, "notes", { max: 5000 });
+    payload.notes = stringValue(input.notes, "notes", {
+      max: TEXT_LIMITS.taskNotes,
+    });
   } else if (create) {
     payload.notes = "";
   }
@@ -1339,14 +1330,19 @@ function parseTaskFields(
     payload.estimate_minutes = integerValue(
       input.estimate_minutes,
       "estimate_minutes",
-      0,
-      10080,
+      TASK_ESTIMATE_MINUTES.min,
+      TASK_ESTIMATE_MINUTES.max,
     );
   } else if (create) {
     payload.estimate_minutes = 0;
   }
   if (hasOwn(input, "priority")) {
-    payload.priority = integerValue(input.priority, "priority", 0, 4);
+    payload.priority = integerValue(
+      input.priority,
+      "priority",
+      TASK_PRIORITY.min,
+      TASK_PRIORITY.max,
+    );
   } else if (create) {
     payload.priority = 2;
   }
@@ -1418,8 +1414,8 @@ function parseTaskFields(
       : integerValue(
         input.duration_minutes,
         "duration_minutes",
-        1,
-        1439,
+        TASK_DURATION_MINUTES.min,
+        TASK_DURATION_MINUTES.max,
       );
   }
   if (hasOwn(input, "reminder_enabled")) {
