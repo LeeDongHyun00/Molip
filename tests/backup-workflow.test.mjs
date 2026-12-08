@@ -120,8 +120,12 @@ test("the dump and the restore check read the catalog with one query and the sam
   }
   assert.match(triggers, /-c "set search_path = ''"/);
   assert.match(triggers, /'CREATE OR REPLACE TRIGGER '/);
-  // Callers may run dump.sh from any directory, so the query is found beside it.
-  assert.match(dumpScript, /^script_dir="\$\(cd "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"$/m);
+  // Callers may run dump.sh from any directory, so the query is found beside
+  // it, with CDPATH cleared so cd cannot print into the path.
+  assert.match(
+    dumpScript,
+    /^script_dir="\$\(CDPATH= cd -- "\$\(dirname -- "\$\{BASH_SOURCE\[0\]\}"\)" && pwd\)"$/m,
+  );
   assert.match(snapshot, /--file "\$script_dir\/catalog-snapshot\.sql"/);
   assert.match(checkScript, /new URL\("\.\/catalog-snapshot\.sql", import\.meta\.url\)/);
   assert.match(checkScript, /\["--no-psqlrc", "--quiet", "-v", "ON_ERROR_STOP=1", "-At", "-f", CATALOG_QUERY,/);
@@ -151,46 +155,90 @@ test("the restore drill loads the dump in the order that keeps grants, triggers 
   );
 });
 
-test("a backup without the restore fidelity files fails before the drill stack starts", async () => {
+test("a backup missing a restore fidelity file, or with an empty snapshot, fails before the drill stack starts", async () => {
   const dir = await mkdtemp(join(tmpdir(), "molip-drill-"));
   try {
     const bin = join(dir, "bin");
+    const calls = join(dir, "supabase-calls");
     await mkdir(bin);
-    // Records any call: the check must fail before supabase is ever started.
-    await writeFile(join(bin, "supabase"), `#!/bin/sh\necho "$*" >> "${join(dir, "supabase-calls")}"\nexit 99\n`);
+    // Records any call and stops there, so no real stack is ever started.
+    await writeFile(join(bin, "supabase"), `#!/bin/sh\necho "$*" >> "${calls}"\nexit 99\n`);
     await chmod(join(bin, "supabase"), 0o755);
-    const required = ["auth-triggers.sql", "cron-jobs.sql", "catalog-snapshot.json"];
-    for (const absent of required) {
-      const work = join(dir, `backup-without-${absent}`);
+    /** Runs the drill on a backup holding every dumped file but `absent`. */
+    const drill = async (label, { absent = null, snapshot = "" } = {}) => {
+      const work = join(dir, label);
       await mkdir(work);
       for (const name of [...dumpedFiles, "data.app.sql"].filter((name) => name !== absent)) {
-        await writeFile(join(work, name), "");
+        await writeFile(join(work, name), name === "catalog-snapshot.json" ? snapshot : "");
       }
-      const result = spawnSync("bash", ["scripts/backup/restore-drill.sh", work], {
+      return spawnSync("bash", ["scripts/backup/restore-drill.sh", work], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir },
       });
+    };
+
+    for (const absent of ["auth-triggers.sql", "cron-jobs.sql", "catalog-snapshot.json"]) {
+      const result = await drill(`without-${absent}`, { absent, snapshot: "{}\n" });
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.equal(
         result.stdout,
         `::error::The backup has no ${absent}; it predates the restore fidelity checks.\n`,
       );
     }
-    assert.equal(await readFile(join(dir, "supabase-calls"), "utf8").catch(() => ""), "");
+    const emptySnapshot = await drill("empty-snapshot");
+    assert.equal(emptySnapshot.status, 1, emptySnapshot.stdout + emptySnapshot.stderr);
+    assert.equal(emptySnapshot.stdout, "::error::The backup's catalog-snapshot.json is empty.\n");
+    assert.equal(await readFile(calls, "utf8").catch(() => ""), "");
     assert.equal(
       await readFile(join(dir, "restore-drill", "supabase", "config.toml"), "utf8").catch(() => null),
       null,
       "nothing was prepared for the drill stack",
     );
+
+    // Empty trigger and cron files pass this check; verify judges them later.
+    const complete = await drill("complete", { snapshot: "{}\n" });
+    assert.equal(complete.status, 99, complete.stdout + complete.stderr);
+    assert.match(await readFile(calls, "utf8"), /^start --workdir /);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("restore errors are masked before they reach the log", () => {
+test("restore errors are masked before they reach the log", async () => {
   assert.match(drillScript, /2> "\$errors"/);
   assert.match(drillScript, /grep -E 'ERROR:'/);
   assert.doesNotMatch(drillScript, /cat "\$errors"/);
+  // The drill's own masking pipeline, run on errors a failed restore can print.
+  const start = drillScript.indexOf("{ grep -E 'ERROR:' \"$errors\"");
+  const pipeline = drillScript.slice(start, drillScript.indexOf("\n", drillScript.indexOf("| sed -E ", start)));
+  const dir = await mkdtemp(join(tmpdir(), "molip-mask-"));
+  try {
+    const errors = join(dir, "errors");
+    await writeFile(errors, [
+      "psql:/backup/cron-jobs.sql:2: ERROR:  invalid schedule: 17 * * * * *x",
+      "HINT:  Use cron format (e.g. 5 4 * * *), or interval format '[1-59] seconds'",
+      "psql:/backup/data.app.sql:40: ERROR:  duplicate key value violates unique constraint \"users_pkey\"",
+      "DETAIL:  Key (id)=(11111111-1111-4111-8111-111111111111) already exists.",
+      "psql:/backup/data.app.sql:41: ERROR:  invalid input syntax for type uuid: \"jane@example.com\"",
+      "psql:/backup/schema.sql:9: ERROR:  value 'secret-value' is out of range",
+      "",
+    ].join("\n"));
+    const result = spawnSync("bash", ["-c", pipeline], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, errors },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, [
+      "psql:/backup/cron-jobs.sql:2: ERROR:  invalid schedule: …",
+      "psql:/backup/data.app.sql:40: ERROR:  duplicate key value violates unique constraint \"…\"",
+      "psql:/backup/data.app.sql:41: ERROR:  invalid input syntax for type uuid: \"…\"",
+      "psql:/backup/schema.sql:9: ERROR:  value '…' is out of range",
+      "",
+    ].join("\n"));
+    assert.doesNotMatch(result.stdout, /\* \* \*|example\.com|secret-value|11111111-/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the rehearsal runs the production scripts without any production access", () => {

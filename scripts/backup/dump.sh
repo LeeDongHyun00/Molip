@@ -13,8 +13,10 @@ set -euo pipefail
 db_url="$1"
 out="$2"
 # Callers may run this from another directory, so the shared catalog query is
-# found next to this script rather than from the working directory.
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# found next to this script rather than from the working directory. CDPATH is
+# cleared because cd prints the directory it finds through CDPATH, and that
+# output would end up in the path.
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 umask 077
 mkdir -p "$out"
 

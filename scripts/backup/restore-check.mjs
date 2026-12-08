@@ -362,11 +362,20 @@ async function main(argv) {
       console.error(`The catalog snapshot is not a version 1 snapshot: ${snapshotPath}`);
       return 1;
     }
-    // Every Molip database grants something to the API roles, so an empty
-    // list means the snapshot query saw nothing, not that nothing is granted.
-    if (Object.keys(expectedCatalog.privileges).length === 0) {
-      console.error("The catalog snapshot holds no privileges; refusing to call it verified.");
-      return 1;
+    // Every Molip database grants something to the API roles, has the trigger
+    // that creates a profile for each auth user, and schedules the retention
+    // cron jobs. An empty section means the dump could not see them (cron.job
+    // shows a role only its own jobs, for one) or production lost them, and
+    // comparing nothing with nothing must not pass as verified.
+    for (const [section, label] of [
+      ["privileges", "privileges"],
+      ["auth_triggers", "auth triggers"],
+      ["cron_jobs", "cron jobs"],
+    ]) {
+      if (Object.keys(expectedCatalog[section]).length === 0) {
+        console.error(`The catalog snapshot holds no ${label}; refusing to call it verified.`);
+        return 1;
+      }
     }
     const expected = await countCopyRows(readLines(dataPath));
     if (expected.size === 0) {

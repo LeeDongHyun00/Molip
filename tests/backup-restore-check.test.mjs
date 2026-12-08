@@ -368,11 +368,22 @@ test("the verify command compares rows and the catalog with the restored databas
     assert.equal(noSnapshot.status, 2);
     assert.match(noSnapshot.stderr, /verify <data\.sql> <database-url> <catalog-snapshot\.json>/);
 
-    await writeFile(snapshotPath, `${JSON.stringify({ ...catalog(), privileges: {} })}\n`);
-    const empty = await run();
-    assert.equal(empty.status, 1);
-    assert.match(empty.stderr, /holds no privileges; refusing to call it verified/);
-    assert.equal(empty.stdout, "", "the snapshot is checked before the database is read");
+    // A Molip snapshot never lacks grants, the profile trigger or the
+    // retention jobs; an empty section is a failed capture, not a match.
+    for (const [section, label] of [
+      ["privileges", "privileges"],
+      ["auth_triggers", "auth triggers"],
+      ["cron_jobs", "cron jobs"],
+    ]) {
+      await writeFile(snapshotPath, `${JSON.stringify({ ...catalog(), [section]: {} })}\n`);
+      const empty = await run({ restored: { ...catalog(), [section]: {} } });
+      assert.equal(empty.status, 1, section);
+      assert.equal(
+        empty.stderr,
+        `The catalog snapshot holds no ${label}; refusing to call it verified.\n`,
+      );
+      assert.equal(empty.stdout, "", "the snapshot is checked before the database is read");
+    }
 
     await writeFile(snapshotPath, `${JSON.stringify({ ...catalog(), version: 2 })}\n`);
     const wrongVersion = await run();
@@ -639,6 +650,18 @@ test("clearing default privileges keeps a restore from widening what migrations 
       "function public._molip_handle_new_auth_user() (authenticated): wider",
       "table public.tasks (anon): wider",
     ],
+  );
+
+  // The cleared defaults come back only through schema.sql's own ALTER DEFAULT
+  // PRIVILEGES lines; if a dump ever lacks them, verify must fail, not pass.
+  const withoutDefaults = schemaDump.split("\n").filter((line) => !line.includes("ALTER DEFAULT PRIVILEGES"));
+  const narrowed = compareCatalogs(dumped, await restore([clearDefaults, withoutDefaults.join("\n")]));
+  assert.equal(narrowed.ok, false);
+  assert.match(formatCatalogSummary(narrowed), /^Catalog FAILED: 9 differences from the dump\.\n/);
+  assert.deepEqual(
+    narrowed.rows.filter((row) => row.check === "privileges").map((row) => `${row.name}: ${row.result.split(" ")[0]}`),
+    ["functions", "sequences", "tables"].flatMap((kind) => ["anon", "authenticated", "service_role"].map((role) =>
+      `default privileges of postgres on ${kind} (${role}): narrower`)),
   );
 });
 

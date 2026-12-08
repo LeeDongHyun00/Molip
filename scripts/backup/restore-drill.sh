@@ -21,6 +21,13 @@ for name in auth-triggers.sql cron-jobs.sql catalog-snapshot.json; do
     exit 1
   fi
 done
+# The two SQL files are empty for a database without auth triggers or cron
+# jobs, and verify judges that. The snapshot is one line of JSON in every
+# backup, so an empty one means the dump broke.
+if [[ ! -s "$work/catalog-snapshot.json" ]]; then
+  echo "::error::The backup's catalog-snapshot.json is empty."
+  exit 1
+fi
 
 # An empty project directory: no migrations and no seed, like the new project a
 # disaster restore would target. [functions.api] in the config expects its
@@ -59,10 +66,11 @@ if ! psql --no-psqlrc --quiet \
   > /dev/null 2> "$errors"
 then
   # DETAIL lines quote row values, so only ERROR lines are shown, with quoted
-  # values masked.
+  # values masked. pg_cron names a rejected schedule without quotes, so that
+  # is masked too.
   echo "::error::The backup did not restore into an empty database."
   { grep -E 'ERROR:' "$errors" || true; } | head -5 \
-    | sed -E "s/\"[^\"]*\"/\"…\"/g; s/'[^']*'/'…'/g; s/\([^)]*\)=\([^)]*\)/(…)=(…)/g"
+    | sed -E "s/\"[^\"]*\"/\"…\"/g; s/'[^']*'/'…'/g; s/\([^)]*\)=\([^)]*\)/(…)=(…)/g; s/(invalid schedule: ).*/\1…/"
   rm -f "$errors"
   exit 1
 fi
