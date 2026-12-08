@@ -49,6 +49,9 @@ const publicFixtures = Object.freeze({
     "f0000000-0000-4000-8000-000000000002",
     "f0000000-0000-4000-8000-000000000003",
   ],
+  // Registered only by the first-registration race, never by setup.
+  upsertClientId: "https://chatgpt.com/oauth/molip-concurrency-upsert/client.json",
+  upsertRedirectUri: "https://chatgpt.com/connector_platform_oauth_redirect",
 });
 
 const publicUsers = [
@@ -592,9 +595,15 @@ function deletePublicFixturesSql() {
   // its redirect rows, authorization requests, grants and token hashes.
   return `
     delete from public.oauth_action_endpoint_clients
-     where client_id = '${publicFixtures.clientId}';
+     where client_id in (
+       '${publicFixtures.clientId}',
+       '${publicFixtures.upsertClientId}'
+     );
     delete from public.oauth_action_clients
-     where client_id = '${publicFixtures.clientId}';
+     where client_id in (
+       '${publicFixtures.clientId}',
+       '${publicFixtures.upsertClientId}'
+     );
     delete from auth.users
      where id in (${publicUsers.map((id) => `'${id}'`).join(", ")});
   `;
@@ -711,6 +720,30 @@ function setupPublicClients() {
       return jsonb_build_object(
         'kind', 'ok',
         'body', public._molip_mcp_user(access_token)
+      );
+    exception when others then
+      return jsonb_build_object(
+        'kind', 'error',
+        'sqlstate', sqlstate,
+        'message', sqlerrm
+      );
+    end;
+    \$function\$;
+
+    create function molip_concurrency_test.upsert_public()
+    returns jsonb
+    language plpgsql
+    set search_path = pg_catalog, public
+    as \$function\$
+    begin
+      return jsonb_build_object(
+        'kind', 'ok',
+        'body', public.api_oauth_upsert_metadata_client(
+          '${publicFixtures.upsertClientId}',
+          'chatgpt',
+          array['${publicFixtures.upsertRedirectUri}'],
+          3600
+        )
       );
     exception when others then
       return jsonb_build_object(
@@ -1377,6 +1410,52 @@ async function testPublicRefreshReplayRace() {
   );
 }
 
+// Two first fetches of the same client ID metadata document: the queue lock
+// makes the second wait and refresh the row the first created, instead of
+// racing it on the primary key.
+async function testFirstMetadataRegistrationRace() {
+  const outcome = await lockedRace(
+    "molip_metadata_upsert_race",
+    "molip_concurrency_test.upsert_public()",
+    "molip_concurrency_test.upsert_public()",
+  );
+  assert.equal(outcome.lock.wait_event, "advisory");
+  assert.equal(outcome.firstResult.kind, "ok");
+  assert.equal(outcome.firstResult.body.client_id, publicFixtures.upsertClientId);
+  assert.equal(outcome.secondResult.kind, "ok");
+  assert.equal(outcome.secondResult.body.client_id, publicFixtures.upsertClientId);
+
+  const state = JSON.parse(
+    sql(`
+      select jsonb_build_object(
+        'clients', (
+          select count(*)
+            from public.oauth_action_clients as client
+           where client.client_id = '${publicFixtures.upsertClientId}'
+        ),
+        'bindings', (
+          select coalesce(jsonb_agg(binding.endpoint), '[]'::jsonb)
+            from public.oauth_action_endpoint_clients as binding
+           where binding.client_id = '${publicFixtures.upsertClientId}'
+        ),
+        'redirects', (
+          select coalesce(jsonb_agg(allowed.redirect_uri), '[]'::jsonb)
+            from public.oauth_action_client_redirect_uris as allowed
+           where allowed.client_id = '${publicFixtures.upsertClientId}'
+        )
+      )
+    `),
+  );
+  assert.deepEqual(state, {
+    clients: 1,
+    bindings: ["mcp.roadmaps.create"],
+    redirects: [publicFixtures.upsertRedirectUri],
+  });
+  console.log(
+    "ok - concurrent first registrations of one metadata client leave one client and binding",
+  );
+}
+
 let setupComplete = false;
 try {
   assertIsolatedDatabase();
@@ -1394,7 +1473,8 @@ try {
   await testPublicExchangeThenDisconnectRace();
   await testPublicDisconnectThenExchangeRace();
   await testPublicRefreshReplayRace();
-  console.log("1..11");
+  await testFirstMetadataRegistrationRace();
+  console.log("1..12");
 } finally {
   await Promise.allSettled([...sessions].map((session) => session.close()));
   if (setupComplete) cleanup();
