@@ -10,9 +10,10 @@ import {
 // Criteria 6 and 7 of #37: a task with a date but no clock window starts
 // focus on its estimate, and a blocked start says why. On a wide screen the
 // focus screen's start button is disabled with the reason under it, and the
-// list's focus action answers with the same sentence instead of starting. On
-// a phone the list's focus action opens the focus screen, where the reason is
-// printed and describes the dock's disabled start button.
+// list's focus action answers with the same sentence instead of starting.
+// Item 3 of #51: a phone row's focus action starts in one tap too; only a
+// blocked start opens the focus screen, where the reason is printed and
+// describes the dock's disabled start button.
 
 const USED_UP =
   "계획한 시간을 모두 사용했습니다. 시간을 늘린 뒤 다시 시작해 주세요.";
@@ -33,12 +34,9 @@ function rowStartButton(page, task) {
 
 test("a date-only task starts focus from its row without an error", async ({ page, world }, testInfo) => {
   await openView(page, "/today");
-  await rowStartButton(page, TASKS.dateOnly).click();
-  if (isPhone(testInfo)) {
-    // A phone row opens the focus screen; the dock's button starts it.
-    await expect(page.locator(".focus-time")).toHaveText("00:30:00");
-    await focusStartButton(page).click();
-  }
+  const start = rowStartButton(page, TASKS.dateOnly);
+  if (isPhone(testInfo)) await start.tap();
+  else await start.click();
 
   await expect.poll(() => timerStarts(world).length).toBe(1);
   expect(timerStarts(world)[0].body.task_id).toBe(TASKS.dateOnly.id);
@@ -48,6 +46,27 @@ test("a date-only task starts focus from its row without an error", async ({ pag
   ).toBeVisible();
   await expect(page.locator(".global-error")).toHaveCount(0);
   expect(timerStarts(world)).toHaveLength(1);
+});
+
+test("one tap on a phone row starts focus and keeps the button's name and size", async ({ page, world }, testInfo) => {
+  test.skip(!isPhone(testInfo), "the row's one-tap start is the phone layout");
+  await openView(page, "/today");
+  // Found by its full name, so the name stays "<title> 집중 시작".
+  const start = rowStartButton(page, TASKS.dateOnly);
+  await expect(start).toBeEnabled();
+  const box = await start.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+
+  await start.tap();
+  await expect(page).toHaveURL(/\/focus$/);
+  await expect.poll(() => timerStarts(world).length).toBe(1);
+  await expect(
+    page.getByRole("button", { name: "종료", exact: true }).first(),
+  ).toBeVisible();
+  expect(timerStarts(world).map((write) => write.body.task_id))
+    .toStrictEqual([TASKS.dateOnly.id]);
+  await expect(page.locator(".global-error")).toHaveCount(0);
 });
 
 test("the focus screen offers a date-only task its estimated time", async ({ page, world }) => {
@@ -92,8 +111,8 @@ test("starting a used-up task from the list gives the same reason", async ({ pag
   await openView(page, "/today");
   await rowStartButton(page, TASKS.budgetUsed).click();
   if (isPhone(testInfo)) {
-    // A phone row opens the task's focus screen instead of starting; the
-    // reason is printed there and describes the dock's disabled button.
+    // A blocked phone row opens the task's focus screen instead of starting;
+    // the reason is printed there and describes the dock's disabled button.
     await expect(page.locator("#focus-task-title")).toHaveText(
       TASKS.budgetUsed.title,
     );
