@@ -61,11 +61,16 @@ select credentials from registered, binding;
 commit;
 ```
 
-Run registration only once. The existing binding makes repeated registration
-fail and roll back. Transfer the returned client ID and secret directly into
-ChatGPT's OAuth settings; never put the secret in source control, conversation,
-screenshots, or test logs. Store it in the operator's password manager. This
-is a narrow client secret, never a Supabase service-role key or Vercel token.
+Run registration once per connection. Endpoint bindings are keyed by client ID,
+so the MCP endpoint accepts several clients and running the SQL again does not
+fail: it registers and binds another client with a new ID and secret. If that
+happens by mistake, disable the unused client (`enabled = false` in
+`public.oauth_action_clients`) so no extra live secret remains. The GPT Action
+endpoint still accepts only one bound client. Transfer the returned client ID
+and secret directly into ChatGPT's OAuth settings; never put the secret in
+source control, conversation, screenshots, or test logs. Store it in the
+operator's password manager. This is a narrow client secret, never a Supabase
+service-role key or Vercel token.
 
 ## Verification
 
