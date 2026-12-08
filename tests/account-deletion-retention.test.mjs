@@ -12,6 +12,12 @@ let runtime;
 let messages;
 let currentLegalVersion;
 
+// The last legal version whose privacy policy and terms say the operator makes
+// no backups (LAST_LEGAL_VERSION_WITHOUT_BACKUPS in
+// src/components/AccountDeletionRetention.tsx). Those published texts fix this
+// date, so it stays when currentLegalVersion moves to a later revision.
+const LAST_VERSION_WITHOUT_BACKUPS = "2026-08-02";
+
 // The two sentences of the deletion dialogs that describe what happens to
 // stored data, in the order they are shown.
 const sentences = {
@@ -56,7 +62,7 @@ test.after(async () => {
 test("deletion dialogs mention backups only for legal versions after 2026-08-02", () => {
   const { accountDeletionMentionsBackups: mentionsBackups } = retention;
   // The policy in force at 2026-08-02 says the operator makes no backups.
-  assert.equal(mentionsBackups("2026-08-02"), false);
+  assert.equal(mentionsBackups(LAST_VERSION_WITHOUT_BACKUPS), false);
   assert.equal(mentionsBackups("2025-12-01"), false);
   // Any later version is the revision that introduces them.
   assert.equal(mentionsBackups("2026-08-03"), true);
@@ -73,7 +79,7 @@ test("the retention text adds the backup sentence only after 2026-08-02, in ever
   try {
     for (const [locale, [immediate, backups]] of Object.entries(sentences)) {
       runtime.setI18nRuntimeLocale(locale);
-      assert.equal(render("2026-08-02"), immediate, locale);
+      assert.equal(render(LAST_VERSION_WITHOUT_BACKUPS), immediate, locale);
       // Same space as between the other sentences of the description.
       assert.equal(render("2027-01-18"), `${immediate} ${backups}`, locale);
       assert.equal(render(undefined), render(currentLegalVersion), locale);
@@ -119,6 +125,8 @@ test("both deletion dialogs describe retention only through the shared text", as
     assert.match(source, describedBy, path);
     assert.match(source, description, path);
     // Neither screen states retention or decides about backups by itself.
+    // The date is LAST_VERSION_WITHOUT_BACKUPS: only the shared component
+    // may compare versions with it.
     assert.doesNotMatch(
       source,
       /백업|운영 데이터베이스|currentLegalVersion|2026-08-02/,

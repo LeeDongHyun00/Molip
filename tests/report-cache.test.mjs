@@ -28,6 +28,7 @@ test("invalidates only report periods touched by changed dates", () => {
 test("canonicalizes reports to one stable cache interval", () => {
   assert.equal(canonicalReportAnchor("day", "2026-07-29"), "2026-07-29");
   assert.equal(canonicalReportAnchor("week", "2026-07-29"), "2026-07-27");
+  // Sunday 2026-08-02 still belongs to the week that starts Monday 2026-07-27.
   assert.equal(canonicalReportAnchor("week", "2026-08-02"), "2026-07-27");
   assert.equal(canonicalReportAnchor("month", "2026-07-29"), "2026-07-01");
 

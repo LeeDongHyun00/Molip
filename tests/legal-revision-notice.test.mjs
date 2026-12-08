@@ -58,6 +58,8 @@ test("a revision is announced until the Korean effective date, effective once th
   const { legalRevisionNoticeState: state } = notice;
   const at = (iso) => Date.parse(iso);
 
+  // "2026-08-02" stands for the version in force before the revision. It is
+  // passed explicitly, so the bundle's currentLegalVersion plays no part.
   assert.deepEqual(
     state("2027-01-15", "2026-08-02", at("2026-12-07T03:00:00.000Z")),
     announced,
