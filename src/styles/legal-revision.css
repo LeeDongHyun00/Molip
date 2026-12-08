@@ -142,3 +142,36 @@
 .consent-delete-confirm:hover:not(:disabled) {
   background: #842f27;
 }
+
+/* The consent gate when this page's legal version is not the server's */
+
+.consent-version-notice {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--focus) 22%, transparent);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--focus-soft);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.consent-version-notice h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 680;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+.consent-version-notice p {
+  margin: 0;
+}
+
+.consent-version-actions {
+  display: grid;
+  gap: 14px;
+}

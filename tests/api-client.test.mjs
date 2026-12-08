@@ -1655,6 +1655,112 @@ test("OAuth consent broker rejects unsafe IDs and malformed success responses", 
   }
 });
 
+test("OAuth consent broker accepts loopback redirects through the consent screen's rule only", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const authorizationId = "authorization-request-3";
+  const details = (overrides = {}, clientOverrides = {}) => ({
+    authorization_id: authorizationId,
+    client: {
+      id: "loopback-client",
+      name: "Example CLI",
+      uri: "https://connector.example/",
+      logo_uri: null,
+      ...clientOverrides,
+    },
+    user: {
+      id: "00000000-0000-4000-8000-00000000000a",
+      email: "me@example.com",
+    },
+    scope: "roadmap.write",
+    redirect_uri: "http://127.0.0.1:53682/callback",
+    ...overrides,
+  });
+  const responses = [];
+  const malformed = (error) =>
+    error instanceof ApiInvalidResponseError
+    && error.cause instanceof TypeError
+    && /OAuth authorization (?:response|redirect) is malformed/.test(
+      error.cause.message,
+    );
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(responses.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    for (const redirectUri of [
+      "http://127.0.0.1:53682/callback",
+      "http://[::1]:8080/cb",
+    ]) {
+      responses.push(details({ redirect_uri: redirectUri }));
+      assert.equal(
+        (await api.oauthAuthorization(authorizationId)).redirect_uri,
+        redirectUri,
+      );
+    }
+    for (const redirectUrl of [
+      "http://127.0.0.1:53682/callback?code=approved&state=state-1",
+      "http://[::1]:8080/cb?error=access_denied&state=state-1",
+    ]) {
+      responses.push({ redirect_url: redirectUrl });
+      assert.equal(
+        (await api.approveOAuthAuthorization(authorizationId)).redirect_url,
+        redirectUrl,
+      );
+      responses.push({ redirect_url: redirectUrl });
+      assert.equal(
+        (await api.denyOAuthAuthorization(authorizationId)).redirect_url,
+        redirectUrl,
+      );
+    }
+
+    for (const unsafe of [
+      "http://evil.example/cb",
+      "http://LOCALHOST/cb",
+      "http://user@127.0.0.1:53682/cb",
+      "http://127.0.0.1:53682/cb#fragment",
+      42,
+      null,
+    ]) {
+      responses.push(details({ redirect_uri: unsafe }));
+      await assert.rejects(
+        api.oauthAuthorization(authorizationId),
+        malformed,
+        `redirect_uri ${String(unsafe)}`,
+      );
+      responses.push({ redirect_url: unsafe });
+      await assert.rejects(
+        api.approveOAuthAuthorization(authorizationId),
+        malformed,
+        `redirect_url ${String(unsafe)}`,
+      );
+    }
+    // The client's own pages stay HTTPS only.
+    for (const clientOverrides of [
+      { uri: "http://127.0.0.1:53682/" },
+      { logo_uri: "http://127.0.0.1:53682/logo.png" },
+    ]) {
+      responses.push(details({}, clientOverrides));
+      await assert.rejects(
+        api.oauthAuthorization(authorizationId),
+        malformed,
+        JSON.stringify(clientOverrides),
+      );
+    }
+    assert.equal(responses.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 test("GPT Action disconnect sends an authenticated empty POST and strictly decodes success", async () => {
   const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
   const originalFetch = globalThis.fetch;
