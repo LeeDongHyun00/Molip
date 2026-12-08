@@ -115,6 +115,21 @@ test("malformed migrations and arguments fail, naming what is wrong", async () =
   await assert.rejects(latestDefinition("probe", { directory: "supabase/migrations" }), /file URL or an absolute path/);
 });
 
+test("a body that is not dollar-quoted fails instead of running on into the next function", async () => {
+  // The dollar quote after each one belongs to the next function.
+  const next = "create or replace function public.probe_next() returns int language sql as $$ select 2 $$;";
+  for (const body of ["begin atomic select 1; end;", "as 'select 1';", "return 1;"]) {
+    const sql = `create function public.probe() returns int language sql ${body}\n\n${next}\n`;
+    assert.throws(() => extractFunction(sql, "probe", "inline.sql"), { message: "inline.sql: public.probe has no dollar-quoted body" }, body);
+    assert.equal(extractFunction(sql, "probe_next", "inline.sql"), next, body);
+  }
+  // A later file that redefines it this way fails rather than falling back to the earlier body.
+  const file = "20000103000000_probe_atomic.sql";
+  await withMigrations({ ...EARLIER, [file]: `create or replace function public.probe() returns text language sql begin atomic select 'atomic'; end;\n\n${next}\n` }, async (directory) => {
+    await assert.rejects(latestDefinition("probe", { directory }), { message: `${file}: public.probe has no dollar-quoted body` });
+  });
+});
+
 /** A PGlite with the auth helpers, profiles and the consent ledger the consent functions read. */
 async function consentDatabase() {
   const db = new PGlite();
@@ -225,7 +240,15 @@ test("from the real migrations each function comes from the latest file that def
   for (const name of ["_molip_require_user", "_molip_require_google_web_user", "_molip_request_hash", "api_current_consent_status", "api_require_current_consent"]) {
     const { file, sql } = await latestDefinition(name);
     assert.equal(file, plainLatest(name), name);
-    assert.ok(texts.get(file).includes(sql), `${name} is cut from ${file}`);
+    // The slice is that file's last definition: it starts at the last header
+    // and ends with the ";" after the tag that closes the body. The tag occurs
+    // only twice, so a slice that ran on into the next function fails too.
+    const text = texts.get(file);
+    const last = text.lastIndexOf(`create or replace function public.${name}(`);
+    assert.ok(text.startsWith(sql, last), `${name} is cut from ${file} at its last definition`);
+    const tag = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql)?.[0];
+    assert.ok(tag && sql.split(tag).length === 3 && sql.endsWith(`${tag};`),
+      `${name} from ${file} ends with the ";" after the dollar quote that closes its only body`);
   }
   // Defined only once the held legal revision takes effect.
   const helper = await latestDefinition("_molip_current_legal_version", { optional: true });

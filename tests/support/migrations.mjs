@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 // - A definition is found by `create [or replace] function public.<name>(`
 //   alone. Overloads of one name are not told apart, and `drop function` is
 //   ignored: a dropped function is still found where it was last defined.
+// - Bodies must be dollar-quoted ($$ or $tag$). A definition that reaches a
+//   ";" before its opening tag (`begin atomic`, `as 'select 1'`, `return 1`)
+//   throws instead of being cut through to a later statement's dollar quote.
 // - Functions defined inside a migration that a test executes whole are not
 //   re-checked. tests/browser-import-db.test.mjs executes
 //   20261005010000_roadmap_import_numeric_casts.sql, which also defines
@@ -50,7 +53,8 @@ function headerPattern(name) {
 // The first definition of public.<name> that starts at or after `from`, as
 // { start, end } with `end` just past its terminating ";", or null when there
 // is none. The body ends at the tag that opened it, so "$$" or ";" inside a
-// "$tag$" body does not end it early.
+// "$tag$" body does not end it early. A ";" before the opening tag ends the
+// definition first, so that tag is not its body's but a later statement's.
 function findDefinition(sql, name, from, origin) {
   const header = headerPattern(name);
   header.lastIndex = from;
@@ -59,6 +63,9 @@ function findDefinition(sql, name, from, origin) {
   const tag = new RegExp(DOLLAR_TAG.source, "g");
   tag.lastIndex = header.lastIndex;
   const open = tag.exec(sql);
+  if (open && sql.slice(header.lastIndex, open.index).includes(";")) {
+    throw new Error(`${origin}: public.${name} has no dollar-quoted body`);
+  }
   const close = open ? sql.indexOf(open[0], tag.lastIndex) : -1;
   const end = close >= 0 ? sql.indexOf(";", close + open[0].length) : -1;
   if (end < 0) throw new Error(`${origin}: cannot find the end of public.${name}`);

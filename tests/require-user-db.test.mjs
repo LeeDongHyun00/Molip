@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
-import { extractFunction, readMigration } from "./support/migrations.mjs";
+import { extractFunction, latestDefinition, readMigration } from "./support/migrations.mjs";
 
 // Runs the whole 20261208100000 migration, revoke included, in PostgreSQL
 // WASM. Supabase's roles, auth.users, profiles and JWT helpers are minimal
@@ -10,6 +10,7 @@ import { extractFunction, readMigration } from "./support/migrations.mjs";
 // (supabase/tests/account_deletion_reauthentication.test.sql) covers the
 // real schema, grants and the API RPCs that call the helper.
 // Pinned, not latestDefinition: these tests compare this migration with the text it replaced.
+// test.before fails once a later migration redefines the helper, so the pin cannot go stale.
 const MIGRATION = "20261208100000_require_user_states.sql";
 const PREVIOUS = "20260802010000_gpt_roadmap_import.sql";
 let db;
@@ -30,6 +31,12 @@ const raises = (code, message) => (error) => {
 };
 
 test.before(async () => {
+  const { file } = await latestDefinition("_molip_require_user");
+  assert.equal(
+    file,
+    MIGRATION,
+    `_molip_require_user is last defined in ${file}, not the pinned ${MIGRATION}: the behaviour tests must run the body in force, so move the pin when a later migration redefines the function`,
+  );
   db = new PGlite();
   await db.exec(`
     create role anon; create role authenticated;
