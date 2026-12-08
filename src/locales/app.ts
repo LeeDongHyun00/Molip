@@ -237,6 +237,31 @@ export const appMessages: MessageSegment = {
     "미국 서부": "US West",
     "시드니": "Sydney",
     "호주": "Australia",
+    "할 일 알림": "Task reminders",
+    "알림을 켜 둔 할 일은 시작 전이나 시작 시각에 이 기기로 알려 드려요":
+      "Tasks with a reminder set notify you on this device before or at their start time",
+    "알림 켜기": "Turn on notifications",
+    "이 기기에서 알림 끄기": "Turn off on this device",
+    "이 기기에서 알림을 받고 있어요": "This device receives reminders",
+    "이 기기에서는 알림이 꺼져 있어요": "Notifications are off on this device",
+    "브라우저에서 이 사이트의 알림이 차단되어 있어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.":
+      "Your browser blocks notifications from this site. Allow them in your browser settings, then press the button again.",
+    "이 브라우저는 웹 알림을 지원하지 않아요":
+      "This browser does not support web notifications",
+    "iPhone과 iPad에서는 Safari 공유 메뉴의 '홈 화면에 추가'로 설치한 뒤 알림을 켤 수 있어요":
+      "On iPhone and iPad, install Molip with 'Add to Home Screen' in Safari's Share menu, then turn on notifications",
+    "알림에 할 일 제목 표시": "Show task titles in notifications",
+    "계정의 모든 기기에 적용돼요. 끄면 알림에 할 일 제목을 보내지 않아요":
+      "Applies to all your devices. When off, notifications are sent without the task title",
+    "알림은 암호화되어 브라우저가 쓰는 푸시 서비스(Google, Apple, Mozilla, Microsoft 중 하나)를 거쳐 전달돼요":
+      "Notifications are encrypted and delivered through the push service your browser uses (Google, Apple, Mozilla or Microsoft)",
+    "알림을 켜는 중…": "Turning on…",
+    "알림 설정을 불러오지 못했습니다.":
+      "Notification settings could not be loaded.",
+    "알림 설정을 저장하지 못했습니다.": "Couldn't save the reminder setting.",
+    "알림을 켜지 못했습니다. 잠시 후 다시 시도해 주세요.":
+      "Notifications could not be turned on. Try again in a moment.",
+    "알림을 끄지 못했습니다.": "Notifications could not be turned off.",
   },
   ja: {
     "알 수 없는 오류가 발생했습니다.": "不明なエラーが発生しました。",
@@ -472,6 +497,30 @@ export const appMessages: MessageSegment = {
     "미국 서부": "米国西部",
     "시드니": "シドニー",
     "호주": "オーストラリア",
+    "할 일 알림": "タスクのリマインダー",
+    "알림을 켜 둔 할 일은 시작 전이나 시작 시각에 이 기기로 알려 드려요":
+      "リマインダーをオンにしたタスクは、開始前または開始時刻にこのデバイスへお知らせします",
+    "알림 켜기": "通知をオンにする",
+    "이 기기에서 알림 끄기": "このデバイスで通知をオフにする",
+    "이 기기에서 알림을 받고 있어요": "このデバイスで通知を受け取っています",
+    "이 기기에서는 알림이 꺼져 있어요": "このデバイスでは通知がオフです",
+    "브라우저에서 이 사이트의 알림이 차단되어 있어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.":
+      "ブラウザでこのサイトの通知がブロックされています。ブラウザの設定で許可してから、もう一度押してください。",
+    "이 브라우저는 웹 알림을 지원하지 않아요":
+      "このブラウザはWeb通知に対応していません",
+    "iPhone과 iPad에서는 Safari 공유 메뉴의 '홈 화면에 추가'로 설치한 뒤 알림을 켤 수 있어요":
+      "iPhoneとiPadでは、Safariの共有メニューの「ホーム画面に追加」でインストールすると通知をオンにできます",
+    "알림에 할 일 제목 표시": "通知にタスク名を表示",
+    "계정의 모든 기기에 적용돼요. 끄면 알림에 할 일 제목을 보내지 않아요":
+      "アカウントのすべてのデバイスに適用されます。オフにすると、タスク名を含めずに通知を送ります",
+    "알림은 암호화되어 브라우저가 쓰는 푸시 서비스(Google, Apple, Mozilla, Microsoft 중 하나)를 거쳐 전달돼요":
+      "通知は暗号化され、ブラウザが使うプッシュサービス（Google、Apple、Mozilla、Microsoftのいずれか）を経由して届きます",
+    "알림을 켜는 중…": "通知をオンにしています…",
+    "알림 설정을 불러오지 못했습니다.": "通知設定を読み込めませんでした。",
+    "알림 설정을 저장하지 못했습니다.": "通知設定を保存できませんでした。",
+    "알림을 켜지 못했습니다. 잠시 후 다시 시도해 주세요.":
+      "通知をオンにできませんでした。しばらくしてからもう一度お試しください。",
+    "알림을 끄지 못했습니다.": "通知をオフにできませんでした。",
   },
   "zh-CN": {
     "알 수 없는 오류가 발생했습니다.": "发生未知错误。",
@@ -703,5 +752,28 @@ export const appMessages: MessageSegment = {
     "미국 서부": "美国西部",
     "시드니": "悉尼",
     "호주": "澳大利亚",
+    "할 일 알림": "任务提醒",
+    "알림을 켜 둔 할 일은 시작 전이나 시작 시각에 이 기기로 알려 드려요":
+      "开启了提醒的任务会在开始前或开始时间通知到这台设备",
+    "알림 켜기": "开启通知",
+    "이 기기에서 알림 끄기": "在此设备上关闭通知",
+    "이 기기에서 알림을 받고 있어요": "此设备正在接收通知",
+    "이 기기에서는 알림이 꺼져 있어요": "此设备的通知已关闭",
+    "브라우저에서 이 사이트의 알림이 차단되어 있어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.":
+      "浏览器已阻止此网站的通知。请在浏览器设置中允许后再点一次。",
+    "이 브라우저는 웹 알림을 지원하지 않아요": "此浏览器不支持网页通知",
+    "iPhone과 iPad에서는 Safari 공유 메뉴의 '홈 화면에 추가'로 설치한 뒤 알림을 켤 수 있어요":
+      "在 iPhone 和 iPad 上，请先通过 Safari 分享菜单中的“添加到主屏幕”安装，然后即可开启通知",
+    "알림에 할 일 제목 표시": "在通知中显示任务标题",
+    "계정의 모든 기기에 적용돼요. 끄면 알림에 할 일 제목을 보내지 않아요":
+      "适用于账号下的所有设备。关闭后，发送的通知不含任务标题",
+    "알림은 암호화되어 브라우저가 쓰는 푸시 서비스(Google, Apple, Mozilla, Microsoft 중 하나)를 거쳐 전달돼요":
+      "通知经过加密，并通过你的浏览器所用的推送服务（Google、Apple、Mozilla、Microsoft 之一）送达",
+    "알림을 켜는 중…": "正在开启通知…",
+    "알림 설정을 불러오지 못했습니다.": "无法加载通知设置。",
+    "알림 설정을 저장하지 못했습니다.": "无法保存通知设置。",
+    "알림을 켜지 못했습니다. 잠시 후 다시 시도해 주세요.":
+      "无法开启通知。请稍后再试。",
+    "알림을 끄지 못했습니다.": "无法关闭通知。",
   },
 };

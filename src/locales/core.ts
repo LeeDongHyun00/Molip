@@ -45,6 +45,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{startDate}–{endDate}, {year}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "0 minutes saves the scheduled start time. This version does not send web notifications.",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "0 minutes reminds you at the start time. To get reminders, turn on notifications for this device in Settings.",
     "개월": "mo.",
     "개인": "Personal",
     "개인정보 처리방침": "Privacy Policy",
@@ -298,6 +300,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "GPT disconnected.",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "Couldn’t disconnect GPT. Please try again.",
+    "준비 중": "Coming soon",
     "Molip 연결 승인": "Authorize Molip connection",
     "Molip 연결 확인 중": "Checking the Molip connection",
     "Molip 홈으로 이동": "Go to Molip home",
@@ -323,8 +326,8 @@ export const coreMessages: MessageSegment = {
       "Couldn’t return to a secure OAuth consent page.",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "An insecure OAuth return URL was blocked.",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "Revoke the connected GPT’s permission to save roadmaps to this account.",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "If you’ve already connected the GPT, you can revoke its permission to save roadmaps to this account.",
     "연결 요청을 확인할 수 없습니다": "Can’t verify the connection request",
     "연결할 계정": "Account to connect",
     "요청한 OAuth 권한 목록": "Requested OAuth permissions",
@@ -391,6 +394,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{year}年{startDate}–{endDate}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "0分にすると予定の開始時刻を保存します。現在のバージョンではWeb通知は送信されません。",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "0分にすると開始時刻にお知らせします。通知を受け取るには、設定でこのデバイスの通知をオンにしてください。",
     "개월": "か月",
     "개인": "個人",
     "개인정보 처리방침": "プライバシーポリシー",
@@ -644,6 +649,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "GPT連携を解除しました。",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "GPT連携を解除できませんでした。もう一度お試しください。",
+    "준비 중": "準備中",
     "Molip 연결 승인": "Molipとの接続を承認",
     "Molip 연결 확인 중": "Molipとの接続を確認中",
     "Molip 홈으로 이동": "Molipホームへ移動",
@@ -669,8 +675,8 @@ export const coreMessages: MessageSegment = {
       "安全なOAuth同意画面に戻れませんでした。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "安全でないOAuth戻り先URLをブロックしました。",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "連携済みGPTがこのアカウントにロードマップを保存する権限を取り消します。",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "すでに連携している場合は、GPTがこのアカウントにロードマップを保存する権限を取り消せます。",
     "연결 요청을 확인할 수 없습니다": "接続リクエストを確認できません",
     "연결할 계정": "接続するアカウント",
     "요청한 OAuth 권한 목록": "要求されたOAuth権限",
@@ -737,6 +743,8 @@ export const coreMessages: MessageSegment = {
     "{year}년 {startDate}–{endDate}": "{year}年{startDate}–{endDate}",
     "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.":
       "设为0分钟会保存日程开始时间。当前版本不会发送网页通知。",
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.":
+      "设为0分钟会在开始时间提醒你。要接收提醒，请在设置中为此设备开启通知。",
     "개월": "个月",
     "개인": "个人",
     "개인정보 처리방침": "隐私政策",
@@ -988,6 +996,7 @@ export const coreMessages: MessageSegment = {
     "GPT 연결을 해제했습니다.": "已解除GPT连接。",
     "GPT 연결을 해제하지 못했습니다. 다시 시도해 주세요.":
       "无法解除GPT连接。请重试。",
+    "준비 중": "即将推出",
     "Molip 연결 승인": "授权连接Molip",
     "Molip 연결 확인 중": "正在检查Molip连接",
     "Molip 홈으로 이동": "前往Molip首页",
@@ -1013,8 +1022,8 @@ export const coreMessages: MessageSegment = {
       "无法返回安全的OAuth同意页面。",
     "안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.":
       "已拦截不安全的OAuth返回地址。",
-    "연결된 GPT가 이 계정에 로드맵을 저장할 수 있는 권한을 해제합니다.":
-      "撤销已连接GPT将路线图保存到此账户的权限。",
+    "이미 연결했다면 GPT가 이 계정에 로드맵을 저장하는 권한을 해제할 수 있습니다.":
+      "如果已经连接，可以撤销GPT将路线图保存到此账户的权限。",
     "연결 요청을 확인할 수 없습니다": "无法确认连接请求",
     "연결할 계정": "要连接的账户",
     "요청한 OAuth 권한 목록": "请求的OAuth权限",

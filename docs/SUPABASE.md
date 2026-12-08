@@ -20,6 +20,9 @@ Vercel / www.molip.app (React + Vite)
 ChatGPT GPT Action
   └─ Edge OAuth broker → opaque roadmap.write token → atomic roadmap import
 
+Postgres pg_cron (할 일 알림, 켰을 때만 매분)
+  └─ pg_net → Edge /internal/push/dispatch → 브라우저 푸시 서비스
+
 GitHub main HEAD
   └─ exact-SHA 미승격 Vercel deployment 준비
        └─ backend_handoff 수동 실행
@@ -428,11 +431,24 @@ https://www.molip.app,http://localhost:3000
 origin은 `scheme://host[:port]` 형식으로만 쓰고 path, query, wildcard,
 trailing slash를 넣지 않습니다. 인증 요청에 allow-origin `*`를 사용하지
 않습니다. 함수의 preflight는 `Authorization`, `apikey`, `Content-Type`,
-`Idempotency-Key`를 포함한 실제 요청 헤더를 허용해야 합니다.
+`Idempotency-Key`를 포함한 실제 요청 헤더를 허용해야 합니다. 허용 메서드는
+`GET, POST, PUT, PATCH, DELETE, OPTIONS`이며, `PUT`은 기기 알림 구독
+(`PUT /push/subscriptions`)에만 씁니다.
+
+할 일 알림(Web Push)을 켤 때만 `PUSH_REMINDERS_ENABLED`,
+`PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_DISPATCH_SECRET`(선택
+`PUSH_VAPID_SUBJECT`)을 넣고, 같은 dispatch 비밀과 발송 주소를 Vault에도
+둡니다. 형식과 순서는 [PUSH_REMINDERS.md](PUSH_REMINDERS.md)를 따릅니다. 값이
+없거나 틀리면 기능은 꺼진 채로 동작합니다. 켜기 전과 Data API 설정을 바꿀 때마다
+노출 스키마(대시보드의 Data API 설정과 `supabase/config.toml`의 `[api] schemas`)에
+`net`과 `vault`가 없는지 확인합니다. pg_net 대기열에는 dispatch 비밀과 구독
+정보가 평문으로 머물고, 로그인할 수 있는 모든 DB 역할이 읽을 수 있으며, `net`을
+노출하면 `anon`과 `authenticated`도 읽게 됩니다. 권한 회수로는 막을 수 없습니다.
 
 Hosted Edge Function에는 `SUPABASE_URL`, 공개 키와 예약
 `SUPABASE_SERVICE_ROLE_KEY`가 플랫폼 환경 변수로 제공됩니다. broker는 마지막
-값을 admin-only OAuth RPC에만 읽습니다. 별도의 service-role 값을 생성하거나
+값을 admin-only OAuth RPC에만 읽습니다. 알림 경로와 내부 발송 경로는 이 값을
+읽지 않습니다. 별도의 service-role 값을 생성하거나
 Vercel, `VITE_*`, GitHub secret, GPT Builder, 저장소, 로그에 복사하지 않습니다.
 로컬 `supabase functions serve`도 CLI가 제공하는 로컬 값만 사용합니다.
 비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 실제 GPT
@@ -457,8 +473,8 @@ grant의 client audience를 이 binding과 비교하므로 다른 `roadmap.write
   저장된 `duration_minutes`를 일관되게 계산합니다. 시작·종료 시각이 같으면
   0분/24시간의 의미가 모호하므로 거부합니다.
 - 알림 설정: `reminder_enabled`, `reminder_offset_minutes`를 저장합니다. 알림을
-  켜려면 계획 날짜와 시작 시각이 필요합니다. 이 저장 계약은 브라우저/푸시
-  알림 발송 서비스 자체를 포함하지 않습니다.
+  켜려면 계획 날짜와 시작 시각이 필요합니다. 발송은 기본으로 꺼져 있는 Web Push
+  알림이 맡습니다([PUSH_REMINDERS.md](PUSH_REMINDERS.md)).
 - 반복: `daily|weekly|monthly|yearly`, 간격, 날짜 또는 횟수 종료 조건을
   저장합니다. 저장 직후 시스템 생성 후속 task를 정확히 하나만 선생성하고,
   현재 task를 완료하면 그 후속 task를 활성 항목으로 승격한 뒤 다시 하나만
@@ -584,6 +600,10 @@ npx -y deno@2.5.6 test --allow-env \
 17. 사용자 시간대의 일·주간 경계와 report 집계
 18. Function log에 secret, JWT, 개인정보가 기록되지 않는지
 19. Database Security Advisor의 RLS와 권한 관련 경고
+20. 할 일 알림과 서버 AI 계획 생성을 켜기 전에는 `/health`의
+    `push_reminders`와 `plan_generation`이 `false`이고,
+    `select jobname from cron.job;`에 `molip-push-dispatch`가 없는지, Data API
+    노출 스키마에 `net`과 `vault`가 없는지
 
 공식 참고:
 

@@ -20,6 +20,9 @@ const COPY = [
     unreadable: "This text can’t be read as the format directly. Organize it with the browser AI or use the ‘# project / ## stage / - task’ format.",
     quota: "5 left today",
     endonym: "English",
+    gptHeading: "GPT connection",
+    comingSoon: "Coming soon",
+    disconnect: "Disconnect GPT",
   },
   {
     locale: "ja",
@@ -36,6 +39,9 @@ const COPY = [
     unreadable: "この文章はそのままでは形式として読み取れません。ブラウザAIで整理するか、「# プロジェクト / ## ステージ / - タスク」の形式を使ってください。",
     quota: "今日はあと5回",
     endonym: "日本語",
+    gptHeading: "GPT連携",
+    comingSoon: "準備中",
+    disconnect: "GPT連携を解除",
   },
   {
     locale: "zh-CN",
@@ -52,6 +58,9 @@ const COPY = [
     unreadable: "这段内容无法直接按格式读取。请用浏览器AI整理，或使用“# 项目 / ## 阶段 / - 任务”格式。",
     quota: "今天还剩5次",
     endonym: "简体中文",
+    gptHeading: "GPT连接",
+    comingSoon: "即将推出",
+    disconnect: "解除GPT连接",
   },
 ];
 
@@ -171,6 +180,11 @@ for (const copy of COPY) {
         page.locator('.language-option[aria-checked="true"] strong'),
       ).toHaveText(copy.endonym);
       await expect(page.locator('.language-option strong[lang="ko"]')).toHaveText("한국어");
+      const connection = page.getByRole("region", { name: copy.gptHeading, exact: true });
+      await expect(connection.getByText(copy.comingSoon, { exact: true })).toBeVisible();
+      await expect(
+        connection.getByRole("button", { name: copy.disconnect, exact: true }),
+      ).toBeEnabled();
       expect(await hangulLines(page)).toEqual([]);
       expectLocalOnly(world);
     });

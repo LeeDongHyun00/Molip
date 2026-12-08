@@ -46,6 +46,13 @@ export default function ImportPage() {
         if (!generationStatus) return;
         setGenerationStatus(await api.acceptPlanGenerationConsent(generationStatus.consent.version, { expectedOwnerId: user.id }));
       },
+      withdraw: async () => {
+        await api.withdrawPlanGenerationConsent({ expectedOwnerId: user.id });
+        // The server is the record of consent, so the screen shows what it
+        // holds now; if that read fails, the withdrawal still happened.
+        try { setGenerationStatus(await api.planGenerationStatus({ expectedOwnerId: user.id })); }
+        catch { setGenerationStatus((current) => current && { ...current, consent: { ...current.consent, accepted: false } }); }
+      },
       generate: async (goal, requestKey) => {
         // The plan starts on the user's local today, in their profile time zone.
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: user.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
