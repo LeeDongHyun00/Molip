@@ -7,10 +7,11 @@ const safeAuthorizationIdPattern = /^[A-Za-z0-9._~-]+$/;
 // Same ceiling as the API decoder applies to broker URLs.
 const MAX_CLIENT_REDIRECT_LENGTH = 2_048;
 const loopbackHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
-// The authority exactly as written: a loopback name, an optional port, then
-// the path, the query or the end. No userinfo, no trailing dot, no other case.
+// The authority exactly as written: a loopback name, an optional port in its
+// canonical form (no leading zero, so no :0 or :080), then the path, the
+// query or the end. No userinfo, no trailing dot, no other case.
 const loopbackHttpAuthority =
-  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?=[/?]|$)/;
+  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::[1-9]\d{0,4})?(?=[/?]|$)/;
 
 interface ConsentLocation {
   origin: string;
@@ -183,9 +184,8 @@ export function resolveOAuthConsentRequest(
 }
 
 /**
- * The one rule for where a consent decision may send the browser, shared by
- * the request check, the destination shown on the consent screen and the
- * final redirect. Returns null for anything else.
+ * The one rule for where a consent decision may send the browser; every check
+ * of a client redirect uses it. Returns null for anything else.
  *
  * HTTPS is accepted for any host: the broker only hands out the redirect a
  * client registered. Native and command-line clients cannot receive an HTTPS
@@ -193,12 +193,14 @@ export function resolveOAuthConsentRequest(
  * is why plain http is accepted for localhost, 127.0.0.1 and [::1] only. That
  * authority is matched as written rather than as parsed, because the URL
  * parser folds look-alikes (LOCALHOST, 127.1, 0x7f.0.0.1, 127.0.0.1 with a
- * trailing dot, [0:0:0:0:0:0:0:1], embedded tabs) into those names; any other
- * spelling is a malformed or tampered redirect.
+ * trailing dot, [0:0:0:0:0:0:0:1], embedded tabs, ports such as :080) into
+ * those names; any other spelling is a malformed or tampered redirect. A raw
+ * "#" is refused for both schemes, because url.hash hides an empty fragment.
  *
- * `loopback` is for display and checks the parsed name, so an HTTPS spelling
- * the parser folds into a loopback name (LOCALHOST, 127.1) still gets the
- * this-computer warning.
+ * `loopback` is for display. It checks the parsed name, so LOCALHOST or 127.1
+ * over HTTPS still get the this-computer warning, but over HTTPS it flags only
+ * those three names: other loopback spellings such as 127.0.0.2 or
+ * *.localhost can only be registered by the operator.
  */
 export function parseOAuthClientRedirect(
   value: string,
@@ -207,6 +209,7 @@ export function parseOAuthClientRedirect(
     typeof value !== "string"
     || value.length === 0
     || value.length > MAX_CLIENT_REDIRECT_LENGTH
+    || value.includes("#")
   ) {
     return null;
   }

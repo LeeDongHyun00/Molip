@@ -79,19 +79,26 @@ function assertAuthorizationOwner(
   }
 }
 
-export function redirectToClient(redirectUrl: string): void {
+export function redirectToClient(
+  redirectUrl: string,
+  expectedRedirectUri: string,
+): void {
   let target: URL;
   try {
     target = new URL(redirectUrl);
   } catch {
     throw new Error("OAuth 클라이언트의 돌아갈 주소가 올바르지 않습니다.");
   }
-  // Web clients return over HTTPS. Native and command-line clients cannot
-  // receive an HTTPS callback and listen on a loopback port instead (RFC 8252
-  // §7.3), so plain http passes only for localhost, 127.0.0.1 and [::1]. The
-  // rule matches that authority as written, because the URL parser folds
-  // look-alikes such as LOCALHOST or 127.1 into those names.
-  if (!parseOAuthClientRedirect(redirectUrl)) {
+  // Allowed targets: see parseOAuthClientRedirect. Only the query may differ
+  // from the redirect the screen showed, as the broker adds code and state.
+  const returned = parseOAuthClientRedirect(redirectUrl);
+  const shown = parseOAuthClientRedirect(expectedRedirectUri);
+  if (
+    !returned
+    || !shown
+    || returned.url.origin !== shown.url.origin
+    || returned.url.pathname !== shown.url.pathname
+  ) {
     throw new Error("안전하지 않은 OAuth 돌아갈 주소를 차단했습니다.");
   }
   window.location.assign(target.toString());
@@ -401,8 +408,8 @@ export default function OAuthConsentPage() {
           expectedOwnerId: user.id,
         });
       if (operation.current !== operationId) return;
+      redirectToClient(response.redirect_url, details.redirect_uri);
       setPhase("redirecting");
-      redirectToClient(response.redirect_url);
     } catch (nextError) {
       if (operation.current !== operationId) return;
       setError(errorMessage(nextError));

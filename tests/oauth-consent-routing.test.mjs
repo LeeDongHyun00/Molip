@@ -31,6 +31,25 @@ async function withVite(run) {
   }
 }
 
+/** Runs `run(assigned)` with a window whose location.assign only records. */
+async function withRecordedNavigation(run) {
+  const assigned = [];
+  const hadWindow = Object.hasOwn(globalThis, "window");
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    location: { assign: (url) => assigned.push(url) },
+  };
+  try {
+    return await run(assigned);
+  } finally {
+    if (hadWindow) {
+      globalThis.window = previousWindow;
+    } else {
+      delete globalThis.window;
+    }
+  }
+}
+
 /** React's text escaping, so expected copy can be found in static markup. */
 function escapeHtml(value) {
   return value
@@ -49,6 +68,9 @@ const ACCEPTED_REDIRECTS = [
   ["http://[::1]:65535/callback", "[::1]:65535", true],
   ["http://127.0.0.1:8080/callback?x=1", "127.0.0.1:8080", true],
   ["http://localhost?state=x", "localhost", true],
+  // Accepted, and the browser still lands on localhost.
+  ["http://localhost?@evil.example/", "localhost", true],
+  ["http://localhost/\\evil.example", "localhost", true],
   ["https://chatgpt.com/connector_platform_oauth_redirect", "chatgpt.com", false],
   ["https://chat.openai.com/aip/callback", "chat.openai.com", false],
   ["https://connector.example:8443/oauth/callback?state=x", "connector.example:8443", false],
@@ -86,6 +108,18 @@ const REJECTED_REDIRECTS = [
   [" http://localhost/cb", BLOCKED_REDIRECT],
   ["http:/localhost/cb", BLOCKED_REDIRECT],
   ["http://localhost:/cb", BLOCKED_REDIRECT],
+  ["http://localhost:0/cb", BLOCKED_REDIRECT],
+  ["http://localhost:080/cb", BLOCKED_REDIRECT],
+  ["http://localhost:00080/cb", BLOCKED_REDIRECT],
+  ["http://localhost:00000/cb", BLOCKED_REDIRECT],
+  ["http:////localhost/", BLOCKED_REDIRECT],
+  ["http:\\\\localhost/", BLOCKED_REDIRECT],
+  ["\u0000http://localhost/", BLOCKED_REDIRECT],
+  ["http://ｌｏｃａｌｈｏｓｔ/", BLOCKED_REDIRECT],
+  ["http://localhost%2e/", BLOCKED_REDIRECT],
+  ["http://0.0.0.0/", BLOCKED_REDIRECT],
+  ["http://[::]/", BLOCKED_REDIRECT],
+  ["http://[::ffff:7f00:1]/", BLOCKED_REDIRECT],
   ["http://127.0.0.2/cb", BLOCKED_REDIRECT],
   ["http://evil.example/cb", BLOCKED_REDIRECT],
   ["http://localhost:8080/cb#frag", BLOCKED_REDIRECT],
@@ -93,6 +127,9 @@ const REJECTED_REDIRECTS = [
   ["https://user@chatgpt.com/cb", BLOCKED_REDIRECT],
   ["https://user:pw@chatgpt.com/cb", BLOCKED_REDIRECT],
   ["https://chatgpt.com/cb#frag", BLOCKED_REDIRECT],
+  // An empty fragment leaves url.hash empty, so the raw text decides.
+  ["http://localhost/cb#", BLOCKED_REDIRECT],
+  ["https://chatgpt.com/cb#", BLOCKED_REDIRECT],
   [`https://connector.example/${"a".repeat(2_048)}`, BLOCKED_REDIRECT],
   ["ftp://localhost/cb", BLOCKED_REDIRECT],
   ["ws://localhost/cb", BLOCKED_REDIRECT],
@@ -143,35 +180,69 @@ test("redirectToClient navigates only to redirects the shared rule accepts", asy
     const { redirectToClient } = await vite.ssrLoadModule(
       "/src/OAuthConsentPage.tsx",
     );
-    const assigned = [];
-    const hadWindow = Object.hasOwn(globalThis, "window");
-    const previousWindow = globalThis.window;
-    globalThis.window = {
-      location: { assign: (url) => assigned.push(url) },
-    };
-
-    try {
-      for (const [value] of ACCEPTED_REDIRECTS) {
+    await withRecordedNavigation(async (assigned) => {
+      for (const [value, host] of ACCEPTED_REDIRECTS) {
         assigned.length = 0;
-        redirectToClient(value);
+        redirectToClient(value, value);
         assert.deepEqual(assigned, [new URL(value).href], value);
+        assert.equal(new URL(assigned[0]).host, host, `${value} lands on ${host}`);
       }
       assigned.length = 0;
       for (const [value, message] of REJECTED_REDIRECTS) {
         assert.throws(
-          () => redirectToClient(value),
+          () => redirectToClient(value, value),
           { message },
           JSON.stringify(value),
         );
       }
       assert.deepEqual(assigned, [], "a rejected redirect must never navigate");
-    } finally {
-      if (hadWindow) {
-        globalThis.window = previousWindow;
-      } else {
-        delete globalThis.window;
+    });
+  });
+});
+
+test("redirectToClient sends a decision only to the redirect the screen showed", async () => {
+  await withVite(async (vite) => {
+    const { redirectToClient } = await vite.ssrLoadModule(
+      "/src/OAuthConsentPage.tsx",
+    );
+    const shownHttps = "https://connector.example/oauth/callback";
+    const shownLoopback = "http://127.0.0.1:53682/callback";
+    await withRecordedNavigation(async (assigned) => {
+      // [returned by the broker, shown on the screen]
+      for (const [returned, shown] of [
+        ["http://127.0.0.1:53682/callback?code=c1&state=s1", shownHttps],
+        ["http://127.0.0.1:53683/callback?code=c1&state=s1", shownLoopback],
+        ["http://localhost:53682/callback?code=c1&state=s1", shownLoopback],
+        ["http://127.0.0.1:53682/other?code=c1&state=s1", shownLoopback],
+        ["https://connector.example/other?code=c1&state=s1", shownHttps],
+        ["https://evil.example/oauth/callback?code=c1&state=s1", shownHttps],
+        [`${shownHttps}?code=c1&state=s1`, "http://LOCALHOST/cb"],
+        [`${shownHttps}?code=c1&state=s1`, "not a url"],
+      ]) {
+        assert.throws(
+          () => redirectToClient(returned, shown),
+          { message: BLOCKED_REDIRECT },
+          `${returned} after showing ${shown}`,
+        );
       }
-    }
+      assert.throws(
+        () => redirectToClient("not a url", shownHttps),
+        { message: INVALID_REDIRECT },
+      );
+      assert.deepEqual(assigned, [], "a mismatched redirect must never navigate");
+
+      // The broker adds code and state (or an error) to the query only.
+      for (const [returned, shown] of [
+        [`${shownHttps}?code=c1&state=s1`, shownHttps],
+        [`${shownHttps}?error=access_denied&state=s1`, shownHttps],
+        [`${shownLoopback}?code=c1&state=s1`, shownLoopback],
+        ["http://[::1]:8080/cb?code=c1", "http://[::1]:8080/cb"],
+      ]) {
+        assigned.length = 0;
+        redirectToClient(returned, shown);
+        assert.deepEqual(assigned, [returned], returned);
+      }
+    });
   });
 });
 
