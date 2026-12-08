@@ -24,6 +24,20 @@ test("the contract module stays loadable by Deno, Vite and Node", async () => {
   );
 });
 
+test("the contract values are frozen, so no importer can widen them", () => {
+  // The Edge Function checks input against these very objects.
+  const values = Object.entries(contract).filter(([, value]) => typeof value === "object");
+  assert.deepEqual(values.map(([name]) => name).sort(), [
+    "IMPORT_LIMITS",
+    "TASK_DURATION_MINUTES",
+    "TASK_ESTIMATE_MINUTES",
+    "TASK_PRIORITY",
+    "TASK_WRITE_FIELDS",
+    "TEXT_LIMITS",
+  ]);
+  for (const [name, value] of values) assert.ok(Object.isFrozen(value), `${name} is not frozen`);
+});
+
 test("the GPT Action schema states the contract limits", async () => {
   const { IMPORT_LIMITS: L, TASK_ESTIMATE_MINUTES: E, TASK_PRIORITY: P } = contract;
   const { schemas } = JSON.parse(
@@ -104,13 +118,22 @@ async function latestSql() {
       const [, created, renamed, renamedTo, dropped, constraint, droppedConstraint] =
         match.map((name) => name?.toLowerCase());
       if (created) {
-        // Skip the body so statements quoted inside it are not replayed.
+        // Skip the body so statements quoted inside it are not replayed. Only
+        // dollar-quoted bodies are understood; any other form (`as '...'`,
+        // `begin atomic`) must stop the test, or the next function's body
+        // would be read as this one's.
         const quote = /\bas\s+(\$\w*\$)/gi;
         quote.lastIndex = statement.lastIndex;
-        const tag = quote.exec(sql)[1];
-        const end = sql.indexOf(tag, quote.lastIndex);
+        const opening = quote.exec(sql);
+        const next = sql.slice(statement.lastIndex).search(/\bcreate\s+(?:or\s+replace\s+)?function\b/i);
+        assert.ok(
+          opening && (next === -1 || opening.index < statement.lastIndex + next),
+          `${file}: ${created} has no dollar-quoted body`,
+        );
+        const end = sql.indexOf(opening[1], quote.lastIndex);
+        assert.ok(end !== -1, `${file}: ${created} has an unterminated body`);
         functions.set(created, sql.slice(quote.lastIndex, end));
-        statement.lastIndex = end + tag.length;
+        statement.lastIndex = end + opening[1].length;
       } else if (renamed) {
         if (functions.has(renamed)) functions.set(renamedTo, functions.get(renamed));
         functions.delete(renamed);

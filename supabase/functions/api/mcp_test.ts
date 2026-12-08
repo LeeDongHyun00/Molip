@@ -186,11 +186,18 @@ Deno.test("MCP descriptions state facts and instructions carry the model guidanc
 
 Deno.test("MCP tool limits match the shared data contract", async () => {
   const { tools } = await rpc("tools/list");
+  // Found by name, so the check does not depend on the listing order.
+  const tool = (name: string) => {
+    const listed = tools.find((item: { name: string }) => item.name === name);
+    assert(listed, `${name} is not listed`);
+    return listed;
+  };
   // The description is literal text and cannot import the contract, so a
   // contract change fails here until the sentence states the new limits.
   const limits =
     `Limits: 1 to ${IMPORT_LIMITS.stages} stages, 1 to ${IMPORT_LIMITS.tasksPerStage} tasks per stage, at most ${IMPORT_LIMITS.tasks} tasks in total,`;
-  assert(tools[0].description.includes(limits), tools[0].description);
+  const preview = tool("preview_roadmap");
+  assert(preview.description.includes(limits), preview.description);
   const expected = JSON.stringify({
     projectName: IMPORT_LIMITS.projectName,
     stages: IMPORT_LIMITS.stages,
@@ -202,8 +209,8 @@ Deno.test("MCP tool limits match the shared data contract", async () => {
     estimate: TASK_ESTIMATE_MINUTES,
     priority: TASK_PRIORITY,
   });
-  for (const tool of tools) {
-    const { project, stages } = tool.inputSchema.properties;
+  for (const name of ["preview_roadmap", "save_roadmap"]) {
+    const { project, stages } = tool(name).inputSchema.properties;
     const stage = stages.items.properties;
     const task = stage.tasks.items.properties;
     const actual = JSON.stringify({
@@ -220,7 +227,7 @@ Deno.test("MCP tool limits match the shared data contract", async () => {
       },
       priority: { min: task.priority.minimum, max: task.priority.maximum },
     });
-    assert(actual === expected, `${tool.name}: ${actual}`);
+    assert(actual === expected, `${name}: ${actual}`);
   }
 });
 
