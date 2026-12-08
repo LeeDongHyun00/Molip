@@ -414,7 +414,7 @@ begin
 
     -- The authorization endpoint takes this per-client queue lock before it
     -- counts and inserts requests, so a request never sees half of a replaced
-    -- redirect set. Nothing takes the global lock below before a queue lock,
+    -- redirect set. Nothing takes the vendor lock below before a queue lock,
     -- and the token paths take neither, so the order cannot form a cycle.
     perform pg_catalog.pg_advisory_xact_lock(
         pg_catalog.hashtext(api_oauth_upsert_metadata_client.client_id),
@@ -454,16 +454,25 @@ begin
          where client.client_id = api_oauth_upsert_metadata_client.client_id;
     else
         -- Anyone can publish a metadata document, so bound the number of rows
-        -- an allowed vendor's documents can create. The global lock makes the
-        -- count and insert one step across clients.
+        -- an allowed vendor's documents can create. The bound is per vendor:
+        -- one vendor's growth (ChatGPT, for example, publishes an ID per
+        -- connector) must not block another vendor's first registration.
+        -- Only enabled rows count, so an operator-disabled row acts as a deny
+        -- entry without using capacity; only operators disable clients, so
+        -- storage stays bounded. The vendor lock makes the count and insert
+        -- one step across that vendor's clients.
         perform pg_catalog.pg_advisory_xact_lock(
             1297042505,
-            pg_catalog.hashtext('oauth_metadata_clients')
+            pg_catalog.hashtext(
+                'oauth_metadata_clients:' || api_oauth_upsert_metadata_client.vendor
+            )
         );
         if (
             select count(*)
               from public.oauth_action_clients as client
              where client.registration = 'metadata_document'
+               and client.vendor = api_oauth_upsert_metadata_client.vendor
+               and client.enabled
         ) >= c_metadata_client_limit then
             raise exception using
                 errcode = 'P0001',
@@ -1270,7 +1279,7 @@ comment on function public._molip_oauth_account_allowed(uuid) is
 comment on function public._molip_mcp_grant(text) is
     'Private MCP token lookup returning the user and client of one active, endpoint-bound grant and recording its use.';
 comment on function public.api_oauth_upsert_metadata_client(text, text, text[], integer) is
-    'Creates or refreshes a public client from a validated client ID metadata document, with its redirect set and MCP binding. Never re-enables a disabled client; at most 200 metadata clients.';
+    'Creates or refreshes a public client from a validated client ID metadata document, with its redirect set and MCP binding. Never re-enables a disabled client; at most 200 enabled metadata clients per vendor.';
 comment on function public.api_oauth_record_public_token_attempt(text, text, text) is
     'Rate-limits public client token requests per real code or refresh token; unknown credentials share the bounded invalid bucket. Stores only bucket hashes.';
 comment on function public.api_oauth_exchange_public_authorization_code(text, text, text, text) is
