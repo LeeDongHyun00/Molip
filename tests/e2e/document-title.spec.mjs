@@ -1,11 +1,5 @@
 import { TASKS } from "./support/backend.mjs";
-import {
-  expect,
-  focusStartButton,
-  isPhone,
-  openView,
-  test,
-} from "./support/fixtures.mjs";
+import { expect, openView, test } from "./support/fixtures.mjs";
 
 // Criterion 10 of #37: each workspace view names the tab, and a timer's own
 // title takes over only while its state lasts.
@@ -34,16 +28,17 @@ test("a language change keeps the view's title", async ({ page }) => {
   await expect(page).toHaveTitle("Settings · Molip");
 });
 
-/** Starts the date-only task from today's list on either layout. */
-async function startFocusFromToday(page, testInfo) {
+/**
+ * Starts the date-only task from today's list. One press of the row's focus
+ * action starts it on either layout (item 3 of #51).
+ */
+async function startFocusFromToday(page) {
   await openView(page, "/today");
   await expect(page).toHaveTitle("오늘 · 몰입");
   await page.getByRole("button", {
     name: `${TASKS.dateOnly.title} 집중 시작`,
     exact: true,
   }).click();
-  // A phone row opens the focus screen; its dock starts the session.
-  if (isPhone(testInfo)) await focusStartButton(page).click();
   await expect(page).toHaveTitle(COUNTDOWN);
 }
 
@@ -54,8 +49,8 @@ async function stopFocus(page, world) {
   ).toBe(1);
 }
 
-test("a timer stopped outside the focus view shows its end for five seconds", async ({ page, world }, testInfo) => {
-  await startFocusFromToday(page, testInfo);
+test("a timer stopped outside the focus view shows its end for five seconds", async ({ page, world }) => {
+  await startFocusFromToday(page);
   // Back on the today view, the running countdown still wins.
   await page.goBack();
   await expect(page).toHaveURL(/\/today$/);
@@ -73,8 +68,8 @@ test("a timer stopped outside the focus view shows its end for five seconds", as
   await expect(page).toHaveTitle("오늘 · 몰입");
 });
 
-test("a timer stopped in the focus view keeps its end until the view is left", async ({ page, world }, testInfo) => {
-  await startFocusFromToday(page, testInfo);
+test("a timer stopped in the focus view keeps its end until the view is left", async ({ page, world }) => {
+  await startFocusFromToday(page);
   await stopFocus(page, world);
   await expect(page).toHaveTitle("종료");
   await page.clock.fastForward(10_000);

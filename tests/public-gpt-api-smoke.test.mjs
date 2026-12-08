@@ -115,12 +115,16 @@ test("public GPT API smoke cannot be redirected to an arbitrary origin", async (
 });
 
 test("controlled release keeps backend handoff and post-promotion smoke separate", async () => {
-  const [workflow, deploymentGuide] = await Promise.all([
+  const [workflow, deploymentGuide, focusSyncRelease] = await Promise.all([
     readFile(
       path.join(projectRoot, ".github/workflows/supabase.yml"),
       "utf8",
     ),
     readFile(path.join(projectRoot, "docs/DEPLOYMENT.md"), "utf8"),
+    readFile(
+      path.join(projectRoot, "docs/releases/2026-07-29-focus-sync.md"),
+      "utf8",
+    ),
   ]);
 
   assert.match(
@@ -180,9 +184,31 @@ test("controlled release keeps backend handoff and post-promotion smoke separate
   assert.match(smokeJob, /node scripts\/smoke-public-gpt-api\.mjs/);
   assert.doesNotMatch(workflow, /\bvercel\s+(?:promote|alias)\b/i);
 
+  // The smoke proves www resolves to the handoff's exact deployment, so the
+  // guide must not let a failed smoke be cleared by promoting or rebuilding
+  // something else: it is re-run with the same values after a re-promotion
+  // or a forward-fix. Whether to roll back instead is each release's recorded
+  // decision, so the 2026-07-29 rule against it lives in that release's
+  // record, not in the standing procedure. Whitespace is collapsed because
+  // the Markdown wraps sentences across lines.
+  const guide = deploymentGuide.replace(/\s+/g, " ");
   assert.match(
-    deploymentGuide,
+    guide,
+    /post-promotion smoke가 실패하면 먼저 www alias가 handoff의 exact deployment를 가리키는지 확인/,
+  );
+  assert.match(
+    guide,
+    /다른 deployment를 승격하거나 재빌드해서는 통과시킬 수 없습니다/,
+  );
+  assert.match(
+    guide,
+    /같은 current deployment 재승격 또는 새 forward-fix를 거친 뒤 smoke phase를 같은 값으로 다시 실행/,
+  );
+  assert.match(guide, /되돌릴지는 그 릴리스가 기록한 복구 방법을 따르/);
+  assert.doesNotMatch(guide, /실패해도 이전 Vercel\/Edge로 되돌리지 않습니다/);
+  assert.match(guide, /\]\(releases\/2026-07-29-focus-sync\.md\)/);
+  assert.match(
+    focusSyncRelease,
     /post-promotion smoke가 실패해도 이전 Vercel\/Edge로 되돌리지 않습니다/,
   );
-  assert.match(deploymentGuide, /current deployment[\s\S]*forward-fix/);
 });

@@ -179,7 +179,11 @@ import {
 } from "./publicEntryRoute";
 import { dateTimeFormat } from "./intlCache.js";
 import { dateTimeDateInTimeZone, taskBelongsToDay } from "./taskDay";
-import { moveToTodayStatus, yesterdayMoveCandidates } from "./replan";
+import {
+  moveToTodayPatch,
+  moveToTodayStatus,
+  yesterdayMoveCandidates,
+} from "./replan";
 import { dayPlansLoaded, firstRunGuideVisible } from "./firstRun";
 
 const loadIntroSurface = () => import("./components/IntroSurface");
@@ -207,6 +211,14 @@ const ConsentScreen = lazy(() =>
     default: module.ConsentScreen,
   }))
 );
+/**
+ * Profiles sent to the consent gate because a request was refused with 403
+ * consent_required. They were read before the server started to require a
+ * new legal version, so the version they name is stale: the gate reads it
+ * again before it compares it with this page's. Any profile read from the
+ * server afterwards is a new object and is not in here.
+ */
+const consentGatedByRequest = new WeakSet<User>();
 
 const ACTIVE_TASK_QUERY = "active";
 const FOCUS_TASK_QUERY = "focus";
@@ -2551,7 +2563,7 @@ export default function App() {
       locale,
     });
     if (response.user.consent_required) {
-      response = await api.acceptCurrentConsent(locale, {
+      response = await api.acceptConsentFromSignIn(response, locale, {
         expectedOwnerId: response.user.id,
       });
     }
@@ -3165,9 +3177,11 @@ export default function App() {
           if (response.user.consent_required) {
             const consentLocale = api.pendingGoogleOAuthConsentLocale();
             if (consentLocale) {
-              response = await api.acceptCurrentConsent(consentLocale, {
-                expectedOwnerId: ownerId,
-              });
+              response = await api.acceptConsentFromSignIn(
+                response,
+                consentLocale,
+                { expectedOwnerId: ownerId },
+              );
               api.clearGoogleOAuthConsentIntent();
             }
           }
@@ -3415,11 +3429,14 @@ export default function App() {
   // answer 403 consent_required. Route the signed-in owner to the consent gate
   // instead of leaving them on a workspace that can only show errors.
   useEffect(() => onConsentRequired((ownerId) => {
-    setUser((current) =>
-      current && current.id === ownerId && !current.consent_required
-        ? { ...current, consent_required: true }
-        : current
-    );
+    setUser((current) => {
+      if (!current || current.id !== ownerId || current.consent_required) {
+        return current;
+      }
+      const gated = { ...current, consent_required: true };
+      consentGatedByRequest.add(gated);
+      return gated;
+    });
   }), []);
 
   useEffect(() => {
@@ -3615,11 +3632,13 @@ export default function App() {
   const deleteSelectedTasks = () => deleteTasks(selectedTasks);
   const deleteSingleTask = (task: Task) => deleteTasks([task]);
 
-  // Moving to today only rewrites the plan date, one PATCH per task through
-  // the usual mutation path, so a stale or refused task fails alone and keeps
-  // its own plan. Times, durations and deadlines are left to the server, which
-  // keeps them. Repeating occurrences, finished work and tasks today's list
-  // already shows are not sent (src/replan.ts).
+  // Moving to today rewrites the plan date, one PATCH per task through the
+  // usual mutation path, so a stale or refused task fails alone and keeps its
+  // own plan. Times, durations and deadlines are left to the server, which
+  // keeps them, except a clock window that has already ended today: it is sent
+  // without its start (and its reminder), so it does not arrive as overdue.
+  // Repeating occurrences, finished work and tasks today's list already shows
+  // are not sent (src/replan.ts).
   const moveTasksToToday = async (
     candidates: readonly Task[],
     origin: "selection" | "notice",
@@ -3628,6 +3647,8 @@ export default function App() {
     const operationGeneration = accountStateGeneration.current;
     const timeZone = user?.timezone ?? "UTC";
     const today = dayDates[0];
+    // One instant for the batch, so every window is judged at the same time.
+    const nowMs = Date.now();
     const statuses = candidates.map((task) => ({
       task,
       status: moveToTodayStatus(task, today, timeZone),
@@ -3644,6 +3665,8 @@ export default function App() {
     setMovingToToday(true);
     setError("");
     clearRetry();
+    // Counted on success only: a refused move keeps its time on the server.
+    let timeClearedCount = 0;
     let results: Array<{
       task: Task;
       latest: Task | null;
@@ -3655,15 +3678,17 @@ export default function App() {
         tasksToMove,
         BULK_TASK_MUTATION_CONCURRENCY,
         async (task) => {
+          const patch = moveToTodayPatch(task, today, timeZone, nowMs);
           try {
             const updated = await executeTaskMutation(
               task.id,
               (ownerId) => api.updateTask(
                 task.id,
-                { scheduled_date: today },
+                patch,
                 { baseVersion: task.version, expectedOwnerId: ownerId },
               ),
             );
+            if (patch.start_time === null) timeClearedCount += 1;
             return { task, latest: updated, moved: true, removed: false };
           } catch {
             // A refused move (another device saved first, or a roadmap stage
@@ -3739,6 +3764,11 @@ export default function App() {
     const message = [
       movedIds.size > 0
         ? t("{count}개를 오늘로 옮겼습니다.", { count: movedIds.size })
+        : "",
+      timeClearedCount > 0
+        ? t("그중 {count}개는 시간이 이미 지나 날짜만 남겼습니다.", {
+          count: timeClearedCount,
+        })
         : "",
       failedCount === 0
         ? ""
@@ -4441,7 +4471,17 @@ export default function App() {
       openFocusView(task);
       return;
     }
-    if (compactLayout) {
+    // A phone row starts focus in one tap, as on a wide screen, and the start
+    // opens the focus screen. Only a plan that cannot start opens it without
+    // starting: a phone row has no room for the reason, and that screen
+    // prints it next to the fix.
+    if (
+      compactLayout
+      && taskCountdownState(task, {
+        elapsedSeconds: task.tracked_seconds,
+        timeZone: user?.timezone ?? "UTC",
+      }).reason
+    ) {
       openFocusView(task);
       return;
     }
@@ -4555,6 +4595,17 @@ export default function App() {
     return (
       <ConsentScreen
         email={user.email}
+        requiredVersion={
+          consentGatedByRequest.has(user)
+            ? undefined
+            : user.required_consent_version
+        }
+        readRequiredVersion={async () => {
+          const response = await runForCurrentAccount((ownerId) =>
+            api.me({ expectedOwnerId: ownerId })
+          );
+          return response.user.required_consent_version;
+        }}
         onAccept={async () => {
           const response = await runForCurrentAccount((ownerId) =>
             api.acceptCurrentConsent(locale, { expectedOwnerId: ownerId })
