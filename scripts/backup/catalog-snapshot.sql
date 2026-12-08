@@ -4,7 +4,10 @@
 -- the backup as catalog-snapshot.json. restore-check.mjs verify runs the same
 -- file, with the same psql flags, against the restored database and compares
 -- the two, so both snapshots come from one definition and any difference is a
--- difference between the databases, not between two queries.
+-- difference between the databases, not between two queries. Raise 'version'
+-- here and in parseCatalogSnapshot together whenever the output shape or what
+-- is compared changes, so an older backup's snapshot is never read under the
+-- new rules.
 --
 -- The schema and data dumps leave out auth triggers, pg_cron jobs, and the
 -- privileges pg_dump only writes as differences from PostgreSQL's defaults,

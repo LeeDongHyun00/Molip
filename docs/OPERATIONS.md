@@ -97,6 +97,11 @@ PR에서 workflow, `scripts/backup/`, migration, `supabase/config.toml`이 바�
 
 ### 백업 받기와 복원하기
 
+3~5번 단계는 2번 단계에서 푼 `restore/manifest.json`의 `commit`과 같은 커밋의
+`scripts/backup/`으로 실행합니다. `auth-triggers.sql`과 `catalog-snapshot.json`이
+없는 백업은 이 복원 확인이 생기기 전에 만든 것이므로, 그 커밋의 이 문서에 적힌
+절차로 복원합니다.
+
 ```bash
 # 1. artifact 내려받기(run ID는 Actions 화면 또는 gh run list로 확인)
 gh run download <run-id> --repo <owner>/<repo> --dir backup
@@ -125,7 +130,7 @@ pg_dump는 객체 권한을 PostgreSQL 기본값과의 차이로만 적습니다
 `clear-default-privileges.sql`은 schema를 적재하는 동안만 이 기본 권한을 비우고,
 `schema.sql` 끝의 `ALTER DEFAULT PRIVILEGES` 문이 백업 시점의 값으로 되돌립니다.
 트리거와 pg_cron 작업은 데이터를 넣은 뒤에 만들고, 5번 단계가 결과를 스냅샷과
-비교합니다.
+비교합니다. 열 단위 권한, 스키마 USAGE, RLS 정책은 5번 단계에서 비교하지 않습니다.
 
 storage 같은 Supabase 관리 스키마는 서비스 전용 role이 소유해 `postgres`로 쓸 수
 없고, Molip은 그곳에 데이터를 두지 않으므로 복원에서 뺍니다. 제외한 스키마에
@@ -157,7 +162,9 @@ supabase migration repair --status applied \
 | `Replace [YOUR-PASSWORD]` | 복사한 문자열의 자리표시자를 비밀번호로 바꿨는지 |
 | `BACKUP_DATABASE_URL must be a session connection string` | 포트 5432의 Session pooler 문자열인지 |
 | dump 단계 연결 실패 | DB 비밀번호 변경 여부, Supabase 프로젝트 일시정지 여부 |
+| `The backup has no <name>` | 복원 확인이 생기기 전에 만든 백업입니다. 그 백업의 `manifest.json`에 있는 `commit`의 이 문서 절차로 복원합니다 |
 | `The backup did not restore into an empty database` | 출력된 `ERROR` 줄. 로컬 CLI와 운영의 Auth·Storage 버전 차이일 수 있으므로 같은 날 artifact로 수동 복원을 시험합니다 |
+| 4번 단계가 `auth-triggers.sql`이나 `cron-jobs.sql`의 `ERROR`로 멈춤 | 한 트랜잭션이라 데이터도 함께 롤백됩니다. 두 `--file`을 빼고 다시 복원한 뒤 두 파일을 `psql --variable ON_ERROR_STOP=1 --file <파일> --dbname "<같은 연결 문자열>"`로 따로 적용하고, 5번 단계로 확인합니다 |
 | `Restore FAILED` 표 | 차이 나는 테이블. dump 이후 생긴 변화가 아니라 복원 누락이므로 원인을 찾을 때까지 매일 결과를 확인합니다 |
 | `Catalog FAILED` 표 | 다른 항목. `wider`는 복원본 권한이 원본보다 넓다는 뜻이므로 그 DB를 쓰기 전에 원인을 고칩니다. auth trigger나 cron job의 `missing`은 `auth-triggers.sql`이나 `cron-jobs.sql`이 적용되지 않았다는 뜻입니다 |
 
