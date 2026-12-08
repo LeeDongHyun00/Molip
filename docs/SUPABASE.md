@@ -347,6 +347,56 @@ Dashboard secret으로만 관리합니다.
 
 ## 4. Edge Function 인증과 RLS
 
+보호 경로는 다음 순서로 호출자를 확인합니다.
+
+1. `Authorization: Bearer <JWT>`를 읽고 이 JWT를 담은 Supabase client를
+   만듭니다.
+2. `auth.getClaims(token)`으로 claims를 검증합니다. `sub`는 UUID이고 `role`과
+   `aud`는 `authenticated`여야 합니다.
+3. Google-only identity인지 확인하고, `client_id` claim이 있는 OAuth action
+   token은 거부합니다.
+4. 같은 client로 RPC와 query를 실행합니다. RLS와 `api_*` 함수가 호출자 JWT로
+   다시 판단하고, `_molip_require_user()`가 계정과 프로필이 실제로 있는지
+   확인합니다. 법률 문서 동의는 `api_require_current_consent`가 확인합니다.
+
+JWT는 탈퇴한 계정보다 오래 남을 수 있으므로 계정이 있는지는 DB가 판정합니다.
+오류는 다음과 같이 나눕니다. 4xx는 보고하지 않고, 5xx는 `errorResponse`가
+분류와 함께 로그와 Sentry에 남깁니다.
+
+| 상황 | 응답 | 분류 |
+| --- | --- | --- |
+| 토큰 없음, 서명 오류, 만료 | 401 `unauthorized` | 없음 |
+| Google-only가 아닌 세션 | 401 `authentication_provider_not_allowed` | 없음 |
+| 탈퇴한 계정에 남은 토큰(`28000 MOLIP_AUTH:`) | 401 `unauthorized` | 없음 |
+| auth 사용자는 있는데 프로필 행만 없음(`28000 MOLIP_PROFILE_MISSING:`, 옛 문구 `MOLIP_AUTH: Authenticated profile is unavailable` 포함) | 500 `profile_missing` | `database:profile_missing` |
+| Auth 일시 장애와 기한 초과 | 503 `authentication_unavailable`, `retry-after: 3` | 기한 초과는 `upstream_timeout` |
+| DB·PostgREST 일시 장애(`57014`, `53300`, class `08`, `PGRST000`–`PGRST003`), 전송 실패, 기한 초과 | 503 `unavailable`, `retry-after: 3` | `database:<code>`, `database:fetch_failed`, `upstream_timeout` |
+
+`GET /auth/me`는 프로필 읽기와 동의 상태 RPC를 함께 보냅니다. 둘 다 실패하면
+`_molip_require_user()`를 거치는 동의 RPC의 오류가 이깁니다. 웹은
+`/auth/me`의 401에서 세션을 정리합니다.
+
+Auth와 PostgREST 호출에는 기한이 있습니다. 값은
+`supabase/functions/_shared/upstream-deadline.ts` 한 곳에만 둡니다.
+
+- 요청 예산: 요청을 받은 뒤 12초가 지나면 새 호출을 시작하지 않습니다. 웹의
+  요청 제한(`src/api.ts`의 `DEFAULT_REQUEST_TIMEOUT_MS`, 15초)보다 먼저
+  503으로 답하기 위한 값이며, `tests/upstream-deadline-contract.test.mjs`가 두
+  값을 비교합니다.
+- 호출당 기한: 호출 하나는 응답 헤더를 8초까지만 기다립니다.
+- 기한을 넘긴 호출은 재시도하지 않습니다. postgrest-js의 GET 재시도도 남은
+  예산 안에서만 일어납니다.
+- `/plans/generate`의 결과 기록(`complete`)과 할당량 반환(`release`)은 모델
+  호출 뒤에 시작하므로 호출당 기한만 받습니다.
+- OAuth token 교환(`/oauth/token`, `/mcp/oauth/token`)에는 기한을 두지
+  않습니다. DB가 커밋한 뒤에 끊으면 일회용 code가 소비되거나 refresh token
+  재사용 감지가 grant 전체를 폐기하기 때문입니다.
+- push dispatch는 Supabase client를 쓰지 않고 자체 기한(요청당 5초, 배치
+  20초)을 씁니다. 모델 호출(45초)과 Sentry 전송(3초)도 각자의 기한을 씁니다.
+
+호출을 끊어도 DB transaction은 취소되지 않습니다. 쓰기는 `Idempotency-Key`로
+같은 결과를 재생하고, MCP 저장은 기한 초과를 `unconfirmed`로 알립니다.
+
 ## 브라우저 오류 리포팅
 
 `src/observability.ts`는 SDK 없이 Sentry envelope 또는 임의의 HTTPS 엔드포인트로
@@ -522,9 +572,14 @@ timer v3 릴리스도 **DB migration → Edge Function → frontend** 순서로
 3-argument replay RPC와 5-argument v2 RPC가 유지되고, Edge 배포 뒤에도 새
 필드가 없는 기존 frontend는 v2를 계속 사용할 수 있습니다.
 
-task mutation RPC는 `SECURITY DEFINER`이지만 직접 실행 권한을 공개 역할에
-노출하지 않고 Edge Function을 제품 API 경계로 사용합니다. 스키마 변경 뒤에는
-`public` schema lint와 pgTAP을 모두 통과해야 합니다.
+제품 `api_*` RPC는 `SECURITY DEFINER`이고 `authenticated` 역할에 실행 권한이
+있으므로, 로그인한 사용자는 Edge Function을 거치지 않고 PostgREST로 직접 호출할
+수 있습니다(OAuth broker 전용 함수는 `service_role`만 실행합니다). 그래서 각
+함수가 신원(`_molip_require_user()`), 입력 검증, 소유권을 DB 안에서 다시
+검사합니다. 법률 문서 동의는 Edge의 동의 게이트가 먼저 확인하고, 가져오기,
+계획 생성, 알림 같은 일부 함수는 DB 안에서도 다시 확인합니다. Edge Function의
+검사는 1차 방어이며 유일한 경계가 아닙니다. 스키마 변경 뒤에는 `public` schema
+lint와 pgTAP을 모두 통과해야 합니다.
 
 ## 7. 로컬 실행과 검증
 
