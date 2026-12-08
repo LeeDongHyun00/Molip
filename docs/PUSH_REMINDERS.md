@@ -410,12 +410,13 @@ synthetic data", GitHub Actions job 146669240598)이 이것을 확인했다.
   `reminder_deliveries`, `push_dispatch_batches`도 한 행씩 돌아왔다.
 
 복원하면 `push_reminder_settings.dispatch_enabled`가 공개 데이터와 함께 돌아오고,
-`docs/OPERATIONS.md`의 복원 5단계(`cron-jobs.sql`)가 백업 시점에 있던
+`docs/OPERATIONS.md`의 복원 4단계(`cron-jobs.sql`)가 백업 시점에 있던
 `molip-push-dispatch` 작업도 다시 등록한다. 그래서 백업 시점에 발송이 켜져 있었다면
 tick이 매분 돈다. 두 Vault 비밀(`molip_push_dispatch_url`,
 `molip_push_dispatch_secret`)은 돌아오지 않으므로 아래 순서로 다시 만들어야 한다.
 그 전까지 tick은 `unconfigured`로 답하고 아무것도 보내지 않으며, 비밀이 생기면
-바로 다시 보낸다.
+바로 다시 보낸다. 매일의 복원 연습도 같은 작업을 연습용 DB에 다시 등록하지만, 그
+DB에는 Vault 비밀이 없어 아무것도 보내지 않는다.
 
 `posted` 상태로 돌아온 배치의 `net_request_id`는 새 DB의 pg_net id와 겹칠 수
 있다(추정). 겹치면 tick이 다른 요청의 응답을 그 배치의 결과로 반영하거나, 그 id의
