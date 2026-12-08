@@ -1,3 +1,5 @@
+import { characterCount } from "../../supabase/functions/_shared/data-contract";
+
 export interface PlanTask {
   title: string;
   notes: string;
@@ -28,7 +30,10 @@ function object(value: unknown, keys: string[]): Record<string, unknown> {
 }
 function text(value: unknown, label: string, max: number, optional = false): string {
   if (value === undefined && optional) return "";
-  if (typeof value !== "string" || value.length > max || (!optional && !value.trim())) fail(`${label}: 1~${max}자 이내로 입력해 주세요.`);
+  // Count what is sent the way the server counts it. The web sends the trimmed
+  // value, and the Edge Function and the database count code points, so an
+  // emoji is one character and the spaces around the text do not count.
+  if (typeof value !== "string" || characterCount(value.trim()) > max || (!optional && !value.trim())) fail(`${label}: 1~${max}자 이내로 입력해 주세요.`);
   return value.trim();
 }
 function integer(value: unknown, fallback: number, max: number): number {
