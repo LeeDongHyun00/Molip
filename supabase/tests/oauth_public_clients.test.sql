@@ -548,11 +548,43 @@ select is(
         select coalesce(array_agg(cases.label order by cases.label), '{}'::text[])
           from (
               values
+                  ('chatgpt: attacker origin', 'https://evil.example/oauth/client.json', 'chatgpt'),
+                  ('chatgpt: look-alike host', 'https://chatgpt.com.evil.example/oauth/client.json', 'chatgpt'),
+                  ('chatgpt: outside /oauth/', 'https://chatgpt.com/client.json', 'chatgpt'),
+                  ('chatgpt: claude.ai ID', 'https://claude.ai/oauth/test-client.json', 'chatgpt'),
+                  ('claude: chatgpt.com ID', 'https://chatgpt.com/oauth/test/client.json', 'claude'),
+                  ('claude: the Claude Code ID', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude'),
+                  ('claude_code: another claude.ai ID', 'https://claude.ai/oauth/test-client.json', 'claude_code')
+          ) as cases(label, client_id, vendor)
+         where pg_temp.outcome(
+             format(
+                 'insert into public.oauth_action_clients(client_id, client_name, client_type, registration, vendor, metadata_expires_at) values (%L, %L, %L, %L, %L, clock_timestamp() + interval %L)',
+                 cases.client_id,
+                 'Vendor origin test',
+                 'public',
+                 'metadata_document',
+                 cases.vendor,
+                 '1 hour'
+             )
+         ) is distinct from
+             '23514 new row for relation "oauth_action_clients" violates check constraint "oauth_action_clients_vendor_origin"'
+    ),
+    '{}'::text[],
+    'the table refuses a metadata client outside its vendor''s origin'
+);
+
+select is(
+    (
+        select coalesce(array_agg(cases.label order by cases.label), '{}'::text[])
+          from (
+              values
                   ('http outside loopback', 'http://claude.ai/oauth/callback'),
                   ('loopback with a query', 'http://localhost/callback?x=1'),
                   ('loopback with userinfo', 'http://user@localhost/callback'),
                   ('loopback without a path', 'http://localhost:5000'),
                   ('https with a fragment', 'https://claude.ai/oauth/callback#x'),
+                  ('https with non-ASCII', 'https://claude.ai/oauth/callbäck'),
+                  ('loopback with non-ASCII', 'http://localhost/callbäck'),
                   ('shorter than 12 characters', 'https://a.b'),
                   ('not a URL', 'javascript:alert(1)')
           ) as cases(label, redirect_uri)
@@ -566,7 +598,7 @@ select is(
              '23514 new row for relation "oauth_action_client_redirect_uris" violates check constraint "oauth_action_client_redirect_uris_redirect_uri"'
     ),
     '{}'::text[],
-    'a redirect row is an https URI or a loopback http URI without query or userinfo'
+    'a redirect row is a visible-ASCII https URI or loopback http URI without query or userinfo'
 );
 
 select ok(
@@ -916,15 +948,8 @@ begin
         'claude_code',
         array[
             'http://localhost/callback',
-            'http://127.0.0.1:3000/oauth/callback',
-            'https://claude.ai/code/callback'
+            'http://127.0.0.1:3000/oauth/callback'
         ],
-        3600
-    );
-    perform public.api_oauth_upsert_metadata_client(
-        'https://metadata.example.com:8443/clients/molip.json',
-        'claude',
-        array['https://metadata.example.com:8443/oauth/callback'],
         3600
     );
 end
@@ -937,15 +962,15 @@ select is(
          where client.client_id in (
              'https://chatgpt.com/oauth/mcp-client-metadata.json',
              'https://claude.ai/oauth/claude-code-client-metadata',
-             'https://metadata.example.com:8443/clients/molip.json'
+             'https://claude.ai/oauth/mcp-oauth-client-metadata'
          )
     ),
     array[
         'ChatGPT https://chatgpt.com',
         'Claude Code https://claude.ai',
-        'Claude https://metadata.example.com:8443'
+        'Claude https://claude.ai'
     ]::text[],
-    'the display name comes from the vendor and the origin keeps a non-default port'
+    'the display name comes from the vendor and the origin from the client ID'
 );
 
 update public.oauth_action_clients as client
@@ -1015,13 +1040,24 @@ select throws_ok(
     select public.api_oauth_upsert_metadata_client(
         'https://claude.ai/oauth/mcp-oauth-client-metadata',
         'chatgpt',
-        array['https://claude.ai/api/mcp/auth_callback'],
+        array['https://chatgpt.com/connector_platform_oauth_redirect'],
         3600
     )
     $$,
-    '42501',
-    'MOLIP_OAUTH_INVALID_CLIENT: Client metadata conflicts with a registered client',
+    '22023',
+    'MOLIP_VALIDATION: OAuth client metadata is invalid',
     'a document cannot change the vendor of a registered client'
+);
+
+select throws_ok(
+    $$
+    update public.oauth_action_clients as client
+       set vendor = 'claude_code'
+     where client.client_id = 'https://claude.ai/oauth/mcp-oauth-client-metadata'
+    $$,
+    '23514',
+    'new row for relation "oauth_action_clients" violates check constraint "oauth_action_clients_vendor_origin"',
+    'the table keeps a registered client from moving to another vendor'
 );
 
 insert into public.oauth_action_clients(client_id, client_secret_hash, client_name, redirect_uri)
@@ -1125,8 +1161,8 @@ select is(
                   ('redirect not a URL', 'https://claude.ai/oauth/new-client', 'claude', array['javascript:alert(1)'], 3600),
                   ('loopback for claude', 'https://claude.ai/oauth/new-client', 'claude', array['http://localhost/callback'], 3600),
                   ('loopback for chatgpt', 'https://chatgpt.com/oauth/new-client', 'chatgpt', array['http://127.0.0.1/callback'], 3600),
-                  ('loopback with a query', 'https://claude.ai/oauth/new-client', 'claude_code', array['http://localhost/callback?x=1'], 3600),
-                  ('loopback with userinfo', 'https://claude.ai/oauth/new-client', 'claude_code', array['http://user@localhost/callback'], 3600),
+                  ('loopback with a query', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude_code', array['http://localhost/callback?x=1'], 3600),
+                  ('loopback with userinfo', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude_code', array['http://user@localhost/callback'], 3600),
                   ('max age missing', 'https://claude.ai/oauth/new-client', 'claude', array['https://claude.ai/api/mcp/auth_callback'], null),
                   ('max age below 300', 'https://claude.ai/oauth/new-client', 'claude', array['https://claude.ai/api/mcp/auth_callback'], 299),
                   ('max age above 86400', 'https://claude.ai/oauth/new-client', 'claude', array['https://claude.ai/api/mcp/auth_callback'], 86401),
@@ -1143,13 +1179,79 @@ select is(
     'invalid client metadata is refused with one validation error'
 );
 
+select is(
+    (
+        select coalesce(array_agg(cases.label order by cases.label), '{}'::text[])
+          from (
+              values
+                  ('chatgpt: attacker origin', 'https://evil.example/oauth/client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('chatgpt: look-alike host', 'https://chatgpt.com.evil.example/oauth/client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('chatgpt: explicit port', 'https://chatgpt.com:443/oauth/client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('chatgpt: outside /oauth/', 'https://chatgpt.com/client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('chatgpt: claude.ai ID', 'https://claude.ai/oauth/test-client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('claude: attacker origin', 'https://evil.example/oauth/client.json', 'claude', array['https://claude.ai/api/mcp/auth_callback']),
+                  ('claude: look-alike host', 'https://claude.ai.evil.example/oauth/client.json', 'claude', array['https://claude.ai/api/mcp/auth_callback']),
+                  ('claude: chatgpt.com ID', 'https://chatgpt.com/oauth/test/client.json', 'claude', array['https://claude.ai/api/mcp/auth_callback']),
+                  ('claude: the Claude Code ID', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude', array['https://claude.ai/api/mcp/auth_callback']),
+                  ('claude_code: another claude.ai ID', 'https://claude.ai/oauth/test-client.json', 'claude_code', array['http://localhost/callback']),
+                  ('claude_code: longer than its ID', 'https://claude.ai/oauth/claude-code-client-metadata/extra', 'claude_code', array['http://localhost/callback']),
+                  ('claude_code: upper-case host', 'https://CLAUDE.ai/oauth/claude-code-client-metadata', 'claude_code', array['http://localhost/callback'])
+          ) as cases(label, client_id, vendor, redirect_uris)
+         where pg_temp.upsert_outcome(cases.client_id, cases.vendor, cases.redirect_uris, 3600)
+               is distinct from '22023 MOLIP_VALIDATION: OAuth client metadata is invalid'
+    ),
+    '{}'::text[],
+    'a client ID outside its vendor''s origin is refused'
+);
+
+select is(
+    (
+        select coalesce(array_agg(cases.label order by cases.label), '{}'::text[])
+          from (
+              values
+                  ('chatgpt: claude.ai redirect', 'https://chatgpt.com/oauth/test/client.json', 'chatgpt', array['https://claude.ai/api/mcp/auth_callback']),
+                  ('chatgpt: look-alike redirect host', 'https://chatgpt.com/oauth/test/client.json', 'chatgpt', array['https://chatgpt.com.evil.example/connector_platform_oauth_redirect']),
+                  ('chatgpt: redirect with an explicit port', 'https://chatgpt.com/oauth/test/client.json', 'chatgpt', array['https://chatgpt.com:443/connector_platform_oauth_redirect']),
+                  ('chatgpt: one foreign redirect', 'https://chatgpt.com/oauth/test/client.json', 'chatgpt', array['https://chatgpt.com/connector_platform_oauth_redirect', 'https://evil.example/callback']),
+                  ('claude: chatgpt.com redirect', 'https://claude.ai/oauth/test-client.json', 'claude', array['https://chatgpt.com/connector_platform_oauth_redirect']),
+                  ('claude: look-alike redirect host', 'https://claude.ai/oauth/test-client.json', 'claude', array['https://claude.ai.evil.example/api/mcp/auth_callback']),
+                  ('claude: userinfo before another host', 'https://claude.ai/oauth/test-client.json', 'claude', array['https://claude.ai@evil.example/api/mcp/auth_callback']),
+                  ('claude_code: https redirect', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude_code', array['https://claude.ai/code/callback']),
+                  ('claude_code: https next to loopback', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude_code', array['http://localhost/callback', 'https://claude.ai/code/callback']),
+                  ('claude: non-ASCII redirect', 'https://claude.ai/oauth/test-client.json', 'claude', array['https://claude.ai/api/mcp/callbäck']),
+                  ('claude_code: non-ASCII loopback', 'https://claude.ai/oauth/claude-code-client-metadata', 'claude_code', array['http://localhost/callbäck'])
+          ) as cases(label, client_id, vendor, redirect_uris)
+         where pg_temp.upsert_outcome(cases.client_id, cases.vendor, cases.redirect_uris, 3600)
+               is distinct from '22023 MOLIP_VALIDATION: OAuth client metadata is invalid'
+    ),
+    '{}'::text[],
+    'each vendor''s redirects stay on its host, Claude Code''s on loopback, all in visible ASCII'
+);
+
 select ok(
     not exists (
         select 1
           from public.oauth_action_clients as client
-         where client.client_id in ('https://claude.ai/oauth/new-client', 'https://chatgpt.com/oauth/new-client')
-    ),
-    'refused metadata leaves no client row'
+         where client.client_id in (
+             'https://claude.ai/oauth/new-client',
+             'https://chatgpt.com/oauth/new-client',
+             'https://evil.example/oauth/client.json',
+             'https://chatgpt.com.evil.example/oauth/client.json',
+             'https://chatgpt.com:443/oauth/client.json',
+             'https://chatgpt.com/client.json',
+             'https://claude.ai/oauth/test-client.json',
+             'https://claude.ai.evil.example/oauth/client.json',
+             'https://chatgpt.com/oauth/test/client.json',
+             'https://claude.ai/oauth/claude-code-client-metadata/extra',
+             'https://CLAUDE.ai/oauth/claude-code-client-metadata'
+         )
+    )
+    and (
+        select array_agg(allowed.redirect_uri order by allowed.redirect_uri)
+          from public.oauth_action_client_redirect_uris as allowed
+         where allowed.client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+    ) = array['http://127.0.0.1:3000/oauth/callback', 'http://localhost/callback']::text[],
+    'refused metadata leaves no client row and keeps a registered redirect set'
 );
 
 select is(
@@ -1177,6 +1279,14 @@ select is(
     'a 512-character client ID, ten redirects and max ages of 300 and 86400 seconds are accepted'
 );
 
+-- The limit counts enabled metadata clients per vendor. The Claude Code
+-- client is removed first so that its registration below is a first one; it
+-- is registered again with the same redirect set.
+delete from public.oauth_action_endpoint_clients
+ where client_id = 'https://claude.ai/oauth/claude-code-client-metadata';
+delete from public.oauth_action_clients
+ where client_id = 'https://claude.ai/oauth/claude-code-client-metadata';
+
 do $limit$
 declare
     v_existing integer;
@@ -1184,12 +1294,14 @@ begin
     select count(*)::integer
       into v_existing
       from public.oauth_action_clients as client
-     where client.registration = 'metadata_document';
+     where client.registration = 'metadata_document'
+       and client.vendor = 'chatgpt'
+       and client.enabled;
     for v_number in 1..(200 - v_existing) loop
         perform public.api_oauth_upsert_metadata_client(
-            'https://claude.ai/oauth/limit-client-' || v_number,
-            'claude',
-            array['https://claude.ai/api/mcp/auth_callback'],
+            'https://chatgpt.com/oauth/limit-client-' || v_number || '/client.json',
+            'chatgpt',
+            array['https://chatgpt.com/connector_platform_oauth_redirect'],
             3600
         );
     end loop;
@@ -1201,47 +1313,105 @@ select is(
         select count(*)::integer
           from public.oauth_action_clients as client
          where client.registration = 'metadata_document'
+           and client.vendor = 'chatgpt'
+           and client.enabled
     ),
     200,
-    'two hundred metadata clients can be registered'
+    'two hundred enabled metadata clients of one vendor can be registered'
 );
 
 select throws_ok(
     $$
     select public.api_oauth_upsert_metadata_client(
-        'https://claude.ai/oauth/one-client-too-many',
-        'claude',
-        array['https://claude.ai/api/mcp/auth_callback'],
+        'https://chatgpt.com/oauth/one-client-too-many/client.json',
+        'chatgpt',
+        array['https://chatgpt.com/connector_platform_oauth_redirect'],
         3600
     )
     $$,
     'P0001',
     'MOLIP_OAUTH_CLIENT_LIMIT: Too many OAuth metadata clients',
-    'the 201st new metadata client is refused'
+    'the 201st enabled metadata client of one vendor is refused'
 );
 
 select ok(
     not exists (
         select 1 from public.oauth_action_clients as client
-         where client.client_id = 'https://claude.ai/oauth/one-client-too-many'
+         where client.client_id = 'https://chatgpt.com/oauth/one-client-too-many/client.json'
     )
     and not exists (
         select 1 from public.oauth_action_client_redirect_uris as allowed
-         where allowed.client_id = 'https://claude.ai/oauth/one-client-too-many'
+         where allowed.client_id = 'https://chatgpt.com/oauth/one-client-too-many/client.json'
     )
     and not exists (
         select 1 from public.oauth_action_endpoint_clients as binding
-         where binding.client_id = 'https://claude.ai/oauth/one-client-too-many'
+         where binding.client_id = 'https://chatgpt.com/oauth/one-client-too-many/client.json'
     ),
     'a refused registration writes no client, redirect or binding row'
+);
+
+select is(
+    pg_temp.upsert_outcome(
+        'https://claude.ai/oauth/claude-code-client-metadata',
+        'claude_code',
+        array[
+            'http://localhost/callback',
+            'http://127.0.0.1:3000/oauth/callback'
+        ],
+        3600
+    ),
+    'ok',
+    'a vendor at the limit does not block another vendor''s first registration'
+);
+
+select ok(
+    (
+        select client.enabled and client.client_name = 'Claude Code'
+          from public.oauth_action_clients as client
+         where client.client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+    )
+    and (
+        select count(*) = 2
+          from public.oauth_action_client_redirect_uris as allowed
+         where allowed.client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+    )
+    and (
+        select count(*) = 1
+          from public.oauth_action_endpoint_clients as binding
+         where binding.client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+    ),
+    'the first Claude Code registration writes its client, redirects and binding'
+);
+
+update public.oauth_action_clients as client
+   set enabled = false
+ where client.client_id = 'https://chatgpt.com/oauth/limit-client-1/client.json';
+
+select is(
+    array[
+        pg_temp.upsert_outcome(
+            'https://chatgpt.com/oauth/after-disable/client.json',
+            'chatgpt',
+            array['https://chatgpt.com/connector_platform_oauth_redirect'],
+            3600
+        ),
+        pg_temp.upsert_outcome(
+            'https://chatgpt.com/oauth/one-client-too-many/client.json',
+            'chatgpt',
+            array['https://chatgpt.com/connector_platform_oauth_redirect'],
+            3600
+        )
+    ],
+    array['ok', 'P0001 MOLIP_OAUTH_CLIENT_LIMIT: Too many OAuth metadata clients'],
+    'a disabled client does not count, and the next enabled client over the limit is refused'
 );
 
 select lives_ok(
     $$
     select public.api_oauth_upsert_metadata_client(
-        'https://claude.ai/oauth/mcp-oauth-client-metadata',
-        'claude',
-        array['https://claude.ai/api/mcp/auth_callback'],
+        'https://chatgpt.com/oauth/mcp-client-metadata.json',
+        'chatgpt',
+        array['https://chatgpt.com/connector_platform_oauth_redirect?connector=molip'],
         3600
     )
     $$,
@@ -1249,9 +1419,11 @@ select lives_ok(
 );
 
 delete from public.oauth_action_endpoint_clients
- where client_id like 'https://claude.ai/oauth/limit-client-%';
+ where client_id like 'https://chatgpt.com/oauth/limit-client-%'
+    or client_id = 'https://chatgpt.com/oauth/after-disable/client.json';
 delete from public.oauth_action_clients
- where client_id like 'https://claude.ai/oauth/limit-client-%';
+ where client_id like 'https://chatgpt.com/oauth/limit-client-%'
+    or client_id = 'https://chatgpt.com/oauth/after-disable/client.json';
 
 -- ---------------------------------------------------------------------------
 -- Redirect rules
@@ -1272,7 +1444,6 @@ select is(
                   ('manual: extra https row', pg_temp.fixture('confidential_client_id'), 'https://chatgpt.com/connector/oauth/extra'),
                   ('claude: https row', 'https://claude.ai/oauth/mcp-oauth-client-metadata', 'https://claude.ai/api/mcp/auth_callback'),
                   ('chatgpt: https row with its query', 'https://chatgpt.com/oauth/mcp-client-metadata.json', 'https://chatgpt.com/connector_platform_oauth_redirect?connector=molip'),
-                  ('claude_code: https row', 'https://claude.ai/oauth/claude-code-client-metadata', 'https://claude.ai/code/callback'),
                   ('claude_code: loopback without port', 'https://claude.ai/oauth/claude-code-client-metadata', 'http://localhost/callback'),
                   ('claude_code: loopback with run-time port', 'https://claude.ai/oauth/claude-code-client-metadata', 'http://localhost:54321/callback'),
                   ('claude_code: loopback port 1', 'https://claude.ai/oauth/claude-code-client-metadata', 'http://localhost:1/callback'),
@@ -1358,6 +1529,46 @@ select throws_ok(
     'MOLIP_OAUTH_INVALID_CLIENT: Client authentication failed',
     'the authorization endpoint refuses a look-alike loopback host'
 );
+
+-- A loopback row of the full 2048 characters: a request on a port is longer
+-- than the row, and longer than an authorization request may store.
+insert into public.oauth_action_client_redirect_uris(client_id, redirect_uri)
+values (
+    'https://claude.ai/oauth/claude-code-client-metadata',
+    'http://localhost/' || repeat('p', 2031)
+);
+
+select is(
+    array[
+        public._molip_oauth_redirect_allowed(
+            'https://claude.ai/oauth/claude-code-client-metadata',
+            'http://localhost/' || repeat('p', 2031)
+        ),
+        public._molip_oauth_redirect_allowed(
+            'https://claude.ai/oauth/claude-code-client-metadata',
+            'http://localhost:5000/' || repeat('p', 2031)
+        )
+    ],
+    array[true, false],
+    'a loopback request of 2048 characters matches and a longer one on a port is refused'
+);
+
+select throws_ok(
+    $$
+    select pg_temp.open_request(
+        'https://claude.ai/oauth/claude-code-client-metadata',
+        'http://localhost:5000/' || repeat('p', 2031),
+        'loopback-long-state'
+    )
+    $$,
+    '42501',
+    'MOLIP_OAUTH_INVALID_CLIENT: Client authentication failed',
+    'the authorization endpoint refuses a loopback redirect over 2048 characters as an invalid client'
+);
+
+delete from public.oauth_action_client_redirect_uris as allowed
+ where allowed.client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+   and char_length(allowed.redirect_uri) = 2048;
 
 select lives_ok(
     format(
