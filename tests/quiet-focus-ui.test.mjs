@@ -1035,8 +1035,9 @@ test("compact navigation uses an immediate focus toolbar and resets page scroll"
   // plan blocks opens the focus screen, which prints the reason (#51).
   assert.match(
     app,
-    /async function openOrStartFocusForTask\(task: Task\) \{\s*if \(timer\?\.task_id === task\.id\) \{\s*openFocusView\(task\);\s*return;\s*\}[\s\S]*?if \(\s*compactLayout\s*&& taskCountdownState\(task, \{\s*elapsedSeconds: task\.tracked_seconds,\s*timeZone: user\?\.timezone \?\? "UTC",\s*\}\)\.reason\s*\) \{\s*openFocusView\(task\);\s*return;\s*\}\s*await startTaskFromSavedState\(task\);\s*\}/,
+    /async function openOrStartFocusForTask\(task: Task\) \{\s*if \(timer\?\.task_id === task\.id\) \{\s*openFocusView\(task\);\s*return;\s*\}[\s\S]*?if \(\s*compactLayout\s*&& taskCountdownState\(task, \{\s*elapsedSeconds: task\.tracked_seconds,\s*timeZone,\s*\}\)\.reason\s*\) \{\s*openFocusView\(task\);\s*return;\s*\}\s*await startTaskFromSavedState\(task\);\s*\}/,
   );
+  assert.match(app, /const timeZone = user\?\.timezone \?\? "UTC";/);
   assert.match(app, /context="focus"/);
   assert.match(app, /mobileChromeClosing/);
   assert.match(app, /MOBILE_CHROME_EXIT_MS/);
