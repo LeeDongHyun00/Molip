@@ -76,7 +76,7 @@ export const roadmapInputSchema = object({
     type: "string",
     format: "uuid",
     description:
-      "Generate once for this preview. Keep the same ID and exact payload for approval, saving, and one user-approved retry within 24 hours.",
+      "UUID that identifies one previewed roadmap. For 24 hours, save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; the same request_id with different contents is rejected.",
   },
   project: object({
     name: { ...text(120), minLength: 1 },
@@ -98,6 +98,112 @@ export const roadmapInputSchema = object({
 
 type ImportRoadmap = (payload: JsonObject, key: string) => Promise<unknown>;
 
+export interface McpToolError {
+  error: string;
+  status: "not_saved" | "unconfirmed";
+  message: string;
+  retry: "same_request_id" | "new_preview" | "none";
+  url?: string;
+}
+
+const MOLIP_APP_URL = "https://www.molip.app";
+// The controlled conflict for a request_id bound to other contents. Other
+// conflicts, such as a concurrent save with the same request_id, stay
+// unconfirmed because that other save may have committed.
+const REUSED_REQUEST_ID = "key was already used for a different request";
+
+/**
+ * Tells the model whether a failed call stored anything and how it may retry.
+ * The import is a single database transaction, so the errors allowlisted here,
+ * raised before it or inside it, leave nothing behind. Anything else (a
+ * timeout, an unreadable receipt, an unknown error) can follow a commit, so it
+ * stays unconfirmed.
+ */
+export function mcpToolError(tool: string, error: unknown): McpToolError {
+  const code = error instanceof ApiError ? error.code : "internal_error";
+  const notSaved = (
+    message: string,
+    retry: McpToolError["retry"],
+    url?: string,
+  ): McpToolError => ({
+    error: code,
+    status: "not_saved",
+    message,
+    retry,
+    ...(url ? { url } : {}),
+  });
+  // Validation messages are developer-written or controlled database text, so
+  // they are the only error messages passed on to the model.
+  const invalid = error instanceof ApiError && error.status === 422 &&
+      error.code === "validation_error"
+    ? error.message
+    : null;
+  if (tool === "preview_roadmap") {
+    return invalid === null
+      ? notSaved(
+        "The preview could not be produced. Call preview_roadmap again with the same request_id and contents.",
+        "same_request_id",
+      )
+      : notSaved(
+        `The roadmap is invalid: ${invalid}. Correct it and call preview_roadmap again with a new request_id.`,
+        "new_preview",
+      );
+  }
+  if (invalid !== null) {
+    return notSaved(
+      `The roadmap was not saved because it is invalid: ${invalid}. Correct it, show the user a new preview with a new request_id and get approval before saving.`,
+      "new_preview",
+    );
+  }
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return notSaved(
+        "The roadmap was not saved because the Molip connection expired or was revoked. Ask the user to reconnect Molip, then retry save_roadmap with the same request_id and identical contents.",
+        "same_request_id",
+      );
+    }
+    if (error.code === "consent_required") {
+      return notSaved(
+        `The roadmap was not saved because this Molip account has not accepted the current Terms of Service and Privacy Policy. Ask the user to sign in at ${MOLIP_APP_URL} and accept them, then retry save_roadmap with the same request_id and identical contents.`,
+        "same_request_id",
+        MOLIP_APP_URL,
+      );
+    }
+    if (error.code === "conflict" && error.message === REUSED_REQUEST_ID) {
+      return notSaved(
+        "The roadmap was not saved because this request_id was already used for different contents. Show the user a new preview with a new request_id and get approval before saving.",
+        "new_preview",
+      );
+    }
+    if (error.code === "rate_limited") {
+      return notSaved(
+        "The roadmap was not saved because this Molip account has reached its roadmap save limit. Try again later with the same request_id and identical contents.",
+        "same_request_id",
+      );
+    }
+    if (error.code === "not_found") {
+      return notSaved(
+        "Nothing new was saved because the project saved earlier with this request_id is no longer available in Molip. To save the roadmap again, show the user a new preview with a new request_id and get approval.",
+        "new_preview",
+      );
+    }
+    if (error.code === "forbidden") {
+      return notSaved(
+        "The roadmap was not saved because this Molip account or connection is not allowed to save roadmaps. Do not retry.",
+        "none",
+      );
+    }
+  }
+  return {
+    error: code,
+    status: "unconfirmed",
+    message:
+      `Saving is unconfirmed: the roadmap may or may not have been saved. Within 24 hours, a retry of save_roadmap with the same request_id and identical contents returns the original result without creating a duplicate; retry only if the user agrees. After 24 hours, ask the user to check Molip at ${MOLIP_APP_URL} before any retry.`,
+    retry: "same_request_id",
+    url: MOLIP_APP_URL,
+  };
+}
+
 export async function handleMcp(
   request: Request,
   context: RequestContext,
@@ -112,7 +218,7 @@ export async function handleMcp(
   const message = await readJsonObject(request);
   const server = new Server({
     name: "molip-roadmap",
-    version: "1.0.1",
+    version: "1.1.0",
     icons: [{
       src: "https://www.molip.app/assets/brand/molip-mcp-icon.png",
       mimeType: "image/png",
@@ -121,7 +227,7 @@ export async function handleMcp(
   }, {
     capabilities: { tools: {} },
     instructions:
-      "Create new Molip projects only. Preview the complete roadmap, then ask the user to approve the exact contents before save_roadmap. Login is not save approval. Never claim existing-account reads or edits. Preserve the original request ID and payload for one approved retry within 24 hours; after that ask the user to check Molip first.",
+      "Molip Roadmap only creates new Molip projects from a roadmap in the conversation. It cannot read, list, edit or delete existing Molip projects or tasks; when asked to, say that it is not possible and call no tool. Use the tools only when the user wants a roadmap previewed for saving or saved to Molip; general planning advice needs no tool call. Call preview_roadmap first, show the user every stage and task, and ask the user to explicitly approve that exact preview. Signing in or connecting Molip is not approval. Only after that approval, call save_roadmap with the same request_id and identical contents. If the user changes anything, create a new preview with a new request_id and ask for approval again. Report a save only from the returned project, counts and URL. Keep the user's language for project, stage and task text. On a tool error, follow its retry field: same_request_id means retry with the same request_id and identical contents after the user agrees (within 24 hours this returns the original result instead of a duplicate); new_preview means create a new preview with a new request_id; none means do not retry. When status is unconfirmed, tell the user the roadmap may or may not have been saved; after 24 hours, ask them to check Molip before any retry.",
   });
   const securitySchemes = [{ type: "oauth2", scopes: ["roadmap.write"] }];
   server.setRequestHandler(ListToolsRequestSchema, () => ({
@@ -130,7 +236,7 @@ export async function handleMcp(
         name: "preview_roadmap",
         title: "Preview a Molip roadmap",
         description:
-          "Validate and show every stage and task before saving. Does not store anything. Maximum 100 tasks and 64 KiB request. Ask for explicit approval after the preview; revised contents require a new preview and approval.",
+          "Validates and normalizes one new Molip project with its stages and tasks, and returns the normalized contents with saved: false and confirmation_required: true. Stores nothing. Limits: 1 to 12 stages, 1 to 25 tasks per stage, at most 100 tasks in total, and at most 64 KiB per request. save_roadmap with the same request_id and identical contents stores exactly this preview.",
         inputSchema: roadmapInputSchema,
         securitySchemes,
         annotations: {
@@ -145,7 +251,7 @@ export async function handleMcp(
         name: "save_roadmap",
         title: "Save an approved Molip roadmap",
         description:
-          "Create one NEW project with all stages and tasks atomically. Call only after preview_roadmap and the user's explicit approval of that exact preview. Never overwrites existing work. For an uncertain result, preserve ID and body for one approved retry within 24 hours. Report success only from the returned project ID and counts.",
+          "Creates one NEW Molip project with all of its stages and tasks in a single all-or-nothing operation. Never modifies or deletes existing projects or tasks. Idempotent per request_id for 24 hours: the same request_id with identical contents returns the original result without creating a duplicate, and the same request_id with different contents is rejected without saving anything. Returns the project, the created stage and task counts, and the project URL.",
         inputSchema: roadmapInputSchema,
         securitySchemes,
         annotations: {
@@ -198,17 +304,11 @@ export async function handleMcp(
         content: [{ type: "text" as const, text: JSON.stringify(saved) }],
       };
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : "internal_error";
       return {
         isError: true,
         content: [{
           type: "text" as const,
-          text: JSON.stringify({
-            error: code,
-            status: "unconfirmed",
-            message:
-              "Saving is unconfirmed. Do not change the original request ID or payload. Correct validation errors with a new preview and approval; retry uncertain results only with approval within 24 hours.",
-          }),
+          text: JSON.stringify(mcpToolError(params.name, error)),
         }],
         ...(error instanceof ApiError && error.status === 401
           ? { _meta: { "mcp/www_authenticate": [MCP_CHALLENGE] } }
