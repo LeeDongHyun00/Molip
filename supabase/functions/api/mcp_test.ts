@@ -1,5 +1,10 @@
 import { ApiError, createRequestContext } from "../_shared/http.ts";
 import {
+  IMPORT_LIMITS,
+  TASK_ESTIMATE_MINUTES,
+  TASK_PRIORITY,
+} from "../_shared/data-contract.ts";
+import {
   handleMcp,
   MCP_CHALLENGE,
   MCP_RESOURCE,
@@ -176,6 +181,46 @@ Deno.test("MCP descriptions state facts and instructions carry the model guidanc
   );
   for (const fact of facts.slice(1)) {
     assert(fact.includes("24 hours after the first successful save"), fact);
+  }
+});
+
+Deno.test("MCP tool limits match the shared data contract", async () => {
+  const { tools } = await rpc("tools/list");
+  // The description is literal text and cannot import the contract, so a
+  // contract change fails here until the sentence states the new limits.
+  const limits =
+    `Limits: 1 to ${IMPORT_LIMITS.stages} stages, 1 to ${IMPORT_LIMITS.tasksPerStage} tasks per stage, at most ${IMPORT_LIMITS.tasks} tasks in total,`;
+  assert(tools[0].description.includes(limits), tools[0].description);
+  const expected = JSON.stringify({
+    projectName: IMPORT_LIMITS.projectName,
+    stages: IMPORT_LIMITS.stages,
+    stageTitle: IMPORT_LIMITS.stageTitle,
+    stageDescription: IMPORT_LIMITS.stageDescription,
+    tasksPerStage: IMPORT_LIMITS.tasksPerStage,
+    taskTitle: IMPORT_LIMITS.taskTitle,
+    taskNotes: IMPORT_LIMITS.taskNotes,
+    estimate: TASK_ESTIMATE_MINUTES,
+    priority: TASK_PRIORITY,
+  });
+  for (const tool of tools) {
+    const { project, stages } = tool.inputSchema.properties;
+    const stage = stages.items.properties;
+    const task = stage.tasks.items.properties;
+    const actual = JSON.stringify({
+      projectName: project.properties.name.maxLength,
+      stages: stages.maxItems,
+      stageTitle: stage.title.maxLength,
+      stageDescription: stage.description.maxLength,
+      tasksPerStage: stage.tasks.maxItems,
+      taskTitle: task.title.maxLength,
+      taskNotes: task.notes.maxLength,
+      estimate: {
+        min: task.estimate_minutes.minimum,
+        max: task.estimate_minutes.maximum,
+      },
+      priority: { min: task.priority.minimum, max: task.priority.maximum },
+    });
+    assert(actual === expected, `${tool.name}: ${actual}`);
   }
 });
 
