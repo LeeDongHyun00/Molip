@@ -121,7 +121,7 @@ import {
   upsertTaskEntities,
   type TaskEntityState,
 } from "./taskState";
-import { validateTaskScheduleInput } from "./taskScheduleValidation";
+import { taskDraftScheduleIsValid } from "./taskScheduleValidation";
 import {
   focusTransitionAffectsReports,
   useFocusSessionSync,
@@ -2942,7 +2942,7 @@ export default function App() {
     onLatestTaskLoaded: replaceTaskEverywhere,
     canFlush: (candidate) =>
       Boolean(candidate.values.title.trim())
-      && validateTaskScheduleInput(candidate.values).valid,
+      && taskDraftScheduleIsValid(candidate),
     onSaveError: (nextError) => setError(errorMessage(nextError)),
   });
   detachAllDraftsRef.current = taskDraftSync.detachAllDrafts;
@@ -4376,7 +4376,7 @@ export default function App() {
         || selectedDraft.status === "conflict"
         || selectedDraft.dirtyFields.size > 0
         || !selectedDraft.values.title.trim()
-        || !validateTaskScheduleInput(selectedDraft.values).valid
+        || !taskDraftScheduleIsValid(selectedDraft)
       ),
     );
   });
@@ -4413,7 +4413,7 @@ export default function App() {
     }
     if (
       !draft.values.title.trim()
-      || !validateTaskScheduleInput(draft.values).valid
+      || !taskDraftScheduleIsValid(draft)
     ) {
       setError(t("할 일의 제목과 일정 입력을 확인한 뒤 집중을 시작해 주세요."));
       return;
