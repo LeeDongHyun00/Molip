@@ -18,7 +18,12 @@ type AssertNever<Value extends never> = Value;
 export type TaskInputFieldCoverage = AssertNever<
   Exclude<keyof TaskInput, TaskInputField>
 >;
-export type TaskPatch = Partial<TaskInput>;
+/**
+ * The fields a draft changed, without a revision. The api module's TaskPatch
+ * is the PATCH body and adds base_version; a separate name keeps a module
+ * that imports both from mixing them up.
+ */
+export type TaskDraftChanges = Partial<TaskInput>;
 export type TaskVersion = string | number | null;
 export type TaskDraftStatus =
   | "clean"
@@ -74,7 +79,7 @@ export interface DraftSafetyRecord {
   schema: 1;
   taskId: string;
   baseVersion: TaskVersion;
-  changes: TaskPatch;
+  changes: TaskDraftChanges;
   savedAt: number;
 }
 
@@ -232,7 +237,7 @@ export function createTaskDraft(
  */
 export function editTaskDraft(
   draft: TaskDraft,
-  changes: TaskPatch,
+  changes: TaskDraftChanges,
   editedAt = Date.now(),
 ): TaskDraft {
   const values = { ...draft.values };
@@ -271,15 +276,15 @@ export function editTaskDraft(
 }
 
 /** Returns the minimal PATCH body, not a snapshot of the entire form. */
-export function taskDraftPatch(draft: TaskDraft): TaskPatch {
-  const patch: TaskPatch = {};
+export function taskDraftPatch(draft: TaskDraft): TaskDraftChanges {
+  const patch: TaskDraftChanges = {};
   for (const field of draft.dirtyFields) {
     (patch as Record<TaskInputField, unknown>)[field] = draft.values[field];
   }
   return patch;
 }
 
-export function taskPatchIsEmpty(patch: TaskPatch): boolean {
+export function taskPatchIsEmpty(patch: TaskDraftChanges): boolean {
   return !TASK_INPUT_FIELDS.some(
     (field) => own(patch, field) && patch[field] !== undefined,
   );
@@ -340,7 +345,7 @@ export function mergeServerTaskIntoDraft(
 export function acknowledgeTaskDraftSave(
   draft: TaskDraft,
   serverTask: Task,
-  sentChanges: TaskPatch = {},
+  sentChanges: TaskDraftChanges = {},
   version: TaskVersion = taskVersion(serverTask),
 ): TaskDraft {
   const serverValues = taskWriteValues(serverTask);
@@ -488,7 +493,7 @@ export function parseTaskDraftSafetyRecord(
       return null;
     }
 
-    const changes: TaskPatch = {};
+    const changes: TaskDraftChanges = {};
     for (const field of TASK_INPUT_FIELDS) {
       if (!own(parsed.changes, field)) continue;
       const fieldValue = parsed.changes[field];
@@ -574,7 +579,7 @@ export interface TaskMutationContext {
 export interface TaskMutationQueueOptions<Result> {
   execute: (
     taskId: string,
-    changes: TaskPatch,
+    changes: TaskDraftChanges,
     context: TaskMutationContext,
   ) => Promise<Result>;
   versionOf?: (result: Result) => TaskVersion;
@@ -583,7 +588,7 @@ export interface TaskMutationQueueOptions<Result> {
 export interface TaskMutationQueue<Result> {
   enqueue: (
     taskId: string,
-    changes: TaskPatch,
+    changes: TaskDraftChanges,
     baseVersion?: TaskVersion,
   ) => Promise<Result>;
   flush: (taskId?: string) => Promise<void>;
@@ -597,7 +602,7 @@ interface MutationWaiter<Result> {
 }
 
 interface MutationBatch<Result> {
-  changes: TaskPatch;
+  changes: TaskDraftChanges;
   baseVersion: TaskVersion;
   waiters: MutationWaiter<Result>[];
   settled: boolean;

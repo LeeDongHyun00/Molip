@@ -27,7 +27,7 @@ import {
   type TaskDraft,
   type TaskMutationContext,
   type TaskMutationQueue,
-  type TaskPatch,
+  type TaskDraftChanges,
 } from "./taskState";
 
 export type TaskDraftSafetyStorage =
@@ -255,7 +255,7 @@ export function bindTaskDraftSafetyRetentionLifecycle(
 export interface UseTaskDraftSyncOptions {
   saveTask: (
     taskId: string,
-    changes: TaskPatch,
+    changes: TaskDraftChanges,
     context: TaskMutationContext,
   ) => Promise<Task>;
   /**
@@ -300,7 +300,7 @@ export interface UseTaskDraftSyncResult {
     options?: RegisterTaskOptions,
   ) => TaskDraft;
   mergeServerTask: (task: Task) => TaskDraft;
-  updateDraft: (taskId: string, changes: TaskPatch) => TaskDraft;
+  updateDraft: (taskId: string, changes: TaskDraftChanges) => TaskDraft;
   flushTask: (taskId: string) => Promise<Task | null>;
   flushTaskFully: (taskId: string) => Promise<Task | null>;
   flushAll: () => Promise<void>;
@@ -667,7 +667,7 @@ export function useTaskDraftSync(
   );
 
   const updateDraft = useCallback(
-    (taskId: string, changes: TaskPatch): TaskDraft => {
+    (taskId: string, changes: TaskDraftChanges): TaskDraft => {
       const current = draftsRef.current[taskId];
       if (!current) {
         throw new Error(
