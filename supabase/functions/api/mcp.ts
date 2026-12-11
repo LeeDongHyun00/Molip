@@ -14,6 +14,7 @@ import {
 } from "../_shared/data-contract.ts";
 import {
   ApiError,
+  CORS_EXPOSED_HEADERS,
   jsonResponse,
   type RequestContext,
 } from "../_shared/http.ts";
@@ -386,7 +387,7 @@ export async function handleMcp(
       response.headers.set("access-control-allow-credentials", "true");
       response.headers.set(
         "access-control-expose-headers",
-        "x-request-id, www-authenticate",
+        CORS_EXPOSED_HEADERS,
       );
     }
     return response;

@@ -171,6 +171,11 @@ export function requireAllowedOrigin(context: RequestContext): void {
   }
 }
 
+// The MCP route sets headers on the SDK's response itself and reads this list
+// too, so a browser can read Retry-After and WWW-Authenticate on every answer.
+export const CORS_EXPOSED_HEADERS =
+  "x-request-id, retry-after, www-authenticate";
+
 function responseHeaders(
   context: RequestContext,
   extraHeaders?: HeadersInit,
@@ -186,7 +191,7 @@ function responseHeaders(
     headers.set("access-control-allow-credentials", "true");
     headers.set(
       "access-control-expose-headers",
-      "x-request-id, retry-after, www-authenticate",
+      CORS_EXPOSED_HEADERS,
     );
   }
 

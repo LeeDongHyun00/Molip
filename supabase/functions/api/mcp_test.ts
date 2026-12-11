@@ -1,4 +1,8 @@
-import { ApiError, createRequestContext } from "../_shared/http.ts";
+import {
+  ApiError,
+  createRequestContext,
+  jsonResponse,
+} from "../_shared/http.ts";
 import {
   IMPORT_LIMITS,
   TASK_ESTIMATE_MINUTES,
@@ -779,5 +783,71 @@ Deno.test("MCP token exchange refuses omitted or wrong resource", async () => {
         error instanceof OAuthError && error.errorCode === "invalid_target",
       );
     }
+  }
+});
+
+Deno.test("MCP answers expose the same headers as the rest of the API", async () => {
+  const listTools = async (context: Parameters<typeof handleMcp>[1]) => {
+    const request = new Request(MCP_RESOURCE, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-11-25",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    const response = await handleMcp(request, context, () => {
+      throw new Error("Unexpected write");
+    });
+    assert(response.status === 200, `HTTP ${response.status}`);
+    assert((await response.json()).result.tools.length === 2);
+    return response.headers;
+  };
+
+  const web = {
+    requestId: "request-mcp-web",
+    origin: "https://www.molip.app",
+    allowedOrigin: "https://www.molip.app",
+  };
+  const headers = await listTools(web);
+  // A browser client reads Retry-After here as it does on every other answer.
+  const exposed = headers.get("access-control-expose-headers");
+  assert(
+    exposed === "x-request-id, retry-after, www-authenticate",
+    `access-control-expose-headers: ${exposed}`,
+  );
+  assert(headers.get("x-request-id"), "no x-request-id");
+  const api = jsonResponse(web, {}).headers;
+  for (
+    const name of [
+      "cache-control",
+      "x-content-type-options",
+      "x-request-id",
+      "vary",
+      "access-control-allow-origin",
+      "access-control-allow-credentials",
+    ]
+  ) {
+    assert(
+      headers.get(name) === api.get(name),
+      `${name}: ${headers.get(name)}, API ${api.get(name)}`,
+    );
+  }
+
+  // Without an allowed origin there is nothing for a browser to read.
+  const server = await listTools({
+    requestId: "request-mcp-server",
+    origin: null,
+    allowedOrigin: null,
+  });
+  for (
+    const name of [
+      "access-control-allow-origin",
+      "access-control-allow-credentials",
+      "access-control-expose-headers",
+    ]
+  ) {
+    assert(!server.has(name), `${name}: ${server.get(name)}`);
   }
 });
