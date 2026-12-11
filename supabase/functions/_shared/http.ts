@@ -84,6 +84,23 @@ export class ApiError extends Error {
   }
 }
 
+export function internalError(
+  logCategory?: string,
+  message = "The request could not be completed",
+): ApiError {
+  const error = new ApiError(
+    500,
+    "internal_error",
+    message,
+    undefined,
+    undefined,
+    logCategory,
+  );
+  // The log and Sentry lead with the first frame, so it names the caller.
+  Error.captureStackTrace(error, internalError);
+  return error;
+}
+
 const LOCAL_DEVELOPMENT_ORIGINS = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
@@ -213,11 +230,7 @@ export function errorResponse(
   context: RequestContext,
   error: unknown,
 ): Response {
-  const apiError = error instanceof ApiError ? error : new ApiError(
-    500,
-    "internal_error",
-    "The request could not be completed",
-  );
+  const apiError = error instanceof ApiError ? error : internalError();
 
   if (!(error instanceof ApiError) || apiError.status >= 500) {
     const category = error instanceof ApiError

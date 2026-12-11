@@ -4,7 +4,7 @@
 // opens no database connection, holds no database credential, and sends only
 // to the allowed push services.
 
-import { ApiError } from "../_shared/http.ts";
+import { ApiError, internalError } from "../_shared/http.ts";
 import {
   assertAllowedKeys,
   booleanValue,
@@ -192,14 +192,7 @@ export function reportPushConfigProblems(problems: string[]): void {
 }
 
 function contractError(subject: string): ApiError {
-  return new ApiError(
-    500,
-    "internal_error",
-    `${subject} response is malformed`,
-    undefined,
-    undefined,
-    "push_contract",
-  );
+  return internalError("push_contract", `${subject} response is malformed`);
 }
 
 export function parsePushSettingsUpdate(input: JsonObject): boolean {

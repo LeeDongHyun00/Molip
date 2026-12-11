@@ -2,7 +2,7 @@ import {
   controlledDatabaseDetails,
   controlledDatabaseMessage,
 } from "./database.ts";
-import { ApiError } from "./http.ts";
+import { ApiError, internalError } from "./http.ts";
 import {
   POSTGREST_DEADLINE_MESSAGE,
   UPSTREAM_RETRY_AFTER,
@@ -210,12 +210,7 @@ export function databaseError(
     return new ApiError(403, "forbidden", "Operation is not permitted");
   }
 
-  return new ApiError(
-    500,
-    "internal_error",
-    "The request could not be completed",
-    undefined,
-    undefined,
+  return internalError(
     error.code && /^[0-9A-Z]{5}$/.test(error.code)
       ? `database:${error.code}`
       : "database:unknown",

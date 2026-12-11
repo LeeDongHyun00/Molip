@@ -7,6 +7,7 @@ import {
   createRequestContext,
   emptyResponse,
   errorResponse,
+  internalError,
   jsonResponse,
   logSlowRequest,
   optionsResponse,
@@ -349,11 +350,7 @@ async function rpc<T>(
 
 function ensureObject(value: unknown): JsonObject {
   if (!isJsonObject(value)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return value;
 }
@@ -758,11 +755,7 @@ async function handleTodayRoadmaps(
     ),
   );
   if (!Array.isArray(response.roadmaps)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return jsonResponse(context, response);
 }
@@ -1007,14 +1000,7 @@ async function oauthAuthorizationDetails(
     ),
   );
   if (details.authorization_id !== authorizationId) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      "oauth_response:authorization_id_mismatch",
-    );
+    throw internalError("oauth_response:authorization_id_mismatch");
   }
   return details;
 }
@@ -1596,11 +1582,7 @@ async function handleTasks(
     ),
   );
   if (!Array.isArray(taskList.tasks)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   if (
     typeof taskList.has_more !== "boolean" ||
@@ -1620,11 +1602,7 @@ async function handleTasks(
       )
     )
   ) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return jsonResponse(context, taskList);
 }
@@ -1654,11 +1632,7 @@ async function handleBootstrap(
     !isJsonObject(response.tasks) ||
     !Array.isArray(response.tasks.tasks)
   ) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return jsonResponse(context, response);
 }
@@ -1679,11 +1653,7 @@ async function handleTasksForDate(
     ),
   );
   if (!Array.isArray(taskList.tasks)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return jsonResponse(context, taskList);
 }
@@ -1994,11 +1964,7 @@ async function handleTaskActivityReport(
     ),
   );
   if (!Array.isArray(report.days) || !isJsonObject(report.summary)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-    );
+    throw internalError();
   }
   return jsonResponse(context, report);
 }

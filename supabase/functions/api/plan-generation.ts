@@ -3,7 +3,7 @@
 // the unit back when the model step fails. Dependencies are injected so the
 // whole flow is testable without a database or a model provider.
 
-import { ApiError } from "../_shared/http.ts";
+import { ApiError, internalError } from "../_shared/http.ts";
 import {
   assertAllowedKeys,
   dateValue,
@@ -95,14 +95,7 @@ export function parsePlanGenerationRequest(
 }
 
 function invalidResult(message: string): ApiError {
-  return new ApiError(
-    500,
-    "internal_error",
-    message,
-    undefined,
-    undefined,
-    "plan_generation_contract",
-  );
+  return internalError("plan_generation_contract", message);
 }
 
 function count(value: unknown, field: string): number {

@@ -1,4 +1,4 @@
-import { ApiError } from "../_shared/http.ts";
+import { ApiError, internalError } from "../_shared/http.ts";
 import {
   readBoundedRequestBody,
   validationError,
@@ -46,14 +46,7 @@ export function parseOAuthGrantRevocationResponse(
     Object.keys(value).length !== 1 ||
     (value as Record<string, unknown>).disconnected !== true
   ) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      "oauth_response:grant_revoke",
-    );
+    throw internalError("oauth_response:grant_revoke");
   }
   return { disconnected: true };
 }

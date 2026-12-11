@@ -4,6 +4,7 @@ import {
   ApiError,
   createRequestContext,
   errorResponse,
+  internalError,
   jsonResponse,
   logSlowRequest,
   redactedStackFrames,
@@ -6248,4 +6249,39 @@ Deno.test("the base_version helpers give the versioned routes' answers", () => {
   }
   assert(fromQuery("base_version=7") === 7, "base_version=7");
   assert(fromQuery("base_version=01") === 1, "base_version=01");
+});
+
+Deno.test("internalError makes the 500 internal_error and its caller stays the first frame", () => {
+  const rows: Array<[string, ApiError, string | undefined, string]> = [
+    [
+      "no arguments",
+      internalError(),
+      undefined,
+      "The request could not be completed",
+    ],
+    [
+      "a category",
+      internalError("cat"),
+      "cat",
+      "The request could not be completed",
+    ],
+    ["a category and a message", internalError("cat", "msg"), "cat", "msg"],
+  ];
+  for (const [label, error, logCategory, message] of rows) {
+    assert(error instanceof ApiError, `${label}: ${String(error)}`);
+    assert(error.name === "ApiError", `${label}: ${error.name}`);
+    assertApiErrorFields(error, {
+      status: 500,
+      code: "internal_error",
+      message,
+      logCategory,
+    }, label);
+  }
+
+  // The log and Sentry lead with this frame, so it must not be the helper.
+  function fromCaller() {
+    return internalError();
+  }
+  const top = redactedStackFrames(fromCaller().stack)[0] ?? "";
+  assert(top.startsWith("at fromCaller "), top);
 });
