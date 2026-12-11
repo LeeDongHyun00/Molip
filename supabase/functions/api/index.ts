@@ -23,6 +23,7 @@ import {
 import {
   assertAllowedKeys,
   assertAllowedQueryKeys,
+  baseVersionValue,
   booleanValue,
   colorValue,
   dateOrTimestampValue,
@@ -35,9 +36,11 @@ import {
   type JsonObject,
   localeValue,
   localTimeValue,
+  queryBaseVersion,
   queryBoolean,
   queryInteger,
   readJsonObject,
+  requireBaseVersion,
   singleQueryValue,
   stringValue,
   timestampValue,
@@ -52,6 +55,7 @@ import {
   TASK_WRITE_FIELDS,
   TEXT_LIMITS,
 } from "../_shared/data-contract.ts";
+import { UUID_PATTERN } from "../_shared/uuid.ts";
 import {
   gptRoadmapImportKey,
   parseGptRoadmapImport,
@@ -113,8 +117,6 @@ interface AuthContext {
 }
 
 const PROJECT_FIELDS = "id,name,color";
-const AUTH_USER_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TASK_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 // The web writes the same task fields; both read them from the shared
 // contract, so a field cannot be added on one side only.
@@ -305,7 +307,7 @@ async function authenticate(
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
   const subject = data.claims.sub;
-  if (typeof subject !== "string" || !AUTH_USER_ID_PATTERN.test(subject)) {
+  if (typeof subject !== "string" || !UUID_PATTERN.test(subject)) {
     throw new ApiError(401, "unauthorized", "Authentication required");
   }
   // Only signed-in user access tokens may reach product routes. Supabase
@@ -689,15 +691,8 @@ function parseRoadmapStageUpdate(input: JsonObject): {
   baseVersion: number;
 } {
   assertAllowedKeys(input, [...ROADMAP_STAGE_MUTABLE_FIELDS, "base_version"]);
-  if (!hasOwn(input, "base_version")) {
-    throw validationError("base_version is required");
-  }
-  const baseVersion = integerValue(
-    input.base_version,
-    "base_version",
-    1,
-    Number.MAX_SAFE_INTEGER,
-  );
+  requireBaseVersion(input);
+  const baseVersion = baseVersionValue(input.base_version);
   const patch: Record<string, unknown> = {};
   if (hasOwn(input, "title")) {
     patch.title = stringValue(input.title, "title", {
@@ -1709,15 +1704,8 @@ async function handleTask(
   if (request.method === "PATCH") {
     const input = await readJsonObject(request);
     assertAllowedKeys(input, [...TASK_MUTABLE_FIELDS, "base_version"]);
-    if (!hasOwn(input, "base_version")) {
-      throw validationError("base_version is required");
-    }
-    const baseVersion = integerValue(
-      input.base_version,
-      "base_version",
-      1,
-      Number.MAX_SAFE_INTEGER,
-    );
+    requireBaseVersion(input);
+    const baseVersion = baseVersionValue(input.base_version);
     const patch = { ...input };
     delete patch.base_version;
     const parsedPatch = parseTaskFields(patch, false);
@@ -1742,15 +1730,7 @@ async function handleTask(
 
   const url = new URL(request.url);
   assertAllowedQueryKeys(url.searchParams, ["base_version"]);
-  const baseVersion = queryInteger(
-    singleQueryValue(url.searchParams, "base_version"),
-    "base_version",
-    1,
-    Number.MAX_SAFE_INTEGER,
-  );
-  if (baseVersion === undefined) {
-    throw validationError("base_version is required");
-  }
+  const baseVersion = queryBaseVersion(url.searchParams);
   const key = idempotencyKey(request);
   await rpc(
     auth.client,
@@ -1774,16 +1754,9 @@ async function handleCompletion(
   if (!hasOwn(input, "completed")) {
     throw validationError("completed is required");
   }
-  if (!hasOwn(input, "base_version")) {
-    throw validationError("base_version is required");
-  }
+  requireBaseVersion(input);
   const completed = booleanValue(input.completed, "completed");
-  const baseVersion = integerValue(
-    input.base_version,
-    "base_version",
-    1,
-    Number.MAX_SAFE_INTEGER,
-  );
+  const baseVersion = baseVersionValue(input.base_version);
   const key = idempotencyKey(request);
   return jsonResponse(
     context,

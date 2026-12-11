@@ -34,6 +34,7 @@ import {
   requireGoogleOnlyAuthProvider,
 } from "../_shared/auth-provider.ts";
 import {
+  baseVersionValue,
   dateValue,
   drainRequestBody,
   idempotencyKey,
@@ -42,8 +43,10 @@ import {
   localTimeValue,
   MAX_JSON_BODY_BYTES,
   MAX_REJECTED_BODY_DRAIN_BYTES,
+  queryBaseVersion,
   readBoundedRequestBody,
   readJsonObject,
+  requireBaseVersion,
   timestampValue,
   timezoneValue,
   uuidValue,
@@ -52,6 +55,7 @@ import {
   TASK_WRITE_FIELDS,
   type TaskWriteField,
 } from "../_shared/data-contract.ts";
+import { UUID_PATTERN } from "../_shared/uuid.ts";
 import {
   gptRoadmapImportKey,
   parseGptRoadmapImport,
@@ -6181,4 +6185,67 @@ Deno.test("a route answers a malformed database result with one reported interna
       useServerErrorReporter(null);
     }
   }
+});
+
+Deno.test("the shared UUID pattern is anchored, ignores case and keeps no state", () => {
+  assert(
+    UUID_PATTERN.source ===
+      "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    UUID_PATTERN.source,
+  );
+  // Five modules test with this one object: a g or y flag would make each
+  // test() start where another caller's left off.
+  assert(UUID_PATTERN.flags === "i", UUID_PATTERN.flags);
+});
+
+Deno.test("the base_version helpers give the versioned routes' answers", () => {
+  const invalid = (message: string) => ({
+    status: 422,
+    code: "validation_error",
+    message,
+  });
+
+  assertApiErrorFields(
+    caught(() => requireBaseVersion({})),
+    invalid("base_version is required"),
+    "no base_version",
+  );
+  // An own key is enough, whatever its value; the value is checked next.
+  requireBaseVersion({ base_version: undefined });
+  assertApiErrorFields(
+    caught(() => requireBaseVersion(Object.create({ base_version: 1 }))),
+    invalid("base_version is required"),
+    "an inherited base_version",
+  );
+
+  for (const value of [1, Number.MAX_SAFE_INTEGER]) {
+    assert(baseVersionValue(value) === value, String(value));
+  }
+  for (
+    const value of [0, Number.MAX_SAFE_INTEGER + 1, "1", 1.5, null, undefined]
+  ) {
+    assertApiErrorFields(
+      caught(() => baseVersionValue(value)),
+      invalid(BASE_VERSION_RANGE),
+      `base_version ${JSON.stringify(value)}`,
+    );
+  }
+
+  const fromQuery = (query: string) =>
+    queryBaseVersion(new URLSearchParams(query));
+  for (
+    const [query, message] of [
+      ["", "base_version is required"],
+      ["base_version=", "base_version must be an integer"],
+      ["base_version=1&base_version=2", "base_version must not be repeated"],
+    ]
+  ) {
+    assertApiErrorFields(
+      caught(() => fromQuery(query)),
+      invalid(message),
+      JSON.stringify(query),
+    );
+  }
+  assert(fromQuery("base_version=7") === 7, "base_version=7");
+  assert(fromQuery("base_version=01") === 1, "base_version=01");
 });

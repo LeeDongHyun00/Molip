@@ -33,6 +33,7 @@ import {
   type VapidCredentials,
   type VapidSigner,
 } from "../_shared/web-push.ts";
+import { UUID_PATTERN } from "../_shared/uuid.ts";
 
 export const PUSH_DISPATCH_MAX_BODY_BYTES = 256 * 1024;
 export const PUSH_DISPATCH_MAX_MESSAGES = 50;
@@ -55,8 +56,6 @@ const DISPATCH_SECRET_PATTERN = /^[A-Za-z0-9_-]{43,}$/;
 // The formats api_upsert_push_subscription and the table constraints accept.
 const P256DH_PATTERN = /^B[A-P][A-Za-z0-9_-]{85}$/;
 const AUTH_SECRET_PATTERN = /^[A-Za-z0-9_-]{22}$/;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The last instant JavaScript and Postgres both write as a plain ISO date. */
 const MAX_EXPIRATION_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 const DISPATCH_MESSAGE_KEYS = [
