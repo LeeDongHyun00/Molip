@@ -222,3 +222,135 @@ test("focus starts on a stored 3-minute plan the quick edit has opened", async (
     .toBe(SHORT_RANGE.id);
   await expect(page.locator(".global-error")).toHaveCount(0);
 });
+
+// #71: a save refused with a 409 reads the task back, rebases the quick
+// edit's draft on the other device's copy and sends it again in the same
+// save. The gate checks the rebased draft against that copy: a range the
+// merge cut below 5 minutes is new input, so nothing more is sent and the
+// editor asks for a longer range, while a stored short range the edit left
+// alone is sent again.
+const MEETING = task({
+  id: taskId(63),
+  title: "회의 자료 검토",
+  scheduled_date: TODAY,
+  start_time: "09:00",
+  end_time: "10:00",
+  duration_minutes: 60,
+  estimate_minutes: 60,
+});
+const CONFLICT_MESSAGE =
+  "다른 변경과 충돌했습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.";
+
+function taskReads(world, entry) {
+  return world.requests.filter((line) => line === `GET /tasks/${entry.id}`);
+}
+
+test("a range merged with another device's start after a 409 is not sent again and keeps the 5-minute rule", async ({ page, world }, testInfo) => {
+  seed(world, MEETING);
+  await openView(page, "/today");
+  await openQuickEdit(page, MEETING, testInfo);
+  const form = page.locator(".quick-edit-form");
+  const start = page.locator(`#quick-${MEETING.id}-start-time`);
+  const end = page.locator(`#quick-${MEETING.id}-end-time`);
+  const save = form.getByRole("button", { name: "변경 저장", exact: true });
+
+  await end.fill("09:32");
+  // Another device moves the start after this page read the task; the
+  // server keeps the end and stores the new length, so the lengths agree
+  // and the end is the only field left to merge.
+  Object.assign(stored(world, MEETING), {
+    start_time: "09:28",
+    duration_minutes: 32,
+    estimate_minutes: 32,
+    version: 2,
+  });
+  await save.click();
+
+  // The refused save read the task back and merged it into 09:28–09:32.
+  await expect.poll(() => taskReads(world, MEETING).length).toBe(1);
+  await expect(start).toHaveValue("09:28");
+  await expect(end).toHaveValue("09:32");
+  await expect(form.getByText(NEW_INPUT_ERROR).first()).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(page.locator(".global-error")).toHaveText(CONFLICT_MESSAGE);
+  const path = `/tasks/${MEETING.id}`;
+  const refused = {
+    end_time: "09:32",
+    duration_minutes: 32,
+    estimate_minutes: 32,
+    base_version: 1,
+  };
+  expect(writesTo(world, "PATCH", path).map((write) => write.body))
+    .toStrictEqual([refused]);
+  expect(world.writes).toHaveLength(1);
+  expect(timeOf(stored(world, MEETING))).toStrictEqual({
+    start_time: "09:28",
+    end_time: "10:00",
+    end_day_offset: 0,
+    schedule_input_mode: "end_time",
+    duration_minutes: 32,
+    estimate_minutes: 32,
+  });
+  expect(stored(world, MEETING).version).toBe(2);
+
+  // Twelve minutes from the merged start is long enough and saves on the
+  // version the 409 read back.
+  await end.fill("09:40");
+  await expect(form.getByText(NEW_INPUT_ERROR)).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(form.getByRole("button", { name: "저장됨", exact: true }))
+    .toBeVisible();
+  expect(world.writes).toHaveLength(2);
+  // A PATCH with a length stores duration mode, so the mode is left out.
+  expect(stored(world, MEETING)).toMatchObject({
+    start_time: "09:28",
+    end_time: "09:40",
+    duration_minutes: 12,
+    estimate_minutes: 12,
+    version: 3,
+  });
+  await expect(page.locator(".global-error")).toHaveCount(0);
+  expect(writesTo(world, "PATCH", path).map((write) => write.body))
+    .toStrictEqual([
+      refused,
+      {
+        end_time: "09:40",
+        duration_minutes: 12,
+        estimate_minutes: 12,
+        base_version: 2,
+      },
+    ]);
+});
+
+test("a title-only edit of a stored 3-minute plan is sent again after another device's 409", async ({ page, world }, testInfo) => {
+  seed(world, SHORT_RANGE);
+  await openView(page, "/today");
+  const title = await openQuickEdit(page, SHORT_RANGE, testInfo);
+  const form = page.locator(".quick-edit-form");
+  const renamed = "3분 스트레칭 다시 보기";
+  await title.fill(renamed);
+
+  // Another device leaves a note, a field this edit does not touch.
+  const notes = "다른 기기에서 남긴 메모";
+  Object.assign(stored(world, SHORT_RANGE), { notes, version: 2 });
+  await form.getByRole("button", { name: "변경 저장", exact: true }).click();
+
+  await expect(form.getByRole("button", { name: "저장됨", exact: true }))
+    .toBeVisible();
+  const path = `/tasks/${SHORT_RANGE.id}`;
+  expect(writesTo(world, "PATCH", path).map((write) => write.body))
+    .toStrictEqual([
+      { title: renamed, base_version: 1 },
+      { title: renamed, base_version: 2 },
+    ]);
+  expect(world.writes).toHaveLength(2);
+  expect(taskReads(world, SHORT_RANGE)).toHaveLength(1);
+  const saved = stored(world, SHORT_RANGE);
+  expect(saved.title).toBe(renamed);
+  expect(saved.notes).toBe(notes);
+  expect(timeOf(saved)).toStrictEqual(timeOf(SHORT_RANGE));
+  expect(saved.version).toBe(3);
+  await expect(title).toHaveValue(renamed);
+  await expect(page.locator(".global-error")).toHaveCount(0);
+});
