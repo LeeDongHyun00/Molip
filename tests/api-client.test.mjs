@@ -4442,6 +4442,122 @@ test("push reminders and plan generation stay off unless /health names them", as
   }
 });
 
+test("browser plan saving stays off unless /health names it as a boolean", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const bodies = [
+    { status: "ok", server_now: "2026-12-07T00:00:00.000Z" },
+    { status: "ok", capabilities: { roadmap: true } },
+    { status: "ok", capabilities: { roadmap: true, browser_roadmap_import: false } },
+    { status: "ok", capabilities: { roadmap: true, browser_roadmap_import: true } },
+    { status: "ok", capabilities: { roadmap: true, browser_roadmap_import: "true" } },
+    { status: "ok", capabilities: { roadmap: true, browser_roadmap_import: 1 } },
+    { status: "ok", capabilities: { roadmap: true, browser_roadmap_import: null } },
+  ];
+
+  try {
+    client.auth.getSession = async () => {
+      throw new Error("capabilities must not need a user session");
+    };
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(bodies.shift()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    // A body from before capabilities, then the key absent, false and true.
+    for (const expected of [false, false, false, true]) {
+      const capabilities = await api.capabilities();
+      assert.equal(capabilities.browser_roadmap_import, expected);
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await assert.rejects(
+        api.capabilities(),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.cause instanceof TypeError
+          && error.cause.message
+            === "health browser_roadmap_import capability must be boolean",
+      );
+    }
+    assert.equal(bodies.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("the import page's two flags share one /health read for a minute", async (t) => {
+  const { vite, client, api, ApiConnectionError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const realNow = Date.now;
+  let skew = 0;
+  t.mock.method(Date, "now", () => realNow() + skew);
+  let reads = 0;
+  let online = false;
+  // /import asks for both flags together, on load and on every window focus.
+  const bothFlags = () => Promise.allSettled([
+    api.browserImportAvailable(),
+    api.planGenerationAvailable(),
+  ]);
+
+  try {
+    client.auth.getSession = async () => {
+      throw new Error("capabilities must not need a user session");
+    };
+    globalThis.fetch = async (url) => {
+      reads += 1;
+      assert.equal(
+        new URL(String(url)).pathname,
+        "/functions/v1/api/api/v1/health",
+      );
+      if (!online) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({
+        status: "ok",
+        capabilities: {
+          roadmap: true,
+          browser_roadmap_import: true,
+          plan_generation: false,
+        },
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const answered = [
+      { status: "fulfilled", value: true },
+      { status: "fulfilled", value: false },
+    ];
+
+    // A read that fails rejects both callers and is not kept.
+    const failed = await bothFlags();
+    assert.deepEqual(failed.map((result) => result.status), [
+      "rejected",
+      "rejected",
+    ]);
+    for (const result of failed) {
+      assert.ok(result.reason instanceof ApiConnectionError);
+    }
+    assert.equal(reads, 1);
+
+    online = true;
+    assert.deepEqual(await bothFlags(), answered);
+    assert.equal(reads, 2);
+
+    // Asked again within the minute, both answer from that read.
+    assert.deepEqual(await bothFlags(), answered);
+    assert.equal(reads, 2);
+
+    // Once the minute has passed, the pair reads /health once more.
+    skew = 61_000;
+    assert.deepEqual(await bothFlags(), answered);
+    assert.equal(reads, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
 const PUSH_OWNER = "00000000-0000-4000-8000-0000000000aa";
 const PUSH_SUBSCRIPTION_ID = "00000000-0000-4000-8000-0000000000bb";
 // A synthetic P-256 point (0x04 and 64 counting bytes), never a real key.
@@ -4690,6 +4806,527 @@ test("push and consent calls refuse a switched account before sending", async ()
           error instanceof ApiAccountChangedError
           && error.expectedOwnerId === "user-a"
           && error.actualOwnerId === "user-b",
+      );
+    }
+    assert.equal(requests, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+/** POST /roadmap/import's receipt as parseGptRoadmapImportResponse builds it. */
+function browserImportReceipt({ project = {}, created = {} } = {}) {
+  return {
+    project: {
+      id: "00000000-0000-4000-8000-0000000000d1",
+      name: "이사 준비",
+      color: "#2563eb",
+      ...project,
+    },
+    created: { stages: 1, tasks: 2, ...created },
+  };
+}
+
+test("browser plan imports keep the saved project and counts and refuse other bodies", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const requestId = "00000000-0000-4000-8000-0000000000d9";
+  const plan = {
+    project: { name: "이사 준비", color: null },
+    stages: [{
+      title: "짐 정리",
+      description: "",
+      start_date: null,
+      target_date: null,
+      tasks: [
+        {
+          title: "옷 정리하기",
+          notes: "",
+          estimate_minutes: 30,
+          priority: 0,
+          scheduled_date: null,
+        },
+        {
+          title: "책 상자 싸기",
+          notes: "",
+          estimate_minutes: 45,
+          priority: 0,
+          scheduled_date: null,
+        },
+      ],
+    }],
+  };
+  const { created: _created, ...withoutCreated } = browserImportReceipt();
+  const malformed = [
+    [
+      "an array body",
+      [browserImportReceipt()],
+      "browser plan import must be an object",
+    ],
+    ["a null body", null, "browser plan import must be an object"],
+    [
+      "no project",
+      { created: { stages: 1, tasks: 2 } },
+      "browser plan import project must be an object",
+    ],
+    [
+      "a project id that is not a UUID",
+      browserImportReceipt({ project: { id: "project-1" } }),
+      "browser plan import project.id must be a UUID",
+    ],
+    [
+      "a project without a name",
+      browserImportReceipt({ project: { name: null } }),
+      "browser plan import project.name must be a string",
+    ],
+    [
+      "no created counts",
+      withoutCreated,
+      "browser plan import created must be an object",
+    ],
+    [
+      "a negative stage count",
+      browserImportReceipt({ created: { stages: -1 } }),
+      "browser plan import created.stages must be a non-negative integer",
+    ],
+    [
+      "a stage count in a string",
+      browserImportReceipt({ created: { stages: "1" } }),
+      "browser plan import created.stages must be a non-negative integer",
+    ],
+    [
+      "a fractional task count",
+      browserImportReceipt({ created: { tasks: 1.5 } }),
+      "browser plan import created.tasks must be a non-negative integer",
+    ],
+  ];
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(nextBody), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+
+    // /import links to the new project, so only its id, name and the counts
+    // are kept, whatever color the server gave it and whatever else it adds.
+    for (const body of [
+      browserImportReceipt(),
+      browserImportReceipt({ project: { color: null } }),
+      {
+        ...browserImportReceipt({
+          project: { position: 3 },
+          created: { milestones: 0 },
+        }),
+        request_id: requestId,
+      },
+    ]) {
+      nextBody = body;
+      assert.deepStrictEqual(await api.importBrowserPlan(plan, requestId), {
+        project: { id: "00000000-0000-4000-8000-0000000000d1", name: "이사 준비" },
+        created: { stages: 1, tasks: 2 },
+      });
+    }
+
+    for (const [name, body, message] of malformed) {
+      nextBody = body;
+      await assert.rejects(
+        api.importBrowserPlan(plan, requestId),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.status === 201
+          && error.cause instanceof TypeError
+          && error.cause.message === message,
+        `rejects ${name}`,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("projects keep the id, name and color the server selects and refuse other shapes", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const study = {
+    id: "00000000-0000-4000-8000-0000000000e1",
+    name: "SQL 공부",
+    color: "#16a34a",
+  };
+  const moving = {
+    id: "00000000-0000-4000-8000-0000000000e2",
+    name: "이사 준비",
+    color: null,
+  };
+  const { color: _color, ...withoutColor } = study;
+  const malformed = [
+    [
+      "an id that is not a UUID",
+      { ...study, id: "project-1" },
+      "project.id must be a UUID",
+    ],
+    ["a null name", { ...study, name: null }, "project.name must be a string"],
+    [
+      "a numeric color",
+      { ...study, color: 3 },
+      "project.color must be a string or null",
+    ],
+    ["no color key", withoutColor, "project.color must be a string or null"],
+  ];
+  const refused = (message) => (error) =>
+    error instanceof ApiInvalidResponseError
+    && error.cause instanceof TypeError
+    && error.cause.message === message;
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async (_url, init = {}) =>
+      new Response(JSON.stringify(nextBody), {
+        status: init.method === "POST" ? 201 : 200,
+        headers: { "content-type": "application/json" },
+      });
+    const create = () =>
+      api.createProject(moving.name, moving.color, "project-create-key");
+    const update = () =>
+      api.updateProject(study.id, { name: study.name, color: study.color });
+
+    nextBody = { projects: [] };
+    assert.deepStrictEqual(await api.projects(), { projects: [] });
+
+    // Fields beyond the three are not kept.
+    nextBody = {
+      projects: [{ ...study, position: 1 }, { ...moving, archived: false }],
+    };
+    assert.deepStrictEqual(await api.projects(), { projects: [study, moving] });
+    nextBody = { ...moving, created_at: "2026-12-07T00:00:00.000Z" };
+    assert.deepStrictEqual(await create(), moving);
+    nextBody = { ...study, updated_at: "2026-12-07T00:00:00.000Z" };
+    assert.deepStrictEqual(await update(), study);
+
+    for (const [name, project, message] of malformed) {
+      nextBody = { projects: [moving, project] };
+      await assert.rejects(api.projects(), refused(message), `lists ${name}`);
+      nextBody = project;
+      await assert.rejects(create(), refused(message), `creates ${name}`);
+      await assert.rejects(update(), refused(message), `updates ${name}`);
+    }
+    nextBody = { projects: { [study.id]: study } };
+    await assert.rejects(
+      api.projects(),
+      refused("project list projects must be an array"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+/** One day of a task activity report with `total` tasks, `completed` done. */
+function activityDay(date, total = 0, completed = 0) {
+  return {
+    date,
+    total_tasks: total,
+    completed_tasks: completed,
+    incomplete_tasks: total - completed,
+  };
+}
+
+test("task activity reports pass through in the server's shapes and refuse others", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const week = taskActivityReport();
+  const passing = {
+    "a day": taskActivityReport({
+      period: "day",
+      anchor: "2026-12-09",
+      start_date: "2026-12-09",
+      end_date_exclusive: "2026-12-10",
+    }),
+    "a week": week,
+    "a month": taskActivityReport({
+      period: "month",
+      anchor: "2026-12-09",
+      start_date: "2026-12-01",
+      end_date_exclusive: "2027-01-01",
+    }),
+    // The server takes anchors up to 9999-12-31, and what follows the last
+    // of them is in year 10000.
+    "the last day it takes": {
+      period: "day",
+      anchor: "9999-12-31",
+      start_date: "9999-12-31",
+      end_date_exclusive: "10000-01-01",
+      timezone: "Asia/Seoul",
+      summary: { total_tasks: 1, completed_tasks: 1, incomplete_tasks: 0 },
+      days: [activityDay("9999-12-31", 1, 1)],
+    },
+    "the week that runs into year 10000": {
+      period: "week",
+      anchor: "9999-12-31",
+      start_date: "9999-12-27",
+      end_date_exclusive: "10000-01-03",
+      timezone: "Asia/Seoul",
+      summary: { total_tasks: 2, completed_tasks: 1, incomplete_tasks: 1 },
+      days: [
+        activityDay("9999-12-27"),
+        activityDay("9999-12-28"),
+        activityDay("9999-12-29"),
+        activityDay("9999-12-30"),
+        activityDay("9999-12-31", 1, 1),
+        activityDay("10000-01-01"),
+        activityDay("10000-01-02", 1),
+      ],
+    },
+    "a period without days": {
+      ...week,
+      summary: { total_tasks: 0, completed_tasks: 0, incomplete_tasks: 0 },
+      days: [],
+    },
+  };
+  const { start_date: _start, ...withoutStart } = week;
+  const { summary: _summary, ...withoutSummary } = week;
+  const { date: _date, ...dayWithoutDate } = week.days[0];
+  const malformed = {
+    "an array body": [week],
+    "a year period": { ...week, period: "year" },
+    "an anchor with slashes": { ...week, anchor: "2026/12/09" },
+    "no start_date": withoutStart,
+    "an end_date_exclusive with a time": {
+      ...week,
+      end_date_exclusive: "2026-12-14T00:00:00Z",
+    },
+    "no time zone": { ...week, timezone: null },
+    "no summary": withoutSummary,
+    "a negative summary count": {
+      ...week,
+      summary: { ...week.summary, total_tasks: -1 },
+    },
+    "a summary count in a string": {
+      ...week,
+      summary: { ...week.summary, completed_tasks: "3" },
+    },
+    "days that are not an array": { ...week, days: {} },
+    "a day without a date": {
+      ...week,
+      days: [dayWithoutDate, ...week.days.slice(1)],
+    },
+    "a day with a fractional count": {
+      ...week,
+      days: [{ ...week.days[0], incomplete_tasks: 0.5 }, ...week.days.slice(1)],
+    },
+    "a null day": { ...week, days: [null] },
+  };
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(nextBody), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    for (const [name, body] of Object.entries(passing)) {
+      nextBody = body;
+      assert.deepStrictEqual(
+        await api.taskActivity(body.period, body.anchor),
+        body,
+        `passes ${name}`,
+      );
+    }
+    for (const [name, body] of Object.entries(malformed)) {
+      nextBody = body;
+      await assert.rejects(
+        api.taskActivity("week", "2026-12-09"),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.status === 200
+          && error.cause instanceof TypeError
+          && error.cause.message.startsWith("task activity report"),
+        `rejects ${name}`,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("task reads take an uppercase UUID and a date-only updated_at and refuse others", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const uppercaseId = "ABCDEF01-2345-4678-89AB-CDEF01234567";
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(nextBody), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    nextBody = taskResponse({ id: uppercaseId, updated_at: "2026-12-07" });
+    const task = await api.task(uppercaseId);
+    assert.equal(task.id, uppercaseId);
+    assert.equal(task.updated_at, "2026-12-07");
+
+    for (const [name, overrides, message] of [
+      ["a numeric id", { id: 1 }, "task.id must be a UUID"],
+      ["an id that is not a UUID", { id: "not-a-uuid" }, "task.id must be a UUID"],
+      [
+        "an updated_at that is not a time",
+        { updated_at: "nope" },
+        "task.updated_at must be an ISO timestamp",
+      ],
+      [
+        "an updated_at in epoch milliseconds",
+        { updated_at: Date.parse("2026-12-07T00:00:00.000Z") },
+        "task.updated_at must be an ISO timestamp",
+      ],
+    ]) {
+      nextBody = taskResponse(overrides);
+      await assert.rejects(
+        api.task("00000000-0000-4000-8000-000000000001"),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.cause instanceof TypeError
+          && error.cause.message === message,
+        `rejects ${name}`,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("profile consent times take a timestamp, null or none and refuse others", async () => {
+  const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  const profileBody = (consent) => ({
+    user: {
+      id: "user-a",
+      email: "me@example.com",
+      timezone: "Asia/Seoul",
+      locale: "ko",
+      preferences_initialized: true,
+      consent_required: false,
+      consent_version: currentLegalVersion,
+      required_consent_version: currentLegalVersion,
+      ...consent,
+    },
+  });
+  let nextBody;
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(nextBody), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    for (const [consent, expected] of [
+      [
+        { consent_accepted_at: "2026-12-07T01:00:00.000Z" },
+        "2026-12-07T01:00:00.000Z",
+      ],
+      [{ consent_accepted_at: null }, null],
+      [{}, null],
+    ]) {
+      nextBody = profileBody(consent);
+      assert.equal((await api.me()).user.consent_accepted_at, expected);
+    }
+    for (const value of ["nope", Date.parse("2026-12-07T01:00:00.000Z")]) {
+      nextBody = profileBody({ consent_accepted_at: value });
+      await assert.rejects(
+        api.me(),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.cause instanceof TypeError
+          && error.cause.message
+            === "profile user.consent_accepted_at must be a timestamp or null",
+        `rejects ${JSON.stringify(value)}`,
+      );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await vite.close();
+  }
+});
+
+test("timer actions naming a malformed instant or timer send nothing", async () => {
+  const { vite, client, api } = await apiHarness();
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  const running = {
+    idempotencyKey: "malformed-timer-key",
+    expectedTimerId: "00000000-0000-4000-8000-000000000099",
+    baseRevision: 1,
+    effectiveAt: "2026-07-30T00:00:15.000Z",
+    effectiveElapsedSeconds: 15,
+  };
+
+  try {
+    client.auth.getSession = async () => ({
+      data: { session: session() },
+      error: null,
+    });
+    globalThis.fetch = async () => {
+      requests += 1;
+      return new Response(JSON.stringify(timerSnapshot()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await assert.rejects(
+      async () =>
+        api.timerAction("start", "00000000-0000-4000-8000-000000000001", {
+          ...running,
+          expectedTimerId: null,
+          baseRevision: 0,
+          effectiveAt: "nope",
+          effectiveElapsedSeconds: 0,
+        }),
+      RangeError,
+    );
+    for (const action of ["pause", "resume", "stop"]) {
+      await assert.rejects(
+        async () =>
+          api.timerAction(action, undefined, { ...running, effectiveAt: "nope" }),
+        RangeError,
+        `${action} refuses an effectiveAt that is not a time`,
+      );
+      await assert.rejects(
+        async () =>
+          api.timerAction(action, undefined, {
+            ...running,
+            expectedTimerId: "nope",
+          }),
+        RangeError,
+        `${action} refuses an expectedTimerId that is not a UUID`,
       );
     }
     assert.equal(requests, 0);
