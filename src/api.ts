@@ -214,6 +214,8 @@ export interface ApiCapabilities {
   push_reminders: boolean;
   /** Server AI plan drafts on /import, including consent withdrawal. */
   plan_generation: boolean;
+  /** Browser /import saves through POST /roadmap/import. */
+  browser_roadmap_import: boolean;
 }
 
 /** GET and PATCH /push/settings. */
@@ -1742,6 +1744,7 @@ function decodeApiCapabilities(
       roadmap_stage_update: false,
       push_reminders: false,
       plan_generation: false,
+      browser_roadmap_import: false,
     };
   }
   if (!isObject(value.capabilities)) {
@@ -1788,6 +1791,17 @@ function decodeApiCapabilities(
       "health plan_generation capability must be boolean",
     );
   }
+  // A deployment from before the browser import migration does not name it,
+  // and /import must not offer a save that route cannot take.
+  if (
+    value.capabilities.browser_roadmap_import !== undefined
+    && typeof value.capabilities.browser_roadmap_import !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health browser_roadmap_import capability must be boolean",
+    );
+  }
   return {
     roadmap: value.capabilities.roadmap,
     roadmap_today: value.capabilities.roadmap_today ?? false,
@@ -1795,6 +1809,8 @@ function decodeApiCapabilities(
       value.capabilities.roadmap_stage_update ?? false,
     push_reminders: value.capabilities.push_reminders ?? false,
     plan_generation: value.capabilities.plan_generation ?? false,
+    browser_roadmap_import:
+      value.capabilities.browser_roadmap_import ?? false,
   };
 }
 
@@ -2760,14 +2776,12 @@ function oauthAuthorizationPath(authorizationId: string): string {
 }
 
 export const api = {
-  browserImportAvailable: async () => {
-    const health = await publicRequest<{ capabilities?: { browser_roadmap_import?: boolean } }>("/health");
-    return health.capabilities?.browser_roadmap_import === true;
-  },
-  planGenerationAvailable: async () => {
-    const health = await publicRequest<{ capabilities?: { plan_generation?: boolean } }>("/health");
-    return health.capabilities?.plan_generation === true;
-  },
+  // /import asks for both flags at once; the cached reader serves them from
+  // one decoded /health read instead of two undecoded ones.
+  browserImportAvailable: async (): Promise<boolean> =>
+    (await api.cachedCapabilities()).browser_roadmap_import,
+  planGenerationAvailable: async (): Promise<boolean> =>
+    (await api.cachedCapabilities()).plan_generation,
   planGenerationStatus: (options: ApiRequestOptions = {}) =>
     request<PlanGenerationStatus>(
       "/plans/generation",

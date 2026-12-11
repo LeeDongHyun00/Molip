@@ -198,6 +198,7 @@ test("public API capabilities gate a rolling Roadmap backend release", async () 
       roadmap_stage_update: false,
       push_reminders: false,
       plan_generation: false,
+      browser_roadmap_import: false,
     });
     assert.deepEqual(await api.capabilities(), {
       roadmap: true,
@@ -205,6 +206,7 @@ test("public API capabilities gate a rolling Roadmap backend release", async () 
       roadmap_stage_update: false,
       push_reminders: false,
       plan_generation: false,
+      browser_roadmap_import: false,
     });
     assert.deepEqual(await api.capabilities(), {
       roadmap: true,
@@ -212,6 +214,7 @@ test("public API capabilities gate a rolling Roadmap backend release", async () 
       roadmap_stage_update: true,
       push_reminders: false,
       plan_generation: false,
+      browser_roadmap_import: false,
     });
     await assert.rejects(
       api.capabilities(),
