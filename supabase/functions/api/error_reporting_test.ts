@@ -108,6 +108,36 @@ Deno.test("normalizeRoute groups routes by shape without identifiers", () => {
   );
 });
 
+Deno.test("normalizeRoute takes a UUID in any case and near-UUIDs as tokens", () => {
+  const id = "2b1d3f6e-8f0a-4c4e-9a43-1c2d3e4f5a6b";
+  for (
+    const segment of [
+      id.toUpperCase(),
+      "2b1D3f6E-8F0a-4C4e-9A43-1c2D3e4F5a6B",
+      "00000000-0000-0000-0000-000000000000",
+      "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "2b1d3f6e-8f0a-0c4e-0a43-1c2d3e4f5a6b",
+    ]
+  ) {
+    const route = normalizeRoute(`/api/v1/tasks/${segment}/completion`);
+    assertEquals(route, "/api/v1/tasks/:id/completion", `${segment}: ${route}`);
+  }
+  for (
+    const segment of [
+      id.slice(0, 35),
+      `${id.slice(0, 35)}g`,
+      `${id}0`,
+      id.replaceAll("-", ""),
+    ]
+  ) {
+    const route = normalizeRoute(`/api/v1/tasks/${segment}`);
+    assertEquals(route, "/api/v1/tasks/:token", `${segment}: ${route}`);
+  }
+  // Inside an ApiError message, too, a UUID in any case is an id.
+  const redacted = redactText(`task ${id.toUpperCase()} failed`);
+  assertEquals(redacted, "task [id] failed", redacted);
+});
+
 Deno.test("parseServerStack keeps frames only, oldest first, with short names", () => {
   const frames = parseServerStack(baseDetails.stack);
   assertEquals(frames.map((frame) => frame.function), [

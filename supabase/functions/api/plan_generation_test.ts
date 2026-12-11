@@ -1,4 +1,4 @@
-import { ApiError } from "../_shared/http.ts";
+import { ApiError, redactedStackFrames } from "../_shared/http.ts";
 import { databaseError } from "../_shared/database-error.ts";
 import {
   type GeneratedPlanDraft,
@@ -7,6 +7,8 @@ import {
 } from "../_shared/plan-draft/index.ts";
 import {
   parsePlanGenerationRequest,
+  parseQuota,
+  parseReservation,
   planGenerationConfig,
   type PlanGenerationDeps,
   runPlanGeneration,
@@ -297,6 +299,123 @@ Deno.test("quota, capacity and consent failures map to distinct client errors", 
     message: "MOLIP_AI_CONSENT_REQUIRED: accept first",
   });
   assert(consent.status === 403 && consent.code === "ai_consent_required");
+});
+
+function thrown(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a throw");
+}
+
+Deno.test("a malformed reservation or quota is a 500 internal_error for the operator", () => {
+  const rows: Array<[string, () => unknown, string]> = [
+    [
+      "a quota that is not an object",
+      () => parseQuota(null),
+      "plan generation quota must be an object",
+    ],
+    [
+      "a quota with a malformed date",
+      () => parseQuota({ ...QUOTA, usage_date: "x" }),
+      "plan generation quota usage_date is invalid",
+    ],
+    [
+      "a negative limit",
+      () => parseQuota({ ...QUOTA, limit: -1 }),
+      "plan generation limit must be a count",
+    ],
+    [
+      "a fractional use",
+      () => parseQuota({ ...QUOTA, used: 1.5 }),
+      "plan generation used must be a count",
+    ],
+    [
+      "a remainder as text",
+      () => parseQuota({ ...QUOTA, remaining: "4" }),
+      "plan generation remaining must be a count",
+    ],
+    [
+      "a reservation that is not an object",
+      () => parseReservation(null),
+      "plan generation reservation must be an object",
+    ],
+    [
+      "a reservation id that is not a UUID",
+      () => parseReservation({ request_id: "bad" }),
+      "plan generation reservation id is invalid",
+    ],
+    // The replay is checked before the quota.
+    [
+      "a replay that is not an object",
+      () => parseReservation({ request_id: REQUEST_ID, replay: 1 }),
+      "plan generation replay must be an object or null",
+    ],
+    [
+      "a reservation without its quota",
+      () => parseReservation({ request_id: REQUEST_ID, replay: null }),
+      "plan generation quota must be an object",
+    ],
+  ];
+  for (const [label, run, message] of rows) {
+    const error = thrown(run);
+    assert(error instanceof ApiError, `${label}: threw ${String(error)}`);
+    const seen =
+      `${label}: ${error.status} ${error.code} ${error.message} ${error.logCategory}`;
+    assert(error.status === 500 && error.code === "internal_error", seen);
+    assert(error.message === message, seen);
+    assert(error.logCategory === "plan_generation_contract", seen);
+    assert(error.details === undefined, `${label}: has details`);
+    assert(error.headers === undefined, `${label}: has headers`);
+    // The log and Sentry show the function that made the error first.
+    const top = redactedStackFrames(error.stack)[0] ?? "";
+    assert(top.startsWith("at invalidResult ("), `${label}: made ${top}`);
+  }
+});
+
+Deno.test("reservation ids must be RFC UUIDs of versions 1 to 8, in any case", () => {
+  for (
+    const id of [
+      REQUEST_ID,
+      "2B1D3F6E-8F0A-4C4E-9A43-1C2D3E4F5A6B",
+      "0192f5d0-7c1a-7b3e-bf4a-1c2d3e4f5a6b",
+      "2b1d3f6e-8f0a-1c4e-8a43-1c2d3e4f5a6b",
+      "2b1d3f6e-8f0a-8c4e-aa43-1c2d3e4f5a6b",
+    ]
+  ) {
+    const reservation = parseReservation({
+      request_id: id,
+      replay: null,
+      quota: QUOTA,
+    });
+    // Kept as the database wrote it.
+    assert(reservation.request_id === id, `${id}: ${reservation.request_id}`);
+  }
+  // Stricter than the request UUID checks, which take all of these but the
+  // last one.
+  for (
+    const id of [
+      "00000000-0000-0000-0000-000000000000",
+      "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "2b1d3f6e-8f0a-0c4e-9a43-1c2d3e4f5a6b",
+      "2b1d3f6e-8f0a-9c4e-9a43-1c2d3e4f5a6b",
+      "2b1d3f6e-8f0a-4c4e-7a43-1c2d3e4f5a6b",
+      "2b1d3f6e-8f0a-4c4e-ca43-1c2d3e4f5a6b",
+      `${REQUEST_ID}\n`,
+    ]
+  ) {
+    const error = thrown(() =>
+      parseReservation({ request_id: id, replay: null, quota: QUOTA })
+    );
+    assert(
+      error instanceof ApiError &&
+        error.message === "plan generation reservation id is invalid" &&
+        error.logCategory === "plan_generation_contract",
+      `${JSON.stringify(id)}: ${String(error)}`,
+    );
+  }
 });
 
 Deno.test("the shared plan core runs on Deno with an injected fetch", async () => {

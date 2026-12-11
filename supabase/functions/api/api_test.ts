@@ -10,6 +10,11 @@ import {
   requireAllowedOrigin,
 } from "../_shared/http.ts";
 import {
+  parseServerStack,
+  type ServerErrorDetails,
+  useServerErrorReporter,
+} from "../_shared/error-reporting.ts";
+import {
   controlledDatabaseDetails,
   controlledDatabaseMessage,
 } from "../_shared/database.ts";
@@ -98,6 +103,8 @@ import {
   PUSH_DISPATCH_MAX_LEAD_MS,
   pushConfig,
   type PushDispatchMessage,
+  pushSettingsResponse,
+  pushSubscriptionResponse,
   resolvePushConfig,
 } from "./push.ts";
 import { generatePushKeys } from "../../../scripts/generate-push-keys.mjs";
@@ -2578,7 +2585,11 @@ async function withRoutes(
   }
 }
 
-function testAccessToken(provider = "google"): string {
+/** `claims` replaces default claims; an undefined value leaves one out. */
+function testAccessToken(
+  provider = "google",
+  claims: Record<string, unknown> = {},
+): string {
   const part = (value: unknown) =>
     base64UrlEncode(textBytes(JSON.stringify(value)));
   return [
@@ -2589,6 +2600,7 @@ function testAccessToken(provider = "google"): string {
       aud: "authenticated",
       exp: Math.floor(Date.now() / 1000) + 3600,
       app_metadata: { provider, providers: [provider] },
+      ...claims,
     }),
     part("test-signature"),
   ].join(".");
@@ -5068,4 +5080,1105 @@ Deno.test("task routes accept exactly the shared task write fields", async () =>
     }
     assert(routes.rpcCalls().length === 2, "a rejected write was sent");
   });
+});
+
+// Several modules repeat the same UUID, base_version and internal_error
+// checks. These tables hold their answers as they are, so that sharing the
+// checks changes nothing a client, the logs or Sentry can see.
+
+const SAMPLE_UUID = "2b1d3f6e-8f0a-4c4e-9a43-1c2d3e4f5a6b";
+
+/** Accepted by every UUID check, whatever the case, version or variant. */
+const ACCEPTED_UUIDS = [
+  SAMPLE_UUID,
+  SAMPLE_UUID.toUpperCase(),
+  "2b1D3f6E-8F0a-4C4e-9A43-1c2D3e4F5a6B",
+  "00000000-0000-0000-0000-000000000000",
+  "ffffffff-ffff-ffff-ffff-ffffffffffff",
+  // Unused version 0 and the NCS variant: neither digit is read.
+  "2b1d3f6e-8f0a-0c4e-0a43-1c2d3e4f5a6b",
+];
+
+/** Refused by every UUID check: nothing around or instead of 8-4-4-4-12. */
+const REJECTED_UUIDS: unknown[] = [
+  SAMPLE_UUID.slice(0, 35),
+  `${SAMPLE_UUID}0`,
+  `${SAMPLE_UUID.slice(0, 35)}g`,
+  SAMPLE_UUID.replaceAll("-", ""),
+  "2b1d3f6e8-f0a-4c4e-9a43-1c2d3e4f5a6b",
+  `{${SAMPLE_UUID}}`,
+  ` ${SAMPLE_UUID}`,
+  `${SAMPLE_UUID}\n`,
+  `urn:uuid:${SAMPLE_UUID}`,
+  "",
+  1,
+  null,
+  undefined,
+  { id: SAMPLE_UUID },
+  [SAMPLE_UUID],
+];
+
+const INTERNAL_ERROR_BODY =
+  '{"error":{"code":"internal_error","message":"The request could not be completed"}}';
+const MASKED_REQUEST_ID = "<request id>";
+
+/** Headers of a JSON answer to a request without an Origin. */
+const JSON_HEADERS = [
+  ["cache-control", "no-store"],
+  ["content-type", "application/json; charset=utf-8"],
+  ["vary", "Origin"],
+  ["x-content-type-options", "nosniff"],
+  ["x-request-id", MASKED_REQUEST_ID],
+];
+
+/** Headers of a JSON answer to the web app's origin. */
+const CORS_JSON_HEADERS = [
+  ["access-control-allow-credentials", "true"],
+  ["access-control-allow-origin", "https://www.molip.app"],
+  [
+    "access-control-expose-headers",
+    "x-request-id, retry-after, www-authenticate",
+  ],
+  ...JSON_HEADERS,
+];
+
+/** A response's headers in order, its per-request id masked. */
+function headerEntries(response: Response): string[][] {
+  return [...response.headers].map(([name, value]) => [
+    name,
+    name === "x-request-id" && value ? MASKED_REQUEST_ID : value,
+  ]);
+}
+
+function caught(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a throw");
+}
+
+/**
+ * Compares every field an ApiError is answered or logged with. `frame` is the
+ * function the error was made in, the first frame the log and Sentry show.
+ */
+function assertApiErrorFields(
+  error: unknown,
+  expected: {
+    status: number;
+    code: string;
+    message: string;
+    details?: unknown;
+    logCategory?: string;
+    frame?: string;
+  },
+  label: string,
+): void {
+  assert(error instanceof ApiError, `${label}: threw ${String(error)}`);
+  const seen = `${label}: ${
+    JSON.stringify({
+      status: error.status,
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      logCategory: error.logCategory,
+    })
+  }`;
+  assert(error.status === expected.status, seen);
+  assert(error.code === expected.code, seen);
+  assert(error.message === expected.message, seen);
+  assert(error.logCategory === expected.logCategory, seen);
+  if (expected.details === undefined) {
+    assert(error.details === undefined, seen);
+  } else {
+    assertSameJson(error.details, expected.details, seen);
+  }
+  assert(error.headers === undefined, `${label}: has headers`);
+  if (expected.frame !== undefined) {
+    const top = redactedStackFrames(error.stack)[0] ?? "";
+    assert(top.startsWith(`at ${expected.frame} (`), `${label}: made ${top}`);
+  }
+}
+
+Deno.test("UUID checks accept any case, version and variant, and only the 8-4-4-4-12 form", () => {
+  const snapshot = (id: unknown, taskId: unknown) => ({
+    timer: {
+      id,
+      task_id: taskId,
+      status: "running",
+      started_at: "2026-07-28T00:00:00.000Z",
+      segment_started_at: "2026-07-28T00:00:00.000Z",
+      accumulated_seconds: 0,
+    },
+    server_now: "2026-07-28T00:01:00.000Z",
+    elapsed_seconds: 60,
+    revision: 1,
+    updated_at: "2026-07-28T00:00:00.000Z",
+  });
+  const conflictDetails = (current: unknown) =>
+    controlledDatabaseDetails(
+      "MOLIP_CONFLICT: Focus state is stale",
+      JSON.stringify({ current }),
+    );
+  const storedDevice = (id: unknown) => ({
+    id,
+    created_at: "2027-03-01T23:00:00+00:00",
+    updated_at: "2027-03-01T23:00:00+00:00",
+  });
+
+  for (const value of ACCEPTED_UUIDS) {
+    // Ids a client sends are used in lowercase.
+    for (const nullable of [false, true]) {
+      const parsed = uuidValue(value, "task id", nullable);
+      assert(parsed === value.toLowerCase(), `${value}: ${parsed}`);
+    }
+    // Ids the database answers with are passed on as they came.
+    for (
+      const current of [
+        snapshot(value, SAMPLE_UUID),
+        snapshot(SAMPLE_UUID, value),
+      ]
+    ) {
+      assertSameJson(conflictDetails(current), { current });
+    }
+    assertSameJson(pushSubscriptionResponse(storedDevice(value)), {
+      subscription: storedDevice(value),
+    });
+  }
+
+  for (const value of REJECTED_UUIDS) {
+    const label = JSON.stringify(value) ?? "undefined";
+    for (const nullable of [false, true]) {
+      if (value === null && nullable) {
+        assert(uuidValue(value, "task id", nullable) === null, label);
+        continue;
+      }
+      assertApiErrorFields(
+        caught(() => uuidValue(value, "task id", nullable)),
+        {
+          status: 422,
+          code: "validation_error",
+          message: "task id must be a valid UUID",
+        },
+        `${label}, nullable ${nullable}`,
+      );
+    }
+    for (
+      const current of [
+        snapshot(value, SAMPLE_UUID),
+        snapshot(SAMPLE_UUID, value),
+      ]
+    ) {
+      assert(conflictDetails(current) === undefined, label);
+    }
+    assertApiErrorFields(
+      caught(() => pushSubscriptionResponse(storedDevice(value))),
+      {
+        status: 500,
+        code: "internal_error",
+        message: "push subscription response is malformed",
+        logCategory: "push_contract",
+      },
+      label,
+    );
+  }
+});
+
+Deno.test("a token subject is a UUID in any case and becomes the lowercase user id", async () => {
+  const consent = {
+    consent_required: false,
+    consent_version: "2026-08-02",
+    required_version: "2026-08-02",
+    accepted_at: "2026-08-02T00:00:00+00:00",
+  };
+  const profile = {
+    timezone: "Asia/Seoul",
+    locale: "ko",
+    preferences_initialized: true,
+  };
+  const me = (claims: Record<string, unknown>, provider?: string) =>
+    apiRequest("GET", "/auth/me", {
+      signedIn: false,
+      headers: {
+        authorization: `Bearer ${testAccessToken(provider, claims)}`,
+      },
+    });
+
+  for (
+    const subject of [
+      PUSH_USER_ID.toUpperCase(),
+      "8F0c2E1a-4B5d-4E6f-8A9b-0C1d2E3f4A5b",
+    ]
+  ) {
+    await withRoutes({}, {
+      rpc: { api_current_consent_status: () => Response.json(consent) },
+      tables: { profiles: () => Response.json([profile]) },
+    }, async (routes) => {
+      const response = await routes.send(me({ sub: subject }));
+      assert(response.status === 200, `${subject}: ${response.status}`);
+      const { user } = await response.json();
+      assert(user.id === PUSH_USER_ID, `${subject}: ${user.id}`);
+      // The profile row is read by the same lowercase id.
+      assertSameJson(
+        routes.databaseCalls()
+          .filter((call) => call.url.pathname === "/rest/v1/profiles")
+          .map((call) => call.url.searchParams.get("id")),
+        [`eq.${PUSH_USER_ID}`],
+      );
+    });
+  }
+
+  const refused: Array<[string, Record<string, unknown>, string?]> = [
+    ["35 characters", { sub: PUSH_USER_ID.slice(0, 35) }],
+    ["37 characters", { sub: `${PUSH_USER_ID}0` }],
+    ["a letter past f", { sub: `${PUSH_USER_ID.slice(0, 35)}g` }],
+    ["no hyphens", { sub: PUSH_USER_ID.replaceAll("-", "") }],
+    ["a trailing newline", { sub: `${PUSH_USER_ID}\n` }],
+    ["a URN", { sub: `urn:uuid:${PUSH_USER_ID}` }],
+    ["an empty subject", { sub: "" }],
+    ["a number", { sub: 12345 }],
+    ["null", { sub: null }],
+    ["an object", { sub: { id: PUSH_USER_ID } }],
+    ["no subject", { sub: undefined }],
+    // The subject is checked before the sign-in provider.
+    ["a bad subject from another provider", { sub: "not-a-uuid" }, "email"],
+  ];
+  for (const [label, claims, provider] of refused) {
+    await withRoutes({}, {}, async (routes) => {
+      const response = await routes.send(me(claims, provider));
+      assert(response.status === 401, `${label}: ${response.status}`);
+      assertSameJson(await response.json(), {
+        error: { code: "unauthorized", message: "Authentication required" },
+      });
+      assertSameJson(headerEntries(response), JSON_HEADERS);
+      // Auth alone was asked: no database function, not even the consent gate.
+      assertSameJson(
+        routes.databaseCalls().map((call) => call.url.pathname),
+        ["/auth/v1/user"],
+      );
+      assertSameJson(routes.rpcCalls(), []);
+      assert(routes.consentChecks() === 0, `${label}: consent gate`);
+      assertSameJson(routes.pushCalls(), []);
+      assertSameJson(errorLogs(routes.logs), [], `${label} was logged`);
+    });
+  }
+});
+
+interface RouteAnswer {
+  label: string;
+  request: Request;
+  status: number;
+  /** The parsed body; null when it is empty. */
+  body: unknown;
+  /** Database functions called after the consent gate. */
+  rpc?: Array<{ name: string; args: JsonObject }>;
+  headers?: string[][];
+}
+
+/** Sends each request to a fresh fake backend and compares the whole answer. */
+async function assertRouteAnswers(
+  services: FakeServices,
+  answers: RouteAnswer[],
+): Promise<void> {
+  for (const item of answers) {
+    await withRoutes({}, services, async (routes) => {
+      const response = await routes.send(item.request);
+      const text = await response.text();
+      const seen = `${item.label}: ${response.status} ${text}`;
+      assert(response.status === item.status, seen);
+      assertSameJson(text === "" ? null : JSON.parse(text), item.body, seen);
+      assertSameJson(
+        headerEntries(response),
+        item.headers ?? JSON_HEADERS,
+        `${item.label}: ${JSON.stringify(headerEntries(response))}`,
+      );
+      assertSameJson(
+        routes.rpcCalls(),
+        item.rpc ?? [],
+        `${item.label}: ${JSON.stringify(routes.rpcCalls())}`,
+      );
+      // Each of these routes runs after the legal consent gate.
+      assert(routes.consentChecks() === 1, `${item.label}: consent gate`);
+      assertSameJson(errorLogs(routes.logs), [], `${item.label} was logged`);
+    });
+  }
+}
+
+function validationAnswer(message: string, details?: unknown): JsonObject {
+  return {
+    error: {
+      code: "validation_error",
+      message,
+      ...(details === undefined ? {} : { details }),
+    },
+  };
+}
+
+function methodNotAllowedAnswer(
+  allow: string,
+): Pick<RouteAnswer, "status" | "body" | "headers"> {
+  return {
+    status: 405,
+    body: {
+      error: {
+        code: "method_not_allowed",
+        message: "Method is not allowed for this endpoint",
+      },
+    },
+    headers: [["allow", allow], ...JSON_HEADERS],
+  };
+}
+
+const KEY_REQUIRED_ANSWER = {
+  error: {
+    code: "idempotency_key_required",
+    message: "Idempotency-Key header is required",
+  },
+};
+const BASE_VERSION_RANGE =
+  "base_version must be an integer between 1 and 9007199254740991";
+const VERSIONED_ID = "6b7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e";
+const VERSIONED_KEY = "base-version-key";
+const VERSIONED_ROW = { id: VERSIONED_ID, version: 2 };
+
+/** Answers the four writes that carry a base_version. */
+const versionedWrites: FakeServices = {
+  rpc: {
+    api_update_roadmap_stage: () => Response.json(VERSIONED_ROW),
+    api_update_task: () => Response.json(VERSIONED_ROW),
+    api_delete_task: () => new Response(null, { status: 204 }),
+    api_set_task_completion: () => Response.json(VERSIONED_ROW),
+  },
+};
+
+function versionedRequest(
+  method: string,
+  path: string,
+  options: { body?: unknown; key?: boolean } = {},
+): Request {
+  return apiRequest(method, path, {
+    body: options.body,
+    headers: options.key === false ? {} : { "idempotency-key": VERSIONED_KEY },
+  });
+}
+
+/** The answers both versioned PATCH routes give alike. */
+function versionedPatchAnswers(route: {
+  path: string;
+  idName: string;
+  idArgument: string;
+  rpc: string;
+  noFieldMessage: string;
+}): RouteAnswer[] {
+  const patch = (
+    body: unknown,
+    options: { id?: string; key?: boolean } = {},
+  ) =>
+    versionedRequest("PATCH", `${route.path}/${options.id ?? VERSIONED_ID}`, {
+      body,
+      key: options.key,
+    });
+  const saved = (baseVersion: number) => ({
+    status: 200,
+    body: VERSIONED_ROW,
+    rpc: [{
+      name: route.rpc,
+      args: {
+        [route.idArgument]: VERSIONED_ID,
+        patch: { title: "A" },
+        base_version: baseVersion,
+        key: VERSIONED_KEY,
+      },
+    }],
+  });
+  const malformedId = validationAnswer(`${route.idName} must be a valid UUID`);
+  return [
+    {
+      label: "no base_version",
+      request: patch({ title: "A" }),
+      status: 422,
+      body: validationAnswer("base_version is required"),
+    },
+    ...[0, "1", 1.5, null, 9007199254740992].map((baseVersion) => ({
+      label: `base_version ${JSON.stringify(baseVersion)}`,
+      request: patch({ title: "A", base_version: baseVersion }),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    })),
+    {
+      label: "the largest base_version",
+      request: patch({ title: "A", base_version: 9007199254740991 }),
+      ...saved(9007199254740991),
+    },
+    {
+      label: "an uppercase id",
+      request: patch({ title: "A", base_version: 1 }, {
+        id: VERSIONED_ID.toUpperCase(),
+      }),
+      ...saved(1),
+    },
+    {
+      label: "no field to change",
+      request: patch({ base_version: 1 }),
+      status: 422,
+      body: validationAnswer(route.noFieldMessage),
+    },
+    // base_version is read before the fields it guards.
+    {
+      label: "an empty title without base_version",
+      request: patch({ title: "" }),
+      status: 422,
+      body: validationAnswer("base_version is required"),
+    },
+    {
+      label: "an empty title with base_version 0",
+      request: patch({ title: "", base_version: 0 }),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    },
+    {
+      label: "an empty title with base_version 1",
+      request: patch({ title: "", base_version: 1 }),
+      status: 422,
+      body: validationAnswer("title must be at least 1 character"),
+    },
+    // Unknown fields come first.
+    {
+      label: "an unknown field",
+      request: patch({ extra: 1 }),
+      status: 422,
+      body: validationAnswer("Request contains unsupported fields", {
+        fields: ["extra"],
+      }),
+    },
+    // The body is checked before the Idempotency-Key.
+    {
+      label: "no key and base_version 0",
+      request: patch({ title: "A", base_version: 0 }, { key: false }),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    },
+    {
+      label: "no key",
+      request: patch({ title: "A", base_version: 1 }, { key: false }),
+      status: 400,
+      body: KEY_REQUIRED_ANSWER,
+    },
+    // The id is checked before the body and the key.
+    {
+      label: "a malformed id",
+      request: patch({ title: "A", base_version: 1 }, { id: "not-a-uuid" }),
+      status: 422,
+      body: malformedId,
+    },
+    {
+      label: "a malformed id with an unknown field and no key",
+      request: patch({ extra: 1 }, { id: "not-a-uuid", key: false }),
+      status: 422,
+      body: malformedId,
+    },
+  ];
+}
+
+Deno.test("PATCH /roadmap/stages/:id answers base_version errors in a fixed order", async () => {
+  await assertRouteAnswers(versionedWrites, [
+    ...versionedPatchAnswers({
+      path: "/roadmap/stages",
+      idName: "stage id",
+      idArgument: "stage_id",
+      rpc: "api_update_roadmap_stage",
+      noFieldMessage: "At least one roadmap stage field is required",
+    }),
+    // The method is checked before the id.
+    {
+      label: "PUT with a malformed id",
+      request: versionedRequest("PUT", "/roadmap/stages/not-a-uuid"),
+      ...methodNotAllowedAnswer("PATCH"),
+    },
+  ]);
+});
+
+Deno.test("PATCH /tasks/:id answers base_version errors in a fixed order", async () => {
+  await assertRouteAnswers(versionedWrites, [
+    ...versionedPatchAnswers({
+      path: "/tasks",
+      idName: "task id",
+      idArgument: "task_id",
+      rpc: "api_update_task",
+      noFieldMessage: "At least one task field is required",
+    }),
+    // Unlike the other versioned routes, the id is checked before the method.
+    {
+      label: "PUT with a malformed id",
+      request: versionedRequest("PUT", "/tasks/not-a-uuid"),
+      status: 422,
+      body: validationAnswer("task id must be a valid UUID"),
+    },
+    {
+      label: "PUT",
+      request: versionedRequest("PUT", `/tasks/${VERSIONED_ID}`),
+      ...methodNotAllowedAnswer("GET, PATCH, DELETE"),
+    },
+  ]);
+});
+
+Deno.test("DELETE /tasks/:id answers base_version query errors in a fixed order", async () => {
+  const remove = (
+    query: string,
+    options: { id?: string; key?: boolean } = {},
+  ) =>
+    versionedRequest(
+      "DELETE",
+      `/tasks/${options.id ?? VERSIONED_ID}${query}`,
+      { key: options.key },
+    );
+  const deleted = (baseVersion: number) => ({
+    status: 204,
+    body: null,
+    headers: JSON_HEADERS.filter(([name]) => name !== "content-type"),
+    rpc: [{
+      name: "api_delete_task",
+      args: {
+        task_id: VERSIONED_ID,
+        base_version: baseVersion,
+        key: VERSIONED_KEY,
+      },
+    }],
+  });
+  const notAnInteger = validationAnswer("base_version must be an integer");
+  await assertRouteAnswers(versionedWrites, [
+    {
+      label: "no query",
+      request: remove(""),
+      status: 422,
+      body: validationAnswer("base_version is required"),
+    },
+    // Only an optional minus sign and digits are read as a number.
+    ...["", "abc", "1.0", "1e0", "%2B1", "%201"].map((value) => ({
+      label: `base_version=${value}`,
+      request: remove(`?base_version=${value}`),
+      status: 422,
+      body: notAnInteger,
+    })),
+    ...["0", "-1", "9007199254740992"].map((value) => ({
+      label: `base_version=${value}`,
+      request: remove(`?base_version=${value}`),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    })),
+    {
+      label: "a repeated base_version",
+      request: remove("?base_version=1&base_version=2"),
+      status: 422,
+      body: validationAnswer("base_version must not be repeated"),
+    },
+    // Unknown parameters come first.
+    ...["?other=1", "?other=1&base_version=abc"].map((query) => ({
+      label: query,
+      request: remove(query),
+      status: 422,
+      body: validationAnswer("Query contains unsupported parameters", {
+        parameters: ["other"],
+      }),
+    })),
+    // The query is checked before the Idempotency-Key.
+    {
+      label: "no key and a malformed base_version",
+      request: remove("?base_version=abc", { key: false }),
+      status: 422,
+      body: notAnInteger,
+    },
+    {
+      label: "no key",
+      request: remove("?base_version=1", { key: false }),
+      status: 400,
+      body: KEY_REQUIRED_ANSWER,
+    },
+    {
+      label: "a leading zero",
+      request: remove("?base_version=01"),
+      ...deleted(1),
+    },
+    {
+      label: "the largest base_version",
+      request: remove("?base_version=9007199254740991"),
+      ...deleted(9007199254740991),
+    },
+    // The id is checked before the query and the key.
+    {
+      label: "a malformed id",
+      request: remove("?other=1", { id: "not-a-uuid", key: false }),
+      status: 422,
+      body: validationAnswer("task id must be a valid UUID"),
+    },
+  ]);
+});
+
+Deno.test("POST /tasks/:id/completion answers completed and base_version errors in a fixed order", async () => {
+  const complete = (
+    body: unknown,
+    options: { id?: string; key?: boolean } = {},
+  ) =>
+    versionedRequest(
+      "POST",
+      `/tasks/${options.id ?? VERSIONED_ID}/completion`,
+      { body, key: options.key },
+    );
+  await assertRouteAnswers(versionedWrites, [
+    // completed is required before base_version, and checked after it.
+    ...[{}, { base_version: 1 }].map((body) => ({
+      label: JSON.stringify(body),
+      request: complete(body),
+      status: 422,
+      body: validationAnswer("completed is required"),
+    })),
+    ...[{ completed: true }, { completed: "yes" }].map((body) => ({
+      label: JSON.stringify(body),
+      request: complete(body),
+      status: 422,
+      body: validationAnswer("base_version is required"),
+    })),
+    {
+      label: "completed yes with base_version 0",
+      request: complete({ completed: "yes", base_version: 0 }),
+      status: 422,
+      body: validationAnswer("completed must be a boolean"),
+    },
+    {
+      label: "base_version 0",
+      request: complete({ completed: true, base_version: 0 }),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    },
+    // Unknown fields come first.
+    {
+      label: "an unknown field",
+      request: complete({ extra: 1 }),
+      status: 422,
+      body: validationAnswer("Request contains unsupported fields", {
+        fields: ["extra"],
+      }),
+    },
+    // The body is checked before the Idempotency-Key.
+    {
+      label: "no key and base_version 0",
+      request: complete({ completed: true, base_version: 0 }, { key: false }),
+      status: 422,
+      body: validationAnswer(BASE_VERSION_RANGE),
+    },
+    {
+      label: "no key",
+      request: complete({ completed: true, base_version: 1 }, { key: false }),
+      status: 400,
+      body: KEY_REQUIRED_ANSWER,
+    },
+    {
+      label: "the largest base_version",
+      request: complete({ completed: false, base_version: 9007199254740991 }),
+      status: 200,
+      body: VERSIONED_ROW,
+      rpc: [{
+        name: "api_set_task_completion",
+        args: {
+          task_id: VERSIONED_ID,
+          completed: false,
+          base_version: 9007199254740991,
+          key: VERSIONED_KEY,
+        },
+      }],
+    },
+    // The id is checked before the body and the key.
+    {
+      label: "a malformed id",
+      request: complete({ extra: 1 }, { id: "not-a-uuid", key: false }),
+      status: 422,
+      body: validationAnswer("task id must be a valid UUID"),
+    },
+    // And the method before the id.
+    {
+      label: "GET with a malformed id",
+      request: versionedRequest("GET", "/tasks/not-a-uuid/completion"),
+      ...methodNotAllowedAnswer("POST"),
+    },
+  ]);
+});
+
+Deno.test("malformed upstream answers are a 500 internal_error with their own log category and frame", async () => {
+  const callback = "https://chat.openai.com/aip/callback";
+  // The rate-limit attempt answers nothing; any answer stops the exchange.
+  let rateLimitAnswered: unknown;
+  try {
+    await executeOAuthTokenGrant({
+      grantType: "refresh_token",
+      credentials: {
+        clientId: "molip-gpt-client",
+        clientSecret: "client-secret-value-123456",
+      },
+      refreshToken: "r".repeat(32),
+      scope: null,
+    }, () => Promise.resolve({ data: { unexpected: true }, error: null }));
+  } catch (error) {
+    rateLimitAnswered = error;
+  }
+  const disabledPush = pushConfig(() => undefined);
+  const rows: Array<{
+    label: string;
+    error: unknown;
+    logCategory: string;
+    frame: string;
+    message?: string;
+  }> = [
+    {
+      label: "database text without a code",
+      error: databaseError({ message: "<html>PRIVATE</html>" }),
+      logCategory: "database:unknown",
+      frame: "databaseError",
+    },
+    {
+      label: "an unmapped database code",
+      error: databaseError({ code: "XX000", message: "PRIVATE" }),
+      logCategory: "database:XX000",
+      frame: "databaseError",
+    },
+    {
+      label: "a lowercase database code",
+      error: databaseError({ code: "xx000" }),
+      logCategory: "database:unknown",
+      frame: "databaseError",
+    },
+    {
+      label: "a GPT import receipt",
+      error: caught(() => parseGptRoadmapImportResponse({})),
+      logCategory: "gpt_import_response:invalid",
+      frame: "parseGptRoadmapImportResponse",
+    },
+    {
+      label: "a new authorization that is not an object",
+      error: caught(() => authorizationIdResponse(null)),
+      logCategory: "oauth_response:authorization_create",
+      frame: "objectValue",
+    },
+    {
+      label: "a new authorization without a UUID",
+      error: caught(() => authorizationIdResponse({ authorization_id: "bad" })),
+      logCategory: "oauth_response:authorization_create",
+      frame: "internalValue",
+    },
+    {
+      label: "authorization details that are not an object",
+      error: caught(() => parseOAuthAuthorizationDetails(null)),
+      logCategory: "oauth_response:authorization_details",
+      frame: "objectValue",
+    },
+    {
+      label: "authorization details without a client",
+      error: caught(() => parseOAuthAuthorizationDetails({})),
+      logCategory: "oauth_response:authorization_client",
+      frame: "objectValue",
+    },
+    {
+      label: "authorization details without a user",
+      error: caught(() => parseOAuthAuthorizationDetails({ client: {} })),
+      logCategory: "oauth_response:authorization_user",
+      frame: "objectValue",
+    },
+    {
+      label: "empty authorization details",
+      error: caught(() =>
+        parseOAuthAuthorizationDetails({ client: {}, user: {} })
+      ),
+      logCategory: "oauth_response:authorization_details",
+      frame: "internalValue",
+    },
+    {
+      label: "an approval that is not an object",
+      error: caught(() => approvalRedirect(null, callback)),
+      logCategory: "oauth_response:authorization_approve",
+      frame: "objectValue",
+    },
+    {
+      label: "an approval for another redirect",
+      error: caught(() =>
+        approvalRedirect({
+          redirect_uri: "https://attacker.example/callback",
+          code: "c".repeat(32),
+          state: "opaque-state",
+        }, callback)
+      ),
+      logCategory: "oauth_response:authorization_approve",
+      frame: "internalValue",
+    },
+    {
+      label: "a denial that is not an object",
+      error: caught(() => denialRedirect(null, callback)),
+      logCategory: "oauth_response:authorization_deny",
+      frame: "objectValue",
+    },
+    {
+      label: "a denial without its state",
+      error: caught(() => denialRedirect({ redirect_uri: callback }, callback)),
+      logCategory: "oauth_response:authorization_deny",
+      frame: "internalValue",
+    },
+    {
+      label: "a token answer that is not an object",
+      error: caught(() => parseOAuthTokenResponse(null)),
+      logCategory: "oauth_response:token",
+      frame: "objectValue",
+    },
+    {
+      label: "a token of another type",
+      error: caught(() => parseOAuthTokenResponse({ token_type: "bearer" })),
+      logCategory: "oauth_response:token",
+      frame: "internalValue",
+    },
+    {
+      label: "a rate-limit attempt that answered",
+      error: rateLimitAnswered,
+      logCategory: "oauth_rate_limit_response:invalid",
+      frame: "executeOAuthTokenGrant",
+    },
+    {
+      label: "a grant revocation that is not an object",
+      error: caught(() => parseOAuthGrantRevocationResponse(null)),
+      logCategory: "oauth_response:grant_revoke",
+      frame: "parseOAuthGrantRevocationResponse",
+    },
+    {
+      label: "push settings that are not an object",
+      error: caught(() => pushSettingsResponse(null, disabledPush)),
+      logCategory: "push_contract",
+      frame: "contractError",
+      message: "push settings response is malformed",
+    },
+    {
+      label: "push settings without a title choice",
+      error: caught(() =>
+        pushSettingsResponse({ show_task_title: "yes" }, disabledPush)
+      ),
+      logCategory: "push_contract",
+      frame: "contractError",
+      message: "push settings response is malformed",
+    },
+    {
+      label: "a device without a UUID",
+      error: caught(() => pushSubscriptionResponse({ id: "bad" })),
+      logCategory: "push_contract",
+      frame: "contractError",
+      message: "push subscription response is malformed",
+    },
+  ];
+  for (const row of rows) {
+    assertApiErrorFields(row.error, {
+      status: 500,
+      code: "internal_error",
+      message: row.message ?? "The request could not be completed",
+      logCategory: row.logCategory,
+      frame: row.frame,
+    }, row.label);
+  }
+
+  // Anything else that is thrown gets the same answer and is logged by name.
+  const records: string[] = [];
+  const original = console.error;
+  console.error = (...values: unknown[]) => {
+    records.push(values.map(String).join(" "));
+  };
+  try {
+    const context = {
+      requestId: "request-internal-error",
+      origin: "https://www.molip.app",
+      allowedOrigin: "https://www.molip.app",
+      method: "GET",
+      path: "/api/v1/tasks",
+    };
+    for (
+      const [thrown, name] of [
+        [new TypeError("PRIVATE"), "TypeError"],
+        ["PRIVATE", "NonError"],
+      ] as const
+    ) {
+      records.length = 0;
+      const response = errorResponse(context, thrown);
+      assert(response.status === 500, `${name}: ${response.status}`);
+      const text = await response.text();
+      assert(text === INTERNAL_ERROR_BODY, `${name}: ${text}`);
+      assertSameJson(headerEntries(response), CORS_JSON_HEADERS);
+      assert(records.length === 1, `${name}: ${JSON.stringify(records)}`);
+      assert(!records[0].includes("PRIVATE"), records[0]);
+      const record = JSON.parse(records[0]);
+      assert(record.category === name, records[0]);
+      assert(record.error_name === name, records[0]);
+      assert(record.status === 500, records[0]);
+      assert(record.code === "internal_error", records[0]);
+    }
+  } finally {
+    console.error = original;
+  }
+});
+
+Deno.test("a route answers a malformed database result with one reported internal_error", async () => {
+  const authorizationId = "5d7e8f90-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
+  const rows: Array<{
+    path: string;
+    rpc: string;
+    args: JsonObject;
+    answer: unknown;
+    frame: string;
+    category?: string;
+    consentChecks?: number;
+  }> = [
+    {
+      path: `/tasks/${VERSIONED_ID}`,
+      rpc: "api_get_task",
+      args: { id: VERSIONED_ID },
+      answer: [1],
+      frame: "ensureObject",
+    },
+    {
+      path: "/roadmap/today?date=2026-12-08",
+      rpc: "api_today_roadmaps",
+      args: { target_date: "2026-12-08" },
+      answer: { roadmaps: {} },
+      frame: "handleTodayRoadmaps",
+    },
+    {
+      path: "/tasks",
+      rpc: "api_list_tasks",
+      args: { filters: {} },
+      answer: { tasks: {} },
+      frame: "handleTasks",
+    },
+    {
+      path: "/tasks",
+      rpc: "api_list_tasks",
+      args: { filters: {} },
+      answer: { tasks: [], has_more: "no", next_offset: null },
+      frame: "handleTasks",
+    },
+    {
+      path: "/bootstrap?date=2026-12-08",
+      rpc: "api_bootstrap",
+      args: { target_date: "2026-12-08", filters: {} },
+      answer: { projects: [] },
+      frame: "handleBootstrap",
+    },
+    {
+      path: "/tasks/day?date=2026-12-08",
+      rpc: "api_tasks_for_date",
+      args: { target_date: "2026-12-08" },
+      answer: { tasks: null },
+      frame: "handleTasksForDate",
+    },
+    {
+      path: "/reports/tasks?period=day",
+      rpc: "api_task_activity_report",
+      args: { report_period: "day", anchor_date: null },
+      answer: { days: [], summary: [] },
+      frame: "handleTaskActivityReport",
+    },
+    {
+      path: `/oauth/authorization/${authorizationId}`,
+      rpc: "api_oauth_authorization_details",
+      args: { authorization_id: authorizationId },
+      // Well formed, but the details of another authorization.
+      answer: {
+        authorization_id: VERSIONED_ID,
+        client: {
+          id: "molip-gpt-client",
+          name: "Molip Roadmap",
+          uri: "https://www.molip.app",
+          logo_uri: null,
+        },
+        user: { id: PUSH_USER_ID, email: "owner@example.com" },
+        scope: "roadmap.write",
+        redirect_uri: "https://chat.openai.com/aip/callback",
+      },
+      frame: "oauthAuthorizationDetails",
+      category: "oauth_response:authorization_id_mismatch",
+      // Authorization decisions come before the legal consent gate.
+      consentChecks: 0,
+    },
+  ];
+  for (const row of rows) {
+    const label = `${row.path} ${JSON.stringify(row.answer).slice(0, 60)}`;
+    const category = row.category ?? "ApiError";
+    const reported: ServerErrorDetails[] = [];
+    useServerErrorReporter({
+      enabled: true,
+      report: (details) => {
+        reported.push(details);
+        return true;
+      },
+    });
+    try {
+      await withRoutes({}, {
+        rpc: { [row.rpc]: () => Response.json(row.answer) },
+      }, async (routes) => {
+        const response = await routes.send(
+          apiRequest("GET", row.path, {
+            headers: { origin: "https://www.molip.app" },
+          }),
+        );
+        assert(response.status === 500, `${label}: ${response.status}`);
+        const text = await response.text();
+        assert(text === INTERNAL_ERROR_BODY, `${label}: ${text}`);
+        assertSameJson(
+          headerEntries(response),
+          CORS_JSON_HEADERS,
+          `${label}: ${JSON.stringify(headerEntries(response))}`,
+        );
+        assertSameJson(routes.rpcCalls(), [{ name: row.rpc, args: row.args }]);
+        assert(
+          routes.consentChecks() === (row.consentChecks ?? 1),
+          `${label}: consent gate`,
+        );
+
+        const logged = errorLogs(routes.logs);
+        assert(logged.length === 1, `${label}: ${JSON.stringify(logged)}`);
+        const [record] = logged;
+        assertSameJson({
+          request_id: record.request_id,
+          method: record.method,
+          path: record.path,
+          status: record.status,
+          code: record.code,
+          category: record.category,
+          error_name: record.error_name,
+        }, {
+          request_id: response.headers.get("x-request-id"),
+          method: "GET",
+          path: new URL(`${API_BASE}${row.path}`).pathname,
+          status: 500,
+          code: "internal_error",
+          category,
+          error_name: "ApiError",
+        });
+        const [first] = record.stack as string[];
+        assert(first?.startsWith(`at ${row.frame} (`), `${label}: ${first}`);
+
+        // Sentry gets the same category and the same first frame.
+        assert(reported.length === 1, `${label}: ${reported.length} reports`);
+        const [report] = reported;
+        assertSameJson({
+          status: report.status,
+          code: report.code,
+          category: report.category,
+          errorName: report.errorName,
+          message: report.message,
+        }, {
+          status: 500,
+          code: "internal_error",
+          category,
+          errorName: "ApiError",
+          message: "The request could not be completed",
+        });
+        const top = parseServerStack(report.stack).at(-1);
+        assert(top?.function === row.frame, `${label}: ${JSON.stringify(top)}`);
+      });
+    } finally {
+      useServerErrorReporter(null);
+    }
+  }
 });
