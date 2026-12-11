@@ -326,3 +326,4 @@
 .plan-import-panel .pi-savebar-actions { width: 100%; }
 .plan-import-panel .pi-savebar-actions button { flex: 1 1 auto; }
 @media (prefers-reduced-motion: reduce) { .pi-row .pi-icon { transition: none; } }
+.plan-import .pi-consent-withdraw { display: flex; justify-content: flex-start; margin: 0 0 8px; }

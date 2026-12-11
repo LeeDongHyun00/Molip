@@ -393,6 +393,113 @@ textarea,
   display: none;
 }
 
+/* Task reminders: device state, the title switch and two notes. */
+
+.settings-push-row .settings-row-copy strong {
+  overflow: visible;
+  white-space: normal;
+}
+
+.settings-push-button {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.settings-switch {
+  display: inline-grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-switch:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.settings-switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.settings-switch-track {
+  display: block;
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #8c8e88;
+  transition: background-color 180ms ease;
+}
+
+.settings-switch-track > span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 2px 6px rgba(22, 23, 19, 0.22);
+  transition: transform 220ms var(--ease-out);
+}
+
+.settings-switch[aria-checked="true"] .settings-switch-track {
+  background: var(--focus-deep);
+}
+
+.settings-switch[aria-checked="true"] .settings-switch-track > span {
+  transform: translateX(18px);
+}
+
+.settings-push-note,
+.settings-push-privacy {
+  margin: 0 4px;
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.settings-push-note {
+  color: #8a3b2f;
+}
+
+.settings-push-note:empty {
+  display: none;
+}
+
+.settings-push-privacy {
+  color: var(--muted);
+}
+
+/* Underlined like the server AI consent's policy link, not by color alone. */
+.settings-push-privacy a {
+  color: var(--ink);
+  font-weight: 700;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .settings-push-row:first-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .settings-push-row:first-child .settings-push-button {
+    justify-self: start;
+    margin-left: -10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch-track,
+  .settings-switch-track > span {
+    transition: none;
+  }
+}
+
 .timezone-summary-actions {
   display: flex;
   min-width: 0;
@@ -895,6 +1002,25 @@ textarea,
   align-items: center;
   justify-content: flex-end;
   gap: 7px;
+}
+
+.project-edit-count {
+  margin-right: auto;
+  color: var(--muted-soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+/* Over the server's limit: the field and its count say why save is off. */
+.project-edit-form input[aria-invalid="true"] {
+  background: #fff3f2;
+  box-shadow: inset 0 0 0 2px rgba(191, 48, 48, 0.42);
+}
+
+.project-edit-count.is-over-limit {
+  color: var(--danger);
 }
 
 .project-settings-empty {

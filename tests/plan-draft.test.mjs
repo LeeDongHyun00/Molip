@@ -497,6 +497,7 @@ test("missing inputs come from the goal independently of model assumptions", () 
 });
 
 test("relative Korean deadlines resolve to an inclusive end date in code", () => {
+  // 2026-08-02 is an arbitrary Sunday to resolve from, not the legal version.
   const resolve = (text, start = "2026-08-02") => schedule.resolveRelativeDeadline(text, start);
   for (const [text, start, expected] of [
     ["이번 달 말까지 끝내기", "2026-08-02", "2026-08-31"],

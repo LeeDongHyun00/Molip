@@ -1,8 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 
 import {
+  BUILD_LEGAL_VERSION,
   EMPTY_ACCOUNT,
+  owingConsentTo,
   PLAN_GENERATION,
+  PUSH_REMINDERS,
+  PUSH_REMINDERS_WITH_DEVICE,
   TASKS,
   TODAY,
   shiftDate,
@@ -10,6 +14,11 @@ import {
   taskId,
 } from "./support/backend.mjs";
 import { expect, isPhone, openView, test } from "./support/fixtures.mjs";
+import {
+  IPHONE_SAFARI,
+  installFakePush,
+  leaveWorkerFromEarlierVisit,
+} from "./support/push.mjs";
 
 const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -231,3 +240,115 @@ test.describe("the import page's first screen", () => {
     });
   });
 });
+
+// The states phase 3 of #37 added (criterion 31): the reminder section of
+// Settings in each device state, the empty roadmap's AI entry and the consent
+// withdrawal on /import. Both projects scan them, at 1440x900 and 390x844.
+test.describe("task reminders in Settings", () => {
+  test.use({ worldOptions: { push: PUSH_REMINDERS } });
+
+  function reminders(page) {
+    return page.getByRole("region", { name: "할 일 알림" });
+  }
+
+  for (const [state, browser, shown] of [
+    ["off", {}, "이 기기에서는 알림이 꺼져 있어요"],
+    [
+      "blocked",
+      { permission: "denied", prompt: "denied" },
+      "브라우저에서 이 사이트의 알림이 차단되어 있어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.",
+    ],
+    ["unsupported", { pushManager: false }, "이 브라우저는 웹 알림을 지원하지 않아요"],
+  ]) {
+    test(`the ${state} state has no serious accessibility violations`, async ({ page }) => {
+      await installFakePush(page, browser);
+      await openView(page, "/settings");
+      await expect(reminders(page).getByText(shown)).toBeVisible();
+      await expect(
+        reminders(page).getByRole("switch", { name: "알림에 할 일 제목 표시" }),
+      ).toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+  }
+
+  test.describe("for a device the server already holds", () => {
+    // The start-up refresh renews only a row this account holds.
+    test.use({ worldOptions: { push: PUSH_REMINDERS_WITH_DEVICE } });
+
+    test("the receiving state has no serious accessibility violations", async ({ page }) => {
+      await installFakePush(page, { permission: "granted", subscribed: true });
+      await leaveWorkerFromEarlierVisit(page);
+      await openView(page, "/settings");
+      await expect(reminders(page).getByRole("button", { name: "이 기기에서 알림 끄기" }))
+        .toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+  });
+
+  test.describe("on an iPhone outside the Home Screen", () => {
+    test.use({ userAgent: IPHONE_SAFARI });
+
+    test("the install guidance has no serious accessibility violations", async ({ page }) => {
+      await installFakePush(page, { pushManager: false });
+      await openView(page, "/settings");
+      await expect(reminders(page).getByText(/홈 화면에 추가/)).toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+  });
+});
+
+test.describe("an empty roadmap with the server AI", () => {
+  test.use({ worldOptions: { ...EMPTY_ACCOUNT, planGeneration: PLAN_GENERATION } });
+
+  test("its AI entry has no serious accessibility violations", async ({ page }) => {
+    await openView(page, "/roadmap");
+    await expect(page.getByRole("link", { name: "AI로 계획 만들기" })).toBeVisible();
+    expect(await seriousViolations(page)).toEqual([]);
+  });
+});
+
+test.describe("/import after server AI consent", () => {
+  test.use({
+    worldOptions: {
+      planGeneration: {
+        ...PLAN_GENERATION,
+        consent: { ...PLAN_GENERATION.consent, accepted: true },
+      },
+    },
+  });
+
+  test("the withdrawal button has no serious accessibility violations", async ({ page }) => {
+    await page.goto("/import");
+    await expect(page.getByRole("button", { name: "서버 AI 동의 철회" })).toBeVisible();
+    await expect(page.locator(".pi-save-note")).toHaveCount(0);
+    expect(await seriousViolations(page)).toEqual([]);
+  });
+});
+
+// REL-2 of #35: the consent gate's form, and the notices that replace it when
+// the server requires another legal version than the build's
+// (consent-version.spec.mjs reaches each state the same way).
+for (const [state, required, ready] of [
+  ["form", BUILD_LEGAL_VERSION, (page) => page.getByRole("button", { name: "동의하고 계속" })],
+  [
+    "reload notice",
+    shiftDate(BUILD_LEGAL_VERSION, 169),
+    (page) => page.getByRole("heading", { name: "새 버전의 화면을 불러와야 합니다" }),
+  ],
+  [
+    "update notice",
+    shiftDate(BUILD_LEGAL_VERSION, -30),
+    (page) => page.getByRole("heading", { name: "서비스를 업데이트하고 있습니다" }),
+  ],
+]) {
+  test.describe(`the consent gate's ${state}`, () => {
+    test.use({ worldOptions: owingConsentTo(required) });
+
+    test("has no serious accessibility violations", async ({ page }) => {
+      // The reload notice comes after the tab's one reload.
+      await page.goto("/today", { waitUntil: "commit" });
+      await expect(ready(page)).toBeVisible();
+      expect(await seriousViolations(page)).toEqual([]);
+    });
+  });
+}

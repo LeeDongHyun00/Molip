@@ -15,6 +15,12 @@ import {
   requireAllowedOrigin,
 } from "../_shared/http.ts";
 import {
+  requestBudgetEnd,
+  UPSTREAM_DEADLINE_MESSAGE,
+  UPSTREAM_RETRY_AFTER,
+  upstreamFetch,
+} from "../_shared/upstream-deadline.ts";
+import {
   assertAllowedKeys,
   assertAllowedQueryKeys,
   booleanValue,
@@ -40,6 +46,13 @@ import {
   validationError,
 } from "../_shared/validation.ts";
 import {
+  TASK_DURATION_MINUTES,
+  TASK_ESTIMATE_MINUTES,
+  TASK_PRIORITY,
+  TASK_WRITE_FIELDS,
+  TEXT_LIMITS,
+} from "../_shared/data-contract.ts";
+import {
   gptRoadmapImportKey,
   parseGptRoadmapImport,
   parseGptRoadmapImportResponse,
@@ -51,6 +64,21 @@ import {
   runPlanGeneration,
 } from "./plan-generation.ts";
 import { generatePlanDraft } from "../_shared/plan-draft/index.ts";
+import {
+  dispatchPushMessages,
+  dispatchSecretMatches,
+  outcomeCounts,
+  parsePushDispatch,
+  parsePushSettingsUpdate,
+  parsePushSubscription,
+  PUSH_DISPATCH_DEADLINE_MS,
+  PUSH_DISPATCH_MAX_BODY_BYTES,
+  type PushConfig,
+  pushSettingsResponse,
+  pushSubscriptionResponse,
+  reportPushConfigProblems,
+  resolvePushConfig,
+} from "./push.ts";
 import {
   approvalRedirect,
   authorizationIdResponse,
@@ -71,7 +99,13 @@ import {
 import { handleMcp, MCP_CHALLENGE, MCP_RESOURCE, mcpMetadata } from "./mcp.ts";
 
 interface AuthContext {
+  /** The caller's client, bounded by the request's upstream budget. */
   client: SupabaseClient;
+  /**
+   * The same caller with only the per-call limit, for writes that start after
+   * the budget is spent: the plan generation receipt follows the model call.
+   */
+  unbudgetedClient(): SupabaseClient;
   user: {
     id: string;
     email: string;
@@ -82,27 +116,9 @@ const PROJECT_FIELDS = "id,name,color";
 const AUTH_USER_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TASK_CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
-const TASK_MUTABLE_FIELDS = [
-  "project_id",
-  "title",
-  "notes",
-  "estimate_minutes",
-  "priority",
-  "due_at",
-  "scheduled_date",
-  "start_time",
-  "end_time",
-  "end_day_offset",
-  "schedule_input_mode",
-  "duration_minutes",
-  "reminder_enabled",
-  "reminder_offset_minutes",
-  "repeat_frequency",
-  "repeat_interval",
-  "repeat_end_type",
-  "repeat_end_date",
-  "repeat_end_count",
-] as const;
+// The web writes the same task fields; both read them from the shared
+// contract, so a field cannot be added on one side only.
+const TASK_MUTABLE_FIELDS = TASK_WRITE_FIELDS;
 const TASK_FILTER_FIELDS = [
   "today",
   "q",
@@ -217,11 +233,17 @@ function supabasePublicKey(): string {
   return requiredEnvironment("SUPABASE_ANON_KEY");
 }
 
-function serviceClient(): SupabaseClient {
+// Without a context the calls keep no deadline. Only the OAuth token exchange
+// relies on that: cut off after the database committed, it would have used
+// up a one-time code or revoked the whole grant.
+function serviceClient(context?: RequestContext): SupabaseClient {
   return createClient(
     requiredEnvironment("SUPABASE_URL"),
     requiredEnvironment("SUPABASE_SERVICE_ROLE_KEY"),
     {
+      ...(context
+        ? { global: { fetch: upstreamFetch(requestBudgetEnd(context)) } }
+        : {}),
       auth: {
         autoRefreshToken: false,
         detectSessionInUrl: false,
@@ -231,13 +253,15 @@ function serviceClient(): SupabaseClient {
   );
 }
 
-async function authenticate(request: Request): Promise<AuthContext> {
-  const token = bearerToken(request);
-  const client = createClient(
+function userClient(token: string, upstream: typeof fetch): SupabaseClient {
+  return createClient(
     requiredEnvironment("SUPABASE_URL"),
     supabasePublicKey(),
     {
-      global: { headers: { Authorization: `Bearer ${token}` } },
+      global: {
+        headers: { Authorization: `Bearer ${token}` },
+        fetch: upstream,
+      },
       auth: {
         autoRefreshToken: false,
         detectSessionInUrl: false,
@@ -245,11 +269,20 @@ async function authenticate(request: Request): Promise<AuthContext> {
       },
     },
   );
+}
+
+async function authenticate(
+  request: Request,
+  context: RequestContext,
+): Promise<AuthContext> {
+  const token = bearerToken(request);
+  const client = userClient(token, upstreamFetch(requestBudgetEnd(context)));
   const { data, error } = await client.auth.getClaims(token);
   if (error || !data?.claims) {
     const authError = error as {
       status?: number;
       name?: string;
+      message?: string;
     } | null;
     const status = authError?.status;
     if (
@@ -262,7 +295,11 @@ async function authenticate(request: Request): Promise<AuthContext> {
         "authentication_unavailable",
         "Authentication service is temporarily unavailable",
         undefined,
-        { "retry-after": "3" },
+        { "retry-after": UPSTREAM_RETRY_AFTER },
+        // auth-js keeps the rejected fetch's message, status 0.
+        authError?.message === UPSTREAM_DEADLINE_MESSAGE
+          ? "upstream_timeout"
+          : undefined,
       );
     }
     throw new ApiError(401, "unauthorized", "Authentication required");
@@ -289,6 +326,7 @@ async function authenticate(request: Request): Promise<AuthContext> {
   }
   return {
     client,
+    unbudgetedClient: () => userClient(token, upstreamFetch(null)),
     user: {
       id: subject.toLowerCase(),
       email: typeof data.claims.email === "string" ? data.claims.email : "",
@@ -371,11 +409,19 @@ async function handleMe(
     return emptyResponse(context);
   }
 
-  const { data, error } = await auth.client
-    .from("profiles")
-    .select("timezone,locale,preferences_initialized")
-    .eq("id", auth.user.id)
-    .maybeSingle();
+  const [profileRead, status] = await Promise.allSettled([
+    auth.client
+      .from("profiles")
+      .select("timezone,locale,preferences_initialized")
+      .eq("id", auth.user.id)
+      .maybeSingle(),
+    consentStatus(auth),
+  ]);
+  // The consent RPC runs _molip_require_user(), the database's verdict on the
+  // identity, so its error wins: deleted 401, profile-only 500, outage 503.
+  if (status.status === "rejected") throw status.reason;
+  if (profileRead.status === "rejected") throw profileRead.reason;
+  const { data, error } = profileRead.value;
   if (error) throw databaseError(error, "User");
   if (!data) {
     throw new ApiError(
@@ -392,7 +438,7 @@ async function handleMe(
     preferences_initialized: data.preferences_initialized,
   };
   return jsonResponse(context, {
-    user: withConsent(profile, await consentStatus(auth)),
+    user: withConsent(profile, status.value),
   });
 }
 
@@ -503,7 +549,7 @@ function parseProjectCreate(input: JsonObject): {
     name: stringValue(input.name, "name", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.projectName,
     }) as string,
     color: hasOwn(input, "color") ? colorValue(input.color) : null,
   };
@@ -516,7 +562,7 @@ function parseProjectUpdate(input: JsonObject): Record<string, unknown> {
     patch.name = stringValue(input.name, "name", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.projectName,
     });
   }
   if (hasOwn(input, "color")) patch.color = colorValue(input.color);
@@ -613,12 +659,12 @@ function parseRoadmapStageCreate(
     title: stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.stageTitle,
     }),
   };
   if (hasOwn(input, "description")) {
     payload.description = stringValue(input.description, "description", {
-      max: 1000,
+      max: TEXT_LIMITS.stageDescription,
     });
   }
   for (const field of ["start_date", "target_date"] as const) {
@@ -657,12 +703,12 @@ function parseRoadmapStageUpdate(input: JsonObject): {
     patch.title = stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 120,
+      max: TEXT_LIMITS.stageTitle,
     });
   }
   if (hasOwn(input, "description")) {
     patch.description = stringValue(input.description, "description", {
-      max: 1000,
+      max: TEXT_LIMITS.stageDescription,
     });
   }
   for (const field of ["start_date", "target_date"] as const) {
@@ -814,7 +860,7 @@ async function handleGptRoadmaps(
     await readJsonObject(request),
   );
   const key = gptRoadmapImportKey(request, requestId);
-  const { data, error } = await serviceClient().rpc(
+  const { data, error } = await serviceClient(context).rpc(
     "api_import_gpt_roadmap_oauth",
     { access_token: accessToken, payload, key },
   );
@@ -865,10 +911,10 @@ async function handleOAuthAuthorize(
     url,
     mcp ? MCP_RESOURCE : undefined,
   );
-  await requireOAuthClientBoundary(input.clientId, mcp);
+  await requireOAuthClientBoundary(input.clientId, mcp, context);
   const authorization = ensureObject(
     await rpc(
-      serviceClient(),
+      serviceClient(context),
       "api_oauth_create_authorization_request",
       {
         client_id: input.clientId,
@@ -1034,7 +1080,9 @@ async function handlePlanGeneration(
     );
   }
   if (path === "/plans/generation/consent") {
-    requireMethod(request, ["POST"]);
+    // DELETE never gets here: the router sends it to
+    // handlePlanGenerationConsentWithdrawal.
+    requireMethod(request, ["POST", "DELETE"]);
     const version = parseConsentRequest(await readJsonObject(request));
     return jsonResponse(
       context,
@@ -1051,14 +1099,16 @@ async function handlePlanGeneration(
         payload,
         key: requestKey,
       }),
+    // Both start after the model call, which may outlast the request budget;
+    // the web waits longer for this route.
     complete: (requestId, response, meta) =>
-      rpc(auth.client, "api_complete_plan_generation", {
+      rpc(auth.unbudgetedClient(), "api_complete_plan_generation", {
         request_id: requestId,
         response,
         meta,
       }),
     release: (requestId) =>
-      rpc(auth.client, "api_release_plan_generation", {
+      rpc(auth.unbudgetedClient(), "api_release_plan_generation", {
         request_id: requestId,
       }),
     generate: (goal, startDate) =>
@@ -1077,11 +1127,157 @@ async function handlePlanGeneration(
   return jsonResponse(context, result.body);
 }
 
+// Withdrawal also deletes the caller's stored drafts. It works whether or not
+// the feature is enabled, so consent and drafts given while it was on can
+// always be taken back.
+async function handlePlanGenerationConsentWithdrawal(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  // Succeeds when there is no consent, so a repeated tap is harmless.
+  await drainRequestBody(request);
+  await rpc(
+    auth.client,
+    "api_withdraw_plan_generation_consent",
+    {},
+    "Plan generation consent",
+  );
+  return emptyResponse(context);
+}
+
+async function currentPushConfig(): Promise<PushConfig> {
+  const config = await resolvePushConfig((name) => Deno.env.get(name));
+  reportPushConfigProblems(config.problems);
+  return config;
+}
+
+async function enabledPushConfig(): Promise<PushConfig> {
+  const config = await currentPushConfig();
+  // Disabled deployments look exactly like ones without the feature.
+  if (!config.enabled) throw new ApiError(404, "not_found", "Route not found");
+  return config;
+}
+
+// Called by the database through pg_net, never by a browser. The shared
+// secret is the only credential; no database client is created here.
+async function handlePushDispatch(
+  request: Request,
+  context: RequestContext,
+): Promise<Response> {
+  const deadline = performance.now() + PUSH_DISPATCH_DEADLINE_MS;
+  const config = await enabledPushConfig();
+  requireMethod(request, ["POST"]);
+  if (
+    !await dispatchSecretMatches(
+      request.headers.get("x-molip-dispatch-secret"),
+      config.dispatchSecret,
+    )
+  ) {
+    throw new ApiError(401, "unauthorized", "Authentication required");
+  }
+  // A malformed or stale batch (not_after) is refused before any push starts.
+  const messages = parsePushDispatch(
+    await readJsonObject(request, { maxBytes: PUSH_DISPATCH_MAX_BODY_BYTES }),
+  );
+  const results = await dispatchPushMessages(messages, {
+    vapid: config.vapid,
+    deadline,
+  });
+  // Counts only: endpoints, keys and titles never reach the logs.
+  console.log(JSON.stringify({
+    request_id: context.requestId,
+    category: "push_dispatch",
+    messages: results.length,
+    ...outcomeCounts(results),
+  }));
+  return jsonResponse(context, { results });
+}
+
+async function handlePushSettings(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  const config = await enabledPushConfig();
+  requireMethod(request, ["GET", "PATCH"]);
+  if (request.method === "PATCH") {
+    const showTaskTitle = parsePushSettingsUpdate(
+      await readJsonObject(request),
+    );
+    return jsonResponse(
+      context,
+      pushSettingsResponse(
+        await rpc(auth.client, "api_update_push_settings", {
+          show_task_title: showTaskTitle,
+        }, "Push settings"),
+        config,
+      ),
+    );
+  }
+  return jsonResponse(
+    context,
+    pushSettingsResponse(
+      await rpc(auth.client, "api_push_settings", {}, "Push settings"),
+      config,
+    ),
+  );
+}
+
+async function handlePushSubscriptions(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+): Promise<Response> {
+  await enabledPushConfig();
+  requireMethod(request, ["PUT"]);
+  const subscription = parsePushSubscription(await readJsonObject(request));
+  return jsonResponse(
+    context,
+    pushSubscriptionResponse(
+      await rpc(
+        auth.client,
+        "api_upsert_push_subscription",
+        { ...subscription },
+        "Push subscription",
+      ),
+    ),
+  );
+}
+
+async function handlePushSubscription(
+  request: Request,
+  context: RequestContext,
+  auth: AuthContext,
+  subscriptionIdValue: string,
+): Promise<Response> {
+  // Turning a device off works whether or not the feature is enabled, so rows
+  // stored while it was on can always be removed. Any other method looks like
+  // a deployment without the feature while it is off.
+  if (request.method !== "DELETE") await enabledPushConfig();
+  requireMethod(request, ["DELETE"]);
+  const subscriptionId = uuidValue(
+    subscriptionIdValue,
+    "subscription id",
+  ) as string;
+  await drainRequestBody(request);
+  await rpc(
+    auth.client,
+    "api_delete_push_subscription",
+    { subscription_id: subscriptionId },
+    "Push subscription",
+  );
+  return emptyResponse(context);
+}
+
 async function requireOAuthClientBoundary(
   clientId: string,
   mcp: boolean,
+  // Authorize passes its context for the deadline; the token exchange does
+  // not (see serviceClient).
+  context?: RequestContext,
 ): Promise<void> {
-  const { data, error } = await serviceClient().from(
+  const { data, error } = await serviceClient(context).from(
     "oauth_action_endpoint_clients",
   )
     .select("endpoint").eq("client_id", clientId).maybeSingle();
@@ -1120,11 +1316,13 @@ function parseTaskFields(
     payload.title = stringValue(input.title, "title", {
       trim: true,
       min: 1,
-      max: 300,
+      max: TEXT_LIMITS.taskTitle,
     });
   }
   if (hasOwn(input, "notes")) {
-    payload.notes = stringValue(input.notes, "notes", { max: 5000 });
+    payload.notes = stringValue(input.notes, "notes", {
+      max: TEXT_LIMITS.taskNotes,
+    });
   } else if (create) {
     payload.notes = "";
   }
@@ -1132,14 +1330,19 @@ function parseTaskFields(
     payload.estimate_minutes = integerValue(
       input.estimate_minutes,
       "estimate_minutes",
-      0,
-      10080,
+      TASK_ESTIMATE_MINUTES.min,
+      TASK_ESTIMATE_MINUTES.max,
     );
   } else if (create) {
     payload.estimate_minutes = 0;
   }
   if (hasOwn(input, "priority")) {
-    payload.priority = integerValue(input.priority, "priority", 0, 4);
+    payload.priority = integerValue(
+      input.priority,
+      "priority",
+      TASK_PRIORITY.min,
+      TASK_PRIORITY.max,
+    );
   } else if (create) {
     payload.priority = 2;
   }
@@ -1211,8 +1414,8 @@ function parseTaskFields(
       : integerValue(
         input.duration_minutes,
         "duration_minutes",
-        1,
-        1439,
+        TASK_DURATION_MINUTES.min,
+        TASK_DURATION_MINUTES.max,
       );
   }
   if (hasOwn(input, "reminder_enabled")) {
@@ -1890,6 +2093,11 @@ async function route(
         plan_generation: planGenerationConfig((name) =>
           Deno.env.get(name)
         ).enabled,
+        // Web Push task reminders. Off unless PUSH_REMINDERS_ENABLED=true
+        // and valid VAPID keys and dispatch secret are set; needs
+        // 20261207100000_push_reminders.sql and
+        // 20261207100100_push_dispatch_schedule.sql.
+        push_reminders: (await currentPushConfig()).enabled,
         // GET /bootstrap composes projects, timer, tasks, and the three-day
         // plan window in one RPC. Web clients fall back to the individual
         // routes when this flag or the route is missing.
@@ -1938,8 +2146,11 @@ async function route(
   if (path === "/mcp/oauth/token") {
     return handleOAuthToken(request, context, true);
   }
+  if (path === "/internal/push/dispatch") {
+    return handlePushDispatch(request, context);
+  }
   if (path === "/mcp") {
-    const client = serviceClient();
+    const client = serviceClient(context);
     let token: string;
     try {
       token = opaqueAccessToken(request);
@@ -1966,7 +2177,7 @@ async function route(
     });
   }
 
-  const auth = await authenticate(request);
+  const auth = await authenticate(request, context);
 
   const oauthAuthorizationMatch =
     /^\/oauth\/authorization\/([^/]+)(?:\/(approve|deny))?$/.exec(path);
@@ -1984,6 +2195,21 @@ async function route(
   // a newer legal-document version is still awaiting acceptance.
   if (path === "/oauth/grants/revoke") {
     return handleOAuthGrantRevoke(request, context, auth);
+  }
+  // For the same reason, turning reminders off on a device (also part of
+  // signing out) and withdrawing the server AI consent stay available, and
+  // both also work while their feature is disabled.
+  const pushSubscriptionMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(path);
+  if (pushSubscriptionMatch) {
+    return handlePushSubscription(
+      request,
+      context,
+      auth,
+      pushSubscriptionMatch[1],
+    );
+  }
+  if (path === "/plans/generation/consent" && request.method === "DELETE") {
+    return handlePlanGenerationConsentWithdrawal(request, context, auth);
   }
 
   if (path === "/auth/me") {
@@ -2003,6 +2229,12 @@ async function route(
     path === "/plans/generate"
   ) {
     return handlePlanGeneration(request, context, auth, path);
+  }
+  if (path === "/push/settings") {
+    return handlePushSettings(request, context, auth);
+  }
+  if (path === "/push/subscriptions") {
+    return handlePushSubscriptions(request, context, auth);
   }
 
   if (path === "/roadmap/import") {

@@ -10,6 +10,7 @@ import {
   type User,
 } from "../api";
 import { isValidTimeZone } from "../domain.js";
+import { useFeatureFlags } from "../featureFlags";
 import {
   intlLocale,
   supportedLocales,
@@ -18,7 +19,12 @@ import {
 } from "../i18n";
 import type { SupportedLocale } from "../locales/types";
 import { dateTimeFormat } from "../intlCache.js";
+import {
+  TEXT_LIMITS,
+  characterCount,
+} from "../../supabase/functions/_shared/data-contract";
 import { AccountDeletionRetention } from "./AccountDeletionRetention";
+import { PushSettings } from "./PushSettings";
 
 const ACCOUNT_TIMEZONE_EDITOR_ID = "account-timezone-editor";
 const ACCOUNT_TIMEZONE_HELP_ID = "account-timezone-help";
@@ -115,6 +121,7 @@ export function AccountSettings({
   logoutDisabled: boolean;
 }) {
   const { locale, setLocale } = useI18n();
+  const { pushReminders } = useFeatureFlags();
   const [timezone, setTimezone] = useState(user.timezone);
   const [editingTimezone, setEditingTimezone] = useState(false);
   const [error, setError] = useState("");
@@ -594,6 +601,8 @@ export function AccountSettings({
         </p>
       </section>
 
+      {pushReminders ? <PushSettings userId={user.id} /> : null}
+
       <section
         className="settings-group"
         aria-labelledby="settings-info-title"
@@ -850,6 +859,12 @@ function ProjectRow({
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const editorId = `project-editor-${project.id}`;
   const menuId = `project-menu-${project.id}`;
+  const nameCountId = `project-name-count-${project.id}`;
+  // Counted like the server: trimmed, in code points. No maxLength on the
+  // input, which counts UTF-16 units and would also stop a person from editing
+  // a longer name stored through the API.
+  const nameLength = characterCount(name.trim());
+  const nameTooLong = nameLength > TEXT_LIMITS.projectName;
 
   useEffect(() => setName(project.name), [project.name]);
 
@@ -908,7 +923,8 @@ function ProjectRow({
           onSubmit={async (event) => {
             event.preventDefault();
             const nextName = name.trim();
-            if (nextName && nextName !== project.name) {
+            // Enter or a script can submit past the disabled button.
+            if (nextName && !nameTooLong && nextName !== project.name) {
               setSubmittedName(nextName);
               await onUpdate(project, nextName);
             }
@@ -918,10 +934,11 @@ function ProjectRow({
             <span>{t("프로젝트 이름")}</span>
             <input
               id={`project-${project.id}`}
-              maxLength={100}
               required
               autoFocus
               disabled={busy}
+              aria-describedby={nameCountId}
+              aria-invalid={nameTooLong}
               value={name}
               onChange={(event) => {
                 setName(event.target.value);
@@ -930,6 +947,16 @@ function ProjectRow({
             />
           </label>
           <div className="project-edit-actions">
+            <span
+              id={nameCountId}
+              className={`project-edit-count${nameTooLong ? " is-over-limit" : ""}`}
+              aria-label={t("{count}자, 최대 {maximum}자", {
+                count: nameLength,
+                maximum: TEXT_LIMITS.projectName,
+              })}
+            >
+              {nameLength}/{TEXT_LIMITS.projectName}
+            </span>
             <button
               className="settings-secondary-button"
               type="button"
@@ -943,6 +970,7 @@ function ProjectRow({
               disabled={
                 busy
                 || !name.trim()
+                || nameTooLong
                 || name.trim() === project.name
               }
             >

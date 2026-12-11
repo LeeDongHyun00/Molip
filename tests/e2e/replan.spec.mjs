@@ -67,6 +67,47 @@ const OVERNIGHT = task({
   duration_minutes: 60,
   estimate_minutes: 60,
 });
+// Yesterday's windows whose clock had already ended on today's date at 10:00,
+// and one that is running then (item 2 of #51).
+const ENDED_WINDOW = task({
+  id: taskId(37),
+  title: "미룬 아침 메일 정리",
+  scheduled_date: YESTERDAY,
+  start_time: "09:00",
+  end_time: "09:30",
+  duration_minutes: 30,
+  estimate_minutes: 30,
+});
+const ENDED_DURATION = task({
+  id: taskId(38),
+  title: "미룬 아침 스트레칭",
+  scheduled_date: YESTERDAY,
+  schedule_input_mode: "duration",
+  start_time: "08:00",
+  end_time: "08:45",
+  duration_minutes: 45,
+  estimate_minutes: 45,
+});
+const ENDED_REMINDER = task({
+  id: taskId(39),
+  title: "미룬 출근 전 확인",
+  scheduled_date: YESTERDAY,
+  start_time: "08:00",
+  end_time: "08:20",
+  duration_minutes: 20,
+  estimate_minutes: 20,
+  reminder_enabled: true,
+  reminder_offset_minutes: 10,
+});
+const RUNNING_WINDOW = task({
+  id: taskId(40),
+  title: "미룬 오전 회의 준비",
+  scheduled_date: YESTERDAY,
+  start_time: "09:30",
+  end_time: "10:30",
+  duration_minutes: 60,
+  estimate_minutes: 60,
+});
 // Finished yesterday; the default world has it.
 const DONE_YESTERDAY_ID = taskId(7);
 
@@ -107,6 +148,19 @@ function patchBodies(world) {
 
 function moveBody(entry, version = entry.version) {
   return { scheduled_date: TODAY, base_version: version };
+}
+
+/**
+ * A move that drops a time that has already ended. The server refuses an
+ * enabled reminder without a start, so the reminder goes off with it.
+ */
+function timeClearedBody(entry) {
+  return {
+    scheduled_date: TODAY,
+    start_time: null,
+    ...entry.reminder_enabled ? { reminder_enabled: false } : {},
+    base_version: entry.version,
+  };
 }
 
 function notice(page) {
@@ -504,4 +558,101 @@ test("the selection controls stay off until the move has read the refused task",
   );
   await expect(remove).toBeEnabled();
   await expect(move).toBeEnabled();
+});
+
+test.describe("tasks whose time already ended today", () => {
+  // Without the default world's tasks, today's list holds only what moved,
+  // so an overdue group or label could only come from the move.
+  test.use({ worldOptions: { tasks: [] } });
+
+  test("a task whose time already ended today moves without its time and is not listed as overdue", async ({ page, world }) => {
+    const ended = [ENDED_WINDOW, ENDED_DURATION, ENDED_REMINDER];
+    const kept = [RUNNING_WINDOW, TIME_RANGE, DATE_ONLY];
+    seed(world, ...ended, ...kept);
+    await openView(page, "/today");
+    await expect(notice(page).locator("p")).toHaveText(
+      "어제 끝내지 못한 할 일 6개",
+    );
+
+    await notice(page).getByRole("button", { name: "오늘로 옮기기", exact: true })
+      .click();
+    await expect(notice(page)).toHaveCount(0);
+    for (const entry of [...ended, ...kept]) {
+      await expect(row(page, entry)).toBeVisible();
+    }
+    // The roadmap group keeps its own heading; the overdue one must not
+    // appear.
+    const list = page.locator(".today-list");
+    await expect(
+      list.locator(".task-list-group-heading", { hasText: "지난 할 일" }),
+    ).toHaveCount(0);
+    await expect(list.locator(".is-overdue")).toHaveCount(0);
+    await expect(list).not.toContainText("지난 할 일");
+    await expect(list).not.toContainText("종료 시간 지남");
+    await expect(statusMessage(page)).toHaveText(
+      "6개를 오늘로 옮겼습니다. 그중 3개는 시간이 이미 지나 날짜만 남겼습니다.",
+    );
+    await expect(page.locator(".global-error")).toHaveCount(0);
+
+    // A bare start_time: null; the server drops the end, duration and offset
+    // itself and keeps the estimate and the input mode.
+    expect(writeLines(world)).toStrictEqual(
+      [...ended, ...kept].map((entry) => `PATCH /tasks/${entry.id}`).sort(),
+    );
+    expect(patchBodies(world)).toStrictEqual(Object.fromEntries([
+      ...ended.map((entry) => [`/tasks/${entry.id}`, timeClearedBody(entry)]),
+      ...kept.map((entry) => [`/tasks/${entry.id}`, moveBody(entry)]),
+    ]));
+    for (const [entry, length] of [
+      [ENDED_WINDOW, "30분"],
+      [ENDED_DURATION, "45분"],
+      [ENDED_REMINDER, "20분"],
+    ]) {
+      expect(stored(world, entry)).toMatchObject({
+        scheduled_date: TODAY,
+        start_time: null,
+        end_time: null,
+        duration_minutes: null,
+        estimate_minutes: entry.estimate_minutes,
+        schedule_input_mode: entry.schedule_input_mode,
+      });
+      await expect(row(page, entry).locator(".task-schedule-time"))
+        .toHaveCount(0);
+      await expect(row(page, entry).locator(".task-duration"))
+        .toHaveText(length);
+      await expect(
+        row(page, entry).getByRole("button", {
+          name: `${entry.title} 집중 시작`,
+          exact: true,
+        }),
+      ).toBeEnabled();
+    }
+    expect(stored(world, ENDED_REMINDER).reminder_enabled).toBe(false);
+    await expect(row(page, RUNNING_WINDOW).locator(".task-schedule-time"))
+      .toHaveText("09:30–10:30");
+    await expect(row(page, TIME_RANGE).locator(".task-schedule-time"))
+      .toHaveText("14:00–15:30");
+  });
+});
+
+test("a selected task whose time already ended moves without its time", async ({ page, world }, testInfo) => {
+  seed(world, ENDED_REMINDER, TIME_RANGE);
+  await openView(page, "/today");
+  await showDay(page, "어제");
+  await select(page, ENDED_REMINDER, TIME_RANGE);
+  // The phone list header and the wide today panel run the same move.
+  const move = page.locator(
+    isPhone(testInfo) ? ".list-selection-move" : ".quick-panel-move-button",
+  );
+  await move.scrollIntoViewIfNeeded();
+  await move.click();
+
+  await expect(statusMessage(page)).toHaveText(
+    "2개를 오늘로 옮겼습니다. 그중 1개는 시간이 이미 지나 날짜만 남겼습니다.",
+  );
+  await expect(page.locator(".global-error")).toHaveCount(0);
+  expect(patchBodies(world)).toStrictEqual({
+    [`/tasks/${ENDED_REMINDER.id}`]: timeClearedBody(ENDED_REMINDER),
+    [`/tasks/${TIME_RANGE.id}`]: moveBody(TIME_RANGE),
+  });
 });

@@ -711,32 +711,16 @@ test("quick edit is manual, compact, and absent from Search", async () => {
     readStyles(),
   ]);
 
-  assert.match(app, /function taskToInput\(task: Task\): TaskInput/);
-  for (const field of [
-    "project_id",
-    "title",
-    "notes",
-    "estimate_minutes",
-    "priority",
-    "due_at",
-    "scheduled_date",
-    "start_time",
-    "end_time",
-    "schedule_input_mode",
-    "duration_minutes",
-    "reminder_enabled",
-    "reminder_offset_minutes",
-    "repeat_frequency",
-    "repeat_interval",
-    "repeat_end_type",
-    "repeat_end_date",
-    "repeat_end_count",
-  ]) {
-    assert.match(app, new RegExp(`${field}: task\\.${field}`));
-  }
+  // The quick edit starts from every write field copied as it is, with no
+  // default filled in. task-state.test.mjs checks taskWriteValues field by
+  // field against the shared contract list.
+  assert.match(
+    app,
+    /function taskToInput\(task: Task\): TaskInput \{\s*return taskWriteValues\(task\);\s*\}/,
+  );
   assert.doesNotMatch(
     app,
-    /scheduled_date: task\.scheduled_date \?\? todayInTimeZone/,
+    /scheduled_date: task\.scheduled_date \?\? (?:todayInTimeZone|profileToday|workspaceToday)/,
   );
   assert.doesNotMatch(app, /start_time: task\.start_time \?\? ["']09:00["']/);
   assert.doesNotMatch(app, /task \? \{ \.\.\.task \} : null/);
@@ -1031,6 +1015,25 @@ test("compact navigation uses an immediate focus toolbar and resets page scroll"
     /useLayoutEffect\([\s\S]*?scrollingElement\.scrollTop = 0[\s\S]*?focus\(\{ preventScroll: true \}\)/,
   );
   assert.match(app, /openOrStartFocusForTask/);
+  // A phone row starts focus in one tap like a wide screen; only a start the
+  // plan blocks opens the focus screen, which prints the reason (#51).
+  assert.match(
+    app,
+    /async function openOrStartFocusForTask\(task: Task\) \{\s*if \(timer\?\.task_id === task\.id\) \{\s*openFocusView\(task\);\s*return;\s*\}[\s\S]*?if \(\s*compactLayout\s*&& taskCountdownState\(task, \{\s*elapsedSeconds: task\.tracked_seconds,\s*timeZone,\s*\}\)\.reason\s*\) \{\s*openFocusView\(task\);\s*return;\s*\}\s*await startTaskFromSavedState\(task\);\s*\}/,
+  );
+  // The start check must read the account's zone (UTC when there is none), so
+  // pin the component-level value and keep the function from shadowing it.
+  assert.match(
+    app,
+    /const \[user, setUser\] = useState<User \| null>\(null\);\s*const timeZone = user\?\.timezone \?\? "UTC";/,
+  );
+  const openStart = app.indexOf("async function openOrStartFocusForTask(");
+  const openEnd = app.indexOf("await startTaskFromSavedState(task);", openStart);
+  assert.ok(openStart >= 0 && openEnd > openStart);
+  assert.doesNotMatch(
+    app.slice(openStart, openEnd),
+    /\b(?:const|let|var)\s+(?:timeZone\b|[{[][^}\]]*\btimeZone\b)/,
+  );
   assert.match(app, /context="focus"/);
   assert.match(app, /mobileChromeClosing/);
   assert.match(app, /MOBILE_CHROME_EXIT_MS/);

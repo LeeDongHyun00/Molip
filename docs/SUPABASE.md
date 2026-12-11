@@ -20,6 +20,9 @@ Vercel / www.molip.app (React + Vite)
 ChatGPT GPT Action
   └─ Edge OAuth broker → opaque roadmap.write token → atomic roadmap import
 
+Postgres pg_cron (할 일 알림, 켰을 때만 매분)
+  └─ pg_net → Edge /internal/push/dispatch → 브라우저 푸시 서비스
+
 GitHub main HEAD
   └─ exact-SHA 미승격 Vercel deployment 준비
        └─ backend_handoff 수동 실행
@@ -344,6 +347,64 @@ Dashboard secret으로만 관리합니다.
 
 ## 4. Edge Function 인증과 RLS
 
+보호 경로는 다음 순서로 호출자를 확인합니다.
+
+1. `Authorization: Bearer <JWT>`를 읽고 이 JWT를 담은 Supabase client를
+   만듭니다.
+2. `auth.getClaims(token)`으로 claims를 검증합니다. `sub`는 UUID이고 `role`과
+   `aud`는 `authenticated`여야 합니다.
+3. Google-only identity인지 확인하고, `client_id` claim이 있는 OAuth action
+   token은 거부합니다.
+4. 같은 client로 RPC와 query를 실행합니다. RLS와 `api_*` 함수가 호출자 JWT로
+   다시 판단하고, `_molip_require_user()`가 계정과 프로필이 실제로 있는지
+   확인합니다.
+5. 법률 문서 동의는 동의 게이트(`api_require_current_consent`)가 확인합니다.
+   `/auth/me`, `/auth/me/preferences/claim`, `/auth/me/consent`,
+   `/oauth/authorization/*`, `/oauth/grants/revoke`, `/push/subscriptions/:id`,
+   `DELETE /plans/generation/consent`는 동의 전에도 쓸 수 있어야 하므로 이
+   게이트를 거치지 않습니다.
+
+JWT는 탈퇴한 계정보다 오래 남을 수 있으므로 계정이 있는지는 DB가 판정합니다.
+오류는 다음과 같이 나눕니다. 4xx는 보고하지 않고, 5xx는 `errorResponse`가
+분류와 함께 로그와 Sentry에 남깁니다.
+
+| 상황 | 응답 | 분류 |
+| --- | --- | --- |
+| 토큰 없음, 서명 오류, 만료 | 401 `unauthorized` | 없음 |
+| Google-only가 아닌 세션 | 401 `authentication_provider_not_allowed` | 없음 |
+| 탈퇴한 계정에 남은 토큰(`28000 MOLIP_AUTH:`, 아래 이메일 경우 제외) | 401 `unauthorized` | 없음 |
+| 계정에 이메일이 없음(`28000 MOLIP_AUTH: Authenticated email is unavailable`, 다시 로그인해도 고쳐지지 않음) | 500 `internal_error` | `database:28000` |
+| auth 사용자는 있는데 프로필 행만 없음(`28000 MOLIP_PROFILE_MISSING:`, 옛 문구 `MOLIP_AUTH: Authenticated profile is unavailable` 포함) | 500 `profile_missing` | `database:profile_missing` |
+| Auth 일시 장애와 기한 초과 | 503 `authentication_unavailable`, `retry-after: 3` | 기한 초과는 `upstream_timeout` |
+| DB·PostgREST 일시 장애(`57014`, `53300`, class `08`, `PGRST000`–`PGRST003`), 전송 실패, 기한 초과 | 503 `unavailable`, `retry-after: 3` | `database:<code>`, `database:fetch_failed`, `upstream_timeout` |
+
+`GET /auth/me`는 프로필 읽기와 동의 상태 RPC를 함께 보냅니다. 둘 다 실패하면
+`_molip_require_user()`를 거치는 동의 RPC의 오류가 이깁니다. 웹은
+`/auth/me`의 401에서 세션을 정리합니다.
+
+Auth와 PostgREST 호출에는 기한이 있습니다. 값은
+`supabase/functions/_shared/upstream-deadline.ts` 한 곳에만 둡니다.
+
+- 요청 예산: 요청을 받은 뒤 12초가 지나면 새 호출을 시작하지 않습니다. 웹의
+  요청 제한(`src/api.ts`의 `DEFAULT_REQUEST_TIMEOUT_MS`, 15초)보다 먼저
+  503으로 답하기 위한 값이며, `tests/upstream-deadline-contract.test.mjs`가 두
+  값을 비교합니다.
+- 호출당 기한: 호출 하나는 응답 헤더를 8초까지만 기다립니다.
+- 기한을 넘긴 호출은 재시도하지 않습니다. postgrest-js의 GET 재시도도 남은
+  예산 안에서만 일어납니다.
+- `/plans/generate`의 결과 기록(`complete`)과 할당량 반환(`release`)은 모델
+  호출 뒤에 시작하므로 호출당 기한만 받습니다.
+- OAuth token 교환(`/oauth/token`, `/mcp/oauth/token`)에는 기한을 두지
+  않습니다. DB가 커밋한 뒤에 끊으면 일회용 code가 소비되거나 refresh token
+  재사용 감지가 grant 전체를 폐기하기 때문입니다.
+- push dispatch는 Supabase client를 쓰지 않고 자체 기한(요청당 5초, 배치
+  20초)을 씁니다. 모델 호출(45초)과 Sentry 전송(3초)도 각자의 기한을 씁니다.
+
+기한으로 끊긴 호출의 DB transaction이 취소됐는지는 알 수 없으므로 결과를 모르는
+것으로 다룹니다. 대부분의 쓰기는 `Idempotency-Key`로 같은 결과를 재생합니다.
+계정 삭제는 RPC 자체의 멱등성에 기대고, 커밋 뒤에 끊긴 OAuth 승인은 사용자가
+연결을 다시 시작해야 합니다. MCP 저장은 기한 초과를 `unconfirmed`로 알립니다.
+
 ## 브라우저 오류 리포팅
 
 `src/observability.ts`는 SDK 없이 Sentry envelope 또는 임의의 HTTPS 엔드포인트로
@@ -428,11 +489,24 @@ https://www.molip.app,http://localhost:3000
 origin은 `scheme://host[:port]` 형식으로만 쓰고 path, query, wildcard,
 trailing slash를 넣지 않습니다. 인증 요청에 allow-origin `*`를 사용하지
 않습니다. 함수의 preflight는 `Authorization`, `apikey`, `Content-Type`,
-`Idempotency-Key`를 포함한 실제 요청 헤더를 허용해야 합니다.
+`Idempotency-Key`를 포함한 실제 요청 헤더를 허용해야 합니다. 허용 메서드는
+`GET, POST, PUT, PATCH, DELETE, OPTIONS`이며, `PUT`은 기기 알림 구독
+(`PUT /push/subscriptions`)에만 씁니다.
+
+할 일 알림(Web Push)을 켤 때만 `PUSH_REMINDERS_ENABLED`,
+`PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_DISPATCH_SECRET`(선택
+`PUSH_VAPID_SUBJECT`)을 넣고, 같은 dispatch 비밀과 발송 주소를 Vault에도
+둡니다. 형식과 순서는 [PUSH_REMINDERS.md](PUSH_REMINDERS.md)를 따릅니다. 값이
+없거나 틀리면 기능은 꺼진 채로 동작합니다. 켜기 전과 Data API 설정을 바꿀 때마다
+노출 스키마(대시보드의 Data API 설정과 `supabase/config.toml`의 `[api] schemas`)에
+`net`과 `vault`가 없는지 확인합니다. pg_net 대기열에는 dispatch 비밀과 구독
+정보가 평문으로 머물고, 로그인할 수 있는 모든 DB 역할이 읽을 수 있으며, `net`을
+노출하면 `anon`과 `authenticated`도 읽게 됩니다. 권한 회수로는 막을 수 없습니다.
 
 Hosted Edge Function에는 `SUPABASE_URL`, 공개 키와 예약
 `SUPABASE_SERVICE_ROLE_KEY`가 플랫폼 환경 변수로 제공됩니다. broker는 마지막
-값을 admin-only OAuth RPC에만 읽습니다. 별도의 service-role 값을 생성하거나
+값을 admin-only OAuth RPC에만 읽습니다. 알림 경로와 내부 발송 경로는 이 값을
+읽지 않습니다. 별도의 service-role 값을 생성하거나
 Vercel, `VITE_*`, GitHub secret, GPT Builder, 저장소, 로그에 복사하지 않습니다.
 로컬 `supabase functions serve`도 CLI가 제공하는 로컬 값만 사용합니다.
 비공개 `oauth_action_endpoint_clients`의 `gpt.roadmaps.create` 행은 실제 GPT
@@ -457,8 +531,8 @@ grant의 client audience를 이 binding과 비교하므로 다른 `roadmap.write
   저장된 `duration_minutes`를 일관되게 계산합니다. 시작·종료 시각이 같으면
   0분/24시간의 의미가 모호하므로 거부합니다.
 - 알림 설정: `reminder_enabled`, `reminder_offset_minutes`를 저장합니다. 알림을
-  켜려면 계획 날짜와 시작 시각이 필요합니다. 이 저장 계약은 브라우저/푸시
-  알림 발송 서비스 자체를 포함하지 않습니다.
+  켜려면 계획 날짜와 시작 시각이 필요합니다. 발송은 기본으로 꺼져 있는 Web Push
+  알림이 맡습니다([PUSH_REMINDERS.md](PUSH_REMINDERS.md)).
 - 반복: `daily|weekly|monthly|yearly`, 간격, 날짜 또는 횟수 종료 조건을
   저장합니다. 저장 직후 시스템 생성 후속 task를 정확히 하나만 선생성하고,
   현재 task를 완료하면 그 후속 task를 활성 항목으로 승격한 뒤 다시 하나만
@@ -506,9 +580,17 @@ timer v3 릴리스도 **DB migration → Edge Function → frontend** 순서로
 3-argument replay RPC와 5-argument v2 RPC가 유지되고, Edge 배포 뒤에도 새
 필드가 없는 기존 frontend는 v2를 계속 사용할 수 있습니다.
 
-task mutation RPC는 `SECURITY DEFINER`이지만 직접 실행 권한을 공개 역할에
-노출하지 않고 Edge Function을 제품 API 경계로 사용합니다. 스키마 변경 뒤에는
-`public` schema lint와 pgTAP을 모두 통과해야 합니다.
+제품 `api_*` RPC는 `SECURITY DEFINER`이고 `authenticated` 역할에 실행 권한이
+있으므로, 로그인한 사용자는 Edge Function을 거치지 않고 PostgREST로 직접 호출할
+수 있습니다(OAuth broker 전용 함수는 `service_role`만 실행합니다). 그래서 각
+함수가 신원(`_molip_require_user()`), 입력 검증, 소유권을 DB 안에서 다시
+검사합니다. 법률 문서 동의는 Edge의 동의 게이트가 먼저 확인하고, 가져오기,
+계획 생성, 알림 같은 일부 함수는 DB 안에서도 다시 확인합니다. Google-only
+provider 검사도 `_molip_require_google_web_user()`를 쓰는 함수(가져오기, 계획
+생성, 알림, OAuth)만 DB에서 다시 확인하고, task, project, timer RPC는
+`_molip_require_user()`만 부릅니다. Edge Function의 검사는 1차 방어이며 유일한
+경계가 아닙니다. 스키마 변경 뒤에는 `public` schema lint와 pgTAP을 모두
+통과해야 합니다.
 
 ## 7. 로컬 실행과 검증
 
@@ -584,6 +666,10 @@ npx -y deno@2.5.6 test --allow-env \
 17. 사용자 시간대의 일·주간 경계와 report 집계
 18. Function log에 secret, JWT, 개인정보가 기록되지 않는지
 19. Database Security Advisor의 RLS와 권한 관련 경고
+20. 할 일 알림과 서버 AI 계획 생성을 켜기 전에는 `/health`의
+    `push_reminders`와 `plan_generation`이 `false`이고,
+    `select jobname from cron.job;`에 `molip-push-dispatch`가 없는지, Data API
+    노출 스키마에 `net`과 `vault`가 없는지
 
 공식 참고:
 

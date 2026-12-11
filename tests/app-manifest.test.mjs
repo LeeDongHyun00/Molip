@@ -127,13 +127,39 @@ test("the deployed CSP lets the page read its manifest and icons", async () => {
   assert.ok(directives.get("img-src")?.includes("'self'"));
 });
 
-test("the app registers no service worker", async () => {
+test("only the reminder opt-in registers a service worker or asks for permission", async () => {
   const sourceDirectory = new URL("../src/", import.meta.url);
   const files = (await readdir(sourceDirectory, { recursive: true }))
     .filter((name) => /\.(?:js|ts|tsx)$/.test(name));
 
+  const registering = [];
+  const prompting = [];
+  const enabling = [];
   for (const name of files) {
     const source = await readFile(new URL(name, sourceDirectory), "utf8");
-    assert.doesNotMatch(source, /serviceWorker\s*\.\s*register\b/, name);
+    if (/serviceWorker\s*\.\s*register\b/.test(source)) registering.push(name);
+    if (/\.requestPermission\s*\(/.test(source)) prompting.push(name);
+    if (/\benablePush\s*\(/.test(source)) enabling.push(name);
   }
+  // Settings' "알림 켜기" click is the only way in; nothing runs on load.
+  assert.deepEqual(registering, ["push.ts"]);
+  assert.deepEqual(prompting, ["push.ts"]);
+  assert.deepEqual(enabling.sort(), ["components/PushSettings.tsx", "push.ts"]);
+
+  const push = await readFile(new URL("push.ts", sourceDirectory), "utf8");
+  const enable = push.slice(
+    push.indexOf("export async function enablePush"),
+    push.indexOf("export async function disablePush"),
+  );
+  assert.equal(push.match(/serviceWorker\s*\.\s*register\b/g)?.length, 1);
+  assert.match(
+    enable,
+    /\.requestPermission\(\)[\s\S]*serviceWorker\.register\(SERVICE_WORKER_PATH/,
+  );
+  const settings = await readFile(
+    new URL("components/PushSettings.tsx", sourceDirectory),
+    "utf8",
+  );
+  assert.match(settings, /function enable\(\) \{[\s\S]*?enablePush\(/);
+  assert.match(settings, /onClick=\{enable\}/);
 });

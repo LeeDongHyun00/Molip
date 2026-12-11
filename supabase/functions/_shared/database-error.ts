@@ -3,6 +3,10 @@ import {
   controlledDatabaseMessage,
 } from "./database.ts";
 import { ApiError } from "./http.ts";
+import {
+  POSTGREST_DEADLINE_MESSAGE,
+  UPSTREAM_RETRY_AFTER,
+} from "./upstream-deadline.ts";
 
 export interface DatabaseError {
   code?: string;
@@ -11,12 +15,89 @@ export interface DatabaseError {
   hint?: string;
 }
 
+// The database cannot serve the request right now: statement timeout, too
+// many connections, and PostgREST without a usable connection or schema cache
+// (PGRST000-PGRST003). Class 08 (connection exceptions) is matched as a class
+// because its codes are not contiguous.
+const UNAVAILABLE_DATABASE_CODES = new Set([
+  "57014",
+  "53300",
+  "PGRST000",
+  "PGRST001",
+  "PGRST002",
+  "PGRST003",
+]);
+const CONNECTION_EXCEPTION_CODE = /^08[0-9A-Z]{3}$/;
+// Functions that do not use _molip_require_user(), such as
+// api_import_gpt_roadmap, still raise a missing profile with this text.
+const LEGACY_PROFILE_MISSING_MESSAGE =
+  "MOLIP_AUTH: Authenticated profile is unavailable";
+// api_oauth_authorization_details raises this for an account without an
+// email. Signing in again cannot fix that, so it stays a reported 500.
+const MISSING_EMAIL_MESSAGE = "MOLIP_AUTH: Authenticated email is unavailable";
+
+function unavailable(logCategory: string): ApiError {
+  return new ApiError(
+    503,
+    "unavailable",
+    "The service is temporarily unavailable. Try again shortly",
+    undefined,
+    { "retry-after": UPSTREAM_RETRY_AFTER },
+    logCategory,
+  );
+}
+
 export function databaseError(
   error: DatabaseError,
   resource?: string,
 ): ApiError {
   const message = error.message ?? "";
   const lowerMessage = message.toLowerCase();
+
+  // postgrest-js answers a fetch that failed or hit its deadline with an empty
+  // code and the transport's `${name}: ${message}`, while PostgREST's own
+  // errors always carry a code. These come first so transport text is never
+  // matched as a database message below.
+  if (error.code === "") {
+    return unavailable(
+      message === POSTGREST_DEADLINE_MESSAGE
+        ? "upstream_timeout"
+        : "database:fetch_failed",
+    );
+  }
+  if (
+    error.code !== undefined &&
+    (UNAVAILABLE_DATABASE_CODES.has(error.code) ||
+      CONNECTION_EXCEPTION_CODE.test(error.code))
+  ) {
+    return unavailable(`database:${error.code}`);
+  }
+  // _molip_require_user() raises 28000 for a deleted account, which a JWT can
+  // outlive, and for an account without its profile row, an operator fault
+  // that is reported. A missing profile must not answer 401, or a client would
+  // sign in again into the same failure. api_delete_account raises MOLIP_AUTH:
+  // as 42501, which stays a 403 below.
+  if (error.code === "28000") {
+    if (
+      message.startsWith("MOLIP_PROFILE_MISSING:") ||
+      message === LEGACY_PROFILE_MISSING_MESSAGE
+    ) {
+      return new ApiError(
+        500,
+        "profile_missing",
+        "User profile has not been initialized",
+        undefined,
+        undefined,
+        "database:profile_missing",
+      );
+    }
+    if (
+      message.startsWith("MOLIP_AUTH:") &&
+      message !== MISSING_EMAIL_MESSAGE
+    ) {
+      return new ApiError(401, "unauthorized", "Authentication required");
+    }
+  }
 
   if (message.startsWith("MOLIP_REAUTH:")) {
     return new ApiError(

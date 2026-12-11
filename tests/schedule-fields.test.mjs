@@ -312,3 +312,62 @@ test("ScheduleOptionsFields exposes accessible API-shaped controls", async (t) =
     );
   });
 });
+
+test("the reminder help promises delivery only while push reminders are on", async (t) => {
+  const vite = await createServer({
+    appType: "custom",
+    logLevel: "silent",
+    server: { middlewareMode: true },
+  });
+  t.after(() => vite.close());
+
+  const { ScheduleOptionsFields } = await vite.ssrLoadModule(
+    "/src/ScheduleFields.tsx",
+  );
+  const { DARK_FEATURE_FLAGS, FeatureFlagsContext } = await vite.ssrLoadModule(
+    "/src/featureFlags.ts",
+  );
+  await (await vite.ssrLoadModule("/src/i18n.tsx")).loadTranslations();
+  const fields = React.createElement(ScheduleOptionsFields, {
+    idPrefix: "help-schedule",
+    value: { ...baseValue, reminder_enabled: true },
+    startTime: "09:00",
+    scheduledDate: "2026-07-27",
+    onChange() {},
+  });
+  const help = (text) =>
+    `id="help-schedule-reminder-offset-help" class="schedule-options-help">${text}<`;
+  const current =
+    "0분은 일정 시작 시각을 저장합니다. 현재 버전은 웹 알림을 전송하지 않습니다.";
+  const delivered =
+    "0분이면 시작 시각에 알려요. 알림을 받으려면 설정에서 이 기기의 알림을 켜 주세요.";
+
+  for (const markup of [
+    renderToStaticMarkup(fields),
+    renderToStaticMarkup(React.createElement(
+      FeatureFlagsContext.Provider,
+      { value: DARK_FEATURE_FLAGS },
+      fields,
+    )),
+    renderToStaticMarkup(React.createElement(
+      FeatureFlagsContext.Provider,
+      { value: { pushReminders: false, planGeneration: true } },
+      fields,
+    )),
+  ]) {
+    assert.ok(markup.includes(help(current)));
+    assert.ok(!markup.includes(delivered));
+  }
+
+  const on = renderToStaticMarkup(React.createElement(
+    FeatureFlagsContext.Provider,
+    { value: { pushReminders: true, planGeneration: false } },
+    fields,
+  ));
+  assert.ok(on.includes(help(delivered)));
+  assert.ok(!on.includes(current));
+  assert.match(
+    on,
+    /id="help-schedule-reminder-offset-minutes"[^>]*aria-describedby="[^"]*help-schedule-reminder-offset-help/,
+  );
+});

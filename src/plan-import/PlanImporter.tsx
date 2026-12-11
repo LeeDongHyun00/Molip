@@ -9,6 +9,7 @@ import { intlLocale, useI18n } from "../i18n";
 import { dateTimeFormat } from "../intlCache.js";
 import { translate as t } from "./i18n";
 import { localizeImportMessage } from "./messages";
+import { IMPORT_LIMITS, TASK_ESTIMATE_MINUTES, TASK_PRIORITY } from "../../supabase/functions/_shared/data-contract";
 
 const Icon = {
   arrow: <svg className="pi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14" /><path d="M13 6l6 6-6 6" /></svg>,
@@ -40,10 +41,14 @@ export interface ServerAi {
   status: PlanGenerationStatus | null;
   accept(): Promise<void>;
   generate(goal: string, requestKey: string): Promise<GeneratedPlan>;
+  /** Deletes the consent; the route reads the status again afterwards. */
+  withdraw?(): Promise<void>;
 }
 export type ImportMode = "goal" | "import";
 const SERVER_GOAL_CHARS = 2400;
 const BASIC_GOAL_CHARS = 120;
+// Every priority the server accepts, from none to urgent, in order.
+const PRIORITIES = Array.from({ length: TASK_PRIORITY.max - TASK_PRIORITY.min + 1 }, (_, index) => TASK_PRIORITY.min + index);
 /** "2026-01-10" as a month and day in `locale`, as the review summary shows dates. */
 function monthDay(iso: string | null | undefined, locale: string): string {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
@@ -118,6 +123,7 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
   const [resolvedGoal, setResolvedGoal] = useState<string | null>(null);
   const intake = useRef<HTMLElement>(null);
   const [consentChecked, setConsentChecked] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const requestId = useRef(crypto.randomUUID());
   // Same input, same key: a retry after a lost response replays the draft on
   // the server instead of using another daily generation.
@@ -229,6 +235,21 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
       finally { setBusy(false); setBusyKind(null); setNotice(""); }
     }
     await generateOnServer();
+  }
+  async function withdrawConsent() {
+    if (!ai?.withdraw || locked || withdrawing) return;
+    setWithdrawing(true); setError(""); setNotice("");
+    try {
+      await ai.withdraw();
+      // The box comes back unticked: agreeing again is a new decision.
+      setConsentChecked(false);
+      // The withdrawal also deleted the drafts kept on the server, so a
+      // generation after agreeing again is a new one; under the old key the
+      // server would find a request whose draft is gone.
+      generationKey.current = crypto.randomUUID();
+      setNotice(t("서버 AI 동의를 철회하고 남아 있던 초안을 지웠어요"));
+    } catch { setError(t("동의를 철회하지 못했습니다")); }
+    finally { setWithdrawing(false); }
   }
   function regenerate() {
     if (!analysis || locked) return;
@@ -404,6 +425,9 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
             <label className="pi-check"><input type="checkbox" checked={consentChecked} disabled={locked} onChange={(e) => setConsentChecked(e.target.checked)} /><span>{t("적은 목표를 미국 Anthropic의 Claude로 보내 초안을 만드는 데 동의해요. 원문은 저장하지 않아요.")}</span></label>
             <details className="pi-consent-more"><summary>{t("자세히")}</summary><p className="pi-subtle">{t("버튼을 누를 때만 그 목표를 보내요 몰입은 목표 원문을 저장하지 않고, 만든 초안은 같은 요청을 다시 받을 수 있도록 24시간만 보관해요 동의하지 않아도 아래 다른 방법은 그대로 쓸 수 있어요 건강, 재무 같은 민감한 정보는 적지 않는 것을 권해요")} <a href="/privacy" target="_blank" rel="noreferrer">{t("개인정보 처리방침")}</a></p></details>
           </div>}
+          {status?.consent.accepted && ai?.withdraw && <div className="pi-consent-withdraw">
+            <button type="button" className="pi-small" disabled={locked || withdrawing} onClick={() => void withdrawConsent()}>{t("서버 AI 동의 철회")}</button>
+          </div>}
           <div className="pi-compose-actions">
             <span className="pi-quota">{busyKind === "server" ? t("만드는 중 · {seconds}초", { seconds: elapsed }) : serverNote}</span>
             <button type="button" className="pi-accent pi-cta" disabled={locked || !goal.trim() || !serverReady || Boolean(status && !status.consent.accepted && !consentChecked)} onClick={() => void startServer()}>{busyKind === "server" ? t("만드는 중…") : t("계획 만들기")}{busyKind !== "server" && Icon.arrow}</button>
@@ -478,12 +502,12 @@ export default function PlanImporter({ extension = false, incoming, onSave, acco
     <div className="pi-review-main">
       <section className="pi-card pi-preview" aria-labelledby="pi-plan-title">
         <div className="pi-section-head"><div><h2 id="pi-plan-title">{t("단계와 할 일")}</h2><p className="pi-lead">{result.method === "server" ? t("AI가 나눈 할 일에 몰입이 날짜를 배치했어요 저장 전에 모두 바꿀 수 있어요") : t("저장 전에 이름, 메모, 일정을 모두 고칠 수 있어요")}</p></div><span className="pi-badge pi-badge-accent">{t("{stages}단계 · {tasks}개 할 일", { stages: stageCount, tasks: taskCount })}</span></div>
-        <label className="pi-field pi-project-name">{t("프로젝트 이름")}<input value={result.plan.project.name} maxLength={120} disabled={locked} onChange={(e) => edit((plan) => { plan.project.name = e.target.value; })} /></label>
+        <label className="pi-field pi-project-name">{t("프로젝트 이름")}<input value={result.plan.project.name} maxLength={IMPORT_LIMITS.projectName} disabled={locked} onChange={(e) => edit((plan) => { plan.project.name = e.target.value; })} /></label>
         {result.plan.stages.map((stage, si) => <section className="pi-stage" key={si}>
-          <div className="pi-stage-head"><span className="pi-stage-tag">STAGE {si + 1}</span><input aria-label={t("단계 {stage} 이름", { stage: si + 1 })} value={stage.title} maxLength={120} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].title = e.target.value; })} /></div>
-          {stage.tasks.map((task, ti) => <div className="pi-task" key={ti}><div className="pi-task-title"><span aria-hidden="true"></span><input aria-label={t("단계 {stage} 할 일 {task}", { stage: si + 1, task: ti + 1 })} value={task.title} maxLength={300} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].title = e.target.value; })} />{task.scheduled_date && <span className="pi-task-meta">{monthDay(task.scheduled_date, intlLocale(locale))}{task.estimate_minutes ? ` · ${t("{minutes}분", { minutes: task.estimate_minutes })}` : ""}</span>}<button type="button" aria-label={t("할 일 {task} 제거", { task: ti + 1 })} disabled={locked || stage.tasks.length <= 1} onClick={() => edit((plan) => { plan.stages[si].tasks.splice(ti, 1); })}>{Icon.close}</button></div><details><summary>{Icon.chevron}{t("메모 · 일정")}{task.notes ? ` · ${t("메모 있음")}` : ""}</summary><label className="pi-field">{t("메모")}<textarea value={task.notes} maxLength={5000} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].notes = e.target.value; })} /></label><div className="pi-grid"><label className="pi-field">{t("예정일")}<input type="date" value={task.scheduled_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].scheduled_date = e.target.value || null; })} /></label><label className="pi-field">{t("소요 시간(분) · 미정은 0")}<input type="number" min={0} max={10080} value={task.estimate_minutes} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].estimate_minutes = Number(e.target.value); })} /></label></div><label className="pi-field">{t("우선순위")}<select value={task.priority} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].priority = Number(e.target.value); })}>{[0,1,2,3,4].map((v) => <option value={v} key={v}>{v === 2 ? t("2 · 기본") : v}</option>)}</select></label></details></div>)}
-          <div className="pi-actions"><button type="button" className="pi-small" disabled={locked || stage.tasks.length >= 25 || taskCount >= 100} onClick={() => edit((plan) => { plan.stages[si].tasks.push(emptyTask(t("새 할 일"))); })}>{Icon.plus}{t("할 일 추가")}</button></div>
-          <details><summary>{Icon.chevron}{t("단계 설명과 기간")}</summary><label className="pi-field">{t("설명")}<textarea value={stage.description} disabled={locked} maxLength={1000} onChange={(e) => edit((plan) => { plan.stages[si].description = e.target.value; })} /></label><div className="pi-grid"><label className="pi-field">{t("시작일")}<input type="date" value={stage.start_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].start_date = e.target.value || null; })} /></label><label className="pi-field">{t("종료일")}<input type="date" value={stage.target_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].target_date = e.target.value || null; })} /></label></div></details>
+          <div className="pi-stage-head"><span className="pi-stage-tag">STAGE {si + 1}</span><input aria-label={t("단계 {stage} 이름", { stage: si + 1 })} value={stage.title} maxLength={IMPORT_LIMITS.stageTitle} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].title = e.target.value; })} /></div>
+          {stage.tasks.map((task, ti) => <div className="pi-task" key={ti}><div className="pi-task-title"><span aria-hidden="true"></span><input aria-label={t("단계 {stage} 할 일 {task}", { stage: si + 1, task: ti + 1 })} value={task.title} maxLength={IMPORT_LIMITS.taskTitle} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].title = e.target.value; })} />{task.scheduled_date && <span className="pi-task-meta">{monthDay(task.scheduled_date, intlLocale(locale))}{task.estimate_minutes ? ` · ${t("{minutes}분", { minutes: task.estimate_minutes })}` : ""}</span>}<button type="button" aria-label={t("할 일 {task} 제거", { task: ti + 1 })} disabled={locked || stage.tasks.length <= 1} onClick={() => edit((plan) => { plan.stages[si].tasks.splice(ti, 1); })}>{Icon.close}</button></div><details><summary>{Icon.chevron}{t("메모 · 일정")}{task.notes ? ` · ${t("메모 있음")}` : ""}</summary><label className="pi-field">{t("메모")}<textarea value={task.notes} maxLength={IMPORT_LIMITS.taskNotes} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].notes = e.target.value; })} /></label><div className="pi-grid"><label className="pi-field">{t("예정일")}<input type="date" value={task.scheduled_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].scheduled_date = e.target.value || null; })} /></label><label className="pi-field">{t("소요 시간(분) · 미정은 0")}<input type="number" min={TASK_ESTIMATE_MINUTES.min} max={TASK_ESTIMATE_MINUTES.max} value={task.estimate_minutes} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].estimate_minutes = Number(e.target.value); })} /></label></div><label className="pi-field">{t("우선순위")}<select value={task.priority} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].tasks[ti].priority = Number(e.target.value); })}>{PRIORITIES.map((v) => <option value={v} key={v}>{v === 2 ? t("2 · 기본") : v}</option>)}</select></label></details></div>)}
+          <div className="pi-actions"><button type="button" className="pi-small" disabled={locked || stage.tasks.length >= IMPORT_LIMITS.tasksPerStage || taskCount >= IMPORT_LIMITS.tasks} onClick={() => edit((plan) => { plan.stages[si].tasks.push(emptyTask(t("새 할 일"))); })}>{Icon.plus}{t("할 일 추가")}</button></div>
+          <details><summary>{Icon.chevron}{t("단계 설명과 기간")}</summary><label className="pi-field">{t("설명")}<textarea value={stage.description} disabled={locked} maxLength={IMPORT_LIMITS.stageDescription} onChange={(e) => edit((plan) => { plan.stages[si].description = e.target.value; })} /></label><div className="pi-grid"><label className="pi-field">{t("시작일")}<input type="date" value={stage.start_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].start_date = e.target.value || null; })} /></label><label className="pi-field">{t("종료일")}<input type="date" value={stage.target_date ?? ""} disabled={locked} onChange={(e) => edit((plan) => { plan.stages[si].target_date = e.target.value || null; })} /></label></div></details>
         </section>)}
         <div className="pi-actions"><button type="button" className="pi-small" disabled={busy || saving} onClick={download}>{Icon.download}{t("JSON 내려받기")}</button></div>
       </section>

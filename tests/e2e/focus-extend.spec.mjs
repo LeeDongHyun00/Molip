@@ -160,8 +160,8 @@ test("the day list and the dock never offer an extension", async ({ page, world 
     exact: true,
   }).click();
   if (isPhone(testInfo)) {
-    // A phone row opens the focus screen: the button is there, not in the
-    // dock below it.
+    // A blocked phone row opens the focus screen: the button is there, not in
+    // the dock below it.
     await expect(page.locator("#focus-start-blocked")).toHaveText(USED_UP);
     await expect(extendButton(page)).toBeVisible();
     await expect(

@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { latestDefinition } from "./support/migrations.mjs";
+
 const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -236,7 +238,7 @@ test("GPT bundle pins the confidential Molip OAuth broker contract", async () =>
 });
 
 test("GPT roadmap import is bound to one designated OAuth client audience", async () => {
-  const [migration, oauthHardeningMigration, setup] = await Promise.all([
+  const [migration, setup] = await Promise.all([
     readFile(
       path.join(
         projectRoot,
@@ -245,17 +247,15 @@ test("GPT roadmap import is bound to one designated OAuth client audience", asyn
       "utf8",
     ),
     readFile(
-      path.join(
-        projectRoot,
-        "supabase/migrations/20260812020000_oauth_authorize_dos_hardening.sql",
-      ),
-      "utf8",
-    ),
-    readFile(
       path.join(projectRoot, "gpt-store/molip-roadmap/SETUP.md"),
       "utf8",
     ),
   ]);
+  // Function bodies are read from the latest migration that defines them, so
+  // a later redefinition (the release that brings the held legal revision
+  // into effect redefines api_oauth_approve_authorization) is what gets
+  // checked. The other checks are about 20260812010000's own statements.
+  const oauthImport = await latestDefinition("api_import_gpt_roadmap_oauth");
 
   assert.match(
     migration,
@@ -276,7 +276,7 @@ test("GPT roadmap import is bound to one designated OAuth client audience", asyn
   );
   assert.doesNotMatch(migration, /order by client\.created_at[\s\S]*limit 1/i);
   assert.match(
-    migration,
+    oauthImport.sql,
     /join public\.oauth_action_endpoint_clients[\s\S]*endpoint_client\.client_id = grant_row\.client_id/i,
   );
   assert.match(
@@ -293,13 +293,15 @@ test("GPT roadmap import is bound to one designated OAuth client audience", asyn
       "api_oauth_deny_authorization",
     ]
   ) {
-    const definition = oauthHardeningMigration.match(
+    const { sql: definition } = await latestDefinition(rpc);
+    assert.match(
+      definition,
       new RegExp(
-        `create or replace function public\\.${rpc}\\(\\s*authorization_id uuid[\\s\\S]*?(?=create or replace function public\\.|comment on function public\\.|commit;)`,
+        `^create or replace function public\\.${rpc}\\(\\s*authorization_id uuid`,
         "i",
       ),
-    )?.[0];
-    assert.ok(definition, `${rpc} is hardened in the latest migration`);
+      `${rpc} is hardened in the latest migration`,
+    );
     assert.match(definition, /pg_advisory_xact_lock/i);
     assert.match(
       definition,

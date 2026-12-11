@@ -305,7 +305,10 @@ export function stepIsoDatePart(value, part, amount = 1) {
   });
 }
 
-export const MIN_SCHEDULE_DURATION_MINUTES = 5;
+// The web's rule for a time a person enters. Stored tasks may be shorter:
+// TASK_DURATION_MINUTES in supabase/functions/_shared/data-contract.ts is the
+// range the server keeps, and data-contract.test.mjs ties these values to it.
+export const MIN_SCHEDULE_INPUT_MINUTES = 5;
 export const MAX_SCHEDULE_DURATION_MINUTES = MINUTES_PER_DAY - 1;
 
 /** @template T @param {T} value */
@@ -322,12 +325,17 @@ function invalid(code, message) {
  * Validate a user-entered duration independently from its start time.
  *
  * @param {unknown} value
+ * @param {number} [minimum] Shortest accepted length. A schedule the server
+ *   already stores is checked against the storage contract's shorter minimum.
  * @returns {{valid:true,value:number}|{valid:false,code:string,message:string}}
  */
-export function validateDurationMinutes(value) {
+export function validateDurationMinutes(
+  value,
+  minimum = MIN_SCHEDULE_INPUT_MINUTES,
+) {
   if (
     !Number.isInteger(value)
-    || value < MIN_SCHEDULE_DURATION_MINUTES
+    || value < minimum
     || value > MAX_SCHEDULE_DURATION_MINUTES
   ) {
     return invalid(
@@ -335,7 +343,7 @@ export function validateDurationMinutes(value) {
       t(
         "소요 시간은 {minimum}분 이상 {maximum}분 이하여야 합니다.",
         {
-          minimum: MIN_SCHEDULE_DURATION_MINUTES,
+          minimum,
           maximum: MAX_SCHEDULE_DURATION_MINUTES,
         },
       ),
@@ -360,8 +368,10 @@ function formatClockMinutes(value) {
  *   startTime:string|null|undefined,
  *   endTime?:string|null,
  *   endDayOffset?:0|1,
- *   durationMinutes?:number|null
- * }} input
+ *   durationMinutes?:number|null,
+ *   minimumDurationMinutes?:number
+ * }} input `minimumDurationMinutes` defaults to the rule for a newly entered
+ *   time (see validateDurationMinutes).
  * @returns {{
  *   valid:true,
  *   value:{
@@ -411,6 +421,7 @@ export function resolveScheduleTiming(input) {
       clockMinutes(endTime)
         + inferredOffset * MINUTES_PER_DAY
         - startMinutes,
+      input.minimumDurationMinutes,
     );
     if (!duration.valid) return duration;
     return valid({
@@ -422,7 +433,10 @@ export function resolveScheduleTiming(input) {
     });
   }
 
-  const duration = validateDurationMinutes(input.durationMinutes);
+  const duration = validateDurationMinutes(
+    input.durationMinutes,
+    input.minimumDurationMinutes,
+  );
   if (!duration.valid) return duration;
   const endMinutes = startMinutes + duration.value;
 
@@ -674,7 +688,8 @@ function formatMinuteDuration(minutes) {
  *   startTime:string,
  *   endTime:string,
  *   endDayOffset?:0|1,
- *   durationMinutes?:number
+ *   durationMinutes?:number,
+ *   minimumDurationMinutes?:number
  * }} timing
  */
 export function formatScheduleTimingSummary(timing) {
@@ -683,6 +698,7 @@ export function formatScheduleTimingSummary(timing) {
     startTime: timing?.startTime,
     endTime: timing?.endTime,
     endDayOffset: timing?.endDayOffset,
+    minimumDurationMinutes: timing?.minimumDurationMinutes,
   });
   if (!resolved.valid) return null;
   const endLabel = resolved.value.endDayOffset === 1

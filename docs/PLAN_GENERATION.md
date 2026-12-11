@@ -5,7 +5,7 @@
 저장된다.
 
 이 기능은 기본으로 꺼져 있다. 아래 "출시 순서"의 개인정보 처리방침 개정이
-끝나기 전에는 켜지 않는다.
+시행되고 동의 문구를 고치기 전에는 켜지 않는다.
 
 ## 구조
 
@@ -21,6 +21,7 @@
 | Claude 호출과 오류 분류 | 코드 | `supabase/functions/_shared/plan-draft/claude.ts` |
 | 하루 사용량, 재요청, 동의 | DB | `supabase/migrations/20261023010000_plan_generation.sql` |
 | 동의 버전(Claude 전환) | DB | `supabase/migrations/20261031010000_plan_generation_claude_consent.sql` |
+| 동의 철회, 시간별 보관 정리 | DB | `supabase/migrations/20261207100000_push_reminders.sql`(`api_withdraw_plan_generation_consent`, `_molip_purge_expired_feature_data`) |
 | HTTP 경로 | Edge | `supabase/functions/api/plan-generation.ts` |
 | 화면 | 웹 | `src/plan-import/PlanImporter.tsx` |
 
@@ -276,7 +277,28 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
 - 모델 호출이 실패하면 예약을 되돌려 차감하지 않는다.
 - 같은 멱등성 키로 다시 요청하면 저장된 초안을 돌려주고 차감하지 않는다.
 - 목표 원문은 저장하지 않고 요청 해시만 남긴다.
-- 초안은 24시간 뒤 지우고, 생성 기록은 30일 뒤 지운다.
+- 초안은 24시간 뒤 지우고, 생성 기록은 30일 뒤 지운다. 같은 사용자가 다시 생성할
+  때 지우는 것에 더해, 시간마다 47분의 `molip-feature-data-retention` 작업이 다시
+  생성하지 않은 사용자의 것도 지운다. 한 번에 최대 5,000행이고, 밀린 행은 다음
+  시간에 이어서 지운다. 이 작업은 기능이 꺼져 있어도 돈다.
+- 동의를 철회하면 그 사용자의 초안은 24시간을 기다리지 않고 바로 지운다.
+
+## 동의 철회
+
+`DELETE /plans/generation/consent`는 호출자의 서버 AI 동의 기록(`ai_feature_consents`의
+`plan_generation` 행)과 저장된 초안(호출자의 `plan_generation_requests.response`)을
+지우고 204를 돌려준다. 동의 기록이나 초안이 없어도 성공한다. 철회할 때 다른 탭에서
+아직 진행 중이던 생성은 끝나도 초안을 저장하지 않는다. 초안이 없는 생성 기록은
+사용량 관리를 위해 남았다가 30일 뒤 지워진다.
+
+- 철회는 언제든 가능해야 하므로, 새 법률 문서 버전에 아직 동의하지 않았어도, 기능이
+  꺼져 있어도 동작한다. Google로 로그인한 웹 이용자만 부를 수 있는 것은 같다.
+- 동의하기(`POST`)는 지금처럼 현재 약관 동의가 필요하고, 기능이 꺼져 있으면 다른
+  경로처럼 404다.
+- 철회 뒤 `GET /plans/generation`은 동의하지 않은 상태로 답하므로, 다시 생성하려면
+  다시 동의해야 한다.
+- 웹에서는 `/import`의 "서버 AI 동의 철회" 버튼이 이 경로를 부른다. 완료 문구는
+  초안을 지웠다고 알리고, 가져오기 화면은 철회 뒤 새 생성 키로 시작한다.
 
 ## 출시 순서
 
@@ -295,10 +317,33 @@ API 키 원본은 GitHub `production` 환경의 비밀값 `CLAUDE_API` 한 곳�
 5. Anthropic Console에서 이 기능 전용 워크스페이스를 만들고, 월 지출 한도와 알림을
    건 뒤 그 워크스페이스의 API 키를 GitHub `production` 환경 비밀값 `CLAUDE_API`에
    넣는다.
-6. 운영 배포로 키를 Supabase에 동기화한 뒤, Supabase에서
+6. 켜기 전에 다음 두 가지를 확인한다. 하나라도 아니면 켜지 않는다.
+   - 4의 개정이 시행되었다. `src/legal.ts`의 `currentLegalVersion`과 DB의
+     `_molip_current_legal_version()`이 모두 새 버전이어야 한다.
+   - 동의 문구를 네 언어 모두 고쳤다. 지금 ko·ja·zh-CN 동의 문장("원문은 저장하지
+     않아요" 등)은 목표 원문을 저장하지 않는 주체가 몰입이라고 밝히지 않는다. 영어만
+     "Molip does not store"라고 쓴다. 고친 문구와 함께 새 마이그레이션으로
+     `_molip_plan_generation_consent_version()`(지금 `2026-10-31`)을 올려 배포했다.
+7. 운영 배포로 키를 Supabase에 동기화한 뒤, Supabase에서
    `PLAN_GENERATION_ENABLED=true`로 바꾼다.
-7. `/health`의 `plan_generation`이 `true`인지 확인하고, 본인 계정으로 한 번 생성한다.
-8. 첫 주에는 생성 기록 테이블에서 실패 비율, 토큰 수, 하루 사용량을 확인한다.
+8. `/health`의 `plan_generation`이 `true`인지 확인하고, 본인 계정으로 한 번 생성한다.
+9. 첫 주에는 생성 기록 테이블에서 실패 비율, 토큰 수, 하루 사용량을 확인한다.
+
+## 끄기
+
+잠시 멈출 때는 Supabase에서 `PLAN_GENERATION_ENABLED=false`로 바꾼다. 경로는
+404가 되고 `/health`의 `plan_generation`은 `false`가 된다. 동의 기록은 그대로 남아
+다시 켜면 쓰이고, 초안과 생성 기록은 위 보관 기간대로 지워진다.
+
+기능을 아주 접을 때는 그 뒤에 저장된 동의와 초안도 지운다. 초안이 없는 생성 기록은
+30일 뒤 시간별 정리로 지워진다.
+
+```sql
+delete from public.ai_feature_consents where feature = 'plan_generation';
+update public.plan_generation_requests set response = null where response is not null;
+```
+
+어느 쪽이든 동의 철회(`DELETE /plans/generation/consent`)는 계속 동작한다.
 
 ## 개인정보 처리방침 개정안
 

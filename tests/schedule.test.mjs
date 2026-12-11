@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   MAX_SCHEDULE_DURATION_MINUTES,
-  MIN_SCHEDULE_DURATION_MINUTES,
+  MIN_SCHEDULE_INPUT_MINUTES,
   addMinutesToClock,
   changeIsoDatePart,
   composeClockTime,
@@ -137,7 +137,7 @@ test("steps date segments across month and year boundaries in UTC", () => {
 });
 
 test("validates the inclusive duration limits without coercion", () => {
-  assert.equal(MIN_SCHEDULE_DURATION_MINUTES, 5);
+  assert.equal(MIN_SCHEDULE_INPUT_MINUTES, 5);
   assert.equal(MAX_SCHEDULE_DURATION_MINUTES, 1_439);
   assert.deepEqual(validateDurationMinutes(5), { valid: true, value: 5 });
   assert.deepEqual(validateDurationMinutes(1_439), {
@@ -149,6 +149,54 @@ test("validates the inclusive duration limits without coercion", () => {
     assert.equal(result.valid, false);
     assert.equal(result.code, "duration-out-of-range");
   }
+});
+
+test("checks a stored duration against the minimum its caller passes", () => {
+  // The default is the rule for a newly entered time.
+  assert.equal(validateDurationMinutes(3).valid, false);
+  assert.deepEqual(validateDurationMinutes(3, 1), { valid: true, value: 3 });
+  for (const value of [0, 1_440]) {
+    const result = validateDurationMinutes(value, 1);
+    assert.equal(result.valid, false);
+    assert.equal(
+      result.message,
+      "소요 시간은 1분 이상 1439분 이하여야 합니다.",
+    );
+  }
+
+  const threeMinutes = [
+    { mode: "end-time", startTime: "09:00", endTime: "09:03" },
+    { mode: "duration", startTime: "09:00", durationMinutes: 3 },
+  ];
+  for (const input of threeMinutes) {
+    assert.deepEqual(
+      resolveScheduleTiming({ ...input, minimumDurationMinutes: 1 }),
+      {
+        valid: true,
+        value: {
+          inputMode: input.mode,
+          startTime: "09:00",
+          endTime: "09:03",
+          endDayOffset: 0,
+          durationMinutes: 3,
+        },
+      },
+    );
+    // Without the option the same three minutes count as newly entered.
+    assert.equal(resolveScheduleTiming(input).code, "duration-out-of-range");
+  }
+
+  const storedTiming = {
+    startTime: "09:00",
+    endTime: "09:03",
+    endDayOffset: 0,
+    durationMinutes: 3,
+  };
+  assert.equal(formatScheduleTimingSummary(storedTiming), null);
+  assert.equal(
+    formatScheduleTimingSummary({ ...storedTiming, minimumDurationMinutes: 1 }),
+    "09:00–09:03 · 3분",
+  );
 });
 
 test("converts end-time and duration modes into one canonical timing", () => {

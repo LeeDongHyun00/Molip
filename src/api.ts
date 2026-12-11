@@ -5,10 +5,12 @@ import { addIsoDate } from "./domain.js";
 import { translate as t } from "./i18n";
 import { getI18nRuntimeLocale } from "./i18nRuntime.js";
 import type { SupportedLocale } from "./locales/types";
+import { canPostConsent } from "./consentVersion";
 import { currentLegalVersion } from "./legal";
 import {
   canonicalOAuthConsentReturnTarget,
   isSafeOAuthAuthorizationId,
+  parseOAuthClientRedirect,
   rememberOAuthConsentAuthorization,
 } from "./oauthConsent";
 import {
@@ -208,6 +210,39 @@ export interface ApiCapabilities {
   roadmap_today: boolean;
   /** Versioned roadmap-stage PATCH contract. */
   roadmap_stage_update: boolean;
+  /** Web Push task reminders: /push/settings and /push/subscriptions. */
+  push_reminders: boolean;
+  /** Server AI plan drafts on /import, including consent withdrawal. */
+  plan_generation: boolean;
+}
+
+/** GET and PATCH /push/settings. */
+export interface PushSettings {
+  /** VAPID public key: an uncompressed P-256 point in base64url. */
+  vapid_public_key: string;
+  /** Account-wide: whether a reminder may show the task title. */
+  show_task_title: boolean;
+}
+
+/** PUT /push/subscriptions: a browser PushSubscription in API field names. */
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  /** Epoch milliseconds, or null when the push service sets no expiry. */
+  expiration_time: number | null;
+  /**
+   * true from the start-up refresh: the server only renews a row this account
+   * already holds and answers 404 not_found otherwise, so another account's
+   * device never moves without a click. false from the "알림 켜기" click.
+   */
+  refresh_only: boolean;
+}
+
+/** The server's record of one device. Endpoint and keys never come back. */
+export interface PushSubscriptionRecord {
+  id: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface PlanGenerationQuota {
@@ -539,7 +574,30 @@ const apiErrorMessages: Readonly<Record<string, string>> = {
     "서버에서 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
 };
 
-function apiErrorMessage(status: number, code: string | undefined): string {
+/**
+ * The Edge's answer to a consent that names another legal version than the
+ * one the database requires (api_record_current_consent). Its server text is
+ * English and the generic 422 text would blame the person's input, so it gets
+ * its own message.
+ */
+function isConsentVersionRejection(
+  status: number,
+  code: string | undefined,
+  serverMessage: string | undefined,
+): boolean {
+  return status === 422
+    && code === "validation_error"
+    && /document_version is not current/i.test(serverMessage ?? "");
+}
+
+function apiErrorMessage(
+  status: number,
+  code: string | undefined,
+  serverMessage?: string,
+): string {
+  if (isConsentVersionRejection(status, code, serverMessage)) {
+    return t("새 버전의 화면을 불러와야 합니다. 새로고침한 뒤 다시 시도해 주세요.");
+  }
   const source = code ? apiErrorMessages[code] : undefined;
   if (source) return t(source);
   if (status === 401) return t("로그인이 필요합니다.");
@@ -619,13 +677,16 @@ export class ApiError extends Error {
   constructor(status: number, body: ApiErrorBody) {
     const error = isObject(body.error) ? body.error : undefined;
     const code = typeof error?.code === "string" ? error.code : undefined;
-    super(apiErrorMessage(status, code));
+    const serverMessage = typeof error?.message === "string"
+      ? error.message
+      : undefined;
+    super(apiErrorMessage(status, code, serverMessage));
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = error?.details;
-    if (typeof error?.message === "string") {
-      apiErrorServerMessages.set(this, error.message);
+    if (serverMessage !== undefined) {
+      apiErrorServerMessages.set(this, serverMessage);
     }
   }
 }
@@ -788,6 +849,20 @@ export function isMissingEndpointError(error: unknown): boolean {
   return error instanceof ApiError
     && error.status === 404
     && error.code === "not_found";
+}
+
+/**
+ * True when the server refused a consent because it requires another legal
+ * version than the one this page posted, for example when a deploy changed
+ * it between reading the profile and the post.
+ */
+export function isConsentVersionError(error: unknown): boolean {
+  return error instanceof ApiError
+    && isConsentVersionRejection(
+      error.status,
+      error.code,
+      apiErrorServerMessages.get(error),
+    );
 }
 
 function isLegacyTasksForDateRoutingError(error: unknown): boolean {
@@ -1297,7 +1372,10 @@ function decodeOAuthAuthorizationDetails(
     || value.user.email !== value.user.email.trim()
     || value.user.email.length > 320
     || value.scope !== "roadmap.write"
-    || !isSafeBrokerUrl(value.redirect_uri)
+    // Redirects follow the consent screen's rule, which admits loopback
+    // clients; the client's own pages above stay HTTPS only.
+    || typeof value.redirect_uri !== "string"
+    || parseOAuthClientRedirect(value.redirect_uri) === null
   ) {
     invalidResponse(status, "OAuth authorization response is malformed");
   }
@@ -1322,7 +1400,8 @@ function decodeOAuthAuthorizationRedirect(
   if (
     !isObject(value)
     || !hasExactKeys(value, ["redirect_url"])
-    || !isSafeBrokerUrl(value.redirect_url)
+    || typeof value.redirect_url !== "string"
+    || parseOAuthClientRedirect(value.redirect_url) === null
   ) {
     invalidResponse(status, "OAuth authorization redirect is malformed");
   }
@@ -1672,6 +1751,8 @@ function decodeApiCapabilities(
       roadmap: false,
       roadmap_today: false,
       roadmap_stage_update: false,
+      push_reminders: false,
+      plan_generation: false,
     };
   }
   if (!isObject(value.capabilities)) {
@@ -1698,12 +1779,89 @@ function decodeApiCapabilities(
       "health roadmap_stage_update capability must be boolean",
     );
   }
+  // Both features ship dark: a deployment that does not name them has them
+  // off, so the web shows no reminder controls and no AI entry point.
+  if (
+    value.capabilities.push_reminders !== undefined
+    && typeof value.capabilities.push_reminders !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health push_reminders capability must be boolean",
+    );
+  }
+  if (
+    value.capabilities.plan_generation !== undefined
+    && typeof value.capabilities.plan_generation !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health plan_generation capability must be boolean",
+    );
+  }
   return {
     roadmap: value.capabilities.roadmap,
     roadmap_today: value.capabilities.roadmap_today ?? false,
     roadmap_stage_update:
       value.capabilities.roadmap_stage_update ?? false,
+    push_reminders: value.capabilities.push_reminders ?? false,
+    plan_generation: value.capabilities.plan_generation ?? false,
   };
+}
+
+const vapidPublicKeyPattern = /^[A-Za-z0-9_-]{87}$/;
+
+function decodePushSettings(value: unknown, status: number): PushSettings {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["vapid_public_key", "show_task_title"])
+    || typeof value.vapid_public_key !== "string"
+    || !vapidPublicKeyPattern.test(value.vapid_public_key)
+    || typeof value.show_task_title !== "boolean"
+  ) {
+    invalidResponse(status, "push settings response is malformed");
+  }
+  return {
+    vapid_public_key: value.vapid_public_key,
+    show_task_title: value.show_task_title,
+  };
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function decodePushSubscriptionRecord(
+  value: unknown,
+  status: number,
+): PushSubscriptionRecord {
+  if (
+    !isObject(value)
+    || !hasExactKeys(value, ["subscription"])
+    || !isObject(value.subscription)
+    || !hasExactKeys(value.subscription, ["id", "created_at", "updated_at"])
+    || typeof value.subscription.id !== "string"
+    || !uuidPattern.test(value.subscription.id)
+    || !isTimestamp(value.subscription.created_at)
+    || !isTimestamp(value.subscription.updated_at)
+  ) {
+    invalidResponse(status, "push subscription response is malformed");
+  }
+  return {
+    id: value.subscription.id,
+    created_at: value.subscription.created_at,
+    updated_at: value.subscription.updated_at,
+  };
+}
+
+/**
+ * The DELETE routes answer 204. Any other success means a server with a
+ * different contract handled the call, so it is not reported as done.
+ */
+function decodeNoContent(value: unknown, status: number): void {
+  if (status !== 204 || value !== undefined) {
+    invalidResponse(status, "expected an empty 204 response");
+  }
 }
 
 function decodeTimer(value: unknown, status: number): Timer {
@@ -2656,6 +2814,14 @@ export const api = {
       options,
       decodePlanGenerationStatus,
     ),
+  /** Deletes the caller's server AI consent; succeeds when there is none. */
+  withdrawPlanGenerationConsent: (options: ApiRequestOptions = {}) =>
+    request<void>(
+      "/plans/generation/consent",
+      { method: "DELETE" },
+      options,
+      decodeNoContent,
+    ),
   /**
    * Generates a dated draft on the server. Reusing `idempotencyKey` replays
    * the same draft without using another daily unit. The model step can take
@@ -2798,6 +2964,64 @@ export const api = {
       options,
       decodeOAuthActionGrantRevocation,
     ),
+
+  // Web Push reminders. Every call is idempotent on the server (PUT is an
+  // upsert by endpoint), so none of them sends an idempotency key.
+  pushSettings: (options: ApiRequestOptions = {}) =>
+    request<PushSettings>(
+      "/push/settings",
+      {},
+      options,
+      decodePushSettings,
+    ),
+  updatePushSettings: (
+    settings: Pick<PushSettings, "show_task_title">,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PushSettings>(
+      "/push/settings",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ show_task_title: settings.show_task_title }),
+      },
+      options,
+      decodePushSettings,
+    ),
+  putPushSubscription: (
+    subscription: PushSubscriptionInput,
+    options: ApiRequestOptions = {},
+  ) =>
+    request<PushSubscriptionRecord>(
+      "/push/subscriptions",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          endpoint: subscription.endpoint,
+          keys: {
+            p256dh: subscription.keys.p256dh,
+            auth: subscription.keys.auth,
+          },
+          expiration_time: subscription.expiration_time,
+          refresh_only: subscription.refresh_only,
+        }),
+      },
+      options,
+      decodePushSubscriptionRecord,
+    ),
+  deletePushSubscription: async (
+    id: string,
+    options: ApiRequestOptions = {},
+  ) => {
+    if (!uuidPattern.test(id)) {
+      throw new RangeError("Push subscription id must be a UUID");
+    }
+    return request<void>(
+      `/push/subscriptions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      options,
+      decodeNoContent,
+    );
+  },
   updateMe: (timezone: string, options: ApiRequestOptions = {}) =>
     request<{ user: User }>("/auth/me", {
       method: "PATCH",
@@ -2822,6 +3046,33 @@ export const api = {
         privacy_acknowledged: true,
       }),
     }, options, decodeProfileResponse),
+  /**
+   * Posts the consent the sign-in screen collected, for a profile that still
+   * needs one. The post can only name this page's legal version, so it is
+   * sent only when the server requires that version or names none this page
+   * can read (as before the check). Otherwise nothing is recorded and the
+   * profile comes back unchanged; when the server changes its version before
+   * the post lands, the profile is read again. Either way it still needs
+   * consent, and the consent gate explains and reloads when that helps.
+   */
+  acceptConsentFromSignIn: async (
+    current: { user: User },
+    locale: SupportedLocale,
+    options: ApiRequestOptions = {},
+  ): Promise<{ user: User }> => {
+    if (
+      !current.user.consent_required
+      || !canPostConsent(current.user.required_consent_version)
+    ) {
+      return current;
+    }
+    try {
+      return await api.acceptCurrentConsent(locale, options);
+    } catch (error) {
+      if (!isConsentVersionError(error)) throw error;
+      return profile(options);
+    }
+  },
   claimInitialPreferences,
   async deleteMe(options: ApiRequestOptions = {}) {
     const initialSession = await currentSession();
