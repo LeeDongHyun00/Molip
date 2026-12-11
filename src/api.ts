@@ -2152,9 +2152,9 @@ function hasTaskCounts(value: Record<string, unknown>): boolean {
  * GET /reports/tasks as api_task_activity_report builds it: the period, its
  * anchor and bounds, the profile's time zone, and task counts for the period
  * and for each day. The calendar draws these as they come, so the shape is
- * checked; the sums, the number of days and where a week starts are the
- * server's to get right, and the browser test double does not start its weeks
- * on Monday.
+ * checked. The sums, the number of days and the day a week starts on are the
+ * server's to decide; checking them here as well would turn a change in its
+ * calendar rules into a report the web refuses.
  */
 function decodeTaskActivityReport(
   value: unknown,
