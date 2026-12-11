@@ -297,6 +297,12 @@ export interface GeneratedPlan {
   quota: PlanGenerationQuota;
 }
 
+/** POST /roadmap/import: the project a saved plan became, and its size. */
+export interface BrowserPlanImportReceipt {
+  project: { id: string; name: string };
+  created: { stages: number; tasks: number };
+}
+
 export type ScheduleInputMode = "end_time" | "duration";
 export type EndDayOffset = 0 | 1;
 export type RepeatFrequency =
@@ -2003,36 +2009,103 @@ function decodeProject(value: unknown, status: number): Project {
   return { id: value.id, name: value.name, color: value.color };
 }
 
-/**
- * The weekly report as _molip_report_json builds it: the week's Monday, whole
- * non-negative counts (bigint on the server) and the tracked tasks. Today's
- * summary shows these numbers as they come, so a body of any other shape is
- * refused here rather than rendered.
- */
-function decodeWeeklyReport(value: unknown, status: number): Report {
+/** GET /projects selects id, name and color into { projects }, maybe empty. */
+function decodeProjectList(
+  value: unknown,
+  status: number,
+): { projects: Project[] } {
   if (!isObject(value)) {
-    invalidResponse(status, "weekly report must be an object");
+    invalidResponse(status, "project list must be an object");
   }
-  if (
-    typeof value.week_start !== "string"
-    || !isoDatePattern.test(value.week_start)
-  ) {
-    invalidResponse(status, "weekly report week_start must be an ISO date");
+  if (!Array.isArray(value.projects)) {
+    invalidResponse(status, "project list projects must be an array");
+  }
+  return {
+    projects: value.projects.map((project) => decodeProject(project, status)),
+  };
+}
+
+/**
+ * POST /roadmap/import answers in parseGptRoadmapImportResponse's shape: the
+ * new project's UUID, name and color, and the stages and tasks it created.
+ * /import only links to the project, so the color is neither checked nor
+ * kept, and the counts need only be whole: a server that raises its import
+ * limits must not make a finished save look failed.
+ */
+function decodeBrowserPlanImport(
+  value: unknown,
+  status: number,
+): BrowserPlanImportReceipt {
+  if (!isObject(value)) {
+    invalidResponse(status, "browser plan import must be an object");
+  }
+  if (!isObject(value.project)) {
+    invalidResponse(status, "browser plan import project must be an object");
+  }
+  if (!isUuid(value.project.id)) {
+    invalidResponse(status, "browser plan import project.id must be a UUID");
+  }
+  if (typeof value.project.name !== "string") {
+    invalidResponse(
+      status,
+      "browser plan import project.name must be a string",
+    );
+  }
+  if (!isObject(value.created)) {
+    invalidResponse(status, "browser plan import created must be an object");
+  }
+  if (!isIntegerAtLeast(value.created.stages, 0)) {
+    invalidResponse(
+      status,
+      "browser plan import created.stages must be a non-negative integer",
+    );
+  }
+  if (!isIntegerAtLeast(value.created.tasks, 0)) {
+    invalidResponse(
+      status,
+      "browser plan import created.tasks must be a non-negative integer",
+    );
+  }
+  return {
+    project: { id: value.project.id, name: value.project.name },
+    created: { stages: value.created.stages, tasks: value.created.tasks },
+  };
+}
+
+/**
+ * A daily or weekly report as _molip_report_json builds it: the day as `date`
+ * or the week's Monday as `week_start`, whole non-negative counts (bigint on
+ * the server) and the tracked tasks. Today's summary and the reports view show
+ * these numbers as they come, so a body of any other shape is refused here
+ * rather than rendered.
+ */
+function decodeFocusReport(
+  value: unknown,
+  status: number,
+  kind: "daily" | "weekly",
+): Report {
+  const dateField = kind === "daily" ? "date" : "week_start";
+  if (!isObject(value)) {
+    invalidResponse(status, `${kind} report must be an object`);
+  }
+  const date = value[dateField];
+  if (typeof date !== "string" || !isoDatePattern.test(date)) {
+    invalidResponse(status, `${kind} report ${dateField} must be an ISO date`);
   }
   if (!isIntegerAtLeast(value.total_seconds, 0)) {
     invalidResponse(
       status,
-      "weekly report total_seconds must be a non-negative integer",
+      `${kind} report total_seconds must be a non-negative integer`,
     );
   }
   if (!isIntegerAtLeast(value.completed_tasks, 0)) {
     invalidResponse(
       status,
-      "weekly report completed_tasks must be a non-negative integer",
+      `${kind} report completed_tasks must be a non-negative integer`,
     );
   }
   if (!Array.isArray(value.tasks)) {
-    invalidResponse(status, "weekly report tasks must be an array");
+    invalidResponse(status, `${kind} report tasks must be an array`);
   }
   for (const task of value.tasks) {
     if (
@@ -2043,11 +2116,88 @@ function decodeWeeklyReport(value: unknown, status: number): Report {
     ) {
       invalidResponse(
         status,
-        "weekly report tasks must have a UUID, a title and whole seconds",
+        `${kind} report tasks must have a UUID, a title and whole seconds`,
       );
     }
   }
   return value as unknown as Report;
+}
+
+function decodeDailyReport(value: unknown, status: number): Report {
+  return decodeFocusReport(value, status, "daily");
+}
+
+function decodeWeeklyReport(value: unknown, status: number): Report {
+  return decodeFocusReport(value, status, "weekly");
+}
+
+const reportPeriods = new Set<ReportPeriod>(["day", "week", "month"]);
+// The server takes anchors up to 9999-12-31, so the period after the last one
+// ends in year 10000: end_date_exclusive, and the days of a week that crosses
+// into it, can carry a five-digit year.
+const activityDatePattern = /^\d{4,}-\d{2}-\d{2}$/;
+
+function isActivityDate(value: unknown): value is string {
+  return typeof value === "string" && activityDatePattern.test(value);
+}
+
+/** The three bigint counts the report gives the period and each day. */
+function hasTaskCounts(value: Record<string, unknown>): boolean {
+  return isIntegerAtLeast(value.total_tasks, 0)
+    && isIntegerAtLeast(value.completed_tasks, 0)
+    && isIntegerAtLeast(value.incomplete_tasks, 0);
+}
+
+/**
+ * GET /reports/tasks as api_task_activity_report builds it: the period, its
+ * anchor and bounds, the profile's time zone, and task counts for the period
+ * and for each day. The calendar draws these as they come, so the shape is
+ * checked; the sums, the number of days and where a week starts are the
+ * server's to get right, and the browser test double does not start its weeks
+ * on Monday.
+ */
+function decodeTaskActivityReport(
+  value: unknown,
+  status: number,
+): TaskActivityReport {
+  if (!isObject(value)) {
+    invalidResponse(status, "task activity report must be an object");
+  }
+  if (
+    typeof value.period !== "string"
+    || !reportPeriods.has(value.period as ReportPeriod)
+  ) {
+    invalidResponse(
+      status,
+      "task activity report period must be day, week or month",
+    );
+  }
+  for (const field of ["anchor", "start_date", "end_date_exclusive"] as const) {
+    if (!isActivityDate(value[field])) {
+      invalidResponse(status, `task activity report ${field} must be a date`);
+    }
+  }
+  if (typeof value.timezone !== "string") {
+    invalidResponse(status, "task activity report timezone must be a string");
+  }
+  if (!isObject(value.summary) || !hasTaskCounts(value.summary)) {
+    invalidResponse(
+      status,
+      "task activity report summary counts must be non-negative integers",
+    );
+  }
+  if (!Array.isArray(value.days)) {
+    invalidResponse(status, "task activity report days must be an array");
+  }
+  for (const day of value.days) {
+    if (!isObject(day) || !isActivityDate(day.date) || !hasTaskCounts(day)) {
+      invalidResponse(
+        status,
+        "task activity report days must have a date and non-negative counts",
+      );
+    }
+  }
+  return value as unknown as TaskActivityReport;
 }
 
 function decodeBootstrap(value: unknown, status: number): BootstrapResponse {
@@ -2832,11 +2982,11 @@ export const api = {
     plan: import("./plan-import/plan").Plan,
     requestId: string,
     options: ApiRequestOptions = {},
-  ) => request<{ project: { id: string; name: string }; created: { stages: number; tasks: number } }>("/roadmap/import", {
+  ) => request<BrowserPlanImportReceipt>("/roadmap/import", {
     method: "POST",
     headers: { "idempotency-key": requestId },
     body: JSON.stringify({ ...plan, request_id: requestId }),
-  }, options),
+  }, options, decodeBrowserPlanImport),
   me: profile,
   async loginWithGoogleIdToken(
     token: string,
@@ -3202,7 +3352,12 @@ export const api = {
   },
 
   projects: (options: ApiRequestOptions = {}) =>
-    request<{ projects: Project[] }>("/projects", {}, options),
+    request<{ projects: Project[] }>(
+      "/projects",
+      {},
+      options,
+      decodeProjectList,
+    ),
   createProject: (
     name: string,
     color: string | null = null,
@@ -3214,7 +3369,7 @@ export const api = {
       method: "POST",
       headers: { "idempotency-key": write.key },
       body: JSON.stringify({ name, color }),
-    }, write.options);
+    }, write.options, decodeProject);
   },
   updateProject: (
     id: string,
@@ -3225,7 +3380,7 @@ export const api = {
       method: "PATCH",
       headers: mutationHeaders(options),
       body: JSON.stringify(data),
-    }, options),
+    }, options, decodeProject),
   deleteProject: (id: string, options: IdempotentRequestOptions = {}) =>
     request<void>(`/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -3535,6 +3690,7 @@ export const api = {
       `/reports/daily${date ? `?date=${encodeURIComponent(date)}` : ""}`,
       {},
       options,
+      decodeDailyReport,
     ),
   weekly: (weekStart?: string, options: ApiRequestOptions = {}) =>
     request<Report>(
@@ -3554,6 +3710,7 @@ export const api = {
       `/reports/tasks?${query.toString()}`,
       {},
       options,
+      decodeTaskActivityReport,
     );
   },
 };

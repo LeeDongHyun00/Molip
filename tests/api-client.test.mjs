@@ -639,11 +639,16 @@ test("create and timer writes keep stable or unique idempotency keys", async () 
     });
     globalThis.fetch = async (url, init) => {
       calls.push({ url: String(url), init });
+      // Every write here is decoded, so each gets a body the server sends.
       const body = String(url).endsWith("/tasks")
         ? taskResponse()
         : String(url).includes("/timers/")
           ? timerSnapshot()
-          : {};
+          : {
+            id: "00000000-0000-4000-8000-0000000000c1",
+            name: "Project",
+            color: null,
+          };
       return new Response(JSON.stringify(body), {
         status: 201,
         headers: { "content-type": "application/json" },
@@ -693,10 +698,19 @@ test("day plans and activity reports use explicit calendar query parameters", as
     });
     globalThis.fetch = async (url) => {
       calls.push(String(url));
-      // The weekly report is decoded, so it gets a body of its own shape.
+      // Each report is decoded, so each gets a body of its own shape.
       const body = String(url).includes("/reports/weekly")
         ? weeklyReport({ week_start: "2026-07-27" })
-        : { date: "2026-07-27", tasks: [] };
+        : String(url).includes("/reports/daily")
+          ? dailyReport({ date: "2026-07-27" })
+          : String(url).includes("/reports/tasks")
+            ? taskActivityReport({
+              period: "month",
+              anchor: "2026-07-27",
+              start_date: "2026-07-01",
+              end_date_exclusive: "2026-08-01",
+            })
+            : { date: "2026-07-27", tasks: [] };
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -740,7 +754,71 @@ function weeklyReport(overrides = {}) {
   };
 }
 
-test("weekly reports are decoded strictly while daily reports are not", async () => {
+/** A daily report as _molip_report_json returns it. */
+function dailyReport(overrides = {}) {
+  return {
+    date: "2026-12-07",
+    total_seconds: 4_200,
+    completed_tasks: 1,
+    tasks: [
+      {
+        task_id: "00000000-0000-4000-8000-000000000001",
+        title: "SQL 기출 20문제 풀기",
+        seconds: 3_000,
+      },
+      {
+        task_id: "00000000-0000-4000-8000-000000000002",
+        title: "오답 노트 정리",
+        seconds: 1_200,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+/**
+ * A task activity report as api_task_activity_report returns it: one entry
+ * for every day from start_date up to end_date_exclusive, and their sums.
+ */
+function taskActivityReport({
+  period = "week",
+  anchor = "2026-12-09",
+  start_date = "2026-12-07",
+  end_date_exclusive = "2026-12-14",
+} = {}) {
+  const days = [];
+  const end = Date.parse(`${end_date_exclusive}T00:00:00.000Z`);
+  for (
+    let at = Date.parse(`${start_date}T00:00:00.000Z`);
+    at < end;
+    at += 86_400_000
+  ) {
+    const total = days.length % 3;
+    const completed = Math.min(total, 1);
+    days.push({
+      date: new Date(at).toISOString().slice(0, 10),
+      total_tasks: total,
+      completed_tasks: completed,
+      incomplete_tasks: total - completed,
+    });
+  }
+  const sum = (field) => days.reduce((count, day) => count + day[field], 0);
+  return {
+    period,
+    anchor,
+    start_date,
+    end_date_exclusive,
+    timezone: "Asia/Seoul",
+    summary: {
+      total_tasks: sum("total_tasks"),
+      completed_tasks: sum("completed_tasks"),
+      incomplete_tasks: sum("incomplete_tasks"),
+    },
+    days,
+  };
+}
+
+test("weekly and daily reports are decoded strictly", async () => {
   const { vite, client, api, ApiInvalidResponseError } = await apiHarness();
   const originalFetch = globalThis.fetch;
   const { completed_tasks: _completed, ...withoutCompleted } = weeklyReport();
@@ -757,6 +835,34 @@ test("weekly reports are decoded strictly while daily reports are not", async ()
     }),
     "a week_start that is not a date": weeklyReport({ week_start: "this week" }),
     "an array body": [weeklyReport()],
+  };
+  const {
+    completed_tasks: _dailyCompleted,
+    ...dailyWithoutCompleted
+  } = dailyReport();
+  const { date: _date, ...dailyWithoutDate } = dailyReport();
+  const malformedDaily = {
+    "string total_seconds and object tasks": {
+      date: "2026-12-07",
+      total_seconds: "4200",
+      tasks: {},
+    },
+    "negative total_seconds": dailyReport({ total_seconds: -1 }),
+    "string total_seconds": dailyReport({ total_seconds: "4200" }),
+    "missing completed_tasks": dailyWithoutCompleted,
+    "tasks that are not an array": dailyReport({ tasks: {} }),
+    "a task with negative seconds": dailyReport({
+      tasks: [{ ...dailyReport().tasks[0], seconds: -5 }],
+    }),
+    "a task without a title": dailyReport({
+      tasks: [{ task_id: dailyReport().tasks[0].task_id, seconds: 10 }],
+    }),
+    "a date that is not a date": dailyReport({ date: "today" }),
+    "a week_start in place of the date": {
+      ...dailyWithoutDate,
+      week_start: "2026-12-07",
+    },
+    "an array body": [dailyReport()],
   };
   let nextBody;
 
@@ -794,9 +900,29 @@ test("weekly reports are decoded strictly while daily reports are not", async ()
       );
     }
 
-    // The daily report keeps its undecoded path.
-    nextBody = { date: "2026-12-07", total_seconds: "4200", tasks: {} };
-    assert.deepStrictEqual(await api.daily("2026-12-07"), nextBody);
+    // The daily report is held to the same shape under its own date field,
+    // and a well-formed one also comes back as it was sent, empty day too.
+    for (const body of [dailyReport(), dailyReport({
+      total_seconds: 0,
+      completed_tasks: 0,
+      tasks: [],
+    })]) {
+      nextBody = body;
+      assert.deepStrictEqual(await api.daily("2026-12-07"), body);
+    }
+
+    for (const [name, body] of Object.entries(malformedDaily)) {
+      nextBody = body;
+      await assert.rejects(
+        api.daily("2026-12-07"),
+        (error) =>
+          error instanceof ApiInvalidResponseError
+          && error.kind === "invalid_response"
+          && error.cause instanceof TypeError
+          && error.cause.message.startsWith("daily report"),
+        `rejects daily ${name}`,
+      );
+    }
   } finally {
     globalThis.fetch = originalFetch;
     await vite.close();
