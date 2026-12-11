@@ -2,7 +2,7 @@ import {
   type DatabaseError,
   databaseError,
 } from "../_shared/database-error.ts";
-import { ApiError } from "../_shared/http.ts";
+import { ApiError, internalError } from "../_shared/http.ts";
 import {
   assertAllowedKeys,
   assertAllowedQueryKeys,
@@ -581,14 +581,7 @@ export async function parseOAuthTokenRequest(
 
 function objectValue(value: unknown, field: string): JsonObject {
   if (!isJsonObject(value)) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      `oauth_response:${field}`,
-    );
+    throw internalError(`oauth_response:${field}`);
   }
   return value;
 }
@@ -597,14 +590,7 @@ function internalValue<T>(callback: () => T, category: string): T {
   try {
     return callback();
   } catch {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      `oauth_response:${category}`,
-    );
+    throw internalError(`oauth_response:${category}`);
   }
 }
 
@@ -785,14 +771,7 @@ export async function executeOAuthTokenGrant(
   );
   if (attempt.error) throw mapOAuthTokenDatabaseError(attempt.error);
   if (attempt.data !== null) {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      "oauth_rate_limit_response:invalid",
-    );
+    throw internalError("oauth_rate_limit_response:invalid");
   }
 
   const name = grant.grantType === "authorization_code"

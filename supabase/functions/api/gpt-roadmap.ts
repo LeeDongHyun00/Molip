@@ -3,7 +3,7 @@ import {
   TASK_ESTIMATE_MINUTES,
   TASK_PRIORITY,
 } from "../_shared/data-contract.ts";
-import { ApiError } from "../_shared/http.ts";
+import { internalError } from "../_shared/http.ts";
 import {
   assertAllowedKeys,
   colorValue,
@@ -290,13 +290,6 @@ export function parseGptRoadmapImportResponse(
       },
     };
   } catch {
-    throw new ApiError(
-      500,
-      "internal_error",
-      "The request could not be completed",
-      undefined,
-      undefined,
-      "gpt_import_response:invalid",
-    );
+    throw internalError("gpt_import_response:invalid");
   }
 }

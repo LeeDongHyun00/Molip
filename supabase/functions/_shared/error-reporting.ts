@@ -10,6 +10,8 @@
  * error reports exclude it.
  */
 
+import { UUID_PATTERN } from "./uuid.ts";
+
 export interface ServerErrorDetails {
   requestId: string;
   method: string;
@@ -142,13 +144,10 @@ export function redactText(value: string): string {
     .slice(0, MAX_MESSAGE_LENGTH);
 }
 
-const UUID_SEGMENT =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Turns `/api/v1/tasks/<uuid>` into `/api/v1/tasks/:id` so events group by route. */
 export function normalizeRoute(path: string): string {
   const segments = path.split(/[?#]/)[0].split("/").map((segment) => {
-    if (UUID_SEGMENT.test(segment)) return ":id";
+    if (UUID_PATTERN.test(segment)) return ":id";
     if (/^\d+$/.test(segment)) return ":n";
     if (/^[A-Za-z0-9_-]{24,}$/.test(segment)) return ":token";
     if (segment.includes("@")) return ":value";

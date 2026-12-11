@@ -1,10 +1,9 @@
 import { characterCount } from "./data-contract.ts";
 import { ApiError } from "./http.ts";
+import { UUID_PATTERN } from "./uuid.ts";
 
 export type JsonObject = Record<string, unknown>;
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const RFC3339_PATTERN =
@@ -508,4 +507,29 @@ export function queryInteger(
     throw validationError(`${field} must be an integer`);
   }
   return integerValue(Number(value), field, min, max);
+}
+
+// Presence and value are two checks because the completion route reads
+// completed between them, and which error comes first is part of its answer.
+export function requireBaseVersion(input: JsonObject): void {
+  if (!hasOwn(input, "base_version")) {
+    throw validationError("base_version is required");
+  }
+}
+
+export function baseVersionValue(value: unknown): number {
+  return integerValue(value, "base_version", 1, Number.MAX_SAFE_INTEGER);
+}
+
+export function queryBaseVersion(searchParams: URLSearchParams): number {
+  const value = queryInteger(
+    singleQueryValue(searchParams, "base_version"),
+    "base_version",
+    1,
+    Number.MAX_SAFE_INTEGER,
+  );
+  if (value === undefined) {
+    throw validationError("base_version is required");
+  }
+  return value;
 }

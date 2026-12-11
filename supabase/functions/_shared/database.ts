@@ -1,6 +1,6 @@
+import { UUID_PATTERN } from "./uuid.ts";
+
 const CONTROLLED_DATABASE_MESSAGE_PATTERN = /^MOLIP_[A-Z_]+:\s*(.+)$/;
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TIMER_SNAPSHOT_KEYS = new Set([
   "timer",
   "server_now",

@@ -84,6 +84,23 @@ export class ApiError extends Error {
   }
 }
 
+export function internalError(
+  logCategory?: string,
+  message = "The request could not be completed",
+): ApiError {
+  const error = new ApiError(
+    500,
+    "internal_error",
+    message,
+    undefined,
+    undefined,
+    logCategory,
+  );
+  // The log and Sentry lead with the first frame, so it names the caller.
+  Error.captureStackTrace(error, internalError);
+  return error;
+}
+
 const LOCAL_DEVELOPMENT_ORIGINS = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
@@ -154,6 +171,11 @@ export function requireAllowedOrigin(context: RequestContext): void {
   }
 }
 
+// The MCP route sets headers on the SDK's response itself and reads this list
+// too, so a browser can read Retry-After and WWW-Authenticate on every answer.
+export const CORS_EXPOSED_HEADERS =
+  "x-request-id, retry-after, www-authenticate";
+
 function responseHeaders(
   context: RequestContext,
   extraHeaders?: HeadersInit,
@@ -169,7 +191,7 @@ function responseHeaders(
     headers.set("access-control-allow-credentials", "true");
     headers.set(
       "access-control-expose-headers",
-      "x-request-id, retry-after, www-authenticate",
+      CORS_EXPOSED_HEADERS,
     );
   }
 
@@ -213,11 +235,7 @@ export function errorResponse(
   context: RequestContext,
   error: unknown,
 ): Response {
-  const apiError = error instanceof ApiError ? error : new ApiError(
-    500,
-    "internal_error",
-    "The request could not be completed",
-  );
+  const apiError = error instanceof ApiError ? error : internalError();
 
   if (!(error instanceof ApiError) || apiError.status >= 500) {
     const category = error instanceof ApiError
