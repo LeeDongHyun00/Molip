@@ -214,6 +214,8 @@ export interface ApiCapabilities {
   push_reminders: boolean;
   /** Server AI plan drafts on /import, including consent withdrawal. */
   plan_generation: boolean;
+  /** Browser /import saves through POST /roadmap/import. */
+  browser_roadmap_import: boolean;
 }
 
 /** GET and PATCH /push/settings. */
@@ -293,6 +295,12 @@ export interface GeneratedPlan {
   model: string;
   prompt_version: string;
   quota: PlanGenerationQuota;
+}
+
+/** POST /roadmap/import: the project a saved plan became, and its size. */
+export interface BrowserPlanImportReceipt {
+  project: { id: string; name: string };
+  created: { stages: number; tasks: number };
 }
 
 export type ScheduleInputMode = "end_time" | "duration";
@@ -1273,10 +1281,7 @@ function decodeProfileResponse(
   if (
     user.consent_accepted_at !== undefined
     && user.consent_accepted_at !== null
-    && (
-      typeof user.consent_accepted_at !== "string"
-      || Number.isNaN(Date.parse(user.consent_accepted_at))
-    )
+    && !isTimestamp(user.consent_accepted_at)
   ) {
     invalidResponse(
       status,
@@ -1361,8 +1366,7 @@ function decodeOAuthAuthorizationDetails(
     )
     || !isObject(value.user)
     || !hasExactKeys(value.user, ["id", "email"])
-    || typeof value.user.id !== "string"
-    || !uuidPattern.test(value.user.id)
+    || !isUuid(value.user.id)
     || (
       expectedOwnerId !== undefined
       && value.user.id !== expectedOwnerId
@@ -1445,6 +1449,15 @@ function isIntegerInRange(
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && uuidPattern.test(value);
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
 const scheduleInputModes = new Set<ScheduleInputMode>(["end_time", "duration"]);
 const repeatFrequencies = new Set<RepeatFrequency>([
   "none",
@@ -1457,12 +1470,12 @@ const repeatEndTypes = new Set<RepeatEndType>(["never", "date", "count"]);
 
 function decodeTask(value: unknown, status: number): Task {
   if (!isObject(value)) invalidTaskResponse(status, "task must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidTaskResponse(status, "task.id must be a UUID");
   }
   if (
     value.project_id !== null
-    && (typeof value.project_id !== "string" || !uuidPattern.test(value.project_id))
+    && !isUuid(value.project_id)
   ) {
     invalidTaskResponse(status, "task.project_id must be a UUID or null");
   }
@@ -1471,10 +1484,7 @@ function decodeTask(value: unknown, status: number): Task {
     : value.roadmap_stage_id;
   if (
     roadmapStageId !== null
-    && (
-      typeof roadmapStageId !== "string"
-      || !uuidPattern.test(roadmapStageId)
-    )
+    && !isUuid(roadmapStageId)
   ) {
     invalidTaskResponse(
       status,
@@ -1591,10 +1601,7 @@ function decodeTask(value: unknown, status: number): Task {
   }
   if (
     value.recurrence_series_id !== null
-    && (
-      typeof value.recurrence_series_id !== "string"
-      || !uuidPattern.test(value.recurrence_series_id)
-    )
+    && !isUuid(value.recurrence_series_id)
   ) {
     invalidTaskResponse(
       status,
@@ -1621,10 +1628,7 @@ function decodeTask(value: unknown, status: number): Task {
   }
   if (
     value.next_occurrence_id !== null
-    && (
-      typeof value.next_occurrence_id !== "string"
-      || !uuidPattern.test(value.next_occurrence_id)
-    )
+    && !isUuid(value.next_occurrence_id)
   ) {
     invalidTaskResponse(
       status,
@@ -1640,10 +1644,7 @@ function decodeTask(value: unknown, status: number): Task {
   if (!isIntegerAtLeast(value.version, 1)) {
     invalidTaskResponse(status, "task.version must be a positive integer");
   }
-  if (
-    typeof value.updated_at !== "string"
-    || !Number.isFinite(Date.parse(value.updated_at))
-  ) {
+  if (!isTimestamp(value.updated_at)) {
     invalidTaskResponse(status, "task.updated_at must be an ISO timestamp");
   }
   return {
@@ -1659,7 +1660,7 @@ function decodeRoadmapStage(value: unknown, status: number): RoadmapStage {
     invalidTaskResponse(status, "roadmap stage must be an object");
   }
   for (const field of ["id", "project_id"] as const) {
-    if (typeof value[field] !== "string" || !uuidPattern.test(value[field])) {
+    if (!isUuid(value[field])) {
       invalidTaskResponse(status, `roadmap stage ${field} must be a UUID`);
     }
   }
@@ -1684,10 +1685,7 @@ function decodeRoadmapStage(value: unknown, status: number): RoadmapStage {
     invalidTaskResponse(status, "roadmap stage version must be positive");
   }
   for (const field of ["created_at", "updated_at"] as const) {
-    if (
-      typeof value[field] !== "string"
-      || !Number.isFinite(Date.parse(value[field]))
-    ) {
+    if (!isTimestamp(value[field])) {
       invalidTaskResponse(status, `roadmap stage ${field} must be a timestamp`);
     }
   }
@@ -1703,8 +1701,7 @@ function decodeRoadmapSnapshot(
   }
   const project = value.project;
   if (
-    typeof project.id !== "string"
-    || !uuidPattern.test(project.id)
+    !isUuid(project.id)
     || typeof project.name !== "string"
     || (
       project.color !== null
@@ -1753,6 +1750,7 @@ function decodeApiCapabilities(
       roadmap_stage_update: false,
       push_reminders: false,
       plan_generation: false,
+      browser_roadmap_import: false,
     };
   }
   if (!isObject(value.capabilities)) {
@@ -1799,6 +1797,17 @@ function decodeApiCapabilities(
       "health plan_generation capability must be boolean",
     );
   }
+  // A deployment from before the browser import migration does not name it,
+  // and /import must not offer a save that route cannot take.
+  if (
+    value.capabilities.browser_roadmap_import !== undefined
+    && typeof value.capabilities.browser_roadmap_import !== "boolean"
+  ) {
+    invalidTaskResponse(
+      status,
+      "health browser_roadmap_import capability must be boolean",
+    );
+  }
   return {
     roadmap: value.capabilities.roadmap,
     roadmap_today: value.capabilities.roadmap_today ?? false,
@@ -1806,6 +1815,8 @@ function decodeApiCapabilities(
       value.capabilities.roadmap_stage_update ?? false,
     push_reminders: value.capabilities.push_reminders ?? false,
     plan_generation: value.capabilities.plan_generation ?? false,
+    browser_roadmap_import:
+      value.capabilities.browser_roadmap_import ?? false,
   };
 }
 
@@ -1827,10 +1838,6 @@ function decodePushSettings(value: unknown, status: number): PushSettings {
   };
 }
 
-function isTimestamp(value: unknown): value is string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
-}
-
 function decodePushSubscriptionRecord(
   value: unknown,
   status: number,
@@ -1840,8 +1847,7 @@ function decodePushSubscriptionRecord(
     || !hasExactKeys(value, ["subscription"])
     || !isObject(value.subscription)
     || !hasExactKeys(value.subscription, ["id", "created_at", "updated_at"])
-    || typeof value.subscription.id !== "string"
-    || !uuidPattern.test(value.subscription.id)
+    || !isUuid(value.subscription.id)
     || !isTimestamp(value.subscription.created_at)
     || !isTimestamp(value.subscription.updated_at)
   ) {
@@ -1866,27 +1872,21 @@ function decodeNoContent(value: unknown, status: number): void {
 
 function decodeTimer(value: unknown, status: number): Timer {
   if (!isObject(value)) invalidTaskResponse(status, "timer must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidTaskResponse(status, "timer.id must be a UUID");
   }
-  if (typeof value.task_id !== "string" || !uuidPattern.test(value.task_id)) {
+  if (!isUuid(value.task_id)) {
     invalidTaskResponse(status, "timer.task_id must be a UUID");
   }
   if (value.status !== "running" && value.status !== "paused") {
     invalidTaskResponse(status, "timer.status must be running or paused");
   }
-  if (
-    typeof value.started_at !== "string"
-    || !Number.isFinite(Date.parse(value.started_at))
-  ) {
+  if (!isTimestamp(value.started_at)) {
     invalidTaskResponse(status, "timer.started_at must be an ISO timestamp");
   }
   if (
     value.segment_started_at !== null
-    && (
-      typeof value.segment_started_at !== "string"
-      || !Number.isFinite(Date.parse(value.segment_started_at))
-    )
+    && !isTimestamp(value.segment_started_at)
   ) {
     invalidTaskResponse(
       status,
@@ -1918,19 +1918,13 @@ function decodeTimerSnapshot(value: unknown, status: number): TimerSnapshot {
       "timer snapshot revision must be a non-negative safe integer",
     );
   }
-  if (
-    typeof value.updated_at !== "string"
-    || !Number.isFinite(Date.parse(value.updated_at))
-  ) {
+  if (!isTimestamp(value.updated_at)) {
     invalidTaskResponse(
       status,
       "timer snapshot updated_at must be an ISO timestamp",
     );
   }
-  if (
-    typeof value.server_now !== "string"
-    || !Number.isFinite(Date.parse(value.server_now))
-  ) {
+  if (!isTimestamp(value.server_now)) {
     invalidTaskResponse(
       status,
       "timer snapshot server_now must be an ISO timestamp",
@@ -2003,7 +1997,7 @@ function decodeTaskPage(value: unknown, status: number): TaskPage {
 
 function decodeProject(value: unknown, status: number): Project {
   if (!isObject(value)) invalidResponse(status, "project must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidResponse(status, "project.id must be a UUID");
   }
   if (typeof value.name !== "string") {
@@ -2015,52 +2009,195 @@ function decodeProject(value: unknown, status: number): Project {
   return { id: value.id, name: value.name, color: value.color };
 }
 
-/**
- * The weekly report as _molip_report_json builds it: the week's Monday, whole
- * non-negative counts (bigint on the server) and the tracked tasks. Today's
- * summary shows these numbers as they come, so a body of any other shape is
- * refused here rather than rendered.
- */
-function decodeWeeklyReport(value: unknown, status: number): Report {
+/** GET /projects selects id, name and color into { projects }, maybe empty. */
+function decodeProjectList(
+  value: unknown,
+  status: number,
+): { projects: Project[] } {
   if (!isObject(value)) {
-    invalidResponse(status, "weekly report must be an object");
+    invalidResponse(status, "project list must be an object");
   }
-  if (
-    typeof value.week_start !== "string"
-    || !isoDatePattern.test(value.week_start)
-  ) {
-    invalidResponse(status, "weekly report week_start must be an ISO date");
+  if (!Array.isArray(value.projects)) {
+    invalidResponse(status, "project list projects must be an array");
+  }
+  return {
+    projects: value.projects.map((project) => decodeProject(project, status)),
+  };
+}
+
+/**
+ * POST /roadmap/import answers in parseGptRoadmapImportResponse's shape: the
+ * new project's UUID, name and color, and the stages and tasks it created.
+ * /import only links to the project, so the color is neither checked nor
+ * kept, and the counts need only be whole: a server that raises its import
+ * limits must not make a finished save look failed.
+ */
+function decodeBrowserPlanImport(
+  value: unknown,
+  status: number,
+): BrowserPlanImportReceipt {
+  if (!isObject(value)) {
+    invalidResponse(status, "browser plan import must be an object");
+  }
+  if (!isObject(value.project)) {
+    invalidResponse(status, "browser plan import project must be an object");
+  }
+  if (!isUuid(value.project.id)) {
+    invalidResponse(status, "browser plan import project.id must be a UUID");
+  }
+  if (typeof value.project.name !== "string") {
+    invalidResponse(
+      status,
+      "browser plan import project.name must be a string",
+    );
+  }
+  if (!isObject(value.created)) {
+    invalidResponse(status, "browser plan import created must be an object");
+  }
+  if (!isIntegerAtLeast(value.created.stages, 0)) {
+    invalidResponse(
+      status,
+      "browser plan import created.stages must be a non-negative integer",
+    );
+  }
+  if (!isIntegerAtLeast(value.created.tasks, 0)) {
+    invalidResponse(
+      status,
+      "browser plan import created.tasks must be a non-negative integer",
+    );
+  }
+  return {
+    project: { id: value.project.id, name: value.project.name },
+    created: { stages: value.created.stages, tasks: value.created.tasks },
+  };
+}
+
+/**
+ * A daily or weekly report as _molip_report_json builds it: the day as `date`
+ * or the week's Monday as `week_start`, whole non-negative counts (bigint on
+ * the server) and the tracked tasks. Today's summary and the reports view show
+ * these numbers as they come, so a body of any other shape is refused here
+ * rather than rendered.
+ */
+function decodeFocusReport(
+  value: unknown,
+  status: number,
+  kind: "daily" | "weekly",
+): Report {
+  const dateField = kind === "daily" ? "date" : "week_start";
+  if (!isObject(value)) {
+    invalidResponse(status, `${kind} report must be an object`);
+  }
+  const date = value[dateField];
+  if (typeof date !== "string" || !isoDatePattern.test(date)) {
+    invalidResponse(status, `${kind} report ${dateField} must be an ISO date`);
   }
   if (!isIntegerAtLeast(value.total_seconds, 0)) {
     invalidResponse(
       status,
-      "weekly report total_seconds must be a non-negative integer",
+      `${kind} report total_seconds must be a non-negative integer`,
     );
   }
   if (!isIntegerAtLeast(value.completed_tasks, 0)) {
     invalidResponse(
       status,
-      "weekly report completed_tasks must be a non-negative integer",
+      `${kind} report completed_tasks must be a non-negative integer`,
     );
   }
   if (!Array.isArray(value.tasks)) {
-    invalidResponse(status, "weekly report tasks must be an array");
+    invalidResponse(status, `${kind} report tasks must be an array`);
   }
   for (const task of value.tasks) {
     if (
       !isObject(task)
-      || typeof task.task_id !== "string"
-      || !uuidPattern.test(task.task_id)
+      || !isUuid(task.task_id)
       || typeof task.title !== "string"
       || !isIntegerAtLeast(task.seconds, 0)
     ) {
       invalidResponse(
         status,
-        "weekly report tasks must have a UUID, a title and whole seconds",
+        `${kind} report tasks must have a UUID, a title and whole seconds`,
       );
     }
   }
   return value as unknown as Report;
+}
+
+function decodeDailyReport(value: unknown, status: number): Report {
+  return decodeFocusReport(value, status, "daily");
+}
+
+function decodeWeeklyReport(value: unknown, status: number): Report {
+  return decodeFocusReport(value, status, "weekly");
+}
+
+const reportPeriods = new Set<ReportPeriod>(["day", "week", "month"]);
+// The server takes anchors up to 9999-12-31, so the period after the last one
+// ends in year 10000: end_date_exclusive, and the days of a week that crosses
+// into it, can carry a five-digit year.
+const activityDatePattern = /^\d{4,}-\d{2}-\d{2}$/;
+
+function isActivityDate(value: unknown): value is string {
+  return typeof value === "string" && activityDatePattern.test(value);
+}
+
+/** The three bigint counts the report gives the period and each day. */
+function hasTaskCounts(value: Record<string, unknown>): boolean {
+  return isIntegerAtLeast(value.total_tasks, 0)
+    && isIntegerAtLeast(value.completed_tasks, 0)
+    && isIntegerAtLeast(value.incomplete_tasks, 0);
+}
+
+/**
+ * GET /reports/tasks as api_task_activity_report builds it: the period, its
+ * anchor and bounds, the profile's time zone, and task counts for the period
+ * and for each day. The calendar draws these as they come, so the shape is
+ * checked. The sums, the number of days and the day a week starts on are the
+ * server's to decide; checking them here as well would turn a change in its
+ * calendar rules into a report the web refuses.
+ */
+function decodeTaskActivityReport(
+  value: unknown,
+  status: number,
+): TaskActivityReport {
+  if (!isObject(value)) {
+    invalidResponse(status, "task activity report must be an object");
+  }
+  if (
+    typeof value.period !== "string"
+    || !reportPeriods.has(value.period as ReportPeriod)
+  ) {
+    invalidResponse(
+      status,
+      "task activity report period must be day, week or month",
+    );
+  }
+  for (const field of ["anchor", "start_date", "end_date_exclusive"] as const) {
+    if (!isActivityDate(value[field])) {
+      invalidResponse(status, `task activity report ${field} must be a date`);
+    }
+  }
+  if (typeof value.timezone !== "string") {
+    invalidResponse(status, "task activity report timezone must be a string");
+  }
+  if (!isObject(value.summary) || !hasTaskCounts(value.summary)) {
+    invalidResponse(
+      status,
+      "task activity report summary counts must be non-negative integers",
+    );
+  }
+  if (!Array.isArray(value.days)) {
+    invalidResponse(status, "task activity report days must be an array");
+  }
+  for (const day of value.days) {
+    if (!isObject(day) || !isActivityDate(day.date) || !hasTaskCounts(day)) {
+      invalidResponse(
+        status,
+        "task activity report days must have a date and non-negative counts",
+      );
+    }
+  }
+  return value as unknown as TaskActivityReport;
 }
 
 function decodeBootstrap(value: unknown, status: number): BootstrapResponse {
@@ -2789,14 +2926,12 @@ function oauthAuthorizationPath(authorizationId: string): string {
 }
 
 export const api = {
-  browserImportAvailable: async () => {
-    const health = await publicRequest<{ capabilities?: { browser_roadmap_import?: boolean } }>("/health");
-    return health.capabilities?.browser_roadmap_import === true;
-  },
-  planGenerationAvailable: async () => {
-    const health = await publicRequest<{ capabilities?: { plan_generation?: boolean } }>("/health");
-    return health.capabilities?.plan_generation === true;
-  },
+  // /import asks for both flags at once; the cached reader serves them from
+  // one decoded /health read instead of two undecoded ones.
+  browserImportAvailable: async (): Promise<boolean> =>
+    (await api.cachedCapabilities()).browser_roadmap_import,
+  planGenerationAvailable: async (): Promise<boolean> =>
+    (await api.cachedCapabilities()).plan_generation,
   planGenerationStatus: (options: ApiRequestOptions = {}) =>
     request<PlanGenerationStatus>(
       "/plans/generation",
@@ -2847,11 +2982,11 @@ export const api = {
     plan: import("./plan-import/plan").Plan,
     requestId: string,
     options: ApiRequestOptions = {},
-  ) => request<{ project: { id: string; name: string }; created: { stages: number; tasks: number } }>("/roadmap/import", {
+  ) => request<BrowserPlanImportReceipt>("/roadmap/import", {
     method: "POST",
     headers: { "idempotency-key": requestId },
     body: JSON.stringify({ ...plan, request_id: requestId }),
-  }, options),
+  }, options, decodeBrowserPlanImport),
   me: profile,
   async loginWithGoogleIdToken(
     token: string,
@@ -3012,7 +3147,7 @@ export const api = {
     id: string,
     options: ApiRequestOptions = {},
   ) => {
-    if (!uuidPattern.test(id)) {
+    if (!isUuid(id)) {
       throw new RangeError("Push subscription id must be a UUID");
     }
     return request<void>(
@@ -3217,7 +3352,12 @@ export const api = {
   },
 
   projects: (options: ApiRequestOptions = {}) =>
-    request<{ projects: Project[] }>("/projects", {}, options),
+    request<{ projects: Project[] }>(
+      "/projects",
+      {},
+      options,
+      decodeProjectList,
+    ),
   createProject: (
     name: string,
     color: string | null = null,
@@ -3229,7 +3369,7 @@ export const api = {
       method: "POST",
       headers: { "idempotency-key": write.key },
       body: JSON.stringify({ name, color }),
-    }, write.options);
+    }, write.options, decodeProject);
   },
   updateProject: (
     id: string,
@@ -3240,7 +3380,7 @@ export const api = {
       method: "PATCH",
       headers: mutationHeaders(options),
       body: JSON.stringify(data),
-    }, options),
+    }, options, decodeProject),
   deleteProject: (id: string, options: IdempotentRequestOptions = {}) =>
     request<void>(`/projects/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -3510,10 +3650,7 @@ export const api = {
         "A non-negative baseRevision is required for timer actions",
       );
     }
-    if (
-      typeof options.effectiveAt !== "string"
-      || !Number.isFinite(Date.parse(options.effectiveAt))
-    ) {
+    if (!isTimestamp(options.effectiveAt)) {
       throw new RangeError(
         "A valid effectiveAt timestamp is required for timer actions",
       );
@@ -3528,10 +3665,7 @@ export const api = {
     }
     if (
       action !== "start"
-      && (
-        typeof options.expectedTimerId !== "string"
-        || !uuidPattern.test(options.expectedTimerId)
-      )
+      && !isUuid(options.expectedTimerId)
     ) {
       throw new RangeError(
         "Pause, resume, and stop must name the expected timer",
@@ -3556,6 +3690,7 @@ export const api = {
       `/reports/daily${date ? `?date=${encodeURIComponent(date)}` : ""}`,
       {},
       options,
+      decodeDailyReport,
     ),
   weekly: (weekStart?: string, options: ApiRequestOptions = {}) =>
     request<Report>(
@@ -3575,6 +3710,7 @@ export const api = {
       `/reports/tasks?${query.toString()}`,
       {},
       options,
+      decodeTaskActivityReport,
     );
   },
 };
