@@ -399,3 +399,19 @@ export function validateTaskScheduleInput(
   }
   return { valid: true, value, errors: {} };
 }
+
+/**
+ * Whether a draft's schedule may be sent, judged against the server's copy
+ * the draft is based on. After a 409 the draft is rebased on the other
+ * device's copy and sent again in the same save, so a range that the merge
+ * shortened is new input and keeps the web's minimum, while a short range the
+ * server stored, left as it is, stays valid.
+ */
+export function taskDraftScheduleIsValid(draft: {
+  values: TaskInput;
+  persisted: TaskScheduleSnapshot;
+}): boolean {
+  return validateTaskScheduleInput(draft.values, {
+    persisted: draft.persisted,
+  }).valid;
+}
