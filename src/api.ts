@@ -1273,10 +1273,7 @@ function decodeProfileResponse(
   if (
     user.consent_accepted_at !== undefined
     && user.consent_accepted_at !== null
-    && (
-      typeof user.consent_accepted_at !== "string"
-      || Number.isNaN(Date.parse(user.consent_accepted_at))
-    )
+    && !isTimestamp(user.consent_accepted_at)
   ) {
     invalidResponse(
       status,
@@ -1361,8 +1358,7 @@ function decodeOAuthAuthorizationDetails(
     )
     || !isObject(value.user)
     || !hasExactKeys(value.user, ["id", "email"])
-    || typeof value.user.id !== "string"
-    || !uuidPattern.test(value.user.id)
+    || !isUuid(value.user.id)
     || (
       expectedOwnerId !== undefined
       && value.user.id !== expectedOwnerId
@@ -1445,6 +1441,15 @@ function isIntegerInRange(
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && uuidPattern.test(value);
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
 const scheduleInputModes = new Set<ScheduleInputMode>(["end_time", "duration"]);
 const repeatFrequencies = new Set<RepeatFrequency>([
   "none",
@@ -1457,12 +1462,12 @@ const repeatEndTypes = new Set<RepeatEndType>(["never", "date", "count"]);
 
 function decodeTask(value: unknown, status: number): Task {
   if (!isObject(value)) invalidTaskResponse(status, "task must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidTaskResponse(status, "task.id must be a UUID");
   }
   if (
     value.project_id !== null
-    && (typeof value.project_id !== "string" || !uuidPattern.test(value.project_id))
+    && !isUuid(value.project_id)
   ) {
     invalidTaskResponse(status, "task.project_id must be a UUID or null");
   }
@@ -1471,10 +1476,7 @@ function decodeTask(value: unknown, status: number): Task {
     : value.roadmap_stage_id;
   if (
     roadmapStageId !== null
-    && (
-      typeof roadmapStageId !== "string"
-      || !uuidPattern.test(roadmapStageId)
-    )
+    && !isUuid(roadmapStageId)
   ) {
     invalidTaskResponse(
       status,
@@ -1591,10 +1593,7 @@ function decodeTask(value: unknown, status: number): Task {
   }
   if (
     value.recurrence_series_id !== null
-    && (
-      typeof value.recurrence_series_id !== "string"
-      || !uuidPattern.test(value.recurrence_series_id)
-    )
+    && !isUuid(value.recurrence_series_id)
   ) {
     invalidTaskResponse(
       status,
@@ -1621,10 +1620,7 @@ function decodeTask(value: unknown, status: number): Task {
   }
   if (
     value.next_occurrence_id !== null
-    && (
-      typeof value.next_occurrence_id !== "string"
-      || !uuidPattern.test(value.next_occurrence_id)
-    )
+    && !isUuid(value.next_occurrence_id)
   ) {
     invalidTaskResponse(
       status,
@@ -1640,10 +1636,7 @@ function decodeTask(value: unknown, status: number): Task {
   if (!isIntegerAtLeast(value.version, 1)) {
     invalidTaskResponse(status, "task.version must be a positive integer");
   }
-  if (
-    typeof value.updated_at !== "string"
-    || !Number.isFinite(Date.parse(value.updated_at))
-  ) {
+  if (!isTimestamp(value.updated_at)) {
     invalidTaskResponse(status, "task.updated_at must be an ISO timestamp");
   }
   return {
@@ -1659,7 +1652,7 @@ function decodeRoadmapStage(value: unknown, status: number): RoadmapStage {
     invalidTaskResponse(status, "roadmap stage must be an object");
   }
   for (const field of ["id", "project_id"] as const) {
-    if (typeof value[field] !== "string" || !uuidPattern.test(value[field])) {
+    if (!isUuid(value[field])) {
       invalidTaskResponse(status, `roadmap stage ${field} must be a UUID`);
     }
   }
@@ -1684,10 +1677,7 @@ function decodeRoadmapStage(value: unknown, status: number): RoadmapStage {
     invalidTaskResponse(status, "roadmap stage version must be positive");
   }
   for (const field of ["created_at", "updated_at"] as const) {
-    if (
-      typeof value[field] !== "string"
-      || !Number.isFinite(Date.parse(value[field]))
-    ) {
+    if (!isTimestamp(value[field])) {
       invalidTaskResponse(status, `roadmap stage ${field} must be a timestamp`);
     }
   }
@@ -1703,8 +1693,7 @@ function decodeRoadmapSnapshot(
   }
   const project = value.project;
   if (
-    typeof project.id !== "string"
-    || !uuidPattern.test(project.id)
+    !isUuid(project.id)
     || typeof project.name !== "string"
     || (
       project.color !== null
@@ -1827,10 +1816,6 @@ function decodePushSettings(value: unknown, status: number): PushSettings {
   };
 }
 
-function isTimestamp(value: unknown): value is string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
-}
-
 function decodePushSubscriptionRecord(
   value: unknown,
   status: number,
@@ -1840,8 +1825,7 @@ function decodePushSubscriptionRecord(
     || !hasExactKeys(value, ["subscription"])
     || !isObject(value.subscription)
     || !hasExactKeys(value.subscription, ["id", "created_at", "updated_at"])
-    || typeof value.subscription.id !== "string"
-    || !uuidPattern.test(value.subscription.id)
+    || !isUuid(value.subscription.id)
     || !isTimestamp(value.subscription.created_at)
     || !isTimestamp(value.subscription.updated_at)
   ) {
@@ -1866,27 +1850,21 @@ function decodeNoContent(value: unknown, status: number): void {
 
 function decodeTimer(value: unknown, status: number): Timer {
   if (!isObject(value)) invalidTaskResponse(status, "timer must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidTaskResponse(status, "timer.id must be a UUID");
   }
-  if (typeof value.task_id !== "string" || !uuidPattern.test(value.task_id)) {
+  if (!isUuid(value.task_id)) {
     invalidTaskResponse(status, "timer.task_id must be a UUID");
   }
   if (value.status !== "running" && value.status !== "paused") {
     invalidTaskResponse(status, "timer.status must be running or paused");
   }
-  if (
-    typeof value.started_at !== "string"
-    || !Number.isFinite(Date.parse(value.started_at))
-  ) {
+  if (!isTimestamp(value.started_at)) {
     invalidTaskResponse(status, "timer.started_at must be an ISO timestamp");
   }
   if (
     value.segment_started_at !== null
-    && (
-      typeof value.segment_started_at !== "string"
-      || !Number.isFinite(Date.parse(value.segment_started_at))
-    )
+    && !isTimestamp(value.segment_started_at)
   ) {
     invalidTaskResponse(
       status,
@@ -1918,19 +1896,13 @@ function decodeTimerSnapshot(value: unknown, status: number): TimerSnapshot {
       "timer snapshot revision must be a non-negative safe integer",
     );
   }
-  if (
-    typeof value.updated_at !== "string"
-    || !Number.isFinite(Date.parse(value.updated_at))
-  ) {
+  if (!isTimestamp(value.updated_at)) {
     invalidTaskResponse(
       status,
       "timer snapshot updated_at must be an ISO timestamp",
     );
   }
-  if (
-    typeof value.server_now !== "string"
-    || !Number.isFinite(Date.parse(value.server_now))
-  ) {
+  if (!isTimestamp(value.server_now)) {
     invalidTaskResponse(
       status,
       "timer snapshot server_now must be an ISO timestamp",
@@ -2003,7 +1975,7 @@ function decodeTaskPage(value: unknown, status: number): TaskPage {
 
 function decodeProject(value: unknown, status: number): Project {
   if (!isObject(value)) invalidResponse(status, "project must be an object");
-  if (typeof value.id !== "string" || !uuidPattern.test(value.id)) {
+  if (!isUuid(value.id)) {
     invalidResponse(status, "project.id must be a UUID");
   }
   if (typeof value.name !== "string") {
@@ -2049,8 +2021,7 @@ function decodeWeeklyReport(value: unknown, status: number): Report {
   for (const task of value.tasks) {
     if (
       !isObject(task)
-      || typeof task.task_id !== "string"
-      || !uuidPattern.test(task.task_id)
+      || !isUuid(task.task_id)
       || typeof task.title !== "string"
       || !isIntegerAtLeast(task.seconds, 0)
     ) {
@@ -3012,7 +2983,7 @@ export const api = {
     id: string,
     options: ApiRequestOptions = {},
   ) => {
-    if (!uuidPattern.test(id)) {
+    if (!isUuid(id)) {
       throw new RangeError("Push subscription id must be a UUID");
     }
     return request<void>(
@@ -3510,10 +3481,7 @@ export const api = {
         "A non-negative baseRevision is required for timer actions",
       );
     }
-    if (
-      typeof options.effectiveAt !== "string"
-      || !Number.isFinite(Date.parse(options.effectiveAt))
-    ) {
+    if (!isTimestamp(options.effectiveAt)) {
       throw new RangeError(
         "A valid effectiveAt timestamp is required for timer actions",
       );
@@ -3528,10 +3496,7 @@ export const api = {
     }
     if (
       action !== "start"
-      && (
-        typeof options.expectedTimerId !== "string"
-        || !uuidPattern.test(options.expectedTimerId)
-      )
+      && !isUuid(options.expectedTimerId)
     ) {
       throw new RangeError(
         "Pause, resume, and stop must name the expected timer",
